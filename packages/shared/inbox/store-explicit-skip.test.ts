@@ -14,7 +14,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxAuthor, InboxMessage, InboxQuestion } from "@plannotator/core/inbox-types";
-import { inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -63,7 +62,7 @@ describe("the owner's case", () => {
     expect(allStates(store, messages).filter((s) => s === "sent")).toHaveLength(1);
     const parts = result.reply.body.split("\n\n");
     expect(parts[0]).toBe("Answered 1 question.");
-    expect(parts[1]).toBe(`You have 10 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(10)}`);
+    expect(parts[1]).toBe("You have 10 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.");
     expect(result.reply.body).not.toContain("Skipped");
     expect(store.pendingReplies("ses_a").map((m) => m.id)).toEqual([result.reply.id]);
   });
@@ -93,7 +92,7 @@ describe("the owner's case", () => {
     const parts = body.split("\n\n");
     expect(parts[0]).toBe("Answered 3 questions.");
     expect(parts[1]).toBe("Go.");
-    expect(parts[2]).toBe(`You have 8 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(8)}`);
+    expect(parts[2]).toBe("You have 8 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.");
     expect(body).toContain("## Answers to your questions");
     // In thread order, each message by its id, its questions numbered as its cards are.
     const at = [first, second, last].map((m) => body.indexOf(`### Your message ${m.id}`));

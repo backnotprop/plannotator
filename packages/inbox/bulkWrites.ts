@@ -2,25 +2,21 @@
  * The picks' bar (rowPicks.ts): one action on several threads, with one toast and one Undo. Each thread goes through
  * its own route, so a linked machine's thread goes to that machine as its single action does (api.ts `threadUrl`); a
  * write held for a machine that is away counts as made, and the toast says it applies when that machine is back. The
- * rows are drawn as the single actions draw them (archiveWrites.ts, App.tsx `markRead`, snoozeWrites.ts,
- * priorityWrites.ts): read rows stay where they are until the list settles; archived rows leave at once
- * (archiveLeave.ts); snoozed rows and rows in or out of Priority move now.
+ * rows are drawn as the single actions draw them (App.tsx `archive`, `markRead`, snoozeWrites.ts, priorityWrites.ts):
+ * archived and read rows stay where they are until the list settles; snoozed rows and rows in or out of Priority
+ * move now.
  */
 import type { Dispatch, SetStateAction } from 'react';
 import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plannotator/core/inbox-types';
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxSnoozeRunning, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { InboxHeldError, inboxApi, type ListModel } from './api';
-import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
+import { drawnSection, listGroups, markHeldRowArchived, putRowBack, replaceHeldRow, settleThread } from './held';
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
-import type { ArchiveLeave } from './archiveLeave';
 import { setAsideCount, type SetAsideCount } from './markRead';
-import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from './markAllRead';
-import { postReaskAll } from './data/actions/reaskAll';
-import { reaskAllQuiet, reaskAllToast, tallyReaskAll } from './reaskAll';
-import { newUuid } from '@plannotator/ui/utils/uuid';
+import { currentArchiveAllRows, currentMarkAllRows } from './markAllRead';
 import { batchToastWhy } from './projectMenu';
-import type { RowWrites } from './data/actions/rows';
+import type { RowWrites, RowDrawing } from './data/actions/rows';
 import { errorToast } from './toastError';
 import type { InboxToastModel } from './components/Toast';
 import type { BulkAction } from './rowPicks';
@@ -46,8 +42,6 @@ export interface BulkHost {
   warnSetAside: (count: SetAsideCount, bulk: boolean) => Promise<boolean>;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<void>;
   restorePriority: (threadId: string, priority: InboxListRow['priority']) => Promise<void>;
-  /** Archived rows leave the list at once, the open thread closing (archiveLeave.ts). */
-  leave: ArchiveLeave;
   /** Mark unread on the open thread closes it (App.tsx `markUnread`). */
   closeThread: () => void;
   /** A Combine's new thread, from its toast (useCombines.ts). */
@@ -80,7 +74,6 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
   archive: (n) => `Archived ${n}`,
   snooze: (n) => `Snoozed ${n}`,
   read: (n) => `Marked ${n} read`,
-  reask: (n) => `Asked ${n} again`,
   unread: (n) => `Marked ${n} unread`,
   star: (n) => `Starred ${n}`,
   unstar: (n) => `Unstarred ${n}`,
@@ -203,45 +196,36 @@ export function bulkWrites(host: BulkHost) {
    */
   const archive = async (rows: readonly InboxListRow[], all = false) => {
     const at = new Date().toISOString();
-    const drawings = new Map(rows.map((row) => [row.thread_id, rowWrites.draw(row.thread_id, { patch: archivedRowPatch(row, at) })] as const));
-    // The rows leave the list now (archiveLeave.ts); a refused one comes back where it was.
-    const drawnBefore = host.leave.leave(rows.map((row) => row.thread_id));
+    const drawings = new Map<string, { drawing: RowDrawing; drawn: InboxListRow | null }>();
+    for (const row of rows) drawings.set(row.thread_id, { drawing: rowWrites.draw(row.thread_id, { patch: archivedRowPatch(row, at) }), drawn: shownRowOf(shownRef.current, row.thread_id) });
+    setShown((current) => (current ? rows.reduce((sections, row) => markHeldRowArchived(sections, row.thread_id, at), current) : current));
     const cameBack = (row: InboxListRow) => !!row.resolved_at;
     const outcomes = await eachRow(rows, (row) => (cameBack(row) ? inboxApi.markRead(row.thread_id, true) : inboxApi.resolve(row.thread_id, true)));
-    const refused = outcomes.filter((o) => !o.ok).map((o) => o.row.thread_id);
-    for (const id of refused) drawings.get(id)!.failed();
-    host.leave.back(drawnBefore, refused);
-    host.leave.closeOpen(ids(outcomes));
-    void afterWrite(ids(outcomes)).finally(() => {
-      drawings.forEach((drawing) => drawing.done());
-      host.leave.done(ids(outcomes));
-    });
+    for (const o of outcomes) {
+      if (o.ok) continue;
+      const { drawing, drawn } = drawings.get(o.row.thread_id)!;
+      drawing.failed();
+      if (drawn) setShown((current) => (current ? replaceHeldRow(current, drawn) : current));
+    }
+    void afterWrite(ids(outcomes)).finally(() => drawings.forEach(({ drawing }) => drawing.done()));
     // Archive ends a snooze and the person's Priority: Undo unarchives first, since an archived thread takes neither.
     // For a machine that is away each is held, in that order, so all three go when it is back.
     finish(
       'archive',
       outcomes,
-      undoWith(
-        outcomes,
-        async ({ row }) => {
-          host.leave.done([row.thread_id]);
-          // Each row back where it was drawn once its write lands, before the list read (which then only brings its
-          // state up to date in place): one move, never its sorted place first.
-          const placeBack = () => host.leave.back(drawnBefore, [row.thread_id]);
-          if (cameBack(row)) return inboxApi.markRead(row.thread_id, false).then(placeBack);
-          let held: InboxHeldError | null = null;
-          for (const write of [() => inboxApi.resolve(row.thread_id, false), () => host.restoreSnooze(row.thread_id, row.snoozed), () => host.restorePriority(row.thread_id, row.priority)]) {
-            try {
-              await write();
-            } catch (cause) {
-              if (!(cause instanceof InboxHeldError)) throw cause;
-              held ??= cause;
-            }
+      undoWith(outcomes, async ({ row }) => {
+        if (cameBack(row)) return inboxApi.markRead(row.thread_id, false);
+        let held: InboxHeldError | null = null;
+        for (const write of [() => inboxApi.resolve(row.thread_id, false), () => host.restoreSnooze(row.thread_id, row.snoozed), () => host.restorePriority(row.thread_id, row.priority)]) {
+          try {
+            await write();
+          } catch (cause) {
+            if (!(cause instanceof InboxHeldError)) throw cause;
+            held ??= cause;
           }
-          if (held) throw held;
-          placeBack();
-        },
-      ),
+        }
+        if (held) throw held;
+      }),
       undefined,
       all,
     );
@@ -322,25 +306,6 @@ export function bulkWrites(host: BulkHost) {
     return true;
   };
 
-  /**
-   * Re-ask all (a band's menu, the picks' Re-ask; reaskAll.ts): each thread's own Re-ask to every agent there with a
-   * question open, as the thread is now (`currentReaskAllRows`; news behind "N new · Show" leaves it out). One press,
-   * one key (a retry answers the same notes); an agent whose note still waits is not asked twice. Nothing is drawn
-   * here: each thread's row moves to Sent as its note lands. One toast, no Undo.
-   */
-  const reaskAll = async (drawn: readonly InboxListRow[]): Promise<boolean> => {
-    const rows = currentReaskAllRows(drawn, rowOf, (id) => drawnSection(shownRef.current, id));
-    if (rows.length === 0) return (say('Nothing to re-ask.'), false);
-    const batch = newUuid();
-    const outcomes = await eachRow(rows, (row) => postReaskAll(row.thread_id, batch));
-    await afterWrite(outcomes.flatMap((o) => (o.ok && o.value.asked.length > 0 ? [o.row.thread_id] : [])));
-    const tally = tallyReaskAll(outcomes);
-    const copy = reaskAllToast(tally);
-    if (!copy) return (say(reaskAllQuiet(tally)), false);
-    showToast(copy);
-    return true;
-  };
-
   const markUnread = async (rows: readonly InboxListRow[]) => {
     const outcomes = await eachRow(rows, (row) => inboxApi.markUnread(row.thread_id));
     await afterWrite(ids(outcomes));
@@ -384,7 +349,7 @@ export function bulkWrites(host: BulkHost) {
   };
 
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, priority, hidePulls, host };
+  return { archive, archiveAll, snooze, markRead, markAllRead, markUnread, star, priority, hidePulls, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */

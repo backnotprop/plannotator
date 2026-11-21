@@ -1,14 +1,12 @@
 import { revealFirstChange } from '../utils/revealFirstChange';
-import { MarkdownPreviewFailed } from './MarkdownPreviewFailed';
 import { EXPAND_COLOUR_WAIT_MS, MAX_LINE_DIFF_LENGTH } from '../utils/diffChromeMetrics';
 import React, { useMemo, useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react';
 import { FileDiff, type DiffLineAnnotation } from '@pierre/diffs/react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { getSingularPatch, processFile } from '@pierre/diffs';
-import { CodeAnnotation, CodeAnnotationType, SelectedLineRange, DiffAnnotationMetadata, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration, ImageAttachment } from '@plannotator/ui/types';
+import { CodeAnnotation, CodeAnnotationType, SelectedLineRange, DiffAnnotationMetadata, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
 import type { DiffTokenEventBaseProps } from '@pierre/diffs';
 import { usePierreTheme } from '../hooks/usePierreTheme';
-import { usePierreSelectedLines } from '../hooks/usePierreSelectedLines';
 import { useFileContents } from '../hooks/useFileContents';
 import { useWorkerPoolThemeSync } from '../workerPool';
 import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
@@ -123,9 +121,6 @@ const PierreDiffContent = React.memo(({
   onTokenEnter,
   onTokenLeave,
 }: PierreDiffContentProps) => {
-  // Not `pendingSelection || undefined`: that leaves Pierre's last range, and
-  // the gutter "+" with it, in place after Add, Cancel or Escape.
-  const selectedLines = usePierreSelectedLines(pendingSelection);
   return (
     <FileDiff
       key={filePath}
@@ -168,7 +163,7 @@ const PierreDiffContent = React.memo(({
         onTokenLeave,
       }}
       lineAnnotations={mergedAnnotations}
-      selectedLines={selectedLines}
+      selectedLines={pendingSelection || undefined}
       renderAnnotation={renderAnnotation}
     />
   );
@@ -252,8 +247,7 @@ interface DiffViewerProps {
   compactTouchLayout?: boolean;
   onLineSelection: (range: SelectedLineRange | null) => void;
   onAddAnnotation: (type: CodeAnnotationType, text?: string, suggestedCode?: string, originalCode?: string, conventionalLabel?: ConventionalLabel, decorations?: ConventionalDecoration[], tokenMeta?: TokenAnnotationMeta) => void;
-  /** The file's comment box: its words and what was attached (pictures, files). */
-  onAddFileComment: (text: string, images?: ImageAttachment[]) => void;
+  onAddFileComment: (text: string) => void;
   onEditAnnotation: (id: string, text?: string, suggestedCode?: string, originalCode?: string, conventionalLabel?: ConventionalLabel | null, decorations?: ConventionalDecoration[]) => void;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -338,8 +332,14 @@ const MarkdownPreviewPending: React.FC = () => (
   </div>
 );
 
-// The preview's chunk could not load: its own file, so a host without this view (the Inbox's reader) draws it too.
-export { MarkdownPreviewFailed };
+/** The preview's chunk could not load (`LazyBlockBoundary`): the same box, saying so. */
+export const MarkdownPreviewFailed: React.FC<{ notice: React.ReactNode }> = ({ notice }) => (
+  <div className="min-h-full px-4 py-4 sm:px-6" data-markdown-preview="" data-markdown-preview-view="failed">
+    <div className="mx-auto max-w-3xl rounded-md border border-border/60 bg-muted/20 p-4 [&>[role=status]]:mb-0">
+      {notice}
+    </div>
+  </div>
+);
 
 export const DiffViewer: React.FC<DiffViewerProps> = ({
   hostLineNotes = NO_HOST_LINE_NOTES,
@@ -1359,8 +1359,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
           contextText={filePath.split('/').pop() || filePath}
           isGlobal={false}
           draftKey={`file:${prUrl ?? ''}:${prDiffScope ?? ''}:${filePath}`}
-          onSubmit={(text, images) => {
-            onAddFileComment(text, images);
+          onSubmit={(text) => {
+            onAddFileComment(text);
             setFileCommentAnchor(null);
           }}
           onClose={() => setFileCommentAnchor(null)}

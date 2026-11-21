@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { inboxMarkFaceHost, isInboxMarkFace, type InboxAgent } from '@plannotator/core/inbox-types';
+import type { InboxAgent } from '@plannotator/core/inbox-types';
 import { HostMark } from '../icons';
 import { keepAgentFace, useAgentFace } from './agentFaces';
 import { agentFaceSources, loadAgentFaceArt } from './faceArtLoad';
@@ -24,8 +24,7 @@ export { loadAgentFaceArt } from './faceArtLoad';
  * only its id), so its threads' icons find the face.
  *
  * `picks` (approval "inbox-linked-marks"): `shared` for a linked machine's agent, whose face lives there: the
- * built-in faces and every set (where that machine keeps no copy of a fetched set, the face draws as the agent's own
- * mark there), never "Your own…" (its picture stays on this computer); `none` for one
+ * built-in faces and the built-in sets only, never "Your own…" (its picture stays on this computer); `none` for one
  * whose machine takes no face from here: the mark alone, and a press on it is the row's.
  */
 export type AgentMarkPicks = 'all' | 'shared' | 'none';
@@ -39,7 +38,7 @@ export type AgentMarkSize = 24 | 44;
 
 export function AgentMark({
   id,
-  host: ownHost,
+  host,
   name,
   agent,
   picks = 'all',
@@ -65,10 +64,7 @@ export function AgentMark({
   const rex = rexMark && size === 24 ? <RexMark mark={rexMark} seed={id} size={24} side /> : null;
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
-  const shown = shownAgentFace(kept, projectDefault);
-  // Another host's mark (`mark:<host>`): drawn as that host's own mark, its rig and all, here and in the picker.
-  const host = isInboxMarkFace(shown) ? inboxMarkFaceHost(shown) : ownHost;
-  const face = isInboxMarkFace(shown) ? 'agent' : shown;
+  const face = shownAgentFace(kept, projectDefault);
   // The project's tile is a still in the mark's place; with nothing to draw, the agent's own mark, alive as ever.
   const project = useAgentProjectTile(face === 'project' ? id : null);
   const tiled = face === 'project' && project !== null;

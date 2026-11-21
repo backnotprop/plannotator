@@ -48,8 +48,7 @@ function inbox(row: InboxScheduledRow, runs: InboxScheduledRunSummary[] = []) {
   let current = row;
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    // The list is the merged read (`?machines=1`): this computer's routines here, with no linked computer.
-    const path = String(input).replace('?machines=1', '');
+    const path = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
     calls.push({ method, path, body });

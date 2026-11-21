@@ -7,14 +7,13 @@
  */
 
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { whenTime } from '../format';
-import { messageAuthorName } from '../scriptAuthor';
+import { agentName, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { Tip } from './Tip';
 
 function whoOf(message: InboxMessageWire): string {
-  return message.author.kind === 'agent' ? messageAuthorName(message) : 'You';
+  return message.author.kind === 'agent' ? agentName(message.author) : 'You';
 }
 
 /** An agent's mark at text size. The person's own mark is the reply arrow, which the line already starts with: none. */

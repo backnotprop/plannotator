@@ -277,8 +277,7 @@ describe("plannotator inbox mcp (the stdio shim)", () => {
     expect((await inboxStatus(box.dataDir)).state).toBe("running");
     expect(existsSync(box.browserMarker)).toBe(false);
 
-    // The CLI's Inbox also serves the guide tool (inbox-command.ts hands it the --help text).
-    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS, "inbox_help"].sort());
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS].sort());
     const sent = (
       await client.callTool({
         name: "send_message",
@@ -1126,15 +1125,15 @@ describe("plannotator inbox --open <thread> (issue #2506)", () => {
     expect(held.length).toBe(1);
   }, 60_000);
 
-  test("words that are not a thread (what /plannotator-inbox passes on) open the Inbox as bare --open does", async () => {
+  test("refuses an argument that is not a thread, starting nothing", async () => {
     const box = sandbox();
-    const result = await cli(box, ["inbox", "--open", "offline", "then", "tidy"]);
-    track(box);
-    expect(result.code).toBe(0);
-    const registry = readInboxRegistry(box.dataDir)!;
-    expect(result.stdout).toBe(`${registry.url}\n`);
-    expect(await browserOpened(box)).toBe(registry.url);
-  }, 60_000);
+    const result = await cli(box, ["inbox", "--open", "not-a/thread"]);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("--open");
+    expect(readInboxRegistry(box.dataDir)).toBeNull();
+    expect(existsSync(box.browserMarker)).toBe(false);
+  }, 30_000);
 });
 
 describe("uninstall --purge and the Inbox", () => {

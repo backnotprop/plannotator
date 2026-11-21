@@ -165,15 +165,13 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
     <div
       ref={headerRef}
       data-file-header=""
-      data-file-header-compact={isCompactTouchLayout ? '' : undefined}
       className={`@container/file-header group/file-header flex-shrink-0 border-b border-border flex items-center justify-between gap-2 transition-colors duration-150 hover:bg-muted/30 ${isCompactTouchLayout ? 'pl-3 pr-1' : 'pl-2 pr-2'}`}
       style={{ height: isCompactTouchLayout ? `${COMPACT_FILE_HEADER_HEIGHT}px` : 'var(--panel-header-h)' }}
       data-file-header-path={filePath}
       role={viewedKeyHint ? 'toolbar' : undefined}
       aria-label={viewedKeyHint ? filePath : undefined}
     >
-      {/* On a phone it clips only sideways, so the collapse toggle's hit area keeps the slim header's full height. */}
-      <div className={`min-w-0 flex flex-1 items-center ${isCompactTouchLayout ? 'overflow-x-clip' : 'overflow-hidden'}`} onClick={onCollapseToggle} style={onCollapseToggle ? { cursor: 'pointer' } : undefined}>
+      <div className="min-w-0 flex flex-1 items-center overflow-hidden" onClick={onCollapseToggle} style={onCollapseToggle ? { cursor: 'pointer' } : undefined}>
         {collapseToggle}
         <span
           className={`min-w-0 flex items-center text-[13px] font-medium leading-normal whitespace-nowrap [font-variant-ligatures:no-contextual] ${isCompactTouchLayout ? 'flex-1' : ''}`}

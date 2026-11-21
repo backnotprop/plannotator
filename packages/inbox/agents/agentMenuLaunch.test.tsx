@@ -172,12 +172,6 @@ test.skipIf(!hasDom)('a launch that runs in Rex: no Stop (Rex owns it; the Inbox
   expect(await itemsOf('lch_bg')).toEqual(['Rename…', '—', 'Stop Claude Code', 'Delete Claude Code session…']);
 });
 
-test.skipIf(!hasDom)("a session the Inbox only resumed (the saved line's Resume, `adopted`): Stop, no Delete, as for a session it did not start", async () => {
-  mount([group([launched('lch_resumed', null, true, { host: 'opencode', launch: { id: 'lch_resumed', thread_id: 'msg_lch_resumed', started: true, run: null, adopted: true } })])]);
-  await settle();
-  expect(await itemsOf('lch_resumed')).toEqual(['Rename…', '—', 'Stop OpenCode']);
-});
-
 test.skipIf(!hasDom)('a named launch: Rename…, Reset name, then Stop and Delete; each calls its action for this Inbox (no machine)', async () => {
   // The Inbox keeps the name with the agent's face (agents/agentFaces.ts).
   globalThis.fetch = (async () => Response.json({ faces: { lch_a: { face: 'agent', sessions: ['ses_lch_a'], name: 'Retry worker' } }, rev: 1 })) as unknown as typeof fetch;

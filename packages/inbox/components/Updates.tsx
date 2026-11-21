@@ -26,8 +26,6 @@ import { SidebarTrigger } from '../shell/sidebar';
 import { releasesBetween } from '../whatsNew';
 import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
-import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { useImeCancelHold } from '../shortcuts/imeCancelHold';
 
 type Update = NonNullable<InboxHealth['update']>;
 
@@ -159,7 +157,6 @@ export interface ModalProps {
 export function Modal({ label, labelledBy, describedBy, onClose, children, testId, ownKeys, initialFocus, fallbackFocus, className }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const backdrop = useBackdropClose(ref, onClose);
-  const imeHold = useImeCancelHold();
   const opener = useRef<Element | null>(null);
   const fallback = useRef(fallbackFocus);
   fallback.current = fallbackFocus;
@@ -192,7 +189,7 @@ export function Modal({ label, labelledBy, describedBy, onClose, children, testI
       onKeyDown={
         ownKeys
           ? (event) => {
-              if (event.key === 'Escape' && !isImeCompositionKey(event)) {
+              if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
                 onClose();
@@ -219,10 +216,9 @@ export function Modal({ label, labelledBy, describedBy, onClose, children, testI
             }
           : undefined
       }
-      onKeyDownCapture={imeHold.onKeyDownCapture}
       onCancel={(event) => {
         event.preventDefault();
-        if (!imeHold.held(event)) onClose();
+        onClose();
       }}
       {...backdrop}
     >
@@ -1061,9 +1057,7 @@ export function GeneralUpdateRow({
 /**
  * Settings → About (design of record `.product/approved/inbox-settings-tabs/`):
  * the version with its status, Check now, Update now when a release is
- * available, the update switches (with whether Claude Code and Pi sessions
- * reload an update by themselves, config.json `autoReload`), and where things
- * are on this computer.
+ * available, the two update switches, and where things are on this computer.
  */
 export function AboutBlock({
   version,
@@ -1096,7 +1090,7 @@ export function AboutBlock({
   checking: boolean;
   error: string | null;
   onCheckNow: () => void;
-  onToggle: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) => void;
+  onToggle: (change: { update_check?: boolean; auto_update?: boolean }) => void;
   /** The sidebar's update state: Update now while a release is available, ready or failed. */
   update?: InboxHealth['update'];
   onUpdate?: () => void;
@@ -1115,7 +1109,6 @@ export function AboutBlock({
   const checked = version === 'dev' ? 'not checked' : checkStatusWords(details, status !== '');
   const checks = switches?.update_check;
   const auto = switches?.auto_update;
-  const reload = switches?.auto_reload;
   const autoSupported = details?.auto_update.supported ?? false;
   const available = update?.version ?? (latest && newerThan(latest.version, version) ? latest.version : null);
   const updateLabel = update?.state === 'ready' ? 'Restart to update' : update?.state === 'failed' ? 'Update failed…' : 'Update now';
@@ -1236,25 +1229,6 @@ export function AboutBlock({
               />
             </span>
           </div>
-          <div className="ib-prow">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-upd-reload">
-                Reload sessions after an update
-              </span>
-              <span className="ib-desc">Idle Pi sessions, and Claude Code sessions with the Inbox tool, reload by themselves. Off: you get a note and reload when you choose.</span>
-            </span>
-            <span className="ib-ctl">
-              <button
-                type="button"
-                role="switch"
-                className="ib-sw"
-                aria-checked={reload?.on ?? true}
-                aria-labelledby="ib-upd-reload"
-                disabled={!reload}
-                onClick={() => onToggle({ auto_reload: !(reload?.on ?? true) })}
-              />
-            </span>
-          </div>
         </div>
         <div className="ib-note">
           <Icon name="info" />
@@ -1262,7 +1236,7 @@ export function AboutBlock({
             ? checks?.env !== null && checks?.env !== undefined
               ? `PLANNOTATOR_UPDATE_CHECK is set in this Inbox's environment, so update checks are ${checks.env ? 'on' : 'off'}. Restart the Inbox without it to change that.${checks.env ? '' : ' Check now and Update still work.'}`
               : `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto?.env ? 'on' : 'off'}.`
-            : 'Update checks off: no request to GitHub at all. Check now always asks.'}
+            : 'Off makes no request to GitHub at all. Check now always asks.'}
         </div>
         {failing && details && <CheckFailingCommand command={details.command} />}
         {error && <div className="ib-error">{error}</div>}

@@ -11,7 +11,7 @@
  * PLANNOTATOR_UPDATE_CHECK=0, NO_BROWSER.
  *
  *  1. Flag off: no start rows, the launch routes answer 404. An old Claude
- *     Code (too old for its plugin's mod) is offered with Start held.
+ *     Code offers none either.
  *  2. The journey: the To rows after the live sessions (01), the To sentence
  *     (02), the folder menu (03); Send writes the thread before `--bg`, with no
  *     prompt or secret on argv and a 0600 settings file holding the login
@@ -57,7 +57,6 @@ import { FAKE_LOGIN_CLAUDE_VALUE, installFakeClaude, type FakeClaude } from '../
 import { installFakeCodexLaunch } from '../helpers/fake-codex-launch';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
-import { nextPostAnswer } from './page-answer';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -155,9 +154,9 @@ async function launchFrom(page: Page, words: string, options: { folder?: string;
     await d.locator(`[data-compose-folder-option="${options.folder}"]`).click();
   }
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
-  const answer = await nextPostAnswer<{ thread_id: string; launch?: { id: string; state: string } }>(page, '/api/inbox/messages');
+  const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
   await d.locator('[data-compose-send]').click();
-  const body = await answer();
+  const body = (await (await answer).json()) as { thread_id: string; launch?: { id: string; state: string } };
   expect(body.launch?.id).toMatch(/^lch_/);
   await expect(d).toHaveCount(0);
   return body.thread_id;
@@ -261,7 +260,7 @@ test.afterAll(async () => {
   }
 });
 
-test('flag off: no start rows and the launch routes answer 404; an old Claude Code is offered with Start held', async () => {
+test('flag off: no start rows and the launch routes answer 404; an old Claude Code is not offered either', async () => {
   const { page } = world;
   await page.goto(world.url);
   await openCompose(page);
@@ -273,26 +272,21 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // On, but Claude Code is older than its plugin's mod needs (2.1.287, and so than launch's 2.1.314), with the plugin and
-  // mod on: the block offers it to nothing that starts, New message offers it with Start held and says why, naming
-  // launch's floor, the higher one (the owner's decision, 2026-11-30), and nothing ran but --version.
+  // On, but Claude Code is older than 2.1.314: still no row (no grey rows), and nothing ran but --version.
   writeConfig({ inboxLaunch: { enabled: true } });
   world.fake.configure({ version: '2.1.200' });
   await page.reload();
   await openCompose(page);
   await dialog(page).locator('[data-compose-to]').click();
   await expect(dialog(page).locator('[data-compose-session="ses-ws-live"]')).toBeVisible();
-  // The check ran (the version was asked) and its answer offers no agent that starts; its facts ride in not_ready.
+  // The check ran (the version was asked) and its answer offers no agent: the picker has nothing to add.
   await waitFor('claude --version', () => world.fake.calls().some((c) => c.argv[0] === '--version'));
   await expect.poll(async () => page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: unknown[] } }).launch?.agents.length)).toBe(0);
-  await dialog(page).locator('[data-compose-start="claude-code"]').first().click();
-  await expect(dialog(page).locator('[data-compose-note="held"] b')).toHaveText(/^Claude Code 2\.1\.200 is too old for Plannotator \S+\.$/);
-  await expect(dialog(page).locator('[data-compose-note="held"] p')).toHaveText('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
-  await expect(dialog(page).locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog(page).locator('[data-compose-start]')).toHaveCount(0);
   expect(world.fake.calls().every((c) => c.argv[0] === '--version')).toBe(true);
   await page.keyboard.press('Escape');
-  await expect(dialog(page)).toBeHidden();
-  world.fake.configure({ version: '2.1.326' });
+  await page.keyboard.press('Escape');
+  world.fake.configure({ version: '2.1.314' });
 });
 
 test('the journey: To rows, the To sentence, the folder menu; Send writes the thread, then Starting → Working → a permission prompt answered in Terminal → Stop → a reply starts it again → done; Open and Delete', async () => {
@@ -320,7 +314,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await page.keyboard.press('Enter');
 
   // 02: To reads as one sentence; no status line; the button is on, no Save draft.
-  await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code session');
+  await expect(d.locator('[data-compose-to="start"]')).toHaveText(/New Claude Code session/);
   await expect(d.locator(`[data-compose-folder="${plannotatorId}"]`)).toHaveText('plannotator');
   const words = 'The Settings search should match fuzzy, not prefix. Look at how the command palette does it and use the same scorer.';
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
@@ -345,9 +339,9 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   // Send: a slow first poll, so "Starting" shows; a gap between taking the turn and reporting busy
   // (as the real mod has); the turn is held so "Working" stays.
   fake.configure({ startDelayMs: 3500, busyDelayMs: 2500, hold: true });
-  const answer = await nextPostAnswer<{ thread_id: string; launch: { id: string; state: string } }>(page, '/api/inbox/messages');
+  const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
   await d.locator('[data-compose-send]').click();
-  const sent = await answer();
+  const sent = (await (await answer).json()) as { thread_id: string; launch: { id: string; state: string } };
   expect(sent.launch.state).toBe('starting');
   const threadId = sent.thread_id;
   const launchId = sent.launch.id;
@@ -456,8 +450,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   // The login shell was read off the Send's wait: once ahead the first time New message opened with launch on (the
   // test above; since 0.29 that read replaces the one at Inbox start, warmLogin in inbox-launch.ts), again when the
   // composer picked "Start Claude Code", by the start for its own env, and by the respawn for its own (either may
-  // start Claude's supervisor). Never for a status read or the stop, nor for the test above's pick of a held Claude
-  // Code (no Send can follow it).
+  // start Claude's supervisor). Never for a status read or the stop.
   expect(fake.logins()).toBe(4);
   // Delivered once: one answer to the reply, and the reply was handed over once.
   const thread = (await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { thread: { messages: { id: string; author: { kind: string }; reply_to?: string | null; delivery?: unknown }[] } };
@@ -520,9 +513,9 @@ test('model and effort: picked on To\'s line, they go on --bg and show in the he
     await pick(d);
     await d.getByRole('textbox', { name: 'Message' }).fill(words);
     const before = fake.starts().length;
-    const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
     await d.locator('[data-compose-send]').click();
-    const threadId = (await answer()).thread_id;
+    const threadId = ((await (await answer).json()) as { thread_id: string }).thread_id;
     return { threadId, start: await waitFor('claude --bg', () => fake.starts()[before]) };
   };
   const first = await send('Tidy the README.', async (d) => {
@@ -712,7 +705,7 @@ test('Stop while it starts again for a reply: "You stopped", never a failure, an
   }
 });
 
-test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … session…; Stop is the thread's Stop, then Delete only, asked in a dialog over the page as it was", async () => {
+test("the sidebar agent's ⋯: Rename…, Stop and Delete … session…; Stop is the thread's Stop, then Delete only, asked in a dialog over the page as it was", async () => {
   const { page, fake } = world;
   fake.configure({ startDelayMs: 0, hold: false });
   await page.goto(world.url);
@@ -727,8 +720,7 @@ test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … se
   const items = page.locator(`[data-agent-menu="${launchId}"] [role="menuitem"]`);
   await row.hover();
   await row.locator('[data-agent-more]').click();
-  // Its session polls in its project: New message… first.
-  await expect(items).toHaveText(['New message…', 'Rename…', 'Stop Claude Code', 'Delete Claude Code session…']);
+  await expect(items).toHaveText(['Rename…', 'Stop Claude Code', 'Delete Claude Code session…']);
   await shot(page, '20-sidebar-agent-menu');
   await page.locator(`[data-agent-menu="${launchId}"] [data-agent-action="stop"]`).click();
   await expect(p.locator('[data-run="stopped"]')).toHaveText(/^You stopped Claude Code at \d{1,2}:\d{2} [AP]M\. Your reply starts it again\.$/);
@@ -851,9 +843,9 @@ test('phone: the To picker, the To sentence, the working line, the permission pr
     await expect(d.locator('[data-compose-to="start"]')).toBeVisible();
     await shot(page, '02-new-session-ready-phone');
     fake.configure({ hold: true, startDelayMs: 0 });
-    const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
     await d.locator('[data-compose-send]').click();
-    const { thread_id } = await answer();
+    const { thread_id } = (await (await answer).json()) as { thread_id: string };
     await page.goto(`${world.url}#thread=${thread_id}`);
     await expect(page.locator('[data-run="working"]')).toBeVisible({ timeout: 20_000 });
     // The "Starting Claude Code" toast is not what this picture is about.
@@ -898,9 +890,9 @@ test('Codex: its own models with each one\'s levels; the pick goes on thread/sta
     await page.keyboard.press('Escape');
     await expect(d.locator('[data-compose-choice]')).toHaveText('gpt-5.5 · high');
     await d.getByRole('textbox', { name: 'Message' }).fill('Bump the parser.');
-    const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
     await d.locator('[data-compose-send]').click();
-    const { thread_id } = await answer();
+    const { thread_id } = (await (await answer).json()) as { thread_id: string };
     const started = await waitFor('thread/start', () => codex.rpc('thread/start')[0]);
     expect(started.params.model).toBe('gpt-5.5');
     expect(started.params.config.model_reasoning_effort).toBe('high');
@@ -974,9 +966,9 @@ test('OpenCode: the picked model and variant go on the new session, its plugin t
     await page.keyboard.press('Escape');
     await expect(d.locator('[data-compose-choice]')).toHaveText('flint-40b-free · high');
     await d.getByRole('textbox', { name: 'Message' }).fill('Bump the parser.');
-    const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
+    const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
     await d.locator('[data-compose-send]').click();
-    const { thread_id } = await answer();
+    const { thread_id } = (await (await answer).json()) as { thread_id: string };
     const created = await waitFor('the session', () => opencode.http('POST', /^\/api\/session$/)[0]);
     expect(created.body.model).toEqual({ providerID: 'opencode', id: 'flint-40b-free', variant: 'high' });
     await openThread(page, thread_id);

@@ -54,14 +54,12 @@ if ($Minimal -and $NoMinimal) {
 # elsewhere - no CallDiff or agent-terminal runtime, skills, hooks, or per-agent
 # config. Precedence: -Minimal / -NoMinimal switch > PLANNOTATOR_MINIMAL env var
 # > default (off). Mirrors install.sh's --minimal / --no-minimal.
-# Not named $minimal: PowerShell variable names ignore case, so that is the
-# -Minimal switch itself and assigning it would discard the switch.
-$minimalResolved = $false
+$minimal = $false
 if ($env:PLANNOTATOR_MINIMAL -match '^(1|true|yes)$') {
-    $minimalResolved = $true
+    $minimal = $true
 }
-if ($Minimal) { $minimalResolved = $true }
-if ($NoMinimal) { $minimalResolved = $false }
+if ($Minimal) { $minimal = $true }
+if ($NoMinimal) { $minimal = $false }
 
 $repo = "backnotprop/plannotator"
 $installDir = "$env:LOCALAPPDATA\plannotator"
@@ -172,7 +170,7 @@ if ($Version -eq "latest") {
                 $apiError = "Failed to fetch latest version: $($_.Exception.Message)"
             }
         } else {
-            $apiError = "Failed to fetch latest version: $($_.Exception.Message) (if this is HTTP 403, the GitHub API may be rate-limiting your IP), see https://github.com/backnotprop/plannotator/issues/1156"
+            $apiError = "Failed to fetch latest version: $($_.Exception.Message) (if this is HTTP 403, the GitHub API may be rate-limiting your IP; see https://github.com/backnotprop/plannotator/issues/1156)"
         }
     }
     # Drop the local token copies; GITHUB_TOKEN / GH_TOKEN themselves remain
@@ -935,13 +933,13 @@ function Show-PathAdvice {
     Write-Host "To uninstall later: plannotator uninstall"
 }
 
-# Binary-only mode stops here (see the $minimalResolved resolution near the top): the
+# Binary-only mode stops here (see the $minimal resolution near the top): the
 # binary is installed, so add it to PATH and exit before any sidecar download,
 # agent integration, skill checkout, config write, or cleanup runs. Only the
 # binary, its PATH entry, and install-flags.json (Write-InstallFlags, so a
 # later auto-update stays binary-only) are added - none of the CallDiff, agent-terminal
 # runtime, or per-agent skills, hooks, or config.
-if ($minimalResolved) {
+if ($minimal) {
     Write-InstallFlags
     Show-PathAdvice
     Write-Host ""
@@ -1010,19 +1008,13 @@ try { Repair-LegacyPluginHooks -Clone $pluginMarketplaceDir } catch { }
 # Claude Code's plugin registry (<claude config>\plugins\installed_plugins.json,
 # at user scope), run the two commands this script used to only print. Runs
 # after the repair above, so a repaired clone is what gets copied. It never
-# installs the plugin, never touches another marketplace or plugin (apart
-# from the companion plannotator-run, below), never
+# installs the plugin, never touches another marketplace or plugin, never
 # prompts (stdin is a pipe closed at once), and never fails the install: each command
 # is time-bounded and a failure prints the manual commands. Opt out with
 # -SkipClaudePlugin, PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or
 # skipInstall.claudePlugin; -Minimal exits before this. Same steps as
 # install.sh and install.cmd (keep the three in step).
 $claudePluginId = "plannotator@plannotator"
-# The companion plugin (apps/hook-run): installed, then kept updated, next to
-# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
-# before 2.1.326 refuses the companion's hook. Never removed on an older one.
-$claudeRunPluginId = "plannotator-run@plannotator"
-$claudeRunPluginMinClaude = "2.1.326"
 $claudePluginRegistry = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\plugins\installed_plugins.json" } else { "$env:USERPROFILE\.claude\plugins\installed_plugins.json" }
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1031,19 +1023,17 @@ $claudePluginVersion = ""
 # The installed plugin's version before this run (for Show-ClaudePluginReloadAlert).
 $claudePluginFromVersion = ""
 
-# The user-scope install record for plannotator@plannotator (or the plugin id
-# in -Id), or $null. A record
+# The user-scope install record for plannotator@plannotator, or $null. A record
 # without a scope (the v1 registry) counts as the user install; a project- or
 # local-scope-only install is left alone (the update below targets
 # --scope user).
 function Get-ClaudePluginUserRecord {
-    param([string]$Id = $claudePluginId)
     if (-not (Test-Path -LiteralPath $claudePluginRegistry -PathType Leaf)) { return $null }
     try {
         $registry = Get-Content -LiteralPath $claudePluginRegistry -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch { return $null }
     if ($null -eq $registry -or $null -eq $registry.plugins) { return $null }
-    $entry = $registry.plugins.$Id
+    $entry = $registry.plugins.$claudePluginId
     if ($null -eq $entry) { return $null }
     return @($entry) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq "user")) } | Select-Object -First 1
 }
@@ -1059,11 +1049,9 @@ function Get-ClaudePluginFingerprint {
 # -RedirectStandardInput copies a file into the pipe after the start and throws
 # "Broken pipe" when claude exits first): stdin is a pipe closed right away in
 # its own try/catch, so a claude that exits before that is not an error, and
-# only a failing start is reported as "could not run claude". With
-# -KeepOutput, a successful run's stdout is left in $script:claudeOutput.
+# only a failing start is reported as "could not run claude".
 function Invoke-ClaudeWithTimeLimit {
-    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds, [switch]$KeepOutput)
-    $script:claudeOutput = ""
+    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds)
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $ClaudePath
     $info.Arguments = ($Arguments -join " ")
@@ -1087,10 +1075,7 @@ function Invoke-ClaudeWithTimeLimit {
         return "timed out after ${Seconds}s"
     }
     $p.WaitForExit()
-    if ($p.ExitCode -eq 0) {
-        if ($KeepOutput) { try { if ($outTask.Wait(5000)) { $script:claudeOutput = [string]$outTask.Result } } catch { } }
-        return ""
-    }
+    if ($p.ExitCode -eq 0) { return "" }
     # A process claude left behind may keep a pipe open; never wait long.
     $texts = @()
     foreach ($task in @($errTask, $outTask)) {
@@ -1205,27 +1190,6 @@ function Update-ClaudePluginIfInstalled {
         $script:claudePluginState = "current"
         $at = if ($script:claudePluginVersion) { " ($($script:claudePluginVersion))" } else { "" }
         Write-Host "Claude Code plugin: already up to date$at."
-    }
-    # The companion plugin, after both commands above, only when one local
-    # `claude --version` reads 2.1.326 or later (an unknown version does
-    # nothing). It is silent: nothing is printed for it, whatever happens,
-    # and it never changes the result above. `--version` gets its own short
-    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
-    # the tests): a check that takes seconds must not hold an install for 11 min.
-    $versionSeconds = 20
-    if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
-    $claudeCodeVersion = $null
-    if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
-        try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
-    }
-    # The companion's own install or update: 60 s (the marketplace was just
-    # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
-    # prints nothing and the install goes on.
-    $runPluginSeconds = 60
-    if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
-    if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
-        $verb = if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) { "update" } else { "install" }
-        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
     }
 }
 try { Update-ClaudePluginIfInstalled } catch { }
@@ -1362,7 +1326,7 @@ if ($vibeAvailable -and $skipVibeResolved) {
     Write-Host "2.25+, so no config.toml flag is needed."
     Write-Host ""
     Write-Host "The Vibe-specific skills are not installed on Windows. Vibe picks up the"
-    Write-Host "shared review, annotate and /diagram skills from ~/.agents/skills instead;"
+    Write-Host "shared review and annotate skills from ~/.agents/skills instead;"
     Write-Host "/plannotator-last is not supported for Vibe on Windows yet."
 }
 
@@ -1527,196 +1491,6 @@ function Update-PiExtensionIfPresent {
         Write-Host "Pi extension already up to date ($after)."
     } else {
         Write-Host "Pi extension updated to $after."
-    }
-}
-
-# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). With omp on
-# PATH this installs it, or updates the install it has, with OMP's own plugin
-# commands: `omp plugin install <npm name>` and `omp plugin upgrade <name>`
-# (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts, 7f38fc6;
-# neither prompts). Installed means the package is in OMP's plugin manifest,
-# <plugins>\package.json (<plugins>: ~\.omp\plugins; OMP reads XDG folders on
-# Linux and macOS only, packages/utils/src/dirs.ts); one whose package can't be
-# read is installed again, and an exact version in the manifest (the person's
-# pin) is left as is. So is a local build: <plugins>\node_modules\@plannotator\
-# pi-extension is a junction or symlink, all `omp plugin link <path>` and
-# `omp plugin install <path>` write besides a lock entry, with nothing in the
-# manifest (plugins/manager.ts `link`, directory-link.ts), or a git spec.
-# Time-bounded (the process tree), stdin closed, run in the home folder; a
-# failure never fails the install and prints the command. A pinned run installs
-# nothing in OMP (OMP would record that exact version as a pin): it prints the
-# command, and leaves an existing install as it is.
-# Same logic in install.sh and install.cmd's :UpdateOmpExtension.
-$ompExtensionPackage = "@plannotator/pi-extension"
-# none | installed | updated | current | behind | pinned | skipped | failed
-$script:ompExtensionState = "none"
-# The command the closing section prints when the step could not finish.
-$script:ompExtensionManual = "omp plugin install $ompExtensionPackage"
-
-# OMP's plugin manifest that lists the extension, with its spec ("^0.29.1",
-# "0.28.60"), or a linked local build with the link's target as its spec, or
-# $null when neither.
-function Get-OmpExtensionEntry {
-    $dirs = @(Join-Path (Join-Path $env:USERPROFILE ".omp") "plugins")
-    foreach ($dir in $dirs) {
-        $link = Join-Path (Join-Path (Join-Path $dir "node_modules") "@plannotator") "pi-extension"
-        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-        if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-            $target = [string](@($item.Target) | Select-Object -First 1)
-            if (-not $target) { $target = $link }
-            return @{ Dir = $dir; Spec = $target }
-        }
-        $text = ""
-        try { $text = [string](Get-Content -LiteralPath (Join-Path $dir "package.json") -Raw -ErrorAction Stop) } catch { continue }
-        if ($text -notmatch '"@plannotator/pi-extension"\s*:\s*"([^"]*)"') {
-            if ($text -match '"@plannotator/pi-extension"\s*:') { return @{ Dir = $dir; Spec = "listed" } }
-            continue
-        }
-        return @{ Dir = $dir; Spec = $Matches[1] }
-    }
-    return $null
-}
-
-# The extension's version as OMP installed it: "" when OMP's manifest does not
-# list it, "unknown" when it does but the package can't be read.
-function Get-OmpExtensionVersion {
-    $entry = Get-OmpExtensionEntry
-    if (-not $entry) { return "" }
-    $version = ""
-    $pkg = Join-Path (Join-Path (Join-Path (Join-Path $entry.Dir "node_modules") "@plannotator") "pi-extension") "package.json"
-    try { $version = [string](Get-Content -LiteralPath $pkg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).version } catch { }
-    if (-not $version) { $version = "unknown" }
-    return $version
-}
-
-# Whether version $a is at least $b (major.minor.patch; any suffix ignored).
-function Test-OmpVersionAtLeast($a, $b) {
-    $x = @(([string]$a -replace '^v', '' -replace '[-+].*$', '').Split('.'))
-    $y = @(([string]$b -replace '^v', '' -replace '[-+].*$', '').Split('.'))
-    for ($i = 0; $i -lt 3; $i++) {
-        $p = 0; $q = 0
-        if ($i -lt $x.Count) { [void][int]::TryParse($x[$i], [ref]$p) }
-        if ($i -lt $y.Count) { [void][int]::TryParse($y[$i], [ref]$q) }
-        if ($p -gt $q) { return $true }
-        if ($p -lt $q) { return $false }
-    }
-    return $true
-}
-
-# Run omp with arguments and a time limit, from the home folder, stdin closed.
-# Returns "" on success, else why it failed.
-function Invoke-OmpWithTimeLimit {
-    param([string]$OmpPath, [string[]]$Arguments, [int]$Seconds)
-    $info = New-Object System.Diagnostics.ProcessStartInfo
-    if ($OmpPath -match '[.](cmd|bat)$') {
-        $info.FileName = $env:ComSpec
-        $info.Arguments = '/d /s /c ""' + $OmpPath + '" ' + ($Arguments -join " ") + '"'
-    } else {
-        $info.FileName = $OmpPath
-        $info.Arguments = ($Arguments -join " ")
-    }
-    $info.WorkingDirectory = $env:USERPROFILE
-    $info.UseShellExecute = $false
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $info.CreateNoWindow = $true
-    try {
-        $p = [System.Diagnostics.Process]::Start($info)
-    } catch {
-        return "could not run omp: $($_.Exception.Message)"
-    }
-    try { $p.StandardInput.Close() } catch { }
-    $outTask = $p.StandardOutput.ReadToEndAsync()
-    $errTask = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit($Seconds * 1000)) {
-        try { $p.Kill($true) } catch { try { $null = & taskkill /T /F /PID $p.Id 2>$null } catch { }; try { $p.Kill() } catch { } }
-        return "it did not finish within ${Seconds}s"
-    }
-    $p.WaitForExit()
-    if ($p.ExitCode -eq 0) { return "" }
-    $last = $null
-    foreach ($task in @($errTask, $outTask)) {
-        $text = ""
-        try { if ($task.Wait(5000)) { $text = [string]$task.Result } } catch { }
-        $last = @($text -split "[\r\n]+") | ForEach-Object { ($_ -replace '\x1B\[[0-9;]*[A-Za-z]', '' -replace '[^\x20-\x7E]', '').Trim() } | Where-Object { $_ } | Select-Object -Last 1
-        if ($last) { break }
-    }
-    if ($last -and $last.Length -gt 200) { $last = $last.Substring(0, 200) }
-    if ($last) { return "omp exited $($p.ExitCode): $last" }
-    return "omp exited $($p.ExitCode)"
-}
-
-function Update-OmpExtensionIfPresent {
-    $omp = Get-Command omp -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $omp) { return }
-    $local:ErrorActionPreference = 'Continue'
-    $secs = 180
-    $n = 0
-    if ([int]::TryParse([string]$env:PLANNOTATOR_OMP_PLUGIN_TIMEOUT, [ref]$n) -and $n -gt 0) { $secs = $n }
-    $target = $latestTag.TrimStart('v')
-    $entry = Get-OmpExtensionEntry
-    # A local build (a linked folder's path, a git URL): an npm range or tag never holds ":", "/" or "\"
-    # and never starts with ".". The person's own, never installed or upgraded over.
-    if ($entry -and ([string]$entry.Spec -ne "listed") -and (([string]$entry.Spec -match '[:/\\]') -or ([string]$entry.Spec).StartsWith('.'))) {
-        $script:ompExtensionState = "pinned"
-        Write-Host "Oh My Pi: Plannotator extension is a local build in OMP ($($entry.Spec)), left as is."
-        return
-    }
-    if ($entry -and ([string]$entry.Spec -match '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$')) {
-        $script:ompExtensionState = "pinned"
-        Write-Host "Oh My Pi: Plannotator extension pinned to $(([string]$entry.Spec).TrimStart('v')) in OMP, left as is. To move it: omp plugin install $ompExtensionPackage"
-        return
-    }
-    $pinned = ($Version -ne "latest") -and ($env:PLANNOTATOR_UPDATE_VERSION -ne $latestTag)
-    $before = Get-OmpExtensionVersion
-    $update = $before -and ($before -ne "unknown")
-    if ($update -and $pinned) {
-        $script:ompExtensionState = "pinned"
-        Write-Host "Oh My Pi: the Plannotator extension was not updated: pinned to $latestTag; updating would install the newest extension."
-        return
-    }
-    # A pinned run never installs a fresh one: OMP would record that exact version, a pin every later update leaves.
-    if ($pinned) {
-        $script:ompExtensionState = "skipped"
-        $script:ompExtensionManual = "omp plugin install $ompExtensionPackage@$target"
-        Write-Host "Oh My Pi: the Plannotator extension was not installed: pinned to $latestTag. To install that version: $($script:ompExtensionManual)"
-        return
-    }
-    if ($update) {
-        $script:ompExtensionManual = "omp plugin upgrade $ompExtensionPackage"
-        $doing = "update"
-        Write-Host "Updating the Plannotator extension in Oh My Pi..."
-        $why = Invoke-OmpWithTimeLimit -OmpPath $omp.Source -Arguments @("plugin", "upgrade", $ompExtensionPackage) -Seconds $secs
-    } else {
-        $script:ompExtensionManual = "omp plugin install $ompExtensionPackage"
-        $doing = "install"
-        $spec = $ompExtensionPackage
-        Write-Host "Installing the Plannotator extension in Oh My Pi..."
-        $why = Invoke-OmpWithTimeLimit -OmpPath $omp.Source -Arguments @("plugin", "install", $spec) -Seconds $secs
-    }
-    $after = Get-OmpExtensionVersion
-    if (-not $why -and -not $after) { $why = "OMP's plugin folder does not list it" }
-    if (-not $why -and $after -eq "unknown") { $why = "its package in OMP's plugin folder can't be read" }
-    if ($why) {
-        $script:ompExtensionState = "failed"
-        Write-Host "Oh My Pi: could not $doing the Plannotator extension ($why). Run this, then restart OMP:"
-        Write-Host "  $($script:ompExtensionManual)"
-        return
-    }
-    if (-not (Test-OmpVersionAtLeast $after $target)) {
-        $script:ompExtensionState = "behind"
-        $script:ompExtensionManual = "omp plugin upgrade $ompExtensionPackage"
-        Write-Host "Oh My Pi: Plannotator extension still $after (this release is $target). To update it later: $($script:ompExtensionManual)"
-    } elseif (-not $update) {
-        $script:ompExtensionState = "installed"
-        Write-Host "Oh My Pi: Plannotator extension installed ($after). Restart OMP to load it."
-    } elseif ($before -eq $after) {
-        $script:ompExtensionState = "current"
-        Write-Host "Oh My Pi: Plannotator extension already up to date ($after)."
-    } else {
-        $script:ompExtensionState = "updated"
-        Write-Host "Oh My Pi: Plannotator extension updated ($after). Restart OMP to load it."
     }
 }
 
@@ -1995,18 +1769,6 @@ $checkoutFailed = $false
 $skillsTmp = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-skills-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $skillsTmp | Out-Null
 
-# Preserve an existing personal /diagram or a link created by another skills installer.
-function Install-DiagramSkill([string]$TargetDir) {
-    $source = "apps\skills\core\diagram"
-    if (-not (Test-Path "$source\SKILL.md")) { return }
-    $dest = Join-Path $TargetDir "diagram"
-    $entry = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
-    if ($entry -and (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not (Test-Path "$dest\.plannotator-installed"))) { return }
-    New-Item -ItemType Directory -Force -Path "$dest\agents" | Out-Null
-    Copy-Item -LiteralPath "$source\agents\openai.yaml" -Destination "$dest\agents" -Force
-    Copy-Item -LiteralPath "$source\.plannotator-installed", "$source\SKILL.md" -Destination $dest -Force
-}
-
 function Copy-SkillIfPresent {
     param(
         [string]$SourceDir,
@@ -2241,7 +2003,6 @@ try {
                 # Claude-only injection form, so Claude installs the same
                 # single-sourced copy Codex gets from apps\skills\core.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $claudeSkillsDir
-                Install-DiagramSkill $claudeSkillsDir
                 Write-Host "Installed Claude Code skills to $claudeSkillsDir\"
             } else {
                 Write-Host "Tag $latestTag predates the per-agent skill layout - skipping Claude Code skill install"
@@ -2252,7 +2013,6 @@ try {
                     Copy-SkillIfPresent "apps\skills\core\$skill" $agentsSkillsDir
                 }
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $agentsSkillsDir
-                Install-DiagramSkill $agentsSkillsDir
                 Write-Host "Installed shared agent skills to $agentsSkillsDir\"
             } else {
                 Write-Host "Tag $latestTag predates the core/extra skill layout - skipping shared agent skill install"
@@ -2271,7 +2031,6 @@ try {
                 # The plannotator knowledge skill (CLI reference) has no Kiro-specific
                 # form, so Kiro receives the single-sourced core copy like every other scope.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $kiroSkillsDir
-                Install-DiagramSkill $kiroSkillsDir
                 # Two extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-setup-goal" $kiroSkillsDir
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-visual-explainer" $kiroSkillsDir
@@ -2626,10 +2385,6 @@ if ((-not $skipSkillsResolved) -and $invocableChoice -and ($invocableChoice -ne 
 # the plannotator_submit_plan tool; it no longer bundles skills.
 Update-PiExtensionIfPresent
 
-# Install or update the extension in Oh My Pi if omp is installed (see
-# Update-OmpExtensionIfPresent).
-Update-OmpExtensionIfPresent
-
 # --- Gemini CLI support (only if Gemini is installed) ---
 $geminiDir = "$env:USERPROFILE\.gemini"
 if ((Test-Path $geminiDir) -and $skipGeminiResolved) {
@@ -2762,8 +2517,9 @@ if ($piDetected) {
     Write-Host ""
     Write-Host "  pi update npm:@plannotator/pi-extension"
 }
-# Oh My Pi (OMP): the step above installed or updated the extension; the
-# section says what it did, and the command only when it could not.
+# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). This run
+# installs nothing into OMP: the section says how, because "Ask this session"
+# in OMP comes only from the extension, never from the CLI run in OMP's shell.
 $ompDetected = [bool](Get-Command omp -ErrorAction SilentlyContinue)
 if ($ompDetected) {
     Write-Host ""
@@ -2771,21 +2527,12 @@ if ($ompDetected) {
     Write-Host "  OH MY PI (OMP) USERS"
     Write-Host "=========================================="
     Write-Host ""
-    if ($script:ompExtensionState -in @("installed", "updated")) {
-        Write-Host "The Plannotator extension is installed in OMP. Restart OMP (/restart in each open"
-        Write-Host "session) to load it."
-    } elseif ($script:ompExtensionState -in @("current", "pinned", "behind")) {
-        Write-Host "The Plannotator extension is installed in OMP."
-    } else {
-        Write-Host "Install the Plannotator extension in OMP:"
-        Write-Host ""
-        if ($script:ompExtensionManual) { Write-Host "  $($script:ompExtensionManual)" } else { Write-Host "  omp plugin install @plannotator/pi-extension" }
-        Write-Host ""
-        Write-Host "Then restart OMP."
-    }
+    Write-Host "Install or update the Plannotator extension in OMP:"
     Write-Host ""
-    Write-Host "Open reviews with /plannotator-review, /plannotator-annotate and /plannotator-last."
-    Write-Host "Reviews opened that way can use Ask this session."
+    Write-Host "  omp plugin install @plannotator/pi-extension"
+    Write-Host ""
+    Write-Host "Then restart OMP and open reviews with /plannotator-review, /plannotator-annotate and"
+    Write-Host "/plannotator-last. Reviews opened that way can use Ask this session."
 }
 if ($kiroAvailable) {
     Write-Host ""
@@ -2819,7 +2566,7 @@ if ($vibeAvailable) {
         Write-Host "No files under $vibeHome were written or removed."
     } else {
         Write-Host "Vibe detected. The Windows installer writes nothing under $vibeHome."
-        Write-Host "Vibe uses the shared review, annotate and /diagram skills from ~/.agents/skills"
+        Write-Host "Vibe uses the shared review and annotate skills from ~/.agents/skills"
         Write-Host "(/plannotator-last is not supported for Vibe on Windows yet). The"
         Write-Host "plan-review hook is macOS/Linux-only; see the manual setup instructions"
         Write-Host "printed above to wire plan review on a macOS/Linux box."

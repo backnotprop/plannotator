@@ -3,7 +3,6 @@ import { InboxApiError, inboxApi, type LiveSessionsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { shortLabel } from '../sessionLabels';
 import { busyWord, hostLabel, startedLine } from './model';
-import { useHeldWrite } from '../components/heldWrite';
 
 /** The longest label the Send button names, in characters; cut in the middle past it, so the button stays one line on a phone. */
 const SEND_LABEL_MAX = 24;
@@ -44,8 +43,6 @@ export function SendToAnotherSession({
   live,
   onReload,
   onMoved,
-  disabled = false,
-  onBusy,
 }: {
   messageId: string;
   /** That session's connection took it and stopped while delivering it: a resumed session does not get it either. */
@@ -57,21 +54,15 @@ export function SendToAnotherSession({
   live: LiveSessionsModel | null;
   onReload: () => Promise<unknown>;
   onMoved: () => Promise<void>;
-  /** Another write for this message is on its way (the saved line's Resume starting): busy, as during its own move. */
-  disabled?: boolean;
-  /** Told whether a move is on its way (the saved line keeps Resume busy meanwhile). */
-  onBusy?: (busy: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const held = useHeldWrite(setError); // a move held for the thread's linked computer: a status until it confirms
   const [busy, setBusy] = useState(false);
   const openRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const name = `ib-readdress-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const running = (live?.sessions ?? []).filter((s) => s.session !== ended.session);
-  const endedOff = (live?.sessions ?? []).some((s: { session: string; inbox_off?: true }) => s.session === ended.session && s.inbox_off === true) || (live?.asker?.session === ended.session && live.asker.connection?.inbox_off === true);
   const others = running.filter((s) => !taken.includes(s.session));
   // The selection stays on its session across re-reads; one that left falls back to the first.
   const chosen = others.find((s) => s.session === selected) ?? others[0] ?? null;
@@ -98,20 +89,14 @@ export function SendToAnotherSession({
     (form?.querySelector<HTMLElement>('input[type=radio]:checked') ?? form?.querySelector<HTMLElement>('button'))?.focus();
   }, [open, others.length > 0]);
 
-  const moving = busy || held.waiting;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => onBusy?.(moving), [moving]);
-
   const close = () => {
     setOpen(false);
-    // A move still on its way keeps its status for the next open (Send stays busy there until it lands).
-    setError((line) => (held.isHeld(line) ? line : null));
+    setError(null);
     requestAnimationFrame(() => openRef.current?.focus());
   };
 
   const move = async () => {
-    // Enter on a session's radio presses it too: never a second move while one is busy or on its way.
-    if (!chosen || busy || held.waiting || disabled) return;
+    if (!chosen) return;
     setBusy(true);
     setError(null);
     try {
@@ -128,8 +113,7 @@ export function SendToAnotherSession({
         focusAfterMove(messageId);
         return;
       }
-      // Held for the linked computer: a status where the error goes, Send kept busy; once it took it, moved.
-      if (held.say(cause, 'It was not moved; try again.', { delivered: () => void onMoved().then(() => setOpen(false)) })) return;
+      setError(cause instanceof InboxApiError ? cause.message : 'It was not moved; try again.');
       void onReload();
     } finally {
       setBusy(false);
@@ -142,7 +126,7 @@ export function SendToAnotherSession({
   return (
     <div className="ib-readdress" data-readdress="">
       {!open && (
-        <button type="button" ref={openRef} className="ib-btn ib-sm" aria-expanded={false} disabled={disabled} onClick={() => setOpen(true)} data-readdress-open="">
+        <button type="button" ref={openRef} className="ib-btn ib-sm" aria-expanded={false} onClick={() => setOpen(true)} data-readdress-open="">
           <Icon name="forward" size={14} />
           Send to another session
         </button>
@@ -169,9 +153,7 @@ export function SendToAnotherSession({
               <p className="ib-why">
                 {stuck
                   ? `No other session is running in ${project}. It waits here until you send it to one.`
-                  : endedOff
-                    ? `No other session is running in ${project}. It waits here and goes in when the Inbox is turned back on in that session.`
-                    : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
+                  : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
               </p>
             ) : (
               <div className="ib-gl">Live sessions in {project}</div>
@@ -214,14 +196,14 @@ export function SendToAnotherSession({
               </label>
             ))}
           </fieldset>
-          {held.view(error, (text) => (
+          {error && (
             <div className="ib-error ib-route-error" role="alert">
-              {text}
+              {error}
             </div>
-          ))}
+          )}
           <div className="ib-acts ib-route-acts">
             {chosen && (
-              <button type="submit" className="ib-btn ib-pri" disabled={busy || held.waiting || disabled} data-readdress-send="">
+              <button type="submit" className="ib-btn ib-pri" disabled={busy} data-readdress-send="">
                 <Icon name="send" size={15} />
                 {chosen.label ? (
                   // One flex item, so the button's gap does not open between "Send to" and the label.

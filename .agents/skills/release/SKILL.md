@@ -146,7 +146,7 @@ Bump the version string in these **12 files** (and only these — other package.
 | `apps/openclaw-plugin/package.json` | `"version"` |
 | `apps/pi-extension/package.json` | `"version"` |
 | `apps/hook/.claude-plugin/plugin.json` | `"version"` |
-| `apps/hook-run/.claude-plugin/plugin.json` | `"version"` (the companion plugin `plannotator-run`, kept in step with the main one) |
+| `apps/skills/.codex-plugin/plugin.json` | `"version"` |
 | `apps/copilot/plugin.json` | `"version"` |
 | `.github/plugin/marketplace.json` | `"version"` of the `plannotator-copilot` entry |
 | `openpackage.yml` (root) | `version:` |

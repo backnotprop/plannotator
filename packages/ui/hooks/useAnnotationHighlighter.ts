@@ -336,26 +336,6 @@ const carriesTextFromOutside = (container: HTMLElement, range: Range): boolean =
 };
 
 /**
- * A triple-click on the LAST block ends the range at offset 0 of the element
- * after the document. When that element is empty (the Inbox's picture-button
- * layer after every message), the end is a boundary the library cannot
- * serialize, so the selection was dropped and a triple-click selected nothing.
- * A range that starts in `container`, ends past it and carries no words from
- * outside ends instead at the end of the last text it covers inside. Returns
- * whether the range moved.
- */
-const endRangeInsideContainer = (container: HTMLElement, range: Range): boolean => {
-  if (container.contains(range.endContainer) || !container.contains(range.startContainer)) return false;
-  if (carriesTextFromOutside(container, range)) return false;
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  let last = walker.lastChild();
-  while (last && !range.intersectsNode(last)) last = walker.previousNode();
-  if (!last) return false;
-  range.setEnd(last, (last as Text).length);
-  return true;
-};
-
-/**
  * One line per page load: a highlighter failure is degraded UX (the selection
  * is ignored), not something to flood the console — or the user — over.
  */
@@ -2099,11 +2079,6 @@ export function useAnnotationHighlighter({
         pendingRangeRunsRef.current = null;
         sitOutThisRelease();
         return;
-      }
-      // A triple-click on the last block: its range runs past the document (endRangeInsideContainer).
-      if (endRangeInsideContainer(container, range)) {
-        selection.removeAllRanges();
-        selection.addRange(range);
       }
       if (isBlankQuote(selection.toString()) || !isSerializableRange(range)) {
         pendingRangeRunsRef.current = null;

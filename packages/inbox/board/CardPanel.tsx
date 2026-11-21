@@ -8,7 +8,6 @@ import {
   inboxCardLinkLabel,
   inboxCardRefIsLinkOnly,
   inboxCardRefsOf,
-  inboxSectionWaitsOnPerson,
   type InboxCardColumn,
   type InboxCardHistoryEntry,
   type InboxCardRef,
@@ -30,7 +29,6 @@ import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
 import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
-import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
   card: InboxCardWire;
@@ -175,7 +173,7 @@ export function CardPanel(props: CardPanelProps) {
       aria-labelledby={headingId}
       data-card-panel={card.id}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented && !dropping && !isImeCompositionKey(event)) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !dropping) {
           event.preventDefault();
           props.onClose();
         }
@@ -371,7 +369,6 @@ export function CardPanel(props: CardPanelProps) {
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             onKeyDown={(event) => {
-              if (holdsImeEscape(event)) return;
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -598,7 +595,6 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
           rows={5}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
-            if (holdsImeEscape(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
@@ -644,7 +640,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
 function ThreadRow({ threadId, row, sent, now, onOpen }: { threadId: string; row: InboxListRow | null; sent: boolean; now: number; onOpen: () => void }) {
   const subject = row?.subject ?? 'A thread';
   const section = row ? (INBOX_SECTIONS.find((s) => s.id === row.section)?.label ?? null) : null;
-  const waiting = row ? inboxSectionWaitsOnPerson(row.section) : false;
+  const waiting = row ? row.section === 'stopped' || row.section === 'holding' || row.section === 'waiting' : false;
   return (
     <li>
       <button type="button" className="ib-crdp-thread" onClick={onOpen} data-card-thread={threadId} aria-label={`Open the thread “${subject}”${section ? `, ${section}` : ''}`}>

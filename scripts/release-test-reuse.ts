@@ -5,19 +5,14 @@
  *   bun run scripts/release-test-reuse.ts
  *
  * A release tag points at the version bump commit, which sits on top of a main
- * commit that the Test workflow already passed (sharded, about 7 min in full).
- * A passed run on main may be a light one: a push whose commits since the last
- * passed run change only the site and the docs runs the tests those reach, not
- * every test (PUSH_LIGHT in scripts/ci-affected.ts). Reuse stays sound: the
- * code a light run's commit ships is the same as at the last full run, plus
- * site and docs changes whose tests that light run ran.
+ * commit that the Test workflow already ran in full (sharded, about 7 min).
  * The release's own `bun test` is one unsharded process of about 40 min, and
  * it tested the same code again. So the `test` job asks this script first:
  *
  *  - X is the nearest commit in the checked-out commit's ancestry that has a
  *    passed Test run (`test.yml`) on a push to main.
  *  - When `git diff X HEAD` changes only the release bump files (BUMP_FILES:
- *    the 11 version files that scripts/check-release-version.mjs checks, and
+ *    the version files that scripts/check-release-version.mjs checks, and
  *    the Feedback form's search index), changes nothing but the version in the
  *    version files, and leaves the search index valid JSON, the job reuses that
  *    run and skips `bun test`. It still runs the type check, and the search
@@ -42,7 +37,7 @@ export const JSON_VERSION_FILES = [
   'apps/openclaw-plugin/package.json',
   'apps/pi-extension/package.json',
   'apps/hook/.claude-plugin/plugin.json',
-  'apps/hook-run/.claude-plugin/plugin.json',
+  'apps/skills/.codex-plugin/plugin.json',
   'apps/copilot/plugin.json',
   'packages/server/package.json',
 ];

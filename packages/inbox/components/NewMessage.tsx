@@ -10,8 +10,6 @@ import { VoiceFootRow } from './VoiceMic';
 import { usePhone } from '../phone';
 import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
-import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
 
 /**
  * New message (record 5.x, PLAN step 8; owner Q4: "just another button next
@@ -59,15 +57,13 @@ export type NewMessageMode = { kind: 'pick' } | { kind: 'none' } | { kind: 'comp
  * The project's live sessions, read when the thread opens, every few seconds
  * while it stays open, and on demand. With `asker` (the session that asked,
  * for a host whose sessions poll), also whether that session is still there.
- * Not while the tab is hidden or the pane `parked` (data/shownPoll.ts): read once
- * the moment it shows again. An answer the same as the held one draws nothing.
  */
-export function useLiveSessions(threadId: string, asker: string | null = null, enabled = true, refreshMs = REFRESH_MS, parked = false) {
-  const [model, keepModel, setModel] = useKeptState<LiveSessionsModel | null>(null);
+export function useLiveSessions(threadId: string, asker: string | null = null, enabled = true, refreshMs = REFRESH_MS) {
+  const [model, setModel] = useState<LiveSessionsModel | null>(null);
   const load = useCallback(async (): Promise<LiveSessionsModel | null> => {
     try {
       const next = await inboxApi.sessions(threadId, asker);
-      keepModel(next);
+      setModel(next);
       return next;
     } catch {
       return null;
@@ -75,12 +71,12 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
   }, [threadId, asker]);
   useEffect(() => {
     setModel(null);
-  }, [load, enabled, refreshMs]);
-  useEffect(() => {
     // `enabled` false: nothing to watch (compose's "Not delivered" asks only while a message waits).
-    if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), refreshMs);
-  }, [load, enabled, refreshMs, parked]);
+    if (!enabled) return;
+    void load();
+    const timer = setInterval(() => void load(), refreshMs);
+    return () => clearInterval(timer);
+  }, [load, enabled, refreshMs]);
   // A session the person named (Rename… in the sidebar) reads by that name; only its id is ever sent.
   const names = useAgentNames();
   const named = useMemo(() => {
@@ -288,8 +284,6 @@ export function NewMessageComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newUuid());
-  /** The words the key went with: Send again of the same words replays it, edited words are a new message (never dropped by a replay). */
-  const keyWords = useRef<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const name = hostName(target.host);
   const phone = usePhone();
@@ -303,8 +297,6 @@ export function NewMessageComposer({
       setError('Write a message first.');
       return;
     }
-    if (keyWords.current !== null && keyWords.current !== body) key.current = newUuid();
-    keyWords.current = body;
     setSending(true);
     setError(null);
     try {

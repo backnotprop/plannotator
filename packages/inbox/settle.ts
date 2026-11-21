@@ -256,13 +256,3 @@ export function rowInSlot(order: readonly string[], gone: string, present: (id: 
   for (const id of order.slice(0, at).reverse()) if (present(id)) return id;
   return null;
 }
-
-/**
- * The row a thread closed by key gives focus to (App.tsx `keepFocus`): its own row; else, when that row left while the
- * thread was open (archived here: the close follows), the row now in its slot (`rowInSlot` over `slot`, the order that
- * last drew it), so J / K go on from there. Null: neither is on screen (App then takes the Quiet band, else the first row).
- */
-export function closedFocusRow(closed: string, slot: readonly string[] | null, present: (id: string) => boolean): string | null {
-  if (present(closed)) return closed;
-  return slot ? rowInSlot(slot, closed, present) : null;
-}

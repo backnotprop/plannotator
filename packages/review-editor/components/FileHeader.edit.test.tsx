@@ -142,9 +142,7 @@ describe.if(hasDom)('FileHeader edit affordance (DOM)', () => {
     );
 
     const header = el.firstElementChild as HTMLElement;
-    // As slim as a desktop's header; its controls keep 44 px hit areas (theme.css).
-    expect(header.style.height).toBe('32px');
-    expect(header.hasAttribute('data-file-header-compact')).toBe(true);
+    expect(header.style.height).toBe('44px');
     const compactPath = header.querySelector<HTMLElement>('[data-pn-compact-file-path]');
     expect(compactPath?.textContent).toBe(longPath);
     expect(compactPath?.className).toContain('[direction:rtl]');

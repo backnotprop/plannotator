@@ -16,7 +16,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +24,6 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { inboxApi } from './api';
 import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
@@ -34,11 +33,6 @@ const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
-
-// A test that runs past bun's 5 s default makes bun kill "dangling" processes, which takes the shared Inbox
-// (spawned in beforeAll) down with it, so every later test fails on "the list". Each `until` gives up on its own
-// within about 5 s and names what it waited for; the room here lets it.
-setDefaultTimeout(30_000);
 
 type World = { project: string; news: string[] };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -59,13 +53,6 @@ let posted: string[] = [];
 let postedBodies: { path: string; body: Record<string, unknown> }[] = [];
 /** While set, the window's looks (`POST …/seen`) wait for it before they reach the Inbox. */
 let seenGate: Promise<void> | null = null;
-/** The window's list reads (`GET /api/inbox/threads?…`): how many it asked for. */
-let listAsked = 0;
-/**
- * Which of them (by the order asked) the window has taken: marked a macrotask after the answer is handed back, so
- * the read's own chain (the answer parsed, the latest list set) has run by then.
- */
-let listTaken: number[] = [];
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -102,7 +89,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 23;
+const TESTS = 22;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -143,20 +130,13 @@ beforeEach(() => {
   posted = [];
   postedBodies = [];
   seenGate = null;
-  listAsked = 0;
-  listTaken = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if ((init?.method ?? 'GET') === 'POST') {
       posted.push(String(input));
       postedBodies.push({ path: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {} });
       if (seenGate && String(input).endsWith('/seen')) await seenGate;
     }
-    const listRead = (init?.method ?? 'GET') === 'GET' && String(input).split('?')[0] === '/api/inbox/threads';
-    const asked = listRead ? ++listAsked : 0;
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
-    // This test's own list (a read answered after its test ended never marks the next test's).
-    const taken = listTaken;
-    if (listRead) setTimeout(() => taken.push(asked), 0);
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
@@ -451,35 +431,6 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   await until(() => el.querySelector('section.ib-pane') === null, 'Back');
   expect(sectionOfRow(el, second!)).toBe('new');
   expect(document.activeElement?.closest('[data-thread-id]') ?? null).toBeNull();
-});
-
-// The failure this guards (App.tsx, Back over a covered list, archiveLeave.ts `leftOnBack`): a thread archived while
-// it covered the list (from another tab, or by its agent) left its row behind after Back, since Back only settled a
-// thread the latest list still had, and an open thread's row never leaves on a record.
-test.skipIf(!hasDom)('a phone: the open thread archived elsewhere; Back shows the list without its row, nothing else moved', async () => {
-  media.phone = true;
-  const el = await renderApp(`#project=${world.project}`);
-  const first = world.news[0]!;
-  const before = order(el);
-  await openRow(el, first);
-  // Another tab archives it (the same Inbox), and this window hears of it and reads the list again. (The plain
-  // `/api/inbox/threads` keeps an archived thread in Quiet; the window's own read, `archived=exclude`, drops it.)
-  await inboxApi.resolve(first, true);
-  const askedBefore = listAsked;
-  act(() => pokeStream!());
-  await until(() => listTaken.some((asked) => asked > askedBefore), 'the list read after the archive');
-  // The open thread's row stays while it is open, though the list read no longer has it.
-  expect(rowOf(el, first)).not.toBeNull();
-  // The phone's own Back (‹). Nothing reads the list between the tap and the check below: Back itself took the row
-  // out, not a later list read (which would also drop it, the thread being closed by then).
-  const takenAtBack = listTaken.length;
-  act(() => (document.activeElement as HTMLElement | null)?.blur?.());
-  mouseClick(el.querySelector('section.ib-pane [data-phone-back]') as HTMLButtonElement);
-  await until(() => el.querySelector('section.ib-pane') === null, 'Back');
-  expect(listTaken.length).toBe(takenAtBack);
-  expect(rowOf(el, first)).toBeNull();
-  expect(order(el)).toEqual(before.filter((id) => id !== first));
-  expect(el.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('after a mouse close the window hands no row focus, and E marks nothing the person did not choose', async () => {

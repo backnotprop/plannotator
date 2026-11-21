@@ -94,7 +94,7 @@ test.skipIf(!hasDom)('an unknown default reads as before: "Default model" and a 
 
 test.skipIf(!hasDom)("a list that can't be read keeps the button; the menu is Model, Default picked, and one line that says why", () => {
   for (const [why, words] of [
-    ['timeout', "Couldn't read OpenCode's models: it took longer than 30 seconds."],
+    ['timeout', "Couldn't read OpenCode's models: it took longer than 5 seconds."],
     ['exit', "Couldn't read OpenCode's models: OpenCode stopped with an error."],
     ['empty', 'OpenCode has no models set up.'],
   ] as const) {
@@ -176,8 +176,8 @@ test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Defau
   expect(document.getElementById(notice.getAttribute('aria-labelledby')!)!.textContent).toBe("Reading OpenCode's models…");
   expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Reading OpenCode's models…");
   t.rerender(unread('timeout'));
-  expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Couldn't read OpenCode's models: it took longer than 30 seconds.");
-  expect(said).toEqual(["Couldn't read OpenCode's models: it took longer than 30 seconds."]);
+  expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Couldn't read OpenCode's models: it took longer than 5 seconds.");
+  expect(said).toEqual(["Couldn't read OpenCode's models: it took longer than 5 seconds."]);
   t.rerender(listed);
   expect(said.at(-1)).toBe('Model, variant and agent');
   expect(t.menu()!.querySelector('[data-compose-choice-value="default"]')!.hasAttribute('aria-describedby')).toBe(false);

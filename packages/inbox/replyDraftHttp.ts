@@ -7,10 +7,9 @@
  * with other storage (Workspaces, bytes private to the person until Send) swaps
  * them, and the box's behavior stays the same.
  */
-import type { DraftFileUploader, ReplyDraftNotLanded, ReplyDraftSaveInput, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
+import type { DraftFileUploader, ReplyDraftSaveInput, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import { inboxApi, pageServerSession, replyDraftSaveBody, reuseAttachment, uploadFile } from './api';
-import { inboxUrl, machineOf } from './inboxUrl';
-import { noteLostDraftFiles } from './lostDraftFiles';
+import { inboxUrl } from './inboxUrl';
 
 /**
  * A browser takes at most 64 KiB of keepalive bodies in flight (more is refused at once), so the save sent as the
@@ -37,40 +36,22 @@ const saveBody = (input: ReplyDraftSaveInput) => replyDraftSaveBody(input.body, 
 
 /** Reply drafts on this computer's Inbox. */
 export const httpReplyDraftStore: ReplyDraftStore = {
-  read: async (threadId) => {
-    const answer = await inboxApi.replyDraft(threadId);
-    notLandedSeen.set(threadId, answer.not_landed ?? null);
-    noteLostDraftFiles(threadId, answer.not_landed?.files);
-    return answer.draft ?? null;
-  },
-  notLanded: (threadId) => notLandedSeen.get(threadId) ?? null,
+  read: async (threadId) => (await inboxApi.replyDraft(threadId)).draft ?? null,
   save: async (threadId, input, options) => {
     if (!options.keepalive) return inboxApi.saveReplyDraft(threadId, input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions);
-    // As the page goes: its answer is never read (the window reads the draft back when it comes back). A linked
-    // machine's thread goes through the forward, keyed and named as every write there is.
+    // As the page goes: its answer is never read (the window reads the draft back when it comes back).
     const session = pageServerSession();
-    const machine = machineOf(threadId);
-    void fetch(inboxUrl(`/threads/${encodeURIComponent(threadId)}/draft`, undefined, machine), {
+    void fetch(inboxUrl(`/threads/${encodeURIComponent(threadId)}/draft`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(machine ? { 'X-Plannotator-Thread': threadId } : {}) },
-      ...keepaliveBody({ ...saveBody(input), ...(session ? { serverSession: session } : {}), ...(machine ? { idempotency_key: crypto.randomUUID() } : {}) }),
+      headers: { 'Content-Type': 'application/json' },
+      ...keepaliveBody({ ...saveBody(input), ...(session ? { serverSession: session } : {}) }),
     }).catch(() => {});
     return { draft: null };
   },
-  // A linked machine's thread: the version thrown away goes with it, so one changed there since stays (this Inbox's own
-  // Discard is as it always was).
-  discard: async (threadId, options = {}) => {
-    const far = machineOf(threadId) !== null;
-    if (options.notLanded !== undefined) {
-      if (far) await inboxApi.discardReplyDraft(threadId, { not_landed: options.notLanded });
-      return;
-    }
-    await inboxApi.discardReplyDraft(threadId, far && options.base !== undefined ? { base: options.base, ...(options.baseBody !== undefined ? { base_body: options.baseBody } : {}) } : {});
+  discard: async (threadId) => {
+    await inboxApi.discardReplyDraft(threadId);
   },
 };
-
-/** Per thread: the person's words the last read found the draft there does not hold (`not_landed`). */
-const notLandedSeen = new Map<string, ReplyDraftNotLanded | null>();
 
 /** A file's bytes as a pending upload on this Inbox, or (`machine`) on the linked machine whose thread it is. */
 export function httpDraftFileUploader(machine: () => string | null): DraftFileUploader {

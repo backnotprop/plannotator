@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import type { ShortcutDefinition, ShortcutScopeDefinition } from './core';
-import { isImeCompositionKey } from '../utils/commentSubmitKey';
 import {
   matchesKeyName,
   matchesShortcutBinding,
@@ -48,8 +47,7 @@ interface ShortcutSequenceState {
   readonly expiresAt: number;
 }
 
-/** How long a sequence (`G P`) waits for its next key. */
-export const SHORTCUT_SEQUENCE_WINDOW_MS = 500;
+const SHORTCUT_SEQUENCE_WINDOW_MS = 500;
 
 function normalizeShortcutHandler(handler: ShortcutHandler): ShortcutHandlerConfig {
   if (typeof handler === 'function') {
@@ -83,7 +81,6 @@ export function dispatchShortcutEvent<TScope extends ShortcutScopeDefinition<any
   event: KeyboardEvent,
   options?: { stopOnMatch?: boolean },
 ): boolean {
-  if (isImeCompositionKey(event)) return false;
   const stopOnMatch = options?.stopOnMatch ?? true;
   let handled = false;
 

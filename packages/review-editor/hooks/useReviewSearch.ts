@@ -33,14 +33,12 @@ export function shouldHandleReviewSearchShortcut(
 
 interface UseReviewSearchOptions {
   files: ReviewSearchableDiffFile[];
-  visiblePaths?: ReadonlySet<string>;
   activeFilePath: string | null;
   onRevealMatch?: (match: ReviewSearchMatch) => void;
 }
 
 export function useReviewSearch({
   files,
-  visiblePaths,
   activeFilePath,
   onRevealMatch,
 }: UseReviewSearchOptions) {
@@ -66,8 +64,8 @@ export function useReviewSearch({
   const searchIndex = useMemo(() => buildSearchIndex(files), [files]);
 
   const searchMatches = useMemo(() => {
-    return findMatchesInIndex(searchIndex, debouncedSearchQuery, visiblePaths);
-  }, [searchIndex, debouncedSearchQuery, visiblePaths]);
+    return findMatchesInIndex(searchIndex, debouncedSearchQuery);
+  }, [searchIndex, debouncedSearchQuery]);
 
   const searchGroups = useMemo(() => {
     return groupReviewSearchMatches(files, searchMatches);
@@ -134,10 +132,7 @@ export function useReviewSearch({
     activateSearchMatch(nextMatch);
   }, [searchMatches, activeSearchMatchId, activateSearchMatch]);
 
-  const previousVisiblePaths = useRef(visiblePaths);
   useEffect(() => {
-    const scopeChanged = previousVisiblePaths.current !== visiblePaths;
-    previousVisiblePaths.current = visiblePaths;
     if (!debouncedSearchQuery.trim() || searchMatches.length === 0) {
       setActiveSearchMatchId(null);
       return;
@@ -147,11 +142,9 @@ export function useReviewSearch({
       && searchMatches.some(match => match.id === activeSearchMatchId);
 
     if (!stillExists) {
-      // Changing the file filter should not pull the reader out of their tab.
-      if (scopeChanged) setActiveSearchMatchId(searchMatches[0].id);
-      else activateSearchMatch(searchMatches[0]);
+      activateSearchMatch(searchMatches[0]);
     }
-  }, [debouncedSearchQuery, searchMatches, activeSearchMatchId, activateSearchMatch, visiblePaths]);
+  }, [debouncedSearchQuery, searchMatches, activeSearchMatchId, activateSearchMatch]);
 
   return {
     searchQuery,

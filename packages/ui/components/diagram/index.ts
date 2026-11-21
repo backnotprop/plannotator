@@ -13,7 +13,6 @@ export { isDiagramControlEvent, DIAGRAM_CONTROL_SELECTOR } from './diagramContro
 export { svgContentSize } from './svgContentSize';
 export { DiagramCanvas, KEY_PAN_PX, type DiagramCanvasHandle, type DiagramEscapeOutcome, type DiagramWheelZoom } from './DiagramCanvas';
 export { DiagramOverlay } from './DiagramOverlay';
-export { diagramMarksInContainer } from './diagramMarks';
 export { DiagramComposer } from './DiagramComposer';
 export { DiagramSourcePane } from './DiagramSourcePane';
 export {

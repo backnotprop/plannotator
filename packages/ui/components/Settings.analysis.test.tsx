@@ -15,8 +15,7 @@ afterEach(async () => {
   if (hasDom) document.body.replaceChildren();
 });
 
-// The Analysis tab's layers now sit on Settings → Reviews.
-describe('Settings Reviews tab: analysis layers', () => {
+describe('Settings Analysis tab', () => {
   test.skipIf(!hasDom)('shows both independent analysis layer toggles', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -33,7 +32,7 @@ describe('Settings Reviews tab: analysis layers', () => {
     });
 
     const analysisTab = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent?.trim() === 'Reviews');
+      .find((button) => button.textContent?.trim() === 'Analysis');
     await act(async () => analysisTab?.click());
 
     const switches = Array.from(document.querySelectorAll('[role="switch"]'));

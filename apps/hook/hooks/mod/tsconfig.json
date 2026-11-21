@@ -10,6 +10,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "../../../hook-run/hooks/*.ts"],
+  "include": ["*.ts"],
   "exclude": ["*.test.ts"]
 }

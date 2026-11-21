@@ -8,18 +8,40 @@
  * (plannotator)", "Claude Code (billing-api)"; a second one in the same
  * folder "Claude Code 2", numbered by who came first. A narrow box (a phone)
  * shows the folder alone beside the tile ("plannotator"). Live agents come first, ended last.
- *
- * A row's type and the pure rules a host's box needs too (`canTakeAlone`, `RECIPIENTS_MAX`, `toggleRecipient`,
- * `aimable`, `canAddRecipient`) are in ui with the recipient chip (inbox-thread/reply/types.ts, recipients/
- * recipientRules.ts); the rules that read the window's live list and threads stay here.
  */
-import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
-import type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
+import { INBOX_REPLY_DRAFT_RECIPIENTS_MAX, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import type { TaggableModel } from './api';
 import { agentName } from './tags';
 
-export type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
-export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from '@plannotator/ui/components/inbox-thread/reply';
+/** `ended`: its session is gone; `reader`: an agent that reads the Inbox, not woken; `old`: a live session on an older Plannotator. */
+export type RecipientState = 'live' | 'ended' | 'reader' | 'old';
+
+export interface RecipientRow {
+  session: string;
+  host: string | null;
+  /** The name in the pill and the list: "Claude Code (plannotator)", "Claude Code 2", "OpenCode", or the name the person gave it. */
+  label: string;
+  /** What a phone's pill shows: the folder alone when the label carries one ("plannotator"), else the label. */
+  short: string;
+  /**
+   * The name it would have if no session were renamed ("Claude Code 2"): what tells two rows apart when their names
+   * collide (thread/recipientNames.ts). Absent: the label (a start row's, a PR's new thread's).
+   */
+  fallback?: string;
+  state: RecipientState;
+  /**
+   * It can take the reply alone (be the first recipient): false for an agent with no message of its own in the
+   * thread that the reply route's `to` cannot reach (it ended, or it only reads the Inbox). Absent: it can.
+   */
+  alone?: boolean;
+  /** A start row (thread/replyStart.ts): a new session of this agent, in `project`; `asleep`, its machine is away. */
+  start?: { project: string; asleep: boolean };
+}
+
+/** Whether a session can take the reply alone: it wrote here (the reply answers its message), or `to` reaches it (live). */
+export function canTakeAlone(state: RecipientState, wroteHere: boolean): boolean {
+  return wroteHere || (state !== 'ended' && state !== 'reader');
+}
 
 /** A session the pill may name: one that wrote in the thread or was tagged in it, or a live one of its project. */
 export interface RecipientPerson {
@@ -54,14 +76,6 @@ export function sessionFolder(session: string, thread: InboxThread, model: Tagga
  */
 export function headFolder(message: InboxMessageWire, thread: InboxThread, model: TaggableModel | null): string {
   if (message.author.kind !== 'agent') return thread.project.name;
-  // A session tagged in from another computer: its computer after the folder, as the list names another machine's project.
-  const author = message.author;
-  if (author.machine) {
-    const found = author.session ? (model?.sessions.find((s) => s.session === author.session) ?? null) : null;
-    const folder = found?.project?.name ?? null;
-    const computer = author.machine_name ?? null;
-    if (computer) return folder ? `${folder} · ${computer}` : computer;
-  }
   if (message.from_project?.name) return message.from_project.name;
   const session = message.author.session;
   const found = session ? model?.sessions.find((s) => s.session === session) : undefined;
@@ -134,6 +148,41 @@ export function recipientRows(
     return { session: p.session, host: p.host, label: name.label, short: name.short, fallback, state: stateOf(p.session) };
   });
   return [...rows.filter((r) => r.state !== 'ended'), ...rows.filter((r) => r.state === 'ended')];
+}
+
+/**
+ * The most agents one reply goes to: the one it answers and as many tags as a reply takes. Counted with the
+ * agents typed with `@` in the box, so ticks never take a Send past its tags.
+ */
+export const RECIPIENTS_MAX = INBOX_REPLY_DRAFT_RECIPIENTS_MAX;
+
+/**
+ * A tap on a circle: that agent too (while under the most), or (already in, and not the only one) not any more.
+ * The first recipient stays one that can take the reply alone (`alone`): taking it away moves the next such one
+ * first, and with none left the tap does nothing.
+ */
+export function toggleRecipient(current: readonly string[], session: string, max: number = RECIPIENTS_MAX, alone: (session: string) => boolean = () => true): string[] {
+  if (!current.includes(session)) return current.length < max ? [...current, session] : [...current];
+  if (current.length <= 1) return [...current];
+  return aimable(current.filter((id) => id !== session), alone) ?? [...current];
+}
+
+/** The choice with a recipient that can take the reply alone first, or null when it has none. */
+export function aimable(pick: readonly string[], alone: (session: string) => boolean): string[] | null {
+  const lead = pick.find(alone);
+  return lead === undefined ? null : [lead, ...pick.filter((id) => id !== lead)];
+}
+
+/**
+ * Whether a circle can be ticked: an ended agent, or one on an older Plannotator, can't be a second recipient,
+ * and none can once the reply goes to the most it takes (`chosen`: everyone it goes to, typed tags too). `rows`: the
+ * list, for its start row.
+ */
+export function canAddRecipient(row: RecipientRow, chosen: readonly string[], rows: readonly RecipientRow[] = []): boolean {
+  if (chosen.includes(row.session)) return true;
+  // A new session takes the reply alone: it is never a second recipient, nor joined by one.
+  if (row.start || rows.some((r) => r.start && chosen.includes(r.session))) return false;
+  return row.state !== 'ended' && row.state !== 'old' && chosen.length < RECIPIENTS_MAX;
 }
 
 /** A restored choice without the sessions this window does not know (a draft naming one it never listed): null when none is left. */

@@ -22,7 +22,6 @@
  *   height, a web link, Escape), checked against the frame's own window by
  *   the host, which opens a link only while the person is using the frame.
  */
-import { afterLeadingComments } from "./leading-comments";
 
 /** The embed frame's sandbox. Exactly this: never `allow-same-origin` (pinned by html-embed.test.ts). */
 export const EMBED_SANDBOX = "allow-scripts allow-forms";
@@ -193,15 +192,8 @@ export const EMBED_BOOTSTRAP = `(function () {
   });
 })();`;
 
-/** A doctype at the given place (sticky). */
-const DOCTYPE_AT = /<!doctype[^>]*>/iy;
-
-/** The page without a doctype (after any comments) at its very start: ours replaces it. */
-function withoutLeadingDoctype(html: string): string {
-  DOCTYPE_AT.lastIndex = afterLeadingComments(html);
-  const doctype = DOCTYPE_AT.exec(html);
-  return doctype ? html.slice(DOCTYPE_AT.lastIndex) : html;
-}
+/** A doctype (after any comments) at the very start of the page: ours replaces it. */
+const LEADING_DOCTYPE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i;
 
 /**
  * The document the Inbox serves for one fence: our head first (charset, the
@@ -211,7 +203,7 @@ function withoutLeadingDoctype(html: string): string {
  * bootstrap always runs before any of the page's own code.
  */
 export function buildEmbedDocument(html: string, options: EmbedDocumentOptions = {}): string {
-  const page = withoutLeadingDoctype(html);
+  const page = html.replace(LEADING_DOCTYPE, "");
   return (
     '<!doctype html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +

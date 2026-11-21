@@ -14,8 +14,6 @@ export interface AnnotateReferenceRootOptions {
 	 * alone.
 	 */
 	bundlePaths?: readonly string[];
-	/** The agent's folder (Pi: the session's `ctx.cwd`); absent, the process's. */
-	cwd?: string;
 }
 
 export function getAnnotateReferenceRootPaths(options: AnnotateReferenceRootOptions): string[] {
@@ -37,7 +35,7 @@ export function getAnnotateReferenceRootPaths(options: AnnotateReferenceRootOpti
 		return roots;
 	}
 
-	addRoot(options.cwd ?? process.cwd());
+	addRoot(process.cwd());
 	if (options.mode === "annotate-bundle" && options.bundlePaths) {
 		for (const path of options.bundlePaths) {
 			addRoot(dirname(path));

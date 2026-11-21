@@ -11,7 +11,8 @@
  * with the finger's speed takes it:
  * - released past `commitDistance`, or flicked (`SWIPE_ROW_FLICK_SPEED`): the
  *   action runs at once. Quiet springs the row back into place; Archive slides
- *   it off and the list lets it go (archiveLeave.ts), the rows below sliding up;
+ *   it off and it comes back faded in place, "Archived", as the held list
+ *   shows an archived row (held.ts) until the list settles;
  * - released past most of `SWIPE_ROW_REVEAL_PX`: the row rests open on the
  *   action's button, a real button to tap; a tap anywhere else, a scroll, or
  *   another row's swipe closes it (one row open at a time);
@@ -490,8 +491,7 @@ export function attachRowSwipe(body: HTMLElement, layer: HTMLElement, options: R
       .then(() => options.onAction(c.id, 'archive'))
       .catch(() => {});
     const back = () => {
-      // The list takes the row away as the archive starts (archiveLeave.ts); a row still here once the write has
-      // landed (a list that did not draw it again) fades back in where it was.
+      // The row comes back where it was, faded in, once the write has landed: the held list shows it Archived there.
       void written.then(() => {
         if (disposed || !face.isConnected || current?.face === face) return;
         if (reduced()) {

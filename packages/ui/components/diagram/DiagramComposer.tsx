@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils';
 import type { ScreenRect } from '../../utils/diagram-projection';
 import { SparklesIcon } from '../SparklesIcon';
 import { Button } from '../ui/button';
-import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
+import { isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
 import { Icon } from '../inbox-thread/icons';
@@ -112,9 +112,6 @@ export function DiagramComposer({
     setHeight(rootRef.current?.offsetHeight ?? 0);
   });
   const top = Math.max(0, hostHeight > 0 && height > 0 ? Math.min(anchorRect.top, hostHeight - height) : anchorRect.top);
-  // Lifted to the canvas's bottom edge, the card comes in from above: its usual entry rises 4 px from below, which would
-  // start it under that edge, cut off. (The in-canvas card is at most the canvas less 16 px, so from above stays inside.)
-  const lifted = top < anchorRect.top;
 
   const canAskAI = onAskAI !== undefined && !asking && !submitting && text.trim() !== '';
   const askAI = async () => {
@@ -137,7 +134,6 @@ export function DiagramComposer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (holdsImeEscape(event)) return;
     if (event.key === 'Escape') {
       // Ours: the canvas and whatever holds it (a popout) must not also
       // act on this Escape.
@@ -180,7 +176,6 @@ export function DiagramComposer({
         data-diagram-composer=""
         data-comment-card=""
         data-in-canvas=""
-        data-above={lifted ? '' : undefined}
         role="dialog"
         aria-label={`Comment on ${on}`}
         className="pn-cbox"

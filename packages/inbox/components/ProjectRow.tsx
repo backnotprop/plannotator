@@ -12,7 +12,6 @@ import { ProjectTipText, Tip } from './Tip';
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { hasSetPicture, useKnownProjects } from '../projectPictures';
 import { useProjectTagSwap } from './ProjectTagMenu';
-import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface ProjectRowProps {
   project: ProjectFolder;
@@ -337,8 +336,7 @@ function folderName(root: string): string {
  * Enter leaves the choice to the person.
  *
  * An agent's sidebar row uses it too (agents/AgentsSection.tsx): `label` names the field, nothing combines, and
- * `emptyResets` saves an empty name as "" instead of refusing it. So does a thread's Rename…, in the thread's bar
- * (thread/ThreadNameField.tsx), with a thread name's cap (`max`).
+ * `emptyResets` saves an empty name as "" instead of refusing it.
  */
 export function ProjectNameField(props: {
   name: string;
@@ -352,10 +350,7 @@ export function ProjectNameField(props: {
   label?: string;
   /** An empty name is saved (as "") rather than refused. */
   emptyResets?: boolean;
-  /** The longest name, in characters; a project's when absent (a thread's Rename… takes a thread name's). */
-  max?: number;
 }) {
-  const max = props.max ?? INBOX_PROJECT_NAME_MAX;
   const [value, setValue] = useState(props.name);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -400,7 +395,7 @@ export function ProjectNameField(props: {
   };
   const save = async () => {
     if (typed === '' && !props.emptyResets) return refuse('A name cannot be empty.');
-    if ([...typed].length > max) return refuse(`A name can be at most ${max} characters.`);
+    if ([...typed].length > INBOX_PROJECT_NAME_MAX) return refuse(`A name can be at most ${INBOX_PROJECT_NAME_MAX} characters.`);
     if (typed === props.name) return close(true);
     if (matches.length === 1) return combine(matches[0]!);
     if (warning) return props.announce?.(warning);
@@ -425,7 +420,7 @@ export function ProjectNameField(props: {
         close(false);
       }}
       onKeyDown={(event) => {
-        if (holdsImeEscape(event) || event.key !== 'Escape') return;
+        if (event.key !== 'Escape') return;
         // The field's own Escape: nothing above it (the phone's sheet, the list) takes this press.
         event.preventDefault();
         event.stopPropagation();
@@ -452,7 +447,7 @@ export function ProjectNameField(props: {
           setValue(event.target.value);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !isImeCompositionKey(event)) {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
             event.preventDefault();
             if (!busy) void save();
           }

@@ -149,11 +149,10 @@ export interface InboxLinkOffer {
   code: string | null;
 }
 
-export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; secret: string; code: string | null }): string {
+export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; secret: string; code: string }): string {
   const params = [`v=1`, `id=${offer.id}`, `name=${encodeURIComponent(offer.name)}`];
   if (offer.tailnet) params.push(`tailnet=${encodeURIComponent(offer.tailnet)}`);
-  // An introduction's code has no six digits (its secret only).
-  params.push(`secret=${offer.secret}`, ...(offer.code ? [`code=${offer.code}`] : []));
+  params.push(`secret=${offer.secret}`, `code=${offer.code}`);
   return `plannotator://link?${params.join("&")}`;
 }
 

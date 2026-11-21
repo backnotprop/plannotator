@@ -4,10 +4,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
-import { pipeline } from "node:stream";
 import { join, resolve as resolvePath } from "node:path";
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from "../generated/draft.ts";
 import { type createReviewDraftSession, type ReviewDraftKeys } from "../generated/review-draft.ts";
@@ -20,9 +19,7 @@ import { listReferenceSkills, readReferenceSkillContent } from "../generated/rev
 import { crossOriginRefusalBody } from "../generated/request-origin.ts";
 import { checkServerSession, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { localImageContentType, localImageResponseHeaders } from "../generated/local-image.ts";
-import { annotateMediaAnswer } from "../generated/html-assets-node.ts";
 import { starAskRoute, starAskService, type StarAskSurface } from "../generated/star-ask.ts";
-import { launchSwitchRoute, launchSwitchService } from "../generated/launch-switch.ts";
 import { piPingVersion } from "./daily-ping.ts";
 import { json, parseBody, send, toWebRequest } from "./helpers.ts";
 import { isSameOriginRequest } from "./request-origin-guard.ts";
@@ -62,12 +59,12 @@ function getExtension(filePath: string): string {
 	return filePath.slice(lastDot + 1).toLowerCase();
 }
 
-function validateImagePath(rawPath: string, cwd?: string): {
+function validateImagePath(rawPath: string): {
 	valid: boolean;
 	resolved: string;
 	error?: string;
 } {
-	const resolved = cwd ? resolvePath(cwd, rawPath) : resolvePath(rawPath);
+	const resolved = resolvePath(rawPath);
 	const ext = getExtension(resolved);
 
 	if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
@@ -98,30 +95,12 @@ function validateUploadExtension(fileName: string): {
 	return { valid: true, ext };
 }
 
-/**
- * `/api/annotate-media` (packages/server/shared-handlers.ts
- * `handleAnnotateMedia`): the same answer, its byte span streamed from disk.
- */
-export function handleAnnotateMediaRequest(req: IncomingMessage, res: Res, url: URL, servedDocuments: ReadonlySet<string>): void {
-	if (!isSameOriginRequest(req)) return send(res, "Access denied", 403);
-	const range = typeof req.headers.range === "string" ? req.headers.range : null;
-	const answer = annotateMediaAnswer(url.searchParams.get("path"), url.searchParams.get("base"), servedDocuments, range);
-	if (!("headers" in answer)) return send(res, "Video unavailable", answer.status);
-	res.writeHead(answer.status, answer.headers);
-	if (!("path" in answer) || answer.end < answer.start) {
-		res.end();
-		return;
-	}
-	pipeline(createReadStream(answer.path, { start: answer.start, end: answer.end }), res, () => {});
-}
-
 // Every /api/image answer carries the sandbox CSP, nosniff and CORP (see
 // generated/local-image.ts): an SVG opened directly must not run script on the
 // session origin.
 const TEXT_HEADERS = localImageResponseHeaders("text/plain; charset=utf-8");
 
-/** `cwd`: the folder a relative `path` resolves against (the Pi session's); absent, the process's. */
-export function handleImageRequest(res: Res, url: URL, cwd?: string): void {
+export function handleImageRequest(res: Res, url: URL): void {
 	const imagePath = url.searchParams.get("path");
 	if (!imagePath) {
 		send(res, "Missing path parameter", 400, TEXT_HEADERS);
@@ -129,7 +108,7 @@ export function handleImageRequest(res: Res, url: URL, cwd?: string): void {
 	}
 
 	const tryServePath = (candidate: string): boolean => {
-		const validation = validateImagePath(candidate, cwd);
+		const validation = validateImagePath(candidate);
 		if (!validation.valid) return false;
 		try {
 			if (!existsSync(validation.resolved)) return false;
@@ -157,7 +136,7 @@ export function handleImageRequest(res: Res, url: URL, cwd?: string): void {
 		return;
 	}
 
-	const validation = validateImagePath(imagePath, cwd);
+	const validation = validateImagePath(imagePath);
 	if (!validation.valid) {
 		send(res, validation.error || "Invalid image path", 403, TEXT_HEADERS);
 		return;
@@ -454,22 +433,6 @@ export async function handleStarAskRequest(
 	if (!url.pathname.startsWith("/api/star-ask/")) return false;
 	const body = req.method === "POST" ? await parseBody(req) : undefined;
 	const answered = await starAskRoute(starAskService(() => piPingVersion() !== undefined), surface, req.method ?? "GET", url.pathname, body, { remote });
-	if (!answered) return false;
-	json(res, answered.body, answered.status);
-	return true;
-}
-
-/** This process's launch switch (generated/launch-switch.ts): a release is the published package (release CI's `release.json`). */
-export const piLaunchSwitch = () => launchSwitchService(() => piPingVersion() !== undefined);
-
-/**
- * The launch switch's one-time dialog (generated/launch-switch.ts, the Bun servers' `handleLaunchSwitch`):
- * `POST /api/launch-switch/claim`, `/shown` and `/answer`, answered from the kept copy only. False for any other path.
- */
-export async function handleLaunchSwitchRequest(req: IncomingMessage, res: import("node:http").ServerResponse, url: URL): Promise<boolean> {
-	if (!url.pathname.startsWith("/api/launch-switch/")) return false;
-	const body = req.method === "POST" ? await parseBody(req) : undefined;
-	const answered = launchSwitchRoute(piLaunchSwitch(), req.method ?? "GET", url.pathname, body);
 	if (!answered) return false;
 	json(res, answered.body, answered.status);
 	return true;

@@ -258,6 +258,8 @@ try {
     "styles.css",
     "contents-rail.css",
     "inbox-thread.css",
+    "components/shape/index.ts",
+    "components/shape/shape.css",
     "components/frame/index.ts",
     "components/frame/frame.css",
     "types.ts",
@@ -318,10 +320,11 @@ try {
     join(consumerDir, "consumer.tsx"),
     [
       'import "@plannotator/ui/inbox-thread.css";',
+      'import "@plannotator/ui/shape.css";',
+      'import { ShapeSurface, ShapeDiagram, type ShapeHost } from "@plannotator/ui/components/shape";',
       'import "@plannotator/ui/frame.css";',
       'import { FrameGround, DocumentRailShell } from "@plannotator/ui/components/frame";',
       'import { AnnotationPanel } from "@plannotator/ui/components/AnnotationPanel";',
-      'import { AnnotationCard, type AnnotationCardProps } from "@plannotator/ui/components/AnnotationCard";',
       'import { StickyHeaderLane, type StickyHeaderLaneProps } from "@plannotator/ui/components/StickyHeaderLane";',
       'import { DiffFileTree, type DiffFileTreeProps } from "@plannotator/ui/components/DiffFileTree";',
       'import { Viewer, type ViewerAnnotationHeaderConfig } from "@plannotator/ui/components/Viewer";',
@@ -339,12 +342,13 @@ try {
       "void Viewer;",
       "void annotationHeader;",
       "void AnnotationPanel;",
-      'const cardProps: Pick<AnnotationCardProps, "role" | "tabIndex"> = { role: "presentation", tabIndex: null };',
-      "void AnnotationCard;",
-      "void cardProps;",
       "void parser;",
       "configurePlannotatorUI({});",
       "void config;",
+      "void ShapeSurface;",
+      "void ShapeDiagram;",
+      "const shapeHost: Pick<ShapeHost, \"load\"> | null = null;",
+      "void shapeHost;",
       "void FrameGround;",
       "void DocumentRailShell;",
       "",
@@ -413,9 +417,13 @@ try {
     installedCoreManifest.exports["./annotation-threads"] === "./annotation-threads.ts",
     "external pnpm consumer core is missing the ./annotation-threads export",
   );
+  assert(
+    installedCoreManifest.exports["./shape"] === "./shape.ts",
+    "external pnpm consumer core is missing the ./shape export (components/shape needs it)",
+  );
 
   console.log(
-    `Verified @plannotator/ui@${expectedUiVersion} packs, resolves AnnotationPanel/AnnotationCard/Viewer/StickyHeaderLane/DiffFileTree/parser/inbox-thread.css/components/frame/frame.css, and installs externally with @plannotator/core@${expectedCoreVersion}.`,
+    `Verified @plannotator/ui@${expectedUiVersion} packs, resolves AnnotationPanel/Viewer/StickyHeaderLane/DiffFileTree/parser/inbox-thread.css/components/shape/shape.css/components/frame/frame.css, and installs externally with @plannotator/core@${expectedCoreVersion}.`,
   );
 } finally {
   rmSync(workDir, { recursive: true, force: true });

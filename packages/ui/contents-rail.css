@@ -110,14 +110,6 @@
   opacity: 1;
 }
 
-/* Opened by hover and not pinned (owner, 2026-11-29: "Yes, hover and click"):
- * the whole surface, its title row and edges included, holds the pointer, so
- * moving from the ticks into the panel never leaves the rail. A clicked-open
- * panel keeps today's rules (the surface lets the pointer through). */
-.pn-contents-rail[data-peek] .pn-contents-rail-surface {
-  pointer-events: auto;
-}
-
 .pn-contents-rail[data-revealed] .pn-contents-rail-title {
   transition-delay: var(--motion-duration-basic, 150ms), var(--motion-duration-basic, 150ms);
 }

@@ -23,7 +23,6 @@ const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
 const { BottomSheet, BOTTOM_SHEET_MS } = (hasDom ? await import('./components/BottomSheet') : {}) as typeof import('./components/BottomSheet');
-const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'acme-web-abcdef', name: 'acme-web', root: '/work/acme-web', created_at: '2026-11-01T10:00:00.000Z' };
 const CLAUDE = { kind: 'agent' as const, host: 'claude-code', session: 'ses_claude', name: null };
@@ -98,19 +97,14 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 
-afterEach(async () => {
+afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
-  // The box's words the pane saves as it goes land on this stub before the real fetch is back: a save that did not
-  // land is kept for its thread (the next test's box would show it).
-  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  const left = replyDraftUnsaved();
   globalThis.fetch = savedFetch;
   setSessionLabels({});
-  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle(ms = 0) {
@@ -353,11 +347,7 @@ test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line ove
   expect(to().getAttribute('data-compose-to')).toBe('start');
   expect(to().querySelector('.ib-apill-n')!.textContent).toBe('Claude Code');
   const line = q('[data-compose-start-line]')!;
-  // Its first words are the field that names the session (compose/StartName.tsx), today's words as its placeholder.
-  expect(line.querySelector<HTMLInputElement>('input[data-compose-start-name]')!.placeholder).toBe('New Claude Code session');
-  // The line reads as it did, in that order: "New Claude Code session in [web-app ⌄]".
-  const parts = [...line.children].map((el) => (el.querySelector('input[data-compose-start-name]') ? 'field' : el.matches('[data-compose-folder]') ? 'folder' : el.textContent));
-  expect(parts.slice(0, 3)).toEqual(['field', 'in', 'folder']);
+  expect(line.textContent).toContain('New Claude Code session in');
   const folder = line.querySelector<HTMLButtonElement>('[data-compose-folder]')!;
   expect(folder.textContent).toContain('web-app');
   expect(folder.getAttribute('aria-expanded')).toBe('false');

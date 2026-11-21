@@ -17,7 +17,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { InboxApiError } from '../apiError';
-import { InboxHeldError } from '../api';
 import { newUuid } from '../uuid';
 import { scheduledApi, type ScheduledFields } from './client';
 import { forgetKeptRoutine, keepEdits, keepRoutine, readKeptEdits, readKeptRoutine } from './routineDraft';
@@ -46,11 +45,8 @@ export const fieldsOf = (row: InboxScheduledRow): ScheduledFields => ({
   attachments: row.attachments,
 });
 
-/** A model or effort is cleared by sending "" (the server's `optionalToken`): an `undefined` would drop out of the body. */
-const CLEARABLE: Key[] = ['model', 'effort'];
-/** As the server keeps it: a name's spaces folded, a prompt trimmed, a cleared model or effort none. */
-const norm = (key: Key, value: unknown) =>
-  key === 'name' ? String(value ?? '').trim().replace(/\s+/g, ' ') : key === 'prompt' ? String(value ?? '').trim() : JSON.stringify((CLEARABLE.includes(key) ? value || null : value) ?? null);
+/** As the server keeps it: a name's spaces folded, a prompt trimmed. */
+const norm = (key: Key, value: unknown) => (key === 'name' ? String(value ?? '').trim().replace(/\s+/g, ' ') : key === 'prompt' ? String(value ?? '').trim() : JSON.stringify(value ?? null));
 const json = (value: unknown) => JSON.stringify(value ?? null);
 const keysOf = (...all: Partial<ScheduledFields>[]) => [...new Set(all.flatMap((f) => Object.keys(f)))] as Key[];
 const TYPED: Key[] = ['name', 'prompt'];
@@ -62,8 +58,7 @@ function withKept(id: string | null, fields: ScheduledFields): ScheduledFields {
   const kept = id ? readKeptEdits(id) : null;
   if (!kept) return fields;
   const next = { ...fields };
-  // A cleared model or effort was kept as "": the field shows none, as Runs as leaves it.
-  for (const k of keysOf(kept.fields)) if (json(fields[k]) === json(kept.was[k])) Object.assign(next, { [k]: CLEARABLE.includes(k) && !kept.fields[k] ? undefined : kept.fields[k] });
+  for (const k of keysOf(kept.fields)) if (json(fields[k]) === json(kept.was[k])) Object.assign(next, { [k]: kept.fields[k] });
   return next;
 }
 
@@ -77,8 +72,6 @@ export function useAutosave(opts: {
   /** It is on: a typed name or prompt waits for the field to be left, not the typing pause. */
   holdTyping: boolean;
   onCreated: (id: string) => void;
-  /** A new one is made on this linked computer (null or absent: this one). */
-  machine?: string | null;
 }) {
   const live = useRef(opts);
   live.current = opts;
@@ -103,8 +96,6 @@ export function useAutosave(opts: {
   const pause = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tries = useRef(0);
-  /** A new one's create waits in the outbox for a computer that is away. */
-  const waiting = useRef(false);
   const gone = useRef(false);
   const dropped = useRef(false);
   const failed = useRef<{ retrying: boolean; message: string } | null>(null);
@@ -130,7 +121,7 @@ export function useAutosave(opts: {
       if ((k === 'name' || k === 'prompt') && !d[k].trim()) continue;
       if (live.current.held(k, d)) continue;
       if (auto && TYPED.includes(k) && holding()) continue;
-      Object.assign(out, { [k]: CLEARABLE.includes(k) && !d[k] ? '' : d[k] });
+      Object.assign(out, { [k]: d[k] });
     }
     return out;
   };
@@ -143,7 +134,7 @@ export function useAutosave(opts: {
   /** The tab keeps what is not saved yet: a new one whole, a saved one's edits with what the server had. */
   const keepNow = () => {
     if (dropped.current) return;
-    if (!made.current) return keepRoutine(typed.current, key.current, live.current.machine ?? null);
+    if (!made.current) return keepRoutine(typed.current, key.current);
     if (!base.current) return;
     const fields = changes();
     const was: Partial<ScheduledFields> = {};
@@ -197,8 +188,7 @@ export function useAutosave(opts: {
     if (!made.current) {
       if (missing(d) || heldAny(d)) return;
       const body = { ...d, ...(wantOn.current ? { enabled: true } : {}) };
-      const answer = await once(`new ${json(body)}`, keepalive, () => scheduledApi.create(body, key.current, keepalive, live.current.machine ?? null));
-      waiting.current = false;
+      const answer = await once(`new ${json(body)}`, keepalive, () => scheduledApi.create(body, key.current, keepalive));
       // Answered already (the same create, or one that raced it with this key): one routine.
       if (!answer || made.current) return;
       if (dropped.current) {
@@ -249,13 +239,6 @@ export function useAutosave(opts: {
       (cause: unknown) => {
         fell = true;
         if (gone.current) return;
-        // A new one held for a computer that is away (its toast said so): asked again under its one key until that
-        // computer has made it; it stays "Not saved yet", and the tab keeps its words.
-        if (cause instanceof InboxHeldError) {
-          waiting.current = true;
-          retry.current = setTimeout(() => latest.current.save(auto), RETRY_MS[Math.min(tries.current++, RETRY_MS.length - 1)]);
-          return;
-        }
         if (retryable(cause)) {
           retry.current = setTimeout(() => latest.current.save(auto), RETRY_MS[Math.min(tries.current++, RETRY_MS.length - 1)]);
           setFailure({ retrying: true, message: '' });
@@ -343,7 +326,7 @@ export function useAutosave(opts: {
     const d = typed.current;
     if (failed.current?.retrying) return { kind: 'failed' };
     if (failed.current) return { kind: 'refused', message: failed.current.message };
-    if (!made.current) return waiting.current || missing(d) || heldAny(d) ? { kind: 'new' } : { kind: 'saving' };
+    if (!made.current) return missing(d) || heldAny(d) ? { kind: 'new' } : { kind: 'saving' };
     if (!d.name.trim()) return { kind: 'needs', field: 'name' };
     if (!d.prompt.trim()) return { kind: 'needs', field: 'prompt' };
     if (busy.current || pause.current) return { kind: 'saving' };

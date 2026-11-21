@@ -1,4 +1,4 @@
-import { launchChoiceLine, launchEffortsFor, OPENCODE_LIST_RUN_MS, type InboxLaunchChoice, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from '@plannotator/core/inbox-launch-choice';
+import { launchChoiceLine, launchEffortsFor, type InboxLaunchChoice, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from '@plannotator/core/inbox-launch-choice';
 
 export { initialLaunchChoice } from '@plannotator/core/inbox-launch-choice';
 
@@ -42,7 +42,7 @@ export function launchDefaultRow(choices: InboxLaunchChoices): { name: string; p
 }
 
 const UNREAD_WHY: Record<InboxLaunchChoicesUnread, string> = {
-  timeout: `it took longer than ${OPENCODE_LIST_RUN_MS / 1000} seconds.`,
+  timeout: 'it took longer than 5 seconds.',
   exit: 'OpenCode stopped with an error.',
   unreadable: "its answer wasn't readable.",
   missing: "the Inbox can't find opencode2.",

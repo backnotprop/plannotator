@@ -423,26 +423,10 @@ test('a GIF and a moving SVG move in the sidebar only; their row copy is one fra
     expect(await frames(side)).toBeGreaterThan(1);
     expect(await frames(row)).toBe(1);
   }
-  // Evidence for a failure below: whether the page heard the setting change (on a query of the test's own, whose
-  // `matches` nothing reads first), and which sidebar pictures took their still.
-  await page.evaluate(() => {
-    const w = window as unknown as { __reducedHeard?: number };
-    w.__reducedHeard = 0;
-    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => (w.__reducedHeard = (w.__reducedHeard ?? 0) + 1));
-  });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const key of ['gif', 'spinner'] as const) {
     const side = sidebarMark(page, byKey[key]!);
-    await expect(side.locator('img[data-own]'))
-      .toHaveAttribute('src', /\?still=1$/)
-      .catch(async (error: Error) => {
-        const seen = await page.evaluate(() => ({
-          changeEventsHeardByTheTest: (window as unknown as { __reducedHeard?: number }).__reducedHeard,
-          matchesNow: matchMedia('(prefers-reduced-motion: reduce)').matches,
-          sidebarPictures: [...document.querySelectorAll('[data-agent-icon] img[data-own]')].map((img) => img.getAttribute('src')),
-        }));
-        throw new Error(`${error.message}\nreduced motion evidence: ${JSON.stringify(seen)}`);
-      });
+    await expect(side.locator('img[data-own]')).toHaveAttribute('src', /\?still=1$/);
     await side.evaluate((el, name) => ((el as HTMLElement).dataset.shotName = `${name}-sidebar-reduced`), key);
     await page.waitForTimeout(300);
     expect(await frames(side)).toBe(1);

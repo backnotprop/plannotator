@@ -1,18 +1,10 @@
-import { canvasSkill } from './canvas-skill';
-import { DIAGRAM_SKILL } from './diagram-skill';
 import { GRILL_ME_NOTE_TEXT, isGrillMeSkill } from './grill-me';
 import { createRoutineSkill } from './create-routine-skill';
 import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from './inbox-review';
+import { shapeSkill } from './shape-skill';
 import { pictureItSkill } from './picture-it-skill';
 import { inboxSkillNoteSection, type SkillBlockAudience } from './skill-reference-block';
 import { renderSkillReferencesBlock, type SkillCatalogEntry, type SkillExportContent } from './skill-references-render';
-
-// The built-in /diagram skill (diagram-skill.ts), through this subpath: core 0.25.37 is published, and a new subpath
-// would need a core release (packages/ui smoke:package).
-export { DIAGRAM_SKILL } from './diagram-skill';
-// `/canvas` (canvas-skill.ts), through this subpath: core 0.25.37 is published, and a new subpath would need a core
-// release (packages/ui smoke:package).
-export { CANVAS_SKILL, canvasSkill, canvasSkillBody } from './canvas-skill';
 
 /** The most SKILL.md text one message pastes, over all its human-only skills. */
 export const INBOX_SKILL_INSTRUCTIONS_BUDGET = 40_000;
@@ -43,11 +35,8 @@ export function composeInboxSkillsBlock(
   return grillMe ? `${block}\n\n${inboxSkillNoteSection(grillMe.name, GRILL_ME_NOTE_TEXT)}` : block;
 }
 
-/** `threadId`: the thread the message goes to, which `/canvas`'s text names (without one it has no text). */
-export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, diagrams: boolean, threadId?: string): SkillExportContent | undefined {
+export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, shape: boolean, diagrams: boolean): SkillExportContent | undefined {
   if (ref.root !== INBOX_BUILTIN_SKILL_ROOT) return undefined;
-  const skill = ref.name === DIAGRAM_SKILL.name
-    ? DIAGRAM_SKILL
-    : inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? canvasSkill(ref.name, threadId);
+  const skill = inboxReviewSkill(ref.name, { shape, diagrams }) ?? shapeSkill(ref.name) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name);
   return skill ? { content: skill.body, truncated: false, dir: '', path: '' } : undefined;
 }
