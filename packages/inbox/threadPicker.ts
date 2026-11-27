@@ -4,7 +4,7 @@
  * `#` is the tag picker's (hashtags.ts), so threads take `[[`, the way Obsidian, Notion and Roam link a page by title.
  *
  * Pure: where a trigger stands, how a title matches a query, and which threads a query offers in which order. The
- * hook and the list are in `useThreadPicker.tsx`.
+ * hook is `useThreadPicker.ts`, the list `components/ThreadPickerMenu.tsx`.
  */
 import { inboxHashtagMayFollow } from '@plannotator/core/inbox-types';
 
@@ -42,29 +42,44 @@ const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u
  * How well `title` matches `query`, or null when it does not: every letter of the query (spaces skipped, case
  * ignored) must appear in the title in order. Letters that land on a word's start or right after the last matched
  * one score more; letters scattered far apart score less, so "Release notes" beats "Fix the parser leak" for "rel".
+ * The best match counts, of those that start at the query's first letter's first place or at any word start, so
+ * "rel" in "Prerelease Release" scores the word "Release", not the "rel" inside "Prerelease".
  */
 export function fuzzyTitleScore(title: string, query: string): number | null {
   const q = [...query.toLowerCase().replace(/\s+/g, '')];
   if (q.length === 0) return 0;
   const t = [...title.toLowerCase()];
-  // The rightmost end of a match, found forwards, then walked back to the latest start: the tightest window ending there.
-  let qi = 0;
-  let end = -1;
-  for (let i = 0; i < t.length && qi < q.length; i++) if (t[i] === q[qi]) (qi++, (end = i));
-  if (qi < q.length) return null;
-  let start = end;
-  for (let i = end, k = q.length - 1; i >= 0 && k >= 0; i--) if (t[i] === q[k]) (k--, (start = i));
+  let best: number | null = null;
+  let tried = false;
+  for (let from = 0; from < t.length; from++) {
+    if (t[from] !== q[0]) continue;
+    if (tried && !startsWord(t, from)) continue;
+    tried = true;
+    const score = matchFrom(t, q, from);
+    // A later start has fewer letters after it: if this one cannot hold the whole query, none can.
+    if (score === null) break;
+    if (best === null || score > best) best = score;
+  }
+  return best;
+}
+
+const startsWord = (t: readonly string[], i: number) => i === 0 || !isWordChar(t[i - 1]);
+
+/** The query matched in the title from `from` (where its first letter is), letter by letter, scored; null if it runs out. */
+function matchFrom(t: readonly string[], q: readonly string[], from: number): number | null {
   let score = 0;
   let last = -2;
-  for (let i = start, k = 0; i <= end && k < q.length; i++) {
+  let end = from;
+  for (let i = from, k = 0; k < q.length; i++) {
+    if (i >= t.length) return null;
     if (t[i] !== q[k]) continue;
-    const wordStart = i === 0 || !isWordChar(t[i - 1]);
-    score += 1 + (wordStart ? 8 : 0) + (i === last + 1 ? 5 : 0) + (i === 0 ? 3 : 0);
+    score += 1 + (startsWord(t, i) ? 8 : 0) + (i === last + 1 ? 5 : 0) + (i === 0 ? 3 : 0);
     last = i;
+    end = i;
     k++;
   }
-  // Gaps inside the window cost a little, and so does a long title.
-  return score - (end - start + 1 - q.length) * 0.5 - t.length * 0.01;
+  // Gaps inside the match cost a little, and so does a long title.
+  return score - (end - from + 1 - q.length) * 0.5 - t.length * 0.01;
 }
 
 /** A thread the picker can offer: what a mention needs and what its row shows. */
@@ -89,6 +104,9 @@ export interface ThreadPick {
   score: number;
 }
 
+/** Its latest activity as a number, so machines that write the time differently still sort right (unreadable: oldest). */
+const timeOf = (thread: PickableThread) => Date.parse(thread.at) || 0;
+
 /** The most rows the list shows. */
 export const THREAD_PICKS_MAX = 50;
 
@@ -110,6 +128,6 @@ export function pickableThreads(
     const group: ThreadPickGroup = thread.archived ? 'archived' : options.replyProject !== null && thread.project === options.replyProject ? 'here' : 'elsewhere';
     picks.push({ thread, group, score });
   }
-  picks.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || b.score - a.score || b.thread.at.localeCompare(a.thread.at));
+  picks.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || b.score - a.score || timeOf(b.thread) - timeOf(a.thread));
   return picks.slice(0, THREAD_PICKS_MAX);
 }

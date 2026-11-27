@@ -241,9 +241,9 @@ export function InboxComposerField({
   const [hashShown, setHashShown] = useState(false);
   const hashMenuShown = hashMenu !== null && hashShown;
   // `[[` names a thread (issue #4102): a reply's field only, and the pick is the thread mention a drag puts in.
-  const threadPick = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, replace: threadMentions.replaceWithMention });
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, replace: threadMentions.replaceWithMention });
   const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
-  const threadMenu = threadPick.menu && !mention.menu && !skills.menu && !hashMenu ? threadPick.menu : null;
+  const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
   const [threadShown, setThreadShown] = useState(false);
   const threadMenuShown = threadMenu !== null && threadShown;
   // The agents can arrive after the person typed `@` (the list is read when the box opens): read the caret then.
@@ -344,7 +344,7 @@ export function InboxComposerField({
           left={(box) => hashtagMenuLeft(textarea, threadMenu.start, box.left, box.width)}
         >
           {(boundary, maxListHeight) => (
-            <ThreadPickerMenu id={threadListboxId} menu={threadMenu} onSelect={threadPick.select} boundary={boundary} prefer={caretMenu?.prefer ?? 'above'} maxListHeight={maxListHeight} />
+            <ThreadPickerMenu id={threadListboxId} menu={threadMenu} onSelect={threadPicker.select} boundary={boundary} prefer={caretMenu?.prefer ?? 'above'} maxListHeight={maxListHeight} />
           )}
         </FloatingSkillMenu>
       ) : null}
@@ -364,7 +364,7 @@ export function InboxComposerField({
           skills.onEdit(kind);
           mention.onEdit(kind);
           hash.onSelect();
-          threadPick.onSelect();
+          threadPicker.onSelect();
         }}
         onKeyDown={(event) => {
           if (tagMenu && tagShown && (event.key === 'Enter' || event.key === 'Tab') && !event.metaKey && !event.ctrlKey && !event.altKey && tagMenu.activeIndex !== null) {
@@ -374,7 +374,7 @@ export function InboxComposerField({
           }
           if (tagMenuShown && mention.onKeyDown(event)) return;
           if (hashMenuShown && hash.onKeyDown(event)) return;
-          if (threadMenuShown && threadPick.onKeyDown(event)) return;
+          if (threadMenuShown && threadPicker.onKeyDown(event)) return;
           if (skillMenuShown && skills.onKeyDown(event)) return;
           if (threadMentions.onKeyDown(event)) return;
           onKeyDown?.(event);
@@ -384,7 +384,7 @@ export function InboxComposerField({
           skills.onSelect();
           mention.onSelect();
           hash.onSelect();
-          threadPick.onSelect();
+          threadPicker.onSelect();
         }}
         placeholder={voiceLive ? '' : placeholder}
         mirrorPaint={voice ? voicePaint(voice.view, voice.session, value) : undefined}

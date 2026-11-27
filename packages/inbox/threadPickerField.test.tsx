@@ -16,7 +16,8 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxComposerField } = (hasDom ? await import('./components/ComposerField') : {}) as typeof import('./components/ComposerField');
-const { resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
+const { mentionsFor, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
+const { resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
 const { inboxKeys } = (hasDom ? await import('./data/keys') : {}) as typeof import('./data/keys');
 
@@ -25,6 +26,9 @@ const HERE = idOf('01JD5HERE');
 const RATE = idOf('01JD5RATE');
 const RATES_API = idOf('01JD5RAPI');
 const COOKIE = idOf('01JD5C00K1E');
+const NIGHTLY = idOf('01JD5N1GHT');
+const SELF = `ibx_${'01JD5SE1F'.padEnd(26, '0')}`;
+const FAR = `ibx_${'01JD5FAR'.padEnd(26, '0')}`;
 
 const row = (id: string, name: string, project: string, over: Partial<InboxListRow> = {}): InboxListRow =>
   ({
@@ -72,6 +76,7 @@ afterEach(() => {
   host = null;
   globalThis.fetch = realFetch;
   resetReplyMentionsForTests();
+  resetMachineRoutes();
 });
 
 function Box() {
@@ -159,6 +164,25 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     key('ArrowDown');
     key('Tab');
     expect(tokens()).toEqual([[`ib-mention-archived:${COOKIE}`, 'Cookie domains in staging']]);
+  });
+
+  test("a linked machine's thread is offered as this machine's are, says its machine, and its mention names that machine", async () => {
+    setSelfMachine(SELF, [
+      { id: SELF, self: true, name: 'MacBook' },
+      { id: FAR, name: 'Mac mini', marks: ['agent-read'], both_ways: true, list_cursor: 3 },
+    ]);
+    client.setQueryData(inboxKeys.list(), {
+      sections: [{ threads: [row(HERE, 'Retry worker', 'web', { machine: SELF } as Partial<InboxListRow>), row(NIGHTLY, 'Nightly build on the mini', 'web', { machine: FAR } as Partial<InboxListRow>)] }],
+    });
+    draw();
+    await type('like [[nightly');
+    expect(titles()).toEqual(['Nightly build on the mini']);
+    // Same project as the reply: only the machine is named.
+    expect(document.querySelector(`[data-thread-pick="${NIGHTLY}"] [data-thread-pick-part="where"]`)?.textContent).toBe('Mac mini');
+    key('ArrowDown');
+    key('Enter');
+    expect(tokens()).toEqual([[`ib-mention:${NIGHTLY}`, 'Nightly build on the mini']]);
+    expect(mentionsFor(HERE, words).map((m) => m.machine)).toEqual([FAR]);
   });
 
   test('Escape closes the list and keeps the words; it opens on no digit, no space and never inside a word', async () => {

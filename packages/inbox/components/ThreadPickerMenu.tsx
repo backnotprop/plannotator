@@ -4,14 +4,14 @@
  * `role="group"`s labelled by their headings (this project, other projects, archived; headings only when more than
  * one group shows), option ids `<id>-option-<flat index>` for the field's `aria-activedescendant`.
  *
- * A row: the mark the thread list draws for the thread (Settings → Rows: the letter avatar, else the agents' tiles,
- * none when agent icons are hidden), its title, where it is (the project when it is not the reply's, the machine when
- * it is a linked one's, "Archived"), and how long ago it last moved, quiet, the first to go on a narrow row.
+ * A row: the mark the thread list draws for the thread (`PickMark`), its title, where it is (the project when it is
+ * not the reply's, the machine when it is a linked one's, "Archived"), and how long ago it last moved, quiet. On a
+ * list narrower than 20rem (a container query on the list) the time goes first, before the title is cut.
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { computeMenuPlacement } from '@plannotator/ui/components/SkillReferenceMenu';
-import { useRowMarks } from '../letterMarks';
+import { HueDot, LetterMark, showsThreads, useRowMarks } from '../letterMarks';
 import { useListLook } from '../listLook';
 import { linkedMachineFacts } from '../inboxUrl';
 import { relativeTime } from '../relativeTime';
@@ -19,7 +19,7 @@ import type { ThreadPick, ThreadPickGroup } from '../threadPicker';
 import type { ThreadPickerMenuState } from '../useThreadPicker';
 import { RowAgents, rowScriptOf } from './RowAgents';
 import { RowAvatar } from './rowMarks';
-import { rowAgent } from './rowParts';
+import { rowAgent, titleOf } from './rowParts';
 
 export const THREAD_PICK_GROUP_HEADINGS: Record<ThreadPickGroup, string> = {
   here: 'This project',
@@ -39,10 +39,16 @@ export function threadPickWhere(pick: ThreadPick, replyProject: string | null): 
   return parts.join(' · ');
 }
 
+/**
+ * The mark the list draws for the thread, one per row: a letter mark when Settings → Rows has them on (the avatar,
+ * else the thread's inline tile or its hue dot), else the agents' tiles, none with agent icons hidden.
+ */
 function PickMark({ row }: { row: InboxListRow }) {
   const { marks } = useRowMarks();
   const [look] = useListLook();
   if (marks.style === 'avatar' && marks.what !== 'off') return <RowAvatar row={row} size={24} />;
+  if (marks.style === 'inline' && showsThreads(marks.what)) return <LetterMark name={titleOf(row)} seed={row.thread_id} size={20} />;
+  if (marks.style === 'dot' && showsThreads(marks.what)) return <HueDot seed={row.thread_id} />;
   if (look.hideAgents) return null;
   const agent = rowAgent(row);
   return <RowAgents participants={row.participants} agent={agent} script={rowScriptOf(row, agent, row.project?.name ?? '')} />;
@@ -119,7 +125,7 @@ export function ThreadPickerMenu({
         placement.direction === 'above' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
       }`}
     >
-      <div ref={listRef} data-skill-menu-list="true" className="overflow-y-auto p-1.5 flex flex-col gap-px" style={{ maxHeight: placement.maxListHeight }}>
+      <div ref={listRef} data-skill-menu-list="true" className="@container overflow-y-auto p-1.5 flex flex-col gap-px" style={{ maxHeight: placement.maxListHeight }}>
         {groups.map(({ group, items }) => {
           const headingId = `${id}-group-${group}`;
           return (
@@ -153,7 +159,7 @@ export function ThreadPickerMenu({
                         index === menu.activeIndex ? 'bg-muted' : 'hover:bg-muted/50'
                       }`}
                     >
-                      <span className="ib-tpick-mark shrink-0" aria-hidden="true">
+                      <span className="shrink-0" aria-hidden="true">
                         {row && <PickMark row={row} />}
                       </span>
                       <span data-thread-pick-part="title" className="min-w-0 flex-1 truncate font-medium text-foreground">
@@ -164,7 +170,8 @@ export function ThreadPickerMenu({
                           {where}
                         </span>
                       )}
-                      <span data-thread-pick-part="time" className="ib-tpick-time shrink-0 text-xs text-muted-foreground/80">
+                      {/* The first to go on a narrow list (under 20rem), before the title is cut. */}
+                      <span data-thread-pick-part="time" className="hidden @[20rem]:inline shrink-0 text-xs text-muted-foreground/80">
                         {relativeTime(pick.thread.at, now)}
                       </span>
                     </button>

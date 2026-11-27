@@ -145,7 +145,12 @@ test('an archived thread is offered after the open ones and picks as a grey ment
   await page.keyboard.press('Escape');
   await expect(list(page)).toHaveCount(0);
   await expect(field).toHaveValue('Unlike [[co');
+  // Closed for that `[[`, as the `#` list stays closed for its `#`: typing on does not bring it back.
   await page.keyboard.type('o');
+  await expect(list(page)).toHaveCount(0);
+  // A fresh `[[` opens it again.
+  await field.fill('');
+  await page.keyboard.type('Unlike [[coo');
   await expect(list(page)).toBeVisible();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Tab');

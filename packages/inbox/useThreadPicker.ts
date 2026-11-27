@@ -15,7 +15,7 @@ import { inboxApi } from './api';
 import { useInboxQueryClient } from './data/client';
 import { useListModel } from './data/queries/list';
 import { selfMachineId } from './inboxUrl';
-import { knownMentionRef, mentionRefOf, mentionTitleOf, noteMentionRefs } from './data/threadMentionRefs';
+import { knownMentionRef, mentionRefOf, noteMentionRefs } from './data/threadMentionRefs';
 import { mentionsFor, type MentionRef } from './threadMentions';
 import { findThreadTrigger, pickableThreads, type PickableThread, type ThreadPick } from './threadPicker';
 
@@ -33,15 +33,18 @@ export interface ThreadPickerMenuState {
   start: number;
 }
 
-const pickable = (row: InboxListRow, archived: boolean): PickableThread => ({
-  id: row.thread_id,
-  title: mentionTitleOf(row),
-  project: row.project?.name ?? null,
-  // Only a linked machine's: this machine's own rows name no machine.
-  ...(row.machine && row.machine !== selfMachineId() ? { machine: row.machine } : {}),
-  archived,
-  at: row.last_at,
-});
+/** A list or archived row as the picker's thread: its machine by the mention's own rule (`mentionRefOf`), named only when linked. */
+function toPickableThread(row: InboxListRow, archived: boolean): PickableThread {
+  const ref = mentionRefOf(row);
+  return {
+    id: ref.id,
+    title: ref.title,
+    project: ref.project ?? null,
+    ...(ref.machine && ref.machine !== selfMachineId() ? { machine: ref.machine } : {}),
+    archived,
+    at: row.last_at,
+  };
+}
 
 export function useThreadPicker(options: {
   text: string;
@@ -78,7 +81,7 @@ export function useThreadPicker(options: {
     const add = (row: InboxListRow, isArchived: boolean) => {
       if (byId.has(row.thread_id)) return;
       byId.set(row.thread_id, row);
-      threads.push(pickable(row, isArchived));
+      threads.push(toPickableThread(row, isArchived));
     };
     for (const section of list?.sections ?? []) for (const row of section.threads) add(row, false);
     for (const row of list?.snoozed ?? []) add(row, false);
@@ -86,7 +89,13 @@ export function useThreadPicker(options: {
     return { byId, threads };
   }, [list, archived.data]);
 
-  const replyProject = useMemo(() => (trigger && replyThread !== undefined ? (knownMentionRef(client, replyThread)?.project ?? null) : null), [client, list, replyThread, trigger !== null]);
+  // The reply's own thread as the window holds it (the list, else the open thread's own read); a new list read can
+  // name its project, hence `list`.
+  const triggered = trigger !== null;
+  const replyProject = useMemo(
+    () => (triggered && replyThread !== undefined ? (knownMentionRef(client, replyThread)?.project ?? null) : null),
+    [client, list, replyThread, triggered],
+  );
   const picks = useMemo(() => {
     if (!trigger || replyThread === undefined) return [];
     const mentioned = new Set(mentionsFor(replyThread, text).map((m) => m.thread_id));

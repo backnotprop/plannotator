@@ -53,6 +53,8 @@ test('a tighter match scores higher: whole words and word starts before scattere
   const start = fuzzyTitleScore('Ship the docs', 'ship')!;
   const inside = fuzzyTitleScore('Membership docs', 'ship')!;
   expect(start).toBeGreaterThan(inside);
+  // A word later in the title counts when it matches better than the first place the letters appear.
+  expect(fuzzyTitleScore('Prerelease Release', 'rel')!).toBeGreaterThan(fuzzyTitleScore('Prerelease', 'rel')!);
 });
 
 const thread = (id: string, title: string, over: Partial<PickableThread> = {}): PickableThread => ({
@@ -80,6 +82,12 @@ test('this project first, then other projects, then archived; best match first i
     ['msg_b', 'elsewhere'],
     ['msg_a', 'archived'],
   ]);
+});
+
+test('a tie goes to the newer thread by its time, however a machine wrote it', () => {
+  const rows = [thread('msg_old', 'Ship', { at: '2026-11-20T10:00:00.000Z' }), thread('msg_new', 'Ship', { at: '2026-11-21T09:00:00+01:00' })];
+  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProject: 'web', mentioned: new Set() });
+  expect(picked.map((p) => p.thread.id)).toEqual(['msg_new', 'msg_old']);
 });
 
 test('the thread replied in and the threads already mentioned are never offered; a row named twice shows once', () => {
