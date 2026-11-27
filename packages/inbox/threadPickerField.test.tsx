@@ -79,25 +79,26 @@ afterEach(() => {
   resetMachineRoutes();
 });
 
-function Box() {
+/** A reply box; `reply: false` is a field that takes no thread mentions (New message, a comment). */
+function Box({ reply = true }: { reply?: boolean }) {
   const [value, setValue] = useState('');
   words = value;
   return (
     <QueryClientProvider client={client}>
       <div className="pn-inbox">
         <div className="ib-rbox">
-          <InboxComposerField value={value} onChange={setValue} placeholder="Write a reply" ariaLabel="Reply" destination="your reply" mentionThread={HERE} textareaRef={{ current: null }} />
+          <InboxComposerField value={value} onChange={setValue} placeholder="Write a reply" ariaLabel="Reply" destination="your reply" mentionThread={reply ? HERE : undefined} textareaRef={{ current: null }} />
         </div>
       </div>
     </QueryClientProvider>
   );
 }
 
-function draw() {
+function draw(reply = true) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Box />));
+  act(() => root!.render(<Box reply={reply} />));
 }
 
 const field = () => document.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -105,13 +106,13 @@ const list = () => document.querySelector<HTMLElement>('[data-thread-picker]');
 const titles = () => [...document.querySelectorAll('[data-thread-pick]')].map((o) => o.querySelector('[data-thread-pick-part="title"]')?.textContent);
 const tokens = () => [...document.querySelectorAll('[data-skill-ref-token^="ib-mention"]')].map((t) => [t.getAttribute('data-skill-ref-token'), t.textContent]);
 
-/** The person's typing: the field's words become `text`, the caret at their end. */
-async function type(text: string) {
+/** The person's typing: the field's words become `text`, the caret at their end (or at `caret`). */
+async function type(text: string, caret = text.length) {
   await act(async () => {
     const el = field();
     el.focus();
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
-    el.setSelectionRange(text.length, text.length);
+    el.setSelectionRange(caret, caret);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 0));
   });
@@ -149,6 +150,29 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     // Mentioned once: the next `[[` offers it no more.
     await type(`${words}and [[rate`);
     expect(titles()).toEqual(['Rate card for the API']);
+  });
+
+  test('a pick inside punctuation, with words after it, stays where it was typed: no space after the opener, none before the closer', async () => {
+    draw();
+    const text = 'see ([[rate) ok';
+    await type(text, text.indexOf(')'));
+    key('ArrowDown');
+    key('Enter');
+    expect(words).toBe('see (Rate limit for the public API) ok');
+    expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
+  });
+
+  test('a field that takes no thread mentions opens nothing; a reply box reads the archived threads only once `[[` is typed', async () => {
+    draw(false);
+    await type('see [[rate');
+    expect(list()).toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+    draw();
+    await type('see the rate limit');
+    expect(archivedReads).toBe(0);
+    await type('see [[rate');
+    expect(archivedReads).toBe(1);
   });
 
   test('archived threads are offered, marked Archived, and paint grey once picked', async () => {

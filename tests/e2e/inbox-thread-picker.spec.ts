@@ -138,9 +138,11 @@ test('an archived thread is offered after the open ones and picks as a grey ment
   await field.fill('');
   await page.keyboard.type('Unlike [[co');
   await expect(list(page)).toBeVisible();
-  // "Cache warmup plan" is the thread replied in: never offered.
-  await expect(titles(page)).toHaveText(['Cookie domains in staging']);
-  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['Archived']);
+  // The open thread of another project first, the archived one after it ("Cache warmup plan" is the thread replied in:
+  // never offered).
+  await expect(titles(page)).toHaveText(['Rate card for the API', 'Cookie domains in staging']);
+  await expect(list(page).locator('[data-thread-pick-heading]')).toHaveText(['Other projects', 'Archived']);
+  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['api', 'Archived']);
   await shot(page, '04-archived-dark.png');
   await page.keyboard.press('Escape');
   await expect(list(page)).toHaveCount(0);
@@ -151,7 +153,7 @@ test('an archived thread is offered after the open ones and picks as a grey ment
   // A fresh `[[` opens it again.
   await field.fill('');
   await page.keyboard.type('Unlike [[coo');
-  await expect(list(page)).toBeVisible();
+  await expect(titles(page)).toHaveText(['Cookie domains in staging']);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Tab');
   await expect(page.locator(`.ib-rbox [data-skill-ref-token="ib-mention-archived:${threads.cookie}"]`)).toHaveCount(1);

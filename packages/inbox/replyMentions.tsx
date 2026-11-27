@@ -239,7 +239,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
 
   /** Put mentions in at `where` (an offset; null: the caret when the field has focus, else the end of the words). */
   const putIn = useCallback(
-    (refs: readonly MentionRef[], where: number | null) => {
+    (refs: readonly MentionRef[], where: number | null, typed = false) => {
       const field = fieldRef.current;
       if (!field || field.readOnly || field.disabled) return false;
       const now = field.value;
@@ -255,8 +255,9 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       const replyProject = knownMentionRef(client, threadId)?.project ?? null;
       const labels = fresh.map((ref) => mentionLabel(ref, replyProject));
       const focused = field.ownerDocument.activeElement === field;
-      const spot = live.current.voiceLive ? now.length : where ?? (focused ? field.selectionEnd : now.length);
-      const put = withMentionsAt(now, besideMentions(now, snapToWordEnd(now, spot), mentionsFor(threadId, now)), labels);
+      // A typed pick (the `[[` picker) goes exactly where the person typed it, dictation or not; a drop or a menu snaps.
+      const spot = typed && where !== null ? where : live.current.voiceLive ? now.length : where ?? (focused ? field.selectionEnd : now.length);
+      const put = withMentionsAt(now, besideMentions(now, typed ? spot : snapToWordEnd(now, spot), mentionsFor(threadId, now)), labels, typed);
       // Typed in first (the field's onChange moves the mentions already there), then the new ones join at their ranges.
       typeIn(field, put.at, put.insert, put.caret);
       if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
@@ -276,7 +277,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       const field = fieldRef.current;
       if (off || !field || field.readOnly || field.disabled) return;
       typeOut(field, from, to);
-      putIn([ref], from);
+      putIn([ref], from, true);
     },
     [fieldRef, off, putIn],
   );

@@ -20,7 +20,7 @@
  * keep their meaning and the host's own `onKeyDown` gets everything else.
  * With no skills installed (or the route missing) `/` and `$` are plain text.
  *
- * Where a picker (`/`, `#` or `@`) opens: never inside the field's own boxes (FloatingSkillMenu portals it out, so no
+ * Where a picker (`/`, `#`, `[[` or `@`) opens: never inside the field's own boxes (FloatingSkillMenu portals it out, so no
  * scrolling foot or stacking context can cut or cover it; #3427). By default it hangs off the field's own box (the
  * reply box, two lines tall, so that is at the caret), inside the room the person really sees (the visual viewport,
  * under the thread's header). A tall field in a modal dialog (compose) passes `caretMenu`: the picker then opens at
