@@ -270,6 +270,17 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
   const putInRef = useRef(putIn);
   putInRef.current = putIn;
 
+  /** The `[[` picker's pick (useThreadPicker.ts): the typed `[[query` (`[from, to)`) goes, and the mention goes in there. */
+  const replaceWithMention = useCallback(
+    (ref: MentionRef, from: number, to: number) => {
+      const field = fieldRef.current;
+      if (off || !field || field.readOnly || field.disabled) return;
+      typeOut(field, from, to);
+      putIn([ref], from);
+    },
+    [fieldRef, off, putIn],
+  );
+
   // The reply the person writes in is the one a phone's Mention in reply goes to, until they empty it.
   useEffect(() => {
     if (off || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
@@ -405,7 +416,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
     </>
   );
   const describedBy = [standing.length > 0 ? describedId : null, unreadable.length > 0 ? noteId : null].filter(Boolean).join(' ') || undefined;
-  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy };
+  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy, replaceWithMention };
 }
 
 /** A spot inside a mention's label moves to the label's nearer edge: nothing goes in inside a token. */
