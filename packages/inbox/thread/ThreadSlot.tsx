@@ -9,6 +9,7 @@ import { NotificationAsk } from '../components/NotificationAsk';
 import { ThreadPane } from '../components/Thread';
 import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
+import { ThreadFoot } from './ThreadFoot';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
 import type { HeldThread } from '../data/apply/record';
@@ -138,8 +139,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ) : null}
             </>
           }
-          // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
-          footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
+          footNote={<ThreadFoot threadId={thread.thread_id} reconnect={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine} />}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
           codeReview={settings?.code_review?.on === true}

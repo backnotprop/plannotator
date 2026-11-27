@@ -79,6 +79,8 @@
 @import "../../packages/inbox/grid/grid.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
+/* The background-work strip above a thread's reply box (packages/inbox/taskStrip.css). */
+@import "../../packages/inbox/taskStrip.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */
 @import "../../packages/inbox/parts/RunBlocks/runBlocks.css";
 /* The thread's tick rail and its card (packages/inbox/parts/ThreadTickRail.tsx). */
