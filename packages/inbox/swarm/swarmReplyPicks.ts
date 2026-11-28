@@ -22,7 +22,7 @@ export interface SwarmReplyPicks {
   ticks: (row: RecipientRow) => boolean;
   /** A tap on a row that `ticks`: tick or untick it. */
   onRow: (row: RecipientRow) => void;
-  /** Whether a tap on a row that `ticks` does anything (ticked, or room for one more). */
+  /** Whether a tap on a row that `ticks` does anything (ticked, room for one more, or it replaces a chosen start row). */
   can: (row: RecipientRow) => boolean;
 }
 
@@ -49,6 +49,9 @@ export function swarmReplyPicks(input: {
   const all = swarmAllIds(rows);
   const allOn = all.length > 0 && all.every((id) => chosen.includes(id));
   const addable = (row: RecipientRow) => canAddRecipient(row, chosen, rows, max);
+  // A start row takes the reply alone: a tap on an agent that can take it alone makes that agent the one, as on main.
+  const startChosen = rows.some((r) => r.start && chosen.includes(r.session));
+  const replaces = (row: RecipientRow) => startChosen && tickable(row) && row.alone !== false && !chosen.includes(row.session);
   const change = (next: readonly string[]) => {
     if (next.join('\n') !== chosen.join('\n')) input.onChange(next);
   };
@@ -68,8 +71,9 @@ export function swarmReplyPicks(input: {
     },
     ticks: tickable,
     onRow: (row) => {
-      if (tickable(row) && (chosen.includes(row.session) || addable(row))) change(input.toggle(row));
+      if (replaces(row)) change([row.session]);
+      else if (tickable(row) && (chosen.includes(row.session) || addable(row))) change(input.toggle(row));
     },
-    can: (row) => chosen.includes(row.session) || addable(row),
+    can: (row) => chosen.includes(row.session) || addable(row) || replaces(row),
   };
 }

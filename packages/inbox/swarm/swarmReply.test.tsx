@@ -9,6 +9,7 @@
  * - a swarm one agent grew (`swarm join --for`) with no list, or one listing a member the Inbox cannot reach;
  * - an ended agent's row behaving as a checkbox that unticks the others in an open list, or Select all keeping an ended
  *   default ticked;
+ * - a chosen start row leaving a live agent's row disabled, where main's one tap makes that agent the one;
  * - any of it reaching a thread that is not a swarm, or a swarm thread while Swarm is off (main's list there);
  * - a phone's reply to several agents in a swarm thread not drawn as New message's several-agents button.
  *
@@ -525,3 +526,45 @@ test.skipIf(!hasDom)('a phone: a swarm one agent grew has the sheet, and an ende
   await until(() => !list(), 'the sheet closed');
   expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_pi');
 });
+
+/**
+ * Claude Code (the asker) and Pi ended; Codex is live; the machine can start Claude Code, so the list has a start row.
+ * Its read of the sessions route answers the asker ended and carries the launch block.
+ */
+function askerEndedCanStart() {
+  taggable = [live('ses_codex', 'codex')];
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method !== 'POST' && path.includes('/sessions')) {
+      const read = (await (await base(input, init)).json()) as Record<string, unknown>;
+      const asked = new URL(path, 'http://inbox.test').searchParams.get('asker');
+      const launch = { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: 'harbor', root: PROJECT.root, exists: true }] };
+      return Response.json({ ...read, ...(path.startsWith('/api/inbox/sessions') ? { launch } : {}), ...(asked ? { asker: { session: asked, live: asked === 'ses_codex' } } : {}) });
+    }
+    return base(input, init);
+  }) as typeof fetch;
+}
+
+for (const phone of [false, true]) {
+  test.skipIf(!hasDom)(`${phone ? 'a phone' : 'a computer'}: the start row picked, a live agent's row still takes the reply alone with one tap, and Send goes to it once`, async () => {
+    askerEndedCanStart();
+    act(() => adoptSwarmOn(true));
+    const el = await render(thread(), phone);
+    await write(el, 'Codex, take this one.');
+    await openList(el);
+    await until(() => !!document.querySelector('[data-recipient-start]'), 'the start row');
+    const start = document.querySelector('[data-recipient-start]') as HTMLElement;
+    await tap(phone ? start : (start.querySelector('.ib-rpick-name') as HTMLElement));
+    await until(() => !list() && control(el).getAttribute('data-recipient-chosen') === 'new:claude-code', 'the start row chosen');
+    await openList(el);
+    const codex = (phone ? document.querySelector('[data-recipient-row="ses_codex"]') : pick('ses_codex')) as HTMLElement;
+    expect(phone ? codex.getAttribute('aria-disabled') : String((codex as HTMLButtonElement).disabled)).toBe(phone ? null : 'false');
+    await tap(codex);
+    expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_codex');
+    await send(el);
+    expect(replies().length).toBe(1);
+    expect(replies()[0]!.body.to).toEqual({ host: 'codex', session: 'ses_codex' });
+    expect(tagSessions(replies()[0]!)).toEqual([]);
+  });
+}
