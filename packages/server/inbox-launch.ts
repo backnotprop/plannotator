@@ -1262,8 +1262,10 @@ ${result.text}`);
     memo.seenLive = false;
     const attempt = memo.respawn;
     options.onChange();
-    // One that runs in Rex starts again in a new Rex tab, as the same session.
-    void (inboxLaunchInRex(launch) && host.rexCommand ? resumeInRex(root, host, launch) : host.resume(launch))
+    // One that runs in Rex starts again in a new Rex tab, as the same session. A resumed session of the person's
+    // (`adopted_session`) never while a process still runs it elsewhere, as at its first start (`adoptHeld`).
+    void (launch.adopted_session ? adoptHeld(launch, host) : Promise.resolve(null))
+      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : inboxLaunchInRex(launch) && host.rexCommand ? resumeInRex(root, host, launch) : host.resume(launch)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
@@ -2410,7 +2412,8 @@ ${result.text}`);
       if (!host || launch.session_ref) return false;
       if (starting.has(launch.id)) return true;
       if (!launch.error) return false;
-      void run(store.settleLaunch(root.id, { error: null }), host, true);
+      // The start never ran (as `tryAgain`'s): its first real start, never "Starting … again".
+      void run(store.settleLaunch(root.id, { error: null }), host, false);
       return true;
     },
 

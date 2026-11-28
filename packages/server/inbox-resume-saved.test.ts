@@ -188,6 +188,20 @@ describe("the saved line's Resume", () => {
     expect(w.takeAll()).toEqual(["Go ahead."]);
   });
 
+  test("pressed again after a failed start: the line says Starting, never Starting again (that start is its first)", async () => {
+    const w = setup();
+    w.fake.faults.resumeFails = "fake-agent is not on the Inbox's PATH.";
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    w.fake.faults.resumeFails = null;
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    const run = await w.launch.runOf(saved.thread_id);
+    expect(run?.state).toBe("starting");
+    expect(run?.again).toBe(false);
+  });
+
   test("nothing starts or is written for an agent that can't resume from outside, a session still there, or a linked machine's bare call", async () => {
     const plain = setup({ adopts: false });
     const saved = plain.reply("r1", "Go.");
@@ -430,6 +444,38 @@ describe("checked again where it could be stale", () => {
     expect(w.store.message(saved.id)!.launch!.error!.text).toContain("still running this session somewhere else");
     expect(w.fake.calls).toEqual([]);
     expect(w.store.pendingReplies(SESSION).map((m) => m.id)).toEqual([saved.id]);
+  });
+
+  test("never a second writer on a later reply: reopened elsewhere after it ended, the reply's restart and Try again fail as the first start does", async () => {
+    let clock = Date.now();
+    let listing = "";
+    const w = setup({ adopts: true, now: () => clock, listing: async () => listing });
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    expect(w.takeAll()).toEqual(["Go."]);
+    // It ended (past its start's grace, not live), and the person reopened it in a terminal of theirs.
+    clock += 61_000;
+    listing = `  4242     1 ${FAKE} --session ${SESSION}\n`;
+    const failedLine = async () => {
+      for (let i = 0; i < 100; i++, await Bun.sleep(5)) if ((await w.launch.runOf(saved.thread_id))?.state === "failed") break;
+      // Its restart has settled (Try again refuses while one is under way).
+      await Bun.sleep(20);
+      return w.launch.runOf(saved.thread_id);
+    };
+    w.reply("r2", "One more thing.");
+    expect((await failedLine())?.cause).toContain("still running this session somewhere else");
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+    const id = w.store.message(saved.id)!.launch!.id;
+    const retry = () => w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/retry`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), `/api/inbox/launch/${id}/retry`, "local");
+    expect((await retry())!.status).toBe(200);
+    expect((await failedLine())?.cause).toContain("still running this session somewhere else");
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+    // Quit there: Try again resumes it.
+    listing = "";
+    expect((await retry())!.status).toBe(200);
+    await until(() => w.fake.calls.length === 2);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`, `resume ${SESSION}`]);
   });
 
   test("Delete of a resumed session (after it took, or while it starts) stops the Inbox's own process, never removes the person's session", async () => {
