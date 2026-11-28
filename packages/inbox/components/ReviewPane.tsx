@@ -164,13 +164,13 @@ function chapterOf(chapters: readonly { diffs: readonly { file: string }[] }[], 
 }
 
 export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted, onAsk, codeReview: codeReviewHere, chapterDiagrams = true, onWriteReply, at = null, onLanded, outbox }: ReviewPaneProps) {
-  const state = useGuideState(thread, message);
+  const state = useGuideState(thread, message, outbox);
   // Moves when a linked machine's marks arrive: a review opened before the merged list was read gets its reads then.
   const linkedRev = useLinkedReadsRev();
   // The Inbox that holds the review decides: a linked machine's, as it answered with the snapshot (an older one says
   // nothing: this computer's, as before), so nothing shows that its Inbox would refuse.
   const codeReview = ownerSwitch(message.id, codeReviewHere, state.codeReviewThere ?? codeReviewHere);
-  const { snapshot, error, reviewed, saveError, setSaveError, records, setRecords, commentsRead, comments, selectedId, setSelectedId, readOnly, changeReviewed, remove, edit, showComment, readerComments: stateComments, fileContents } = state;
+  const { snapshot, error, reviewed, saveError, setSaveError, held, records, setRecords, commentsRead, comments, selectedId, setSelectedId, readOnly, changeReviewed, remove, edit, showComment, readerComments: stateComments, fileContents } = state;
   // Code review's own review: the agent sent it as one (`review: true`) while Code review is on. A guide, or a review
   // while Code review is off, reads with none of it: no verdict, Viewed ticks or Post. With Code review off the server
   // refuses the verdict, Viewed ticks and posting; the rest is the window's choice.
@@ -953,11 +953,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
               )}
             </div>
           )}
-          {(saveError || sendError) && (
-            <div className="ib-error ib-gerror" role="alert">
-              {sendError ?? saveError}
-            </div>
-          )}
+          {held.view(sendError ?? saveError, (text) => <div className="ib-error ib-gerror" role="alert">{text}</div>, 'ib-rv-held')}
           {heldLine && viewedProp && (
             <div className="ib-rv-held" data-review-held="">
               <OutboxStateLine line={heldLine} machine={viewedMachine as Pick<MachineView, 'state'> | null} />
