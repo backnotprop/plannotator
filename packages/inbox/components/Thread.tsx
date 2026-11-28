@@ -3614,7 +3614,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
-  const takingBack = takeBack.state?.id === last.id && takeBack.state.busy;
+  const takingBack = (takeBack.state?.id === last.id && takeBack.state.busy) || (sendNowState?.id === last.id && sendNowState.busy) || sendHeld.now.waiting, sendingNow = takingBack; // one write for the reply at a time: Take back and Send now both busy while either is on its way (held too)
 
   // Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask.
   const { state: handoffUndo, undo: undoHandoff, held: handoffHeld } = useHandoffUndo(onChanged, announce, footHeld.scope);
@@ -5150,7 +5150,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                       {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <span className="ib-dl-text">{delivered.text}</span>}
                       {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                       {delivered.sendNow && (
-                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendNowState?.id === last.id && sendNowState.busy} onClick={() => void sendNow()}>
+                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
                           Send now
                         </button>
                       )}
@@ -5182,7 +5182,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     wait={delivered.wait}
                     name={ownerLineName}
                     onSendNow={delivered.sendNow ? () => void sendNow() : null}
-                    sending={sendNowState?.id === last.id && sendNowState.busy}
+                    sending={sendingNow}
                     onTakeBack={takeBackLast}
                     takingBack={takingBack}
                     restart={restart}
@@ -5211,7 +5211,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                           type="button"
                           className="ib-sendnow"
                           data-send-now=""
-                          disabled={sendNowState?.id === last.id && sendNowState.busy}
+                          disabled={sendingNow}
                           onClick={() => void sendNow()}
                         >
                           Send now
