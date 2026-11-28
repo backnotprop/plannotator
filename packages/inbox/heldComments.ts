@@ -1,35 +1,26 @@
 /**
- * A file's own comment row (an image's, a film's, an HTML page's) whose comment is on its way to the linked computer
- * the thread lives on (a `202` held write), or came back refused: kept here from that answer until the comment is
- * listed, so its words, drawing and files outlive the box (the file closing, the phone's pin card closing, a thread
- * switch, a reload) and a press again is the same comment (its id, and with the same words its very write).
+ * The comments of a file's own row (a picture's, a film's) on their way to the linked computer the thread lives on
+ * (a `202` held write). Each is remembered by what was sent (its words, drawing, moment and files), with its
+ * annotation id and its write's idempotency key, until that write (by its key) lands or is refused. A press whose
+ * row holds exactly what one of them sent is that write again; any other press is a new comment (heldRowComment.ts).
  *
- * Kept in this window's memory and in sessionStorage, as the Ask box's unsent words are (ask/askWords.ts): a reload in
- * this tab keeps them. One per file (`fileDraftKey`): a row has one box.
+ * Kept in this window's memory and in sessionStorage (a reload in this tab keeps them, as the Ask box's unsent words:
+ * ask/askWords.ts), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
  */
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import type { InboxUpload } from '@plannotator/core/inbox-types';
-import type { MachineView, OutboxView } from './api';
 import { keepFileDrafts, peekFileDrafts } from './fileCommentDrafts';
 
 /** What the row held as it was pressed: its words, a drawing, a film's moment, the files added to it. */
 export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; files: readonly InboxUpload[] };
 
-export type HeldComment = {
-  file: string;
-  /** The comment as it was sent: its id is the row's comment's until it is listed. */
-  annotation: Annotation;
-  /** Its write's idempotency key while that write is unsettled; null once refused (a press again is a new write). */
-  key: string | null;
-  /** The outbox entry and its machine as the `202` named them, to say the status again after a reload. */
-  outbox: OutboxView | null;
-  machine: Pick<MachineView, 'name' | 'state'> | null;
-  row: HeldRow;
-};
+/** `at`: when it was first pressed. `boxed`: the box still holds it (a reload puts it back; emptied by hand, not). */
+export type HeldComment = { annotation: Annotation; key: string; row: HeldRow; at: number; boxed: boolean };
 
-const PREFIX = 'plannotator-inbox-held-comment:';
-const memory = new Map<string, HeldComment>();
-const listeners = new Set<(landed: HeldComment) => void>();
+const KEEP_MS = 7 * 24 * 3600_000;
+const PREFIX = 'plannotator-inbox-held-comments:';
+const memory = new Map<string, readonly HeldComment[]>();
+const listeners = new Set<(file: string, landed: HeldComment) => void>();
 
 function storage(): Storage | null {
   try {
@@ -39,76 +30,73 @@ function storage(): Storage | null {
   }
 }
 
-/** The file's held (or refused) row comment, if any. */
-export function heldComment(file: string): HeldComment | null {
-  const kept = memory.get(file);
-  if (kept) return kept;
-  try {
-    const raw = storage()?.getItem(PREFIX + file);
-    const parsed = raw ? (JSON.parse(raw) as HeldComment) : null;
-    if (parsed && parsed.file === file && parsed.annotation && typeof parsed.annotation.id === 'string') {
-      memory.set(file, parsed);
-      return parsed;
+/** The file's row comments still on their way (or not heard of since: refused while no pane followed them). */
+export function heldComments(file: string): readonly HeldComment[] {
+  let kept = memory.get(file);
+  if (!kept) {
+    try {
+      const parsed: unknown = JSON.parse(storage()?.getItem(PREFIX + file) ?? '[]');
+      kept = Array.isArray(parsed) ? (parsed as HeldComment[]).filter((one) => typeof one?.key === 'string' && typeof one.annotation?.id === 'string') : [];
+    } catch {
+      kept = [];
     }
-  } catch {
-    // Unreadable: nothing waits.
+    memory.set(file, kept);
   }
-  return null;
+  return kept.filter((one) => Date.now() - one.at < KEEP_MS);
 }
 
-export function keepHeldComment(comment: HeldComment): void {
-  memory.set(comment.file, comment);
+function write(file: string, list: readonly HeldComment[]): void {
+  memory.set(file, list);
   try {
-    storage()?.setItem(PREFIX + comment.file, JSON.stringify(comment));
+    if (list.length > 0) storage()?.setItem(PREFIX + file, JSON.stringify(list));
+    else storage()?.removeItem(PREFIX + file);
   } catch {
-    // Storage full or off: the window's memory still has it.
+    // Storage full or off: the window's memory still has them.
   }
 }
 
-export function dropHeldComment(file: string, id?: string): void {
-  const kept = heldComment(file);
-  if (!kept || (id !== undefined && kept.annotation.id !== id)) return;
-  memory.delete(file);
-  try {
-    storage()?.removeItem(PREFIX + file);
-  } catch {
-    // Off: nothing was kept there.
-  }
+/** Held (again): remembered under its key, from its first press. */
+export function keepHeldComment(file: string, comment: HeldComment): void {
+  const list = heldComments(file);
+  const was = list.find((one) => one.key === comment.key);
+  write(file, [...list.filter((one) => one !== was), { ...comment, at: was?.at ?? comment.at }]);
+}
+
+/**
+ * The write under `key` settled: it waits no more. Landed: the file's kept row draft that is still exactly it goes
+ * too (the box was closed), and a row on screen that holds exactly it empties (`onHeldCommentLanded`).
+ */
+export function settleHeldComment(file: string, key: string, landed: boolean): void {
+  const list = heldComments(file);
+  const done = list.find((one) => one.key === key);
+  if (!done) return;
+  write(file, list.filter((one) => one !== done));
+  if (!landed) return;
+  const waiting = peekFileDrafts(file);
+  const rest = waiting.filter((draft) => !(draft.kind === 'row' && sameRow(draft, done.row)));
+  if (rest.length !== waiting.length) keepFileDrafts(file, rest);
+  for (const listener of [...listeners]) listener(file, done);
+}
+
+/** The box holds `row` now: each comment is put back by a reload only while the box holds exactly it. */
+export function boxHolds(file: string, row: HeldRow): void {
+  const list = heldComments(file);
+  if (list.every((one) => one.boxed === sameRow(row, one.row))) return;
+  write(file, list.map((one) => ({ ...one, boxed: sameRow(row, one.row) })));
 }
 
 /** Whether the row holds exactly what was pressed (same words, drawing, moment and files). */
 export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
   const ids = (files: readonly InboxUpload[] | undefined) => (files ?? []).map((file) => file.upload_id).join('\u0000');
-  return a.text === b.text && (a.markup?.path ?? null) === (b.markup?.path ?? null) && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
+  const sameMarkup = (a.markup?.path ?? null) === (b.markup?.path ?? null);
+  return a.text === b.text && sameMarkup && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
 }
 
-/** A row's comment box listens: a held comment landed (`heldCommentLanded`). */
-export function onHeldComment(listener: (landed: HeldComment) => void): () => void {
+export function onHeldCommentLanded(listener: (file: string, landed: HeldComment) => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
-}
-
-/**
- * The comment of `file` with id `id` landed: it is listed, so it waits no more, and the file's kept row draft that is
- * still exactly those words goes too (the box was closed). A row on screen clears itself (`onHeldComment`).
- */
-export function heldCommentLanded(file: string, id: string): void {
-  const kept = heldComment(file);
-  if (!kept || kept.annotation.id !== id) return;
-  dropHeldComment(file, id);
-  const waiting = peekFileDrafts(file);
-  const rest = waiting.filter((draft) => !(draft.kind === 'row' && sameRow(draft, kept.row)));
-  if (rest.length !== waiting.length) keepFileDrafts(file, rest);
-  for (const listener of [...listeners]) listener(kept);
-}
-
-/** Refused (or never sent): the words stay (in the box, the file's kept draft and here); a press again is a new write of the same comment. */
-export function heldCommentRefused(file: string, id: string): void {
-  const kept = heldComment(file);
-  if (!kept || kept.annotation.id !== id || kept.key === null) return;
-  keepHeldComment({ ...kept, key: null, outbox: null });
 }
 
 /** For tests: a reload (this window's memory starts clean; sessionStorage stays). */
@@ -118,7 +106,7 @@ export function forgetHeldCommentsInMemory(): void {
 
 /** For tests: forget every held comment of this window (sessionStorage's too). */
 export function clearHeldComments(): void {
-  for (const file of [...memory.keys()]) dropHeldComment(file);
+  memory.clear();
   try {
     const store = storage();
     if (!store) return;

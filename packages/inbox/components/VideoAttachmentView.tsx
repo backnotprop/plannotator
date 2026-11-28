@@ -140,8 +140,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const late = files.flying();
     return readOnly || (sentWords.current === text && kept.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, time: pinned, frame: frameRef.current?.blob ?? null, files: kept, late };
   });
-  // A comment of this row on its way to another computer (or refused there) is back in it after a reload too (its
-  // frame rides the comment as sent).
+  // A comment of this row on its way to another computer is back in it after a reload too (its frame rides the
+  // comment as sent, and a press of exactly it sends that comment again).
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
   const [start] = useState(() => heldRowStart(file, waiting, annotations));
   const [text, setText] = useState(start?.text ?? '');
@@ -161,7 +161,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   });
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
-  /** The id the last press sent (a press again of a waiting comment is that comment). */
+  /** The id the last press sent (a press again of a held comment is that comment). */
   const sentId = useRef('');
   /** `held`: the drawing and moment the row holds as it is pressed; absent for a note onto a comment already listed. */
   const sendRow = async (made: Annotation, held?: { markup: ImageAttachment | null; time: number }) => {
@@ -301,7 +301,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   markupNow.current = markup;
   const pinnedNow = useRef(pinned);
   pinnedNow.current = pinned;
-  const heldRow = useHeldRow(file, annotations, readOnly, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), () => reset(), onSave);
+  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), () => reset());
   useEffect(() => heldRow.typed({ text, markup, time: pinned, files: files.kept() }));
 
   const shownTime = pinned ?? current;

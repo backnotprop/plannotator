@@ -155,14 +155,14 @@ export function ImageAttachmentView({
     const late = commentFiles.flying();
     return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, files, late };
   });
-  // A comment of this row on its way to another computer (or refused there) is back in it after a reload too.
+  // A comment of this row on its way to another computer is back in it after a reload too.
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
   const [start] = useState(() => heldRowStart(file, waiting, annotations));
   const [text, setText] = useState(start?.text ?? suggestion ?? '');
   const [markup, setMarkup] = useState<ImageAttachment | null>(start?.markup ?? null);
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
-  /** The id the last press sent (a press again of a waiting comment is that comment). */
+  /** The id the last press sent (a press again of a held comment is that comment). */
   const sentId = useRef('');
   /** `drawn`: the drawing the row holds as it is pressed; undefined for a note onto a comment already listed. */
   const sendRow = async (made: Annotation, drawn?: ImageAttachment | null) => {
@@ -252,14 +252,12 @@ export function ImageAttachmentView({
   const heldRow = useHeldRow(
     file,
     annotations,
-    readOnly,
     () => ({ text: textNow.current, markup: markupNow.current, files: commentFiles.kept() }),
     () => {
       setText('');
       setMarkup(null);
       commentFiles.clear();
     },
-    onSave,
   );
   useEffect(() => heldRow.typed({ text, markup, files: commentFiles.kept() }));
   const wide = natural !== null && natural.width > natural.height * WIDE_IMAGE_RATIO;
