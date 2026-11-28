@@ -16,7 +16,8 @@ import { isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { addedToComment, markupOf, markupWords, noteOnto } from '../markup';
 import { useCommentFiles } from '../commentFiles';
 import { DRAWING_SCREEN, KeptMarkup, markupAddedToast, OverWindow, type Notice } from './Markup';
-import { useRowDraft } from '../fileCommentDrafts';
+import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
+import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { markImageComposer } from '../pageMarks';
 import { AudioScrub, useAudioPeaks } from './AudioPlayer';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
@@ -99,7 +100,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   readOnly: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
   onError: (message: string) => void;
   phone?: boolean;
   /** A still to show before it plays; absent: the film's first frame. */
@@ -138,16 +140,20 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const late = files.flying();
     return readOnly || (sentWords.current === text && kept.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, time: pinned, frame: frameRef.current?.blob ?? null, files: kept, late };
   });
-  const [text, setText] = useState(waiting?.text ?? '');
-  const [pinned, setPinned] = useState<number | null>(waiting?.time ?? null);
-  const [frame, setFrame] = useState<Frame | null>(() => (waiting?.frame ? { blob: waiting.frame, url: URL.createObjectURL(waiting.frame) } : null));
-  const [markup, setMarkup] = useState<ImageAttachment | null>(waiting?.markup ?? null);
+  // A comment of this row on its way to another computer (or refused there) is back in it after a reload too (its
+  // frame rides the comment as sent).
+  const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
+  const [start] = useState(() => heldRowStart(file, waiting, annotations));
+  const [text, setText] = useState(start?.text ?? '');
+  const [pinned, setPinned] = useState<number | null>(start?.time ?? null);
+  const [frame, setFrame] = useState<Frame | null>(() => (start === waiting && waiting?.frame ? { blob: waiting.frame, url: URL.createObjectURL(waiting.frame) } : null));
+  const [markup, setMarkup] = useState<ImageAttachment | null>(start?.markup ?? null);
   // Pictures and files added to the comment (the reply box's paperclip, paste and drop): they go with its words.
   const textNow = useRef(text);
   textNow.current = text;
   const files = useCommentFiles({
-    initial: waiting?.files,
-    late: waiting?.late,
+    initial: start?.files,
+    late: start === waiting ? waiting?.late : undefined,
     phone,
     inCard: fullComposer !== null,
     field: () => textRef.current,
@@ -155,10 +161,15 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   });
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
-  const sendRow = async (annotation: Annotation) => {
+  /** The id the last press sent (a press again of a waiting comment is that comment). */
+  const sentId = useRef('');
+  /** `held`: the drawing and moment the row holds as it is pressed; absent for a note onto a comment already listed. */
+  const sendRow = async (made: Annotation, held?: { markup: ImageAttachment | null; time: number }) => {
     sentWords.current = text;
+    const { annotation, save } = held ? heldRow.write(made, { text, ...held, files: files.kept() }) : { annotation: made, save: undefined };
+    sentId.current = annotation.id;
     const back = files.sending(annotation.images);
-    const ok = await onSave(annotation);
+    const ok = await onSave(annotation, save);
     if (!ok) {
       sentWords.current = null;
       back();
@@ -183,7 +194,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   }, [annotating]);
   const [saving, setSaving] = useState(false);
   /** A phone opens the row from "Comment at 1:42" (open already when it holds kept words). */
-  const [composing, setComposing] = useState(waiting !== null);
+  const [composing, setComposing] = useState(start !== null);
   // The `#t` fragment asks for the first frame, a free poster (a recording has none).
   const mediaUrl = source.videoUrl(attachment, version);
   const src = audio ? mediaUrl : `${mediaUrl}#t=0.001`;
@@ -253,7 +264,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
 
   // Kept words come back at their moment.
   useEffect(() => {
-    if (waiting?.time != null) seek(waiting.time);
+    if (start?.time != null) seek(start.time);
     // Once, as the row mounts with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -286,6 +297,12 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setComposing(false);
     files.clear();
   };
+  const markupNow = useRef(markup);
+  markupNow.current = markup;
+  const pinnedNow = useRef(pinned);
+  pinnedNow.current = pinned;
+  const heldRow = useHeldRow(file, annotations, readOnly, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), () => reset(), onSave);
+  useEffect(() => heldRow.typed({ text, markup, time: pinned, files: files.kept() }));
 
   const shownTime = pinned ?? current;
   const canSave = !saving && !files.uploading && (text.trim() !== '' || markup !== null || files.ready > 0);
@@ -307,16 +324,17 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // A redraw: the comment as it reads now, its frame replaced (and any words typed, as a note).
     const redraw = kept && keptNow ? keptNow : null;
     const time = redraw && kept ? kept.time : pinned ?? videoTimeOf(videoRef.current?.currentTime ?? current);
-    const id = redraw?.id ?? newId();
+    let id = redraw?.id ?? newId();
     // Pictures and files added in the row go with the words typed (with none, they wait for the note).
     const added = words && !files.uploading ? files.images() : [];
     const made = redraw ? ({ ...redraw, text: noteOnto(redraw, words), images: [image, ...addedToComment(redraw)] } as Annotation) : videoCommentAnnotation({ id, name: attachment.name, time, text: markupWords(words, true), frame: image });
-    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made);
+    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, redraw ? undefined : { markup: image, time });
     if (!ok) {
       // Not saved (the error shows): the drawing waits in the row for Comment, as before.
       setMarkup(image);
       return;
     }
+    if (!redraw) id = sentId.current;
     setMarkup(null);
     // Files still uploading did not go with the words: they stay in the row for the next comment.
     if (words) reset(added.length === 0 && (files.uploading || files.ready > 0));
@@ -356,7 +374,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     }
     const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, text: markupWords(text, markup !== null), frame: image });
     const added = files.images();
-    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made);
+    const ok = await sendRow(added.length > 0 ? { ...made, images: [...(made.images ?? []), ...added] } : made, { markup, time });
     setSaving(false);
     if (ok) reset();
   };

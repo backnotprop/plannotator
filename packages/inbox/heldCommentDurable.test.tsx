@@ -51,7 +51,20 @@ const IMAGE: InboxAttachmentState = {
   changed_since_sent: false,
   unavailable: null,
 };
+const FILM: InboxAttachmentState = {
+  ...IMAGE,
+  id: 'att_01KHELDDURABLE0000000FILM',
+  path: '/work/fern-api/harbor-walkthrough.mp4',
+  name: 'harbor-walkthrough.mp4',
+  kind: 'video',
+  media_type: 'video/mp4',
+  duration_ms: 90_000,
+  width: 1280,
+  height: 720,
+};
 const FILE = fileDraftKey(IMAGE.id, 'current');
+/** The file the thread has open. */
+let openId = IMAGE.id;
 const laptop = (): MachineView => ({ id: LAPTOP_ID, name: 'Laptop', self: false, state: 'online', since: '2026-11-20T10:00:00.000Z', reason: null, version: '0.29.7', address: null, both_ways: true, waiting: 0, message_deletions: true });
 
 const thread: InboxThread = {
@@ -73,7 +86,7 @@ const thread: InboxThread = {
       resolved_at: null,
       idempotency_key: null,
       wakes: true,
-      attachments: [IMAGE],
+      attachments: [IMAGE, FILM],
     } as InboxMessageWire,
   ],
 };
@@ -84,8 +97,8 @@ const recordOf = (annotation: Record<string, unknown>): InboxAnnotationRecord =>
   project_id: PROJECT.id,
   thread_id: M1,
   message_id: M1,
-  attachment_id: IMAGE.id,
-  path: IMAGE.path,
+  attachment_id: openId,
+  path: openId === FILM.id ? FILM.path : IMAGE.path,
   version: 'current',
   annotation,
   created_at: '2026-11-20T11:00:00.000Z',
@@ -165,6 +178,7 @@ beforeEach(() => {
   atOnce = null;
   listedThere = [];
   uploads = 0;
+  openId = IMAGE.id;
   savedFetch = globalThis.fetch;
   savedXhr = globalThis.XMLHttpRequest;
   globalThis.XMLHttpRequest = FakeXhr as unknown as typeof XMLHttpRequest;
@@ -183,7 +197,7 @@ beforeEach(() => {
     }
     if (init?.method === 'POST') return Response.json({});
     if (url.includes(`/threads/${M1}`) && !url.includes('/attachments') && !url.includes('/sessions')) return Response.json({ serverSession: 's', thread, cursor: 1 });
-    if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [IMAGE], annotations: listedThere });
+    if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [IMAGE, FILM], annotations: listedThere });
     if (url.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
     return Response.json({});
   }) as typeof fetch;
@@ -220,7 +234,7 @@ const pane = () => (
     onQuestions={() => {}}
     onChanged={async () => {}}
     onClose={() => {}}
-    file={open ? { id: IMAGE.id, version: 'current', focus: null, view: 'full' } : null}
+    file={open ? { id: openId, version: 'current', focus: null, view: 'full' } : null}
     onOpenFile={() => {}}
     onOpenGuide={() => {}}
   />
@@ -228,7 +242,7 @@ const pane = () => (
 
 /** The window opens on the thread (as after a reload: Laptop's ids learned, the thread read, the outbox read whole). */
 async function mount(read: ReadonlyMap<string, OutboxView> = new Map()) {
-  rememberMachine([M1, IMAGE.id], LAPTOP_ID);
+  rememberMachine([M1, IMAGE.id, FILM.id], LAPTOP_ID);
   await inboxApi.thread(M1).catch(() => null);
   outbox = read;
   open = true;
@@ -286,7 +300,7 @@ const typeInto = async (value: string) => {
   });
 };
 const press = async () => {
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-image-comment-save]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-image-comment-save], [data-video-comment-save]')!.click());
   await settle();
 };
 const attach = async (name: string) => {
@@ -466,4 +480,52 @@ test.skipIf(!hasDom)("a comment on this computer's own picture: the request is a
   expect(posts[0]!.url).toBe('/api/inbox/annotations');
   expect(Object.keys(posts[0]!.body).filter((name) => name !== 'serverSession').sort()).toEqual(['annotation', 'attachment_id', 'version']);
   expect(box()!.value).toBe('');
+});
+
+// A film's own comment row: the same, its moment kept with the words.
+const FILM_WORDS = 'The harbor crane clips the title here.';
+
+test.skipIf(!hasDom)('a film: held, a press again is the same write; taken, it is listed once and the row empties', async () => {
+  openId = FILM.id;
+  await mount();
+  await typeInto(FILM_WORDS);
+  await press();
+  expect(box()!.value).toBe(FILM_WORDS);
+  expect(statusWith(SENDING)).toBe(1);
+  await press();
+  expect(queued.size).toBe(1);
+  expect(laptopComments()).toBe(1);
+  await landAll();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(box()!.value).toBe('');
+  expect(heldComment(fileDraftKey(FILM.id, 'current'))).toBe(null);
+  expect(laptopComments()).toBe(1);
+});
+
+test.skipIf(!hasDom)('a film: held, then a reload: the words are back under the status and a press again is the same write', async () => {
+  openId = FILM.id;
+  await mount();
+  await typeInto(FILM_WORDS);
+  await press();
+  await reload();
+  expect(box()!.value).toBe(FILM_WORDS);
+  expect(statusWith(SENDING)).toBe(1);
+  await press();
+  expect(queued.size).toBe(1);
+  expect(laptopComments()).toBe(1);
+});
+
+test.skipIf(!hasDom)('a film: held, the file closed, then refused: the thread says so once and the words are back', async () => {
+  openId = FILM.id;
+  await mount();
+  await typeInto(FILM_WORDS);
+  await press();
+  await showFile(false);
+  await refuseAll();
+  expect(said(REFUSED)).toBe(1);
+  await showFile(true);
+  expect(box()!.value).toBe(FILM_WORDS);
+  states = new Map();
+  await press();
+  expect(laptopComments()).toBe(1);
 });
