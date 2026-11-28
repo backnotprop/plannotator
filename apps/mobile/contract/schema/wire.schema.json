@@ -1775,7 +1775,14 @@
                 }
               ]
             },
+            "inner": {
+              "$ref": "#/$defs/InboxLaunchInner"
+            },
             "rex": {
+              "type": "boolean",
+              "const": true
+            },
+            "t3": {
               "type": "boolean",
               "const": true
             }
@@ -1795,6 +1802,13 @@
               "type": "null"
             }
           ]
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "oh-my-pi"
+          ],
+          "x-open": true
         },
         "label": {
           "type": "string"
@@ -2681,6 +2695,13 @@
         },
         "label": {
           "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "oh-my-pi"
+          ],
+          "x-open": true
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
@@ -3616,6 +3637,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchInner": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "agent"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3678,6 +3720,9 @@
         "effort": {
           "type": "string"
         },
+        "inner": {
+          "$ref": "#/$defs/InboxLaunchInner"
+        },
         "primary_agent": {
           "type": "string"
         },
@@ -3699,6 +3744,9 @@
         },
         "rex": {
           "$ref": "#/$defs/InboxLaunchRex"
+        },
+        "t3": {
+          "$ref": "#/$defs/InboxLaunchT3"
         }
       },
       "required": [
@@ -3744,6 +3792,35 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchT3": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "no_model",
+            "project"
+          ],
+          "x-open": true
+        },
+        "declined": {
+          "type": "string"
+        },
+        "declined_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxListGroupId": {
       "type": "string",
       "enum": [
@@ -3755,6 +3832,7 @@
         "sent",
         "snoozed",
         "stopped",
+        "tagged",
         "waiting"
       ],
       "x-open": true,
@@ -6078,10 +6156,10 @@
             "pi": {
               "type": "number"
             },
-            "opencode": {
+            "oh-my-pi": {
               "type": "number"
             },
-            "oh-my-pi": {
+            "opencode": {
               "type": "number"
             }
           },
@@ -6382,6 +6460,10 @@
         "another_session": {
           "type": "boolean"
         },
+        "script": {
+          "type": "boolean",
+          "const": true
+        },
         "asking": {
           "type": "object",
           "properties": {
@@ -6627,6 +6709,10 @@
           "type": "boolean",
           "const": true
         },
+        "no_retry": {
+          "type": "boolean",
+          "const": true
+        },
         "home_folder": {
           "type": "boolean",
           "const": true
@@ -6830,6 +6916,38 @@
             "line"
           ],
           "additionalProperties": true
+        },
+        "t3": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "why": {
+              "type": "string",
+              "enum": [
+                "no_model",
+                "project"
+              ],
+              "x-open": true
+            },
+            "declined": {
+              "type": "string"
+            },
+            "declined_effort": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -7005,6 +7123,7 @@
         "quiet",
         "sent",
         "stopped",
+        "tagged",
         "waiting"
       ],
       "x-open": true,
@@ -8161,6 +8280,9 @@
         "waiting": {
           "type": "number"
         },
+        "drafts_held": {
+          "type": "number"
+        },
         "list_cursor": {
           "anyOf": [
             {
@@ -8333,6 +8455,29 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewed": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "viewed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "viewed"
+              ],
+              "additionalProperties": true
             },
             {
               "type": "null"

@@ -67,7 +67,8 @@ export interface InboxFileSource {
   pageFrameUrl?(html: string): Promise<string | null>;
   /** Keep a drawing (a marked-up image, a film's frame): its path rides the comment's `images`. */
   keepMarkup(blob: Blob): Promise<{ path: string; name: string }>;
-  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object): Promise<InboxAnnotationRecord>;
+  /** `key`: the write's idempotency key, when a press again must be the same write (a row's comment held for another computer). */
+  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object, key?: string): Promise<InboxAnnotationRecord>;
   removeAnnotation(id: string): Promise<void>;
   /** A comment box's suggestion for this file, if any. */
   suggestion?(attachment: InboxAttachmentState): FileSuggestion | null;
@@ -99,12 +100,15 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     const kept = await inboxApi.uploadMarkup(blob);
     return { path: kept.path, name: kept.name };
   },
-  saveAnnotation: async (attachment, version, annotation) => (await inboxApi.saveAnnotation(attachment.id, version, annotation)).annotation,
+  // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
+  saveAnnotation: async (attachment, version, annotation, key) => (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: attachment.message_id } : undefined)).annotation,
   removeAnnotation: async (id) => {
     await inboxApi.removeAnnotation(id);
   },
   writes: true,
 };
+
+export { pageFrameTooLarge } from './pageFrameTooLarge';
 
 const FileSourceContext = createContext<InboxFileSource>(INBOX_FILE_SOURCE);
 

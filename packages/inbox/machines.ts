@@ -6,7 +6,7 @@
  * linked: every label, line and filter needs a linked machine. Pure.
  */
 
-import type { InboxLinkedMark, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { windowProjectNames } from './projectLabels';
@@ -175,7 +175,7 @@ export function filterMachineRows(sections: readonly InboxListSection[], model: 
 export function machineCounts(sections: readonly InboxListSection[], model: MachinesModel): Map<string, number> {
   const counts = new Map<string, number>(model.all.map((m) => [m.id, 0]));
   for (const section of sections) {
-    if (section.id !== 'stopped' && section.id !== 'holding' && section.id !== 'waiting') continue;
+    if (!inboxGroupWaitsOnPerson(section.id)) continue;
     for (const row of section.threads) {
       const owner = row.machine ?? model.self;
       if (owner && counts.has(owner)) counts.set(owner, counts.get(owner)! + 1);
@@ -240,6 +240,18 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
       return entry.notice !== null && !entry.dismissed;
     })
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
+}
+
+/** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
+const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
+/** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */
+export function outboxRead<M extends ReadonlyMap<string, OutboxView>>(read: M, asked: number): M {
+  outboxReads.set(read, asked);
+  return read;
+}
+/** When the whole read `entries` was asked for; null for one an `outbox` frame changed since. */
+export function outboxReadAskedAt(entries: ReadonlyMap<string, OutboxView>): number | null {
+  return outboxReads.get(entries) ?? null;
 }
 
 /** Still on its way: never "delivered" before the other machine's Inbox answered (rule 12). */

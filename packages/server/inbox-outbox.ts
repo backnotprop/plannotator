@@ -133,6 +133,13 @@ export interface OutboxEntry {
    */
   send_by?: string;
   /**
+   * A held reply's held picks and marks (their keys): the ones on the decisions it names, waiting for that machine when
+   * the reply was held (`reliedOn`). Its revisions and staged marks are the ones they make there, so one that surely
+   * never applied there takes the reply with it, `refused` with that one's answer, never sent: else the reply could land
+   * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
+   */
+  after?: string[];
+  /**
    * This Inbox's own write the person is told about when it does not land (an agent's answer in another computer's
    * thread, held while that computer was away; inbox-mcp-far-reply.ts): its refusal is a notice, as a window's write's.
    */
@@ -165,6 +172,34 @@ export type OutboxAnswer = { status: number; body: unknown } | null;
 /** A held answer still sending its files (inbox-outbox-file-lane.ts): the write queue passes it by until they are all there. */
 export function outboxWaitsForFiles(entry: OutboxEntry): boolean {
   return pending(entry) && !!entry.files && entry.files.length > 0 && (entry.sent_files?.length ?? 0) < entry.files.length;
+}
+
+/** `<message id>/<key>` of each decision a reply names (its answers, skips and action items), on its own message by default. */
+function decisionsNamed(messageId: string, list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item) => {
+    const named = item as { message_id?: unknown; key?: unknown } | null;
+    if (!named || typeof named.key !== "string") return [];
+    return [`${typeof named.message_id === "string" && named.message_id ? named.message_id : messageId}/${named.key}`];
+  });
+}
+
+/**
+ * The held picks and marks a reply relies on: those waiting for its machine on a decision it names. A pick names its
+ * questions (`messages/<id>/picks`), a mark its action item (`messages/<id>/actions/<key>`).
+ */
+export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: Record<string, unknown>): string[] {
+  const reply = /^messages\/([^/]+)\/reply$/.exec(route);
+  if (!reply) return [];
+  const answers = new Set([...decisionsNamed(reply[1]!, body.questions), ...decisionsNamed(reply[1]!, body.skip)]);
+  const actions = new Set(decisionsNamed(reply[1]!, body.actions));
+  if (answers.size === 0 && actions.size === 0) return [];
+  return waiting.flatMap((entry) => {
+    const pick = /^messages\/([^/]+)\/picks$/.exec(entry.route);
+    if (pick) return decisionsNamed(pick[1]!, entry.body.questions).some((id) => answers.has(id)) ? [entry.key] : [];
+    const mark = /^messages\/([^/]+)\/actions\/([^/]+)$/.exec(entry.route);
+    return mark && actions.has(`${mark[1]}/${mark[2]}`) ? [entry.key] : [];
+  });
 }
 
 /** An agent's answers in one thread of that machine keep their order among themselves: their session and thread. */
@@ -241,10 +276,20 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  *   later run for nobody, perhaps on bytes the person never saw. A second copy
  *   at the door mints a second id; nothing names that upload, and the 24-hour
  *   sweep takes it (the blob stays while anything else uses it).
+ * - `draft`: its body or its answer carries draft text, words a person is still typing (a reply draft's save, its
+ *   Discard). It is never written to a durable record of finished commands: `submit` below throws for it and writes
+ *   nothing, and the door's entry for it (inbox-devices.ts, `carries: "draft"`) is never put in its command log. The
+ *   forward hands it to the reply-draft module (inbox-machine-drafts.ts), which keeps one file per thread while that
+ *   machine cannot take it. A second copy is safe without a record: a save is a compare-and-set, and the owner's store
+ *   answers the key it last applied to the draft (`last_key`) without writing again; a Discard names the version it
+ *   throws away (`base`, which that door requires). A new route that carries draft text must be `draft`:
+ *   inbox-draft-routes.test.ts fails for a route with a `draft` word in its path that is not.
  *
  * inbox-outbox.test.ts fails when a door write has no entry here.
  */
-export const DOOR_WRITES: Readonly<Record<string, "append" | "set" | "file" | "forge" | "now" | "local">> = {
+export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
+
+export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
   "POST grid/seen": "set",
@@ -310,10 +355,16 @@ export const DOOR_WRITES: Readonly<Record<string, "append" | "set" | "file" | "f
   "POST messages/:id/run": "now",
   "POST messages/:id/secret": "now",
   "POST threads/:id/delete": "set",
+  // A reply draft of the machine's thread (mark `reply-drafts`): draft text, so never in this outbox or the door's log.
+  "POST threads/:id/draft": "draft",
+  "POST threads/:id/draft/delete": "draft",
   "POST annotations": "set",
   "POST annotations/:id/remove": "set",
   "POST messages/:id/guide/reviewed": "set",
   "POST messages/:id/guide/annotations": "set",
+  // A file ticked or unticked Viewed in a review on a linked machine's thread (mark `linked-reads`): `{ path, viewed }`,
+  // laid over the list kept there (an older window's whole list is still taken). One file's state: a copy sets it again.
+  "POST messages/:id/guide/viewed": "set",
   "POST messages/:id/annotations": "set",
   "POST threads/:id/message": "append",
   "POST messages": "append",
@@ -381,12 +432,12 @@ const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
 
 /**
  * The forward's one decision, by route and never by Content-Type: a `file`,
- * a `forge` or a `now` write goes straight through while the machine is online; every other write is
- * held in the outbox. Null: no forwarded door write has that route, so it is
+ * a `forge` or a `now` write goes straight through while the machine is online; a `draft` goes to the reply-draft
+ * module; every other write is held in the outbox. Null: no forwarded door write has that route, so it is
  * never forwarded (a write rule 8 has not classified, or calls `local`, cannot
  * reach another machine).
  */
-export function doorWriteKind(route: string): "append" | "set" | "file" | "forge" | "now" | null {
+export function doorWriteKind(route: string): Exclude<DoorWriteKind, "local"> | null {
   return DOOR_WRITE_ROUTES.find((entry) => entry.route.test(route))?.kind ?? null;
 }
 
@@ -550,7 +601,8 @@ export class InboxOutbox {
    * Rule 1: queue the window's write under its own key. The same key again
    * (a retried Send, a page that lost the answer) answers the entry it made,
    * whatever state it is in, and queues nothing. The same key on another
-   * route or machine is refused, as the door refuses it.
+   * route or machine is refused, as the door refuses it. A `draft` route is
+   * refused before anything is written: draft text is never held here.
    */
   submit(
     machine: string,
@@ -562,6 +614,7 @@ export class InboxOutbox {
     auto = false,
     own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[] } = {},
   ): { entry: OutboxEntry; fresh: boolean } {
+    if (doorWriteKind(route) === "draft") throw new InboxError("draft_not_held", "A draft is never held in the outbox.", { field: "route" });
     if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a write to another machine.", { field: "idempotency_key" });
@@ -576,6 +629,7 @@ export class InboxOutbox {
       return { entry: existing, fresh: false };
     }
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
+    const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({
       v: 1,
       key,
@@ -600,8 +654,39 @@ export class InboxOutbox {
       ...(auto && own.send_by ? { send_by: own.send_by } : {}),
       ...(auto && own.notify ? { notify: true as const } : {}),
       ...(auto && own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
+      ...(after.length > 0 ? { after } : {}),
     });
     return { entry, fresh: true };
+  }
+
+  /**
+   * A reply draft's words held for a machine whose link went (inbox-machine-drafts.ts `forget`): one line of the
+   * "Not sent" list, written already `dropped` with its notice, so it is shown and dismissed as any write that was
+   * waiting for that machine. Never queued and never sent: `submit` refuses a draft route.
+   */
+  recordLostDraft(machine: string, thread: string, words: string, machineName: string | null): OutboxEntry {
+    if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
+    const key = crypto.randomUUID();
+    const at = this.now().toISOString();
+    return this.save({
+      v: 1,
+      key,
+      machine,
+      route: `threads/${thread}/draft`,
+      body: { idempotency_key: key, body: words },
+      n: Math.max(0, ...this.list(machine).map((e) => e.n)) + 1,
+      queued_at: at,
+      state: "dropped",
+      left: false,
+      errors: 0,
+      status: null,
+      answer: null,
+      settled_at: at,
+      notice: { kind: "not_delivered", at },
+      dismissed: false,
+      thread,
+      ...(machineName ? { machine_name: machineName } : {}),
+    });
   }
 
   /**
@@ -722,6 +807,12 @@ export class InboxOutbox {
       const before = head.follows ? this.entries.get(head.follows) : undefined;
       if (this.pastSendBy(head) || (!head.left && before && !pending(before) && !outboxMayHaveApplied(before))) {
         this.save({ ...head, state: "cancelled", settled_at: this.now().toISOString() });
+        continue;
+      }
+      // A reply whose held pick or mark surely never applied there is refused with it, never sent (`after`).
+      const lost = head.left ? undefined : head.after?.map((key) => this.entries.get(key)).find((e) => !!e && !pending(e) && !outboxMayHaveApplied(e));
+      if (lost) {
+        this.settle(head, { status: lost.status ?? 409, body: lost.answer }, "refused");
         continue;
       }
       // Rule 10: on disk as having left before a byte goes out.
