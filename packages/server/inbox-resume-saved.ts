@@ -51,7 +51,7 @@ export function createInboxResumeSaved(options: {
     const saved = store.message(messageId);
     const asked = saved?.reply_to ? store.message(saved.reply_to) : null;
     const author = asked?.author.kind === "agent" ? asked.author : null;
-    if (!saved || saved.author.kind !== "person" || !author?.session || !author.host) throw new InboxError("message_not_found", `No saved reply ${messageId}.`);
+    if (!saved || saved.author.kind !== "person" || !author?.session || !author.host) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const session = author.session;
     const agent = author.host;
     const answer = (message: InboxMessage) => json({ message: store.message(message.id) ?? message });
