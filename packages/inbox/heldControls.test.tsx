@@ -695,8 +695,9 @@ test.skipIf(!hasDom)("the window's outbox once its publisher (the thread panes) 
 
 const SAVED_THREAD = { thread_id: THREAD, project: LIVE.project, subject: 'Rate limit headers', thread_name: null, resolved_at: null, messages: [] } as unknown as Parameters<typeof SavedLine>[0]['thread'];
 const SAVED_MESSAGE = { id: REPLY, thread_id: THREAD, project_id: 'prj_far', reply_to: THREAD, author: { kind: 'person' }, body: 'Yes.', created_at: '2026-11-20T10:40:00.000Z' } as unknown as InboxMessageWire;
-const RESUMES = { row: { session: 'resume:ses_a', host: 'opencode', label: 'OpenCode', short: 'OpenCode', state: 'live' }, to: { launch: { agent: 'opencode', project_id: 'prj_far', resume: 'ses_a' } } } as Parameters<typeof SavedLine>[0]['resume'];
 let resumedReads = 0;
+/** The reply's Take back, and whether one (or Send now) is on its way. */
+let takeBackNow = { busy: false, press: () => {} };
 const savedLine = () =>
   scoped(
     outbox,
@@ -709,8 +710,8 @@ const savedLine = () =>
       taken={[]}
       thread={SAVED_THREAD}
       live={LIVE}
-      resume={RESUMES}
-      takeBack={null}
+      resumable
+      takeBack={takeBackNow}
       onReload={async () => {}}
       onMoved={async () => void (resumedReads += 1)}
     />,
@@ -720,7 +721,10 @@ test.skipIf(!hasDom)("the saved line's Resume, held for Laptop: a status (not re
   heldRoutes.set('/resume', 'kr');
   outbox = new Map();
   resumedReads = 0;
+  takeBackNow = { busy: false, press: () => {} };
   await mount(savedLine);
+  expect(disabled('[data-readdress-open]')).toBe(false);
+  expect(disabled('[data-take-back]')).toBe(false);
   await click('[data-resume-saved]');
   expect(postsTo(`/messages/${REPLY}/resume`).length).toBe(1);
   expect(errorWith(SENDING)).toBe(0);
@@ -728,8 +732,9 @@ test.skipIf(!hasDom)("the saved line's Resume, held for Laptop: a status (not re
   expect(disabled('[data-resume-saved]')).toBe(true);
   await click('[data-resume-saved]');
   expect(postsTo(`/messages/${REPLY}/resume`).length).toBe(1);
-  // Send to another session stays usable meanwhile.
-  expect(disabled('[data-readdress-open]')).toBe(false);
+  // One thing at a time: Send to another session and Take back are busy meanwhile.
+  expect(disabled('[data-readdress-open]')).toBe(true);
+  expect(disabled('[data-take-back]')).toBe(true);
   outbox = new Map([['kr', entry('kr', 'delivered', `messages/${REPLY}/resume`)]]);
   await redraw();
   expect(resumedReads).toBe(1);
@@ -749,4 +754,28 @@ test.skipIf(!hasDom)("the saved line's Resume refused on Laptop: said once in re
   expect(having('[data-resume-error][role="alert"]', REFUSED).length).toBe(1);
   expect(statusWith(SENDING)).toBe(0);
   expect(disabled('[data-resume-saved]')).toBe(false);
+  expect(disabled('[data-readdress-open]')).toBe(false);
+  expect(disabled('[data-take-back]')).toBe(false);
+});
+
+test.skipIf(!hasDom)("the saved line, a move held for Laptop: Resume is busy and sends nothing", async () => {
+  heldRoutes.set('/to', 'km');
+  outbox = new Map();
+  takeBackNow = { busy: false, press: () => {} };
+  await mount(savedLine);
+  await click('[data-readdress-open]');
+  await click('[data-readdress-send]');
+  expect(postsTo('/to').length).toBe(1);
+  await click('.ib-route-acts .ib-ghost');
+  expect(disabled('[data-resume-saved]')).toBe(true);
+  await click('[data-resume-saved]');
+  expect(postsTo(`/messages/${REPLY}/resume`).length).toBe(0);
+});
+
+test.skipIf(!hasDom)("the saved line, a take-back on its way: Resume is busy", async () => {
+  outbox = new Map();
+  takeBackNow = { busy: true, press: () => {} };
+  await mount(savedLine);
+  expect(disabled('[data-resume-saved]')).toBe(true);
+  takeBackNow = { busy: false, press: () => {} };
 });

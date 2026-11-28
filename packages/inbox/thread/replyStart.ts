@@ -12,20 +12,18 @@ import type { RecipientRow } from '../replyRecipients';
 
 /** The start row's id in the recipient choice (a draft keeps it with its `recipients`): never a session's. */
 const START_PREFIX = 'new:';
-/** The Resume row's id: `resume:<session>`, never a session's own id. */
-const RESUME_PREFIX = 'resume:';
 
-/** Whether a recipient id is a start row's or the Resume row's: either takes the reply alone, with `to: { launch }`. */
-export const isStartRow = (id: string | null | undefined): boolean => !!id && (id.startsWith(START_PREFIX) || id.startsWith(RESUME_PREFIX));
+/** Whether a recipient id is a start row's. */
+export const isStartRow = (id: string | null | undefined): boolean => !!id && id.startsWith(START_PREFIX);
 
 export interface ReplyStart {
   /** The list's row: chosen like any agent's, drawn as New message's start row. */
   row: RecipientRow;
   /** The reply route's `to` when it is chosen. */
-  to: { launch: { agent: string; project_id: string; model?: string; effort?: string; primary_agent?: string; resume?: string } };
+  to: { launch: { agent: string; project_id: string; model?: string; effort?: string; primary_agent?: string } };
 }
 
-/** The ended session's agent on that machine, and the folder a start or a resume runs in, or null. */
+/** The folder a start or the saved line's Resume runs in, of that machine's projects, or null. */
 function placeOf(block: InboxComposeLaunch, thread: InboxThread, asking: AskingSession) {
   // The ended session's own folder when it wrote from another one, else the thread's project.
   const own = asking.message.from_project?.root ?? null;
@@ -53,27 +51,16 @@ export function replyStartOf(block: InboxComposeLaunch | null | undefined, threa
 }
 
 /**
- * The Resume row: the ended session itself, started again as the same session (its history kept), when that machine's
- * agent resumes a session the Inbox never started (`adopts`: OpenCode). Above the start row. Picked, the reply goes
- * with `to: { launch: { resume } }` (inbox-reply-launch.ts); never by default. Null when it can't: no block, the
- * session's agent can't adopt there, or no folder.
+ * Whether the saved line offers Resume (compose/ResumeSession.tsx): that machine's agent for the ended session resumes
+ * a session the Inbox never started (`adopts`: OpenCode, where a process list can be read), in one of its projects.
  */
-export function replyResumeOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null, asleep = false): ReplyStart | null {
+export function savedResumeThere(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null): boolean {
   const author = asking?.message.author;
-  const session = author?.kind === 'agent' ? author.session : undefined;
-  if (!block || !asking || !session) return null;
-  const agent = block.agents.find((a) => a.agent === asking.host && a.adopts);
-  if (!agent) return null;
-  const project = placeOf(block, thread, asking);
-  if (!project) return null;
-  // Picked, it is that same agent's session: the pill, "Reply to …" and the sent line say its name, the list what it does.
-  return {
-    row: { session: `${RESUME_PREFIX}${session}`, host: agent.agent, label: agent.name, short: agent.name, state: 'live', start: { project: project.name, asleep, resume: session, title: `Resume this ${agent.name} session` } },
-    to: { launch: { agent: agent.agent, project_id: project.id, resume: session } },
-  };
+  if (!block || !asking || author?.kind !== 'agent' || !author.session) return false;
+  return block.agents.some((a) => a.agent === asking.host && a.adopts) && placeOf(block, thread, asking) !== null;
 }
 
-/** The reply list's start row and Resume row for a thread, each null when it can't be offered (replyStartOf, replyResumeOf). */
-export function replyStartsOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null, asleep = false): { start: ReplyStart | null; resume: ReplyStart | null } {
-  return { start: replyStartOf(block, thread, asking, asleep), resume: replyResumeOf(block, thread, asking, asleep) };
+/** The reply list's start row (replyStartOf), and whether the saved line offers Resume (savedResumeThere). */
+export function replyStartsOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, asking: AskingSession | null, asleep = false): { start: ReplyStart | null; resume: boolean } {
+  return { start: replyStartOf(block, thread, asking, asleep), resume: savedResumeThere(block, thread, asking) };
 }

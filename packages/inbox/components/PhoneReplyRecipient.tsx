@@ -88,7 +88,7 @@ export function PhoneReplyRecipient({
       {!first ? (
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
-        <AgentPill {...control} host={first.host} agent={first.start ? (first.start.resume ?? null) : first.session} start={!!first.start && !first.start.resume} label={null} detail={ended ? 'ended' : null} />
+        <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
       ) : (
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
@@ -102,19 +102,17 @@ export function PhoneReplyRecipient({
                   key={row.session}
                   lead={
                     <>
-                      {!row.start.resume && (
-                        <span className="ib-cp-plus" aria-hidden="true">
-                          <Icon name="plus" size={12} />
-                        </span>
-                      )}
+                      <span className="ib-cp-plus" aria-hidden="true">
+                        <Icon name="plus" size={12} />
+                      </span>
                       <span className="ib-sheet-mark">
-                        <HostMark host={row.host} agent={row.start.resume ?? null} />
+                        <HostMark host={row.host} />
                       </span>
                     </>
                   }
-                  title={row.start.title ?? row.label}
+                  title={row.label}
                   detail={[`in ${row.start.project}`, row.start.asleep ? "starts when it's back" : null].filter(Boolean).join(' · ')}
-                  ariaLabel={`${row.start.title ?? row.label} in ${row.start.project}`}
+                  ariaLabel={`${row.label} in ${row.start.project}`}
                   selected={on}
                   attrs={{ 'data-recipient-row': row.session, 'data-recipient-start': row.host ?? '' }}
                   onClick={() => onOnly(row)}

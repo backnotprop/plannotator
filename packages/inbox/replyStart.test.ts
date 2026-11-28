@@ -7,7 +7,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxComposeLaunch, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { AskingSession } from './components/ReplyRoute';
-import { isStartRow, replyResumeOf, replyStartOf } from './thread/replyStart';
+import { isStartRow, replyStartOf, replyStartsOf, savedResumeThere } from './thread/replyStart';
 
 const thread = { thread_id: 'm1', project: { id: 'prj_ledger', key: 'ledger', name: 'ledger', root: '/work/ledger', created_at: '' }, subject: null, thread_name: null, resolved_at: null, messages: [] } as InboxThread;
 const asking = (host: string, fromRoot?: string): AskingSession => ({
@@ -55,15 +55,15 @@ test('the thread\'s machine is away: the row says it starts when it is back', ()
   expect(replyStartOf(block(), thread, asking('claude-code'), true)!.row.start).toEqual({ project: 'ledger', asleep: true });
 });
 
-test('Resume: the ended session itself, for an agent that adopts it, in the same folder; never for another agent', () => {
+test('the saved line offers Resume only for an agent that adopts the ended session there, in one of its projects', () => {
   const adopting = block({ agents: [{ agent: 'opencode', name: 'OpenCode', adopts: true }, { agent: 'claude-code', name: 'Claude Code' }] });
-  const resume = replyResumeOf(adopting, thread, asking('opencode'))!;
-  // The list says what it does; picked, the pill and the reply box name the agent.
-  expect(resume.row).toMatchObject({ session: 'resume:ses_asker', host: 'opencode', label: 'OpenCode', start: { project: 'ledger', asleep: false, resume: 'ses_asker', title: 'Resume this OpenCode session' } });
-  expect(resume.to).toEqual({ launch: { agent: 'opencode', project_id: 'prj_ledger', resume: 'ses_asker' } });
-  expect(isStartRow(resume.row.session)).toBe(true);
+  expect(savedResumeThere(adopting, thread, asking('opencode'))).toBe(true);
   // Claude Code there doesn't adopt; a session of an agent the machine lacks has no Resume (never another agent's).
-  expect(replyResumeOf(adopting, thread, asking('claude-code'))).toBeNull();
-  expect(replyResumeOf(adopting, thread, asking('pi'))).toBeNull();
-  expect(replyResumeOf(undefined, thread, asking('opencode'))).toBeNull();
+  expect(savedResumeThere(adopting, thread, asking('claude-code'))).toBe(false);
+  expect(savedResumeThere(adopting, thread, asking('pi'))).toBe(false);
+  expect(savedResumeThere(undefined, thread, asking('opencode'))).toBe(false);
+  // The folder is not a project there any more: no Resume.
+  expect(savedResumeThere({ ...adopting, projects: [{ id: 'prj_ledger', name: 'ledger', root: '/work/ledger', exists: false }] }, thread, asking('opencode'))).toBe(false);
+  // The reply list never has a Resume row: only the ended session's start row.
+  expect(replyStartsOf(adopting, thread, asking('opencode')).start!.row.session).toBe('new:opencode');
 });

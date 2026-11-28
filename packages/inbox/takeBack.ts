@@ -1,5 +1,5 @@
 import { useCallback, useState, type SetStateAction } from 'react';
-import type { InboxDraft, InboxMessageWire, InboxReplyDraft } from '@plannotator/core/inbox-types';
+import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
 
@@ -27,7 +27,8 @@ export const carriesAnswers = (message: InboxMessageWire, messages: readonly Inb
   messages.some((m) => [...(m.questions ?? []), ...(m.actions ?? [])].some((q) => q.sent_reply_id === message.id));
 
 export function takeBackOffered(message: InboxMessageWire, only: boolean, messages: readonly InboxMessageWire[]): boolean {
-  if (message.author.kind !== 'person' || message.delivery || message.taken_back_at || message.read_by_agent || message.launch || message.handoff || message.review_verdict) return false;
+  // A saved reply's Resume not taken yet (starting, or failed) leaves it the saved reply it was: it can be taken back.
+  if (message.author.kind !== 'person' || message.delivery || message.taken_back_at || message.read_by_agent || (message.launch && !inboxSavedResume(message.launch)) || message.handoff || message.review_verdict) return false;
   if (message.ack_of || message.tidy || (message.set_aside?.length ?? 0) > 0 || (message.reopened?.length ?? 0) > 0 || (message.reask?.length ?? 0) > 0) return false;
   if (message.tags?.some((tag) => tag.delivery || tag.read_at)) return false;
   if ((message.sent_annotations ?? 0) > 0 || carriesAnswers(message, messages)) return false;

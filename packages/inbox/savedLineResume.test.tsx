@@ -1,8 +1,9 @@
 /**
  * The saved line's Resume (approval "resume-on-reply", option B, 2026-11-28), as the thread pane draws it: a person's
- * reply saved for a session that ended, where that session's agent on the thread's machine resumes a session it never
- * started (`adopts` in its launch block; OpenCode on a real machine), is a card with "Resume <agent>" beside Send to
- * another session. Held writes for a linked computer: heldControls.test.tsx. The server: inbox-resume-saved.test.ts.
+ * reply saved for a session that ended is one card for every agent, Take back at the end of its words; where that
+ * session's agent on the thread's machine resumes a session it never started (`adopts` in its launch block; OpenCode on
+ * a real machine), "Resume <agent>" sits beside Send to another session. Held writes for a linked computer:
+ * heldControls.test.tsx. The server: inbox-resume-saved.test.ts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No Inbox server: fetch is stubbed.
  */
@@ -138,6 +139,12 @@ const SAVED_WORDS = "Saved for Claude Code. That session has ended; it gets this
 const resumeLaunch = (extra: Record<string, unknown> = {}) => ({ id: 'lch_r1', agent: 'claude-code', folder: PROJECT.root, started_at: '2026-10-11T10:53:00.000Z', adopted_session: 'ses_asker', ...extra }) as never;
 const resumeButton = (el: HTMLElement) => el.querySelector('[data-resume-saved]') as HTMLButtonElement | null;
 const savedCard = (el: HTMLElement) => el.querySelector('[data-saved-ended]');
+/** What a button says, its no-break space read as a space. */
+const words = (el: Element | null | undefined) => el?.textContent?.replace(/ /g, ' ').trim() ?? null;
+const takeBackButton = (el: HTMLElement) => el.querySelector('[data-take-back]') as HTMLButtonElement | null;
+const sendButton = (el: HTMLElement) => el.querySelector('[data-readdress-open]') as HTMLButtonElement | null;
+/** The thread's header says only what main's does: never "You resumed …". */
+const saysResumed = (el: HTMLElement) => /You resumed/.test(el.textContent ?? '');
 async function again(thread: InboxThread) {
   act(() => root?.unmount());
   host?.remove();
@@ -148,11 +155,13 @@ test.skipIf(!hasDom)('the saved line, its agent resumes there: one card, the sam
   launchBlock = ADOPTS;
   const el = await render(threadOf(asking(), personReply()), SAVED_AT);
   const card = savedCard(el)!;
-  expect(card.getAttribute('data-saved-look')).toBe('card');
   expect(card.classList.contains('ib-undl')).toBe(true);
   expect([...el.querySelectorAll('[data-delivery] .ib-dl-text')].map((t) => t.textContent)).toEqual([SAVED_WORDS]);
-  expect(card.querySelector('[data-resume-saved]')?.textContent?.trim()).toBe('Resume Claude Code');
-  expect(!!card.querySelector('[data-readdress-open]')).toBe(true);
+  expect(words(card.querySelector('[data-resume-saved]'))).toBe('Resume Claude Code');
+  // Take back stays at the end of the words, as main has it; the row under them holds Resume and Send to another session only.
+  expect(!!card.querySelector('.ib-saved-line [data-take-back]')).toBe(true);
+  const row = card.querySelector('.ib-saved-acts')!;
+  expect([!!row.querySelector('[data-resume-saved]'), !!row.querySelector('[data-readdress-open]'), !!row.querySelector('[data-take-back]')]).toEqual([true, true, false]);
   expect(resumeButton(el)!.disabled).toBe(false);
   // Before a reply: the list offers the ended session and a new one, never "Resume this … session".
   const fresh = await again(threadOf(asking()));
@@ -162,17 +171,20 @@ test.skipIf(!hasDom)('the saved line, its agent resumes there: one card, the sam
   expect(pillRows(fresh)).toEqual(['ses_asker', 'new:claude-code']);
 });
 
-test.skipIf(!hasDom)('no Resume where it can\'t work: an agent that doesn\'t resume from outside, no launch block, a delivered reply, a session still there; the line is as before', async () => {
+test.skipIf(!hasDom)('the same card for every agent, Resume only where it can work: not for an agent that doesn\'t resume from outside, nor before the launch block loads; none for a delivered reply or a session still there', async () => {
   const today = (el: HTMLElement) => ({
     resume: !!resumeButton(el),
     card: !!savedCard(el),
-    words: el.querySelector('.ib-delivered:not(.ib-undl) .ib-dl-text')?.textContent ?? null,
+    words: savedCard(el)?.querySelector('.ib-dl-text')?.textContent ?? null,
+    plain: !!el.querySelector('.ib-delivered:not(.ib-undl)'),
     move: !!el.querySelector('[data-readdress-open]'),
+    takeBack: !!savedCard(el)?.querySelector('.ib-saved-line [data-take-back]'),
   });
   launchBlock = CAN_START;
-  expect(today(await render(threadOf(asking(), personReply()), SAVED_AT))).toEqual({ resume: false, card: false, words: SAVED_WORDS, move: true });
+  expect(today(await render(threadOf(asking(), personReply()), SAVED_AT))).toEqual({ resume: false, card: true, words: SAVED_WORDS, plain: false, move: true, takeBack: true });
+  // No launch block (yet): the card already, so it never jumps from a plain line to the card.
   launchBlock = null;
-  expect(today(await again(threadOf(asking(), personReply())))).toEqual({ resume: false, card: false, words: SAVED_WORDS, move: true });
+  expect(today(await again(threadOf(asking(), personReply())))).toEqual({ resume: false, card: true, words: SAVED_WORDS, plain: false, move: true, takeBack: true });
   launchBlock = ADOPTS;
   const delivered = personReply({ delivery: { host: 'claude-code', session: 'ses_asker', state: 'delivered', at: '2026-10-11T10:53:00.000Z' } } as Partial<InboxMessageWire>);
   expect(today(await again(threadOf(asking(), delivered)))).toMatchObject({ resume: false, card: false, move: false });
@@ -206,6 +218,9 @@ test.skipIf(!hasDom)('one press: busy at once, a second press sends nothing, bus
   expect(resumeButton(starting)!.disabled).toBe(true);
   expect(savedCard(starting)!.querySelector('.ib-dl-text')?.textContent).toBe(SAVED_WORDS);
   expect(starting.querySelector('[data-run]')).toBeNull();
+  // One thing at a time: while it starts, Send to another session and Take back are busy; the header is main's.
+  expect([sendButton(starting)!.disabled, takeBackButton(starting)!.disabled]).toEqual([true, true]);
+  expect(saysResumed(starting)).toBe(false);
   // It came back and took it: no saved line, no Resume, no Send to another session.
   const took = personReply({
     to: { host: 'claude-code', session: 'ses_asker' },
@@ -227,6 +242,9 @@ test.skipIf(!hasDom)('a start that failed: the run line\'s words for it under th
   expect(el.querySelector('[data-resume-error]')?.textContent).toBe("Claude Code didn't start. opencode2 is not on the Inbox's PATH. Your message is kept.");
   expect(resumeButton(el)!.disabled).toBe(false);
   expect((el.querySelector('[data-readdress-open]') as HTMLButtonElement).disabled).toBe(false);
+  // As it was before the press: Take back there and usable, and the header is main's (no "You resumed …").
+  expect(takeBackButton(el)?.disabled).toBe(false);
+  expect(saysResumed(el)).toBe(false);
   act(() => resumeButton(el)!.click());
   await settle();
   expect(posted.filter((p) => p.path.endsWith(`/messages/${R1}/resume`))).toHaveLength(1);
