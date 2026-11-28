@@ -1,6 +1,6 @@
 import { useCallback, useState, type SetStateAction } from 'react';
-import { inboxApi } from '../api';
-import { useHeldWrite, type HeldScope } from '../components/heldWrite';
+import { inboxApi } from './api';
+import { useHeldWrite, type HeldScope } from './components/heldWrite';
 
 /**
  * Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask. Held for

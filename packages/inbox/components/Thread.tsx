@@ -91,7 +91,7 @@ import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered'
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
-import { useHandoffUndo } from '../thread/useHandoffUndo';
+import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
