@@ -897,10 +897,11 @@ export interface PlannotatorConfig {
    * "Scratch folders", where "New scratch folder" makes each new folder (an
    * absolute path; default `<dataDir>/scratch`). Moving it applies to new
    * folders only. `startIn`: Settings → Agents' "Start new agents in": `rex` starts each new agent that can run in
-   * Rex in a tab of Rex (superlogical.com/rex) when Rex is on this computer; anything else (the default) runs it in
+   * Rex in a tab of Rex (superlogical.com/rex) when Rex is on this computer; `t3` starts each new agent that T3 Code
+   * can run as a thread of T3 Code when T3 Code is open on this computer; anything else (the default) runs it in
    * the background.
    */
-  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" };
+  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" };
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -2091,12 +2092,12 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
- * `startIn` `rex` only when it says exactly that (anything else: `inbox`).
+ * `startIn` `rex` or `t3` only when it says exactly that (anything else: `inbox`).
  */
 export function resolveInboxLaunch(
   config: PlannotatorConfig,
   platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" } {
+): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
@@ -2108,7 +2109,7 @@ export function resolveInboxLaunch(
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
     settingsFile: typeof value.settingsFile === "string" && value.settingsFile.trim() ? value.settingsFile.trim() : null,
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
-    startIn: value.startIn === "rex" ? "rex" : "inbox",
+    startIn: value.startIn === "rex" || value.startIn === "t3" ? value.startIn : "inbox",
   };
 }
 
@@ -2428,7 +2429,8 @@ export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.Process
 /**
  * The hosts that register the Inbox's `plannotator_inbox` tool. The Pi
  * extension registers it as `pi` in Oh My Pi too: OMP has no Inbox host key
- * of its own (yet), so `inboxTool.pi` and the Pi default decide there.
+ * of its own (yet), so `inboxTool.pi` decides there, with OMP's own default
+ * (on: resolvePiInboxTool).
  * `dsh` is the DeepSeek Harness plugin (`@plannotator/dsh`), `cline` the
  * Cline plugin (`@plannotator/cline`).
  */
@@ -2538,9 +2540,30 @@ export function resolveInboxReminder(
   config: PlannotatorConfig,
   env: NodeJS.ProcessEnv,
   host: InboxToolHost,
+  toolOn: boolean = resolveInboxTool(config, env, host),
 ): boolean {
   // Code review only (inboxAgentWords): no reminder, whatever the person's own switch says.
-  return INBOX_REMINDER_HOSTS.includes(host) && resolveInboxTool(config, env, host) && inboxAgentWords(config).reminder && (configuredInboxReminder(config, host) ?? true);
+  return INBOX_REMINDER_HOSTS.includes(host) && toolOn && inboxAgentWords(config).reminder && (configuredInboxReminder(config, host) ?? true);
+}
+
+/** The Inbox tool's default in Oh My Pi (resolvePiInboxTool): on. Its own value, not the agent tool's, so either can change alone. */
+export const INBOX_TOOL_OMP_DEFAULT = true;
+
+/**
+ * Whether the Pi extension registers the Inbox tool, and so polls for the
+ * person's replies (the wake), in Pi or in Oh My Pi. Both read `inboxTool.pi`
+ * and PLANNOTATOR_INBOX_TOOL exactly as resolveInboxTool does; only the
+ * default differs, as the `plannotator` agent tool's does: off on Pi, on in
+ * Oh My Pi (INBOX_TOOL_OMP_DEFAULT). The Inbox's connect step installs the extension in OMP with
+ * `omp plugin install` and writes no `inboxTool` key for it, since that key
+ * is Pi's too (inbox-agents.ts, the "oh-my-pi" agent).
+ */
+export function resolvePiInboxTool(
+  config: PlannotatorConfig,
+  env: NodeJS.ProcessEnv,
+  piHost: "pi" | "oh-my-pi",
+): boolean {
+  return parseInboxToolEnv(env) ?? configuredInboxTool(config, "pi") ?? (piHost === "oh-my-pi" ? INBOX_TOOL_OMP_DEFAULT : INBOX_TOOL_DEFAULTS.pi);
 }
 
 /**
@@ -3274,7 +3297,7 @@ export function resolveBitbucketApiUrl(env: Record<string, string | undefined> =
   if (!warnedBitbucketApiUrls.has(raw)) {
     warnedBitbucketApiUrls.add(raw);
     console.error(
-      `[plannotator] Ignoring PLANNOTATOR_BITBUCKET_API_URL: must be an https URL (or http on localhost). Using ${DEFAULT_BITBUCKET_API_URL}.`,
+      `[plannotator] Ignoring PLANNOTATOR_BITBUCKET_API_URL: must be an https URL (or http on localhost). Using ${DEFAULT_BITBUCKET_API_URL}`,
     );
   }
   return DEFAULT_BITBUCKET_API_URL;

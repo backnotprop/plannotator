@@ -589,3 +589,23 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(outbox.list(B)).toHaveLength(0);
   });
 });
+
+describe("a file's comment held for another machine (the window's comment row relies on both)", () => {
+  const comment = (key: string, text: string) => ({ idempotency_key: key, attachment_id: "att_1", version: "current", annotation: { id: "ann_a", type: "COMMENT", text } });
+
+  test("the same key while queued answers its entry and queues nothing; the same id under a new key is sent after it, in order", async () => {
+    const outbox = InboxOutbox.open(dataDir());
+    const first = outbox.submit(B, "annotations", comment("k1", "The legend is cut off."));
+    const again = outbox.submit(B, "annotations", comment("k1", "The legend is cut off."));
+    expect([first.fresh, again.fresh, again.entry.key, again.entry.state]).toEqual([true, false, "k1", "queued"]);
+    expect(outbox.list(B)).toHaveLength(1);
+    outbox.submit(B, "annotations", comment("k2", "The legend and the scale are cut off."));
+    const laptop = owner(ok);
+    await outbox.drain(B, laptop.send);
+    expect(laptop.sent).toEqual(["k1", "k2"]);
+    expect(outbox.list(B).map((entry) => [entry.key, entry.state, (entry.body.annotation as { text: string }).text])).toEqual([
+      ["k1", "delivered", "The legend is cut off."],
+      ["k2", "delivered", "The legend and the scale are cut off."],
+    ]);
+  });
+});
