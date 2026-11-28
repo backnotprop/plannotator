@@ -594,6 +594,15 @@ Neither prop reaches `CodeAnnotation` cards (the review-editor shape), which
 take no `renderCardFooter` either. See HANDOFF.md § "Annotation card header
 slot and mentions on the edit box (0.45.0)".
 
+- **The card on its own: `components/AnnotationCard`** (unreleased) — the
+  card the panel draws for each plan comment, exported for a host that lays
+  cards out itself. Same component as the panel's: `header`, `body` and
+  `footer` slots, `parts` (the panel's `cardParts`), `isSelected` and
+  `onSelect` from the host, no `onEdit` means no edit pencil, a forwarded ref
+  to its outer element, a host-set `role` / `tabIndex` / `rootAria`, and
+  `React.memo`. It never scrolls, fetches nothing and stores nothing. See
+  HANDOFF.md § "The comment card on its own".
+
 - **`compareAnnotations?: (a, b) => number`** (ui 0.53.0) — the order of the
   comment timeline and of each All-files group, for comments with an order of
   their own (the Inbox sorts a video's comments by the moment they are at).
