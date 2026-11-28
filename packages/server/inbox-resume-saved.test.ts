@@ -10,7 +10,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_REX_STILL_RUNS, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
@@ -34,7 +36,7 @@ function setEnv(name: string, value: string) {
 
 const SESSION = "ses-ended";
 
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; now?: () => number } = { adopts: true }) {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; now?: () => number; rex?: boolean } = { adopts: true }) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-resume-saved-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -43,7 +45,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   for (const dir of [dataDir, home, folder]) mkdirSync(dir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}) } }));
   const store = InboxStore.open(dataDir, { now: () => new Date() });
   const project = store.ensureProject({ name: "harbor", root: folder });
   const fake = fakeLaunchHost({ adopts: options.adopts });
@@ -66,6 +68,10 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
     hosts: () => [fake.host],
     // Never the real `ps`: no process runs the session (or, given, what the test lists).
     processListing: options.listing ?? (async () => ""),
+    // Start in Rex: a stand-in that opens a tab (its pane: block:z) and never says the pane is gone. No Rex is reached.
+    ...(options.rex
+      ? { rex: { open: async () => ({ opened: true as const, session: "session:x", window: "window:y", block: "block:z", line: "Rex · harbor / Fake Agent" }), appAttachedNow: async () => true, paneGone: async () => false, closePane: async () => "closed" as const } }
+      : {}),
   });
   restore.push(() => launch.stop());
   /** The sessions the Inbox hears from now: none, so the session that asked has ended. */
@@ -476,6 +482,32 @@ describe("checked again where it could be stale", () => {
     expect((await retry())!.status).toBe(200);
     await until(() => w.fake.calls.length === 2);
     expect(w.fake.calls).toEqual([`resume ${SESSION}`, `resume ${SESSION}`]);
+  });
+
+  test("resumed in Rex, its own tab still running it: Try again and a later reply never say it runs somewhere else, and nothing starts beside it", async () => {
+    let clock = Date.now();
+    let listing = "";
+    const w = setup({ adopts: true, now: () => clock, listing: async () => listing, rex: true });
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.session_ref);
+    const ref = w.store.message(saved.id)!.launch!.session_ref!;
+    expect(w.fake.calls).toEqual(["rexCommand resume"]);
+    // Never connected, past its grace and this Inbox's start: the tab the Inbox opened still runs the session.
+    clock += Math.max(INBOX_RUN_START_GRACE_MS, INBOX_REX_RESUME_AFTER_BOOT_MS) + 1_000;
+    listing = `  4242     1 ${FAKE} --session ${ref}\n`;
+    const id = w.store.message(saved.id)!.launch!.id;
+    const retry = w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/retry`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), `/api/inbox/launch/${id}/retry`, "local");
+    const refusal = await retry.then(
+      () => null,
+      (error: Error) => error.message,
+    );
+    // Rex's own words for a tab that still runs it, true for the Inbox's own tab.
+    expect(refusal).toBe(INBOX_REX_STILL_RUNS);
+    w.reply("r2", "One more thing.");
+    await Bun.sleep(40);
+    expect((await w.launch.runOf(saved.thread_id))?.cause ?? "").not.toContain("somewhere else");
+    expect(w.fake.calls).toEqual(["rexCommand resume"]);
   });
 
   test("Delete of a resumed session (after it took, or while it starts) stops the Inbox's own process, never removes the person's session", async () => {
