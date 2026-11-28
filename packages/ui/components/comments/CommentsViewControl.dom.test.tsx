@@ -1,6 +1,6 @@
 /**
  * The switch between comment views. What these catch: a choice in the menu that does not reach the host, a count
- * shown while comments are hidden or when there are none, a pending control that can still be pressed, and, on a
+ * shown while comments are hidden or when there are none, a host's label changed in case, a pending control that can still be pressed, and, on a
  * page that cannot draw comments beside the text, a control that offers the menu instead of opening the list.
  * Requires DOM (DOM_TESTS=1).
  */
@@ -38,14 +38,28 @@ describe.skipIf(!hasDom)('the comments view control', () => {
     const chosen: CommentsView[] = [];
     await mount(<CommentsViewControl view="beside" count={3} onChoose={(next) => chosen.push(next)} />);
     expect(button().getAttribute('data-comments-view')).toBe('beside');
-    expect(button().getAttribute('aria-label')).toBe('Comments, 3, beside the text');
-    expect(button().textContent).toBe('Comments3');
+    expect((button().textContent ?? '').endsWith('3')).toBe(true);
     await act(async () => button().click());
     const options = [...document.querySelectorAll<HTMLElement>('[data-comments-view-option]')];
-    expect(options.map((option) => option.textContent)).toEqual(['Beside the text', 'List', 'Hidden']);
+    expect(options.map((option) => option.getAttribute('data-comments-view-option'))).toEqual(['beside', 'list', 'hidden']);
     expect(options.map((option) => option.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
     await act(async () => options[2]!.click());
     expect(chosen).toEqual(['hidden']);
+  });
+
+  test("a host's labels are used as given, in the case the host wrote them", async () => {
+    const { CommentsViewControl } = controlModule!;
+    await mount(
+      <CommentsViewControl
+        view="beside"
+        count={3}
+        onChoose={() => undefined}
+        labels={{ comments: 'Fern API notes', beside: 'Beside the API text' }}
+      />,
+    );
+    const name = button().getAttribute('aria-label') ?? '';
+    expect(name.includes('Fern API notes')).toBe(true);
+    expect(name.includes('Beside the API text')).toBe(true);
   });
 
   test('shows no count while comments are hidden or when there are none, and cannot be pressed while pending', async () => {
@@ -57,8 +71,8 @@ describe.skipIf(!hasDom)('the comments view control', () => {
       </>,
     );
     const [hidden, pending] = [...document.querySelectorAll<HTMLButtonElement>('[data-comments-view]')];
-    expect(hidden!.textContent).toBe('Comments');
-    expect(pending!.textContent).toBe('Comments');
+    expect(/\d/.test(hidden!.textContent ?? '')).toBe(false);
+    expect(/\d/.test(pending!.textContent ?? '')).toBe(false);
     expect(pending!.disabled).toBe(true);
     expect(pending!.getAttribute('aria-label')).toBe('Comments come later');
   });

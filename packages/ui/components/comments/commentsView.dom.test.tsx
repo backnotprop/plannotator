@@ -136,7 +136,6 @@ describe.skipIf(!hasDom)('which page draws List itself', () => {
 
   test('an address with the pane open and a comment named, on a page that draws the list itself, leaves the link for the cards to act on', async () => {
     await show({ pageKey: 'fern-api/plan.md', inPage: true, listFirst: true, arrivalId: 'c-retry' });
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
     expect(seen!.arrival).toBe('c-retry');
   });
 

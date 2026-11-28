@@ -13,7 +13,7 @@ import type { CommentsView } from './commentsView';
 
 /** The control's words. Every one can be replaced through `labels`. */
 export interface CommentsViewControlLabels {
-  /** The button's name and tooltip, and the menu's name. */
+  /** The button's name and tooltip, and the menu's name. Labels are used as given, never changed in case. */
   comments: string;
   beside: string;
   list: string;
@@ -103,7 +103,7 @@ export function CommentsViewControl({
             disabled={pending}
             data-comments-view={view}
             className={cn('shrink-0', view === 'list' && PRESSED)}
-            aria-label={pending ? words.pending : `${words.comments}${counted}, ${words[view].toLowerCase()}`}
+            aria-label={pending ? words.pending : `${words.comments}${counted}, ${words[view]}`}
             title={words.comments}
           >
             <Icon className="size-3.5" aria-hidden="true" />
