@@ -497,13 +497,17 @@ function pageUrl() {
   restores.push(() => happy.setURL(was));
 }
 
-/** Draw one stroke on the drawing screen and press its ✓ (the drawing goes as its own comment). */
-async function drawAndCheck() {
-  // happy-dom has no Path2D and no pointer capture; its 2D context draws nothing.
+/** The drawing screen can draw: happy-dom has no Path2D and no pointer capture; its 2D context draws nothing. */
+function drawable() {
   const ctx = new Proxy({}, { get: () => () => {} });
   stub(HTMLCanvasElement.prototype, 'getContext', { value: () => ctx, writable: true });
   stub(Element.prototype, 'setPointerCapture', { value: () => {}, writable: true });
   stub(globalThis, 'Path2D', { value: class {}, writable: true });
+}
+
+/** Draw one stroke on the drawing screen and press its ✓ (the drawing goes as its own comment). */
+async function drawAndCheck() {
+  drawable();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-image-composer] [data-markup-open]')!.click());
   await settle();
   const stage = document.querySelector('[data-pn-image-annotator-stage]')!;
@@ -823,6 +827,36 @@ test.skipIf(!hasDom)('a film: held, then a reload: nothing is sent; the same wor
   // The first comment keeps its frame on Laptop.
   expect((laptopStore.get(idOf(0))!.annotation.images as { path: string }[]).map((image) => image.path)).toEqual([FRAME]);
   expect(laptopComments()).toBe(2);
+});
+
+test.skipIf(!hasDom)('a film: held at 0:10, then a reload: a new comment at that moment carries its frame', async () => {
+  openId = FILM.id;
+  await mount();
+  await playTo(10);
+  await typeInto(FILM_WORDS);
+  await press();
+  await reload();
+  await typeInto(FILM_OTHER);
+  await press();
+  expect(idOf(1)).not.toBe(idOf(0));
+  const second = posts[1]!.body.annotation as { images?: { path: string }[]; inboxVideo?: { time: number } };
+  expect(second.images?.map((image) => image.path)).toEqual([FRAME]);
+  expect(second.inboxVideo?.time).toBe(10);
+});
+
+test.skipIf(!hasDom)('a film: held at 0:10, then a reload: Mark up has the frame of that moment to draw on', async () => {
+  openId = FILM.id;
+  await mount();
+  await playTo(10);
+  await typeInto(FILM_WORDS);
+  await press();
+  await reload();
+  drawable();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-video-composer] [data-markup-open]')!.click());
+  await settle();
+  expect(said('This frame could not be grabbed to draw on.')).toBe(0);
+  expect(document.querySelector('[data-pn-image-annotator-stage]') !== null).toBe(true);
+  expect(posts.length).toBe(1);
 });
 
 test.skipIf(!hasDom)('a film: held, the file closed, then refused: the thread says so once and the words are back', async () => {

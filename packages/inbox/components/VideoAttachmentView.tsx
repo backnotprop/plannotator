@@ -270,19 +270,29 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Pause and pin the moment the comment is about, and grab its frame. */
+  /**
+   * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by
+   * a reload) has its frame grabbed there now, the film brought back to it first.
+   */
   const pin = useCallback(async (): Promise<Frame | null> => {
     const video = videoRef.current;
-    if (pinned !== null) return frameRef.current;
+    if (pinned !== null && (frameRef.current || audio)) return frameRef.current;
     video?.pause();
-    const time = videoTimeOf(video?.currentTime ?? current);
+    const time = pinned ?? videoTimeOf(video?.currentTime ?? current);
+    if (video && videoTimeOf(video.currentTime) !== time) {
+      await new Promise<void>((done) => {
+        video.addEventListener('seeked', () => done(), { once: true });
+        setTimeout(done, 1000);
+        seek(time);
+      });
+    }
     setPinned(time);
     // A recording has no frame: its comment carries the moment only.
     const blob = audio ? null : await captureVideoFrame(video as HTMLVideoElement | null);
     const next = blob ? { blob, url: URL.createObjectURL(blob) } : null;
     replaceFrame(next);
     return next;
-  }, [pinned, current, replaceFrame, audio]);
+  }, [pinned, current, replaceFrame, audio, seek]);
 
   /**
    * The row starts over; its added files go too unless `keepFiles` (they did not ride the comment just saved): then
@@ -365,9 +375,11 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     setSaving(true);
     const time = pinned ?? videoTimeOf(videoRef.current?.currentTime ?? current);
     let image: ImageAttachment | null = markup;
-    if (!image && frame) {
+    // A moment brought back by a reload has no frame yet: grabbed there now, as a comment at that moment carries one.
+    const still = image ? null : (frame ?? (pinned !== null ? await pin() : null));
+    if (still) {
       try {
-        const kept = await source.keepMarkup(frame.blob);
+        const kept = await source.keepMarkup(still.blob);
         image = { path: kept.path, name: videoFrameName(attachment.name, time) };
       } catch (cause) {
         // The comment still goes; only the frame is missing.
