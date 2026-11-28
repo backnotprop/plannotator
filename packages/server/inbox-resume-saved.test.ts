@@ -34,7 +34,7 @@ function setEnv(name: string, value: string) {
 
 const SESSION = "ses-ended";
 
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null> } = { adopts: true }) {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; now?: () => number } = { adopts: true }) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-resume-saved-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -54,6 +54,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
     serverSession: "srv",
     homeDir: home,
     platform: "darwin",
+    ...(options.now ? { now: options.now } : {}),
     loginEnv: async () => ({ HOME: home, PATH: "" }),
     ownEnv: () => ({ HOME: home, PATH: "" }),
     installDirs: [],
@@ -115,6 +116,15 @@ function held(w: ReturnType<typeof setup>) {
 async function until(check: () => boolean) {
   for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(5);
   expect(check()).toBe(true);
+}
+
+/** What was thrown where nothing catches it (a queued callback): it would take the Inbox down. */
+function uncaught(): string[] {
+  const errors: string[] = [];
+  const onError = (error: unknown) => errors.push(String(error));
+  process.on("uncaughtException", onError);
+  restore.push(() => process.off("uncaughtException", onError));
+  return errors;
 }
 
 describe("the saved line's Resume", () => {
@@ -246,6 +256,41 @@ describe("one thing at a time on a saved reply: the reply goes to exactly one se
     expect(w.store.message(saved.id)!.to).toEqual({ host: FAKE, session: "ses-other" });
   });
 
+  test("two replies saved, Resume on the last, moved while it starts: nothing throws, and the moved reply goes to the chosen session once", async () => {
+    const errors = uncaught();
+    const w = setup();
+    const go = held(w);
+    w.reply("r0", "First.");
+    const last = w.reply("r1", "Second.");
+    await w.press(last.id);
+    await until(() => w.fake.calls.length === 1);
+    w.move(last.id);
+    await Bun.sleep(30);
+    go();
+    await until(() => w.fake.calls.length === 2);
+    await Bun.sleep(20);
+    expect(errors).toEqual([]);
+    expect(w.store.message(last.id)!.to).toEqual({ host: FAKE, session: "ses-other" });
+    expect(w.store.pendingReplies("ses-other").filter((m) => m.id === last.id)).toHaveLength(1);
+    expect(w.takeAll()).not.toContain("Second.");
+  });
+
+  test("two replies saved, Resume on the last failed, then moved: nothing throws, and the moved reply goes to the chosen session once", async () => {
+    const errors = uncaught();
+    const w = setup();
+    w.fake.faults.resumeFails = "fake-agent is not on the Inbox's PATH.";
+    w.reply("r0", "First.");
+    const last = w.reply("r1", "Second.");
+    await w.press(last.id);
+    await until(() => !!w.store.message(last.id)!.launch?.error);
+    w.move(last.id);
+    await Bun.sleep(30);
+    expect(errors).toEqual([]);
+    expect(w.store.message(last.id)!.to).toEqual({ host: FAKE, session: "ses-other" });
+    expect(w.store.pendingReplies("ses-other").filter((m) => m.id === last.id)).toHaveLength(1);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+  });
+
   test("Take back while the resume starts: taken back, nothing delivered to the resumed session", async () => {
     const w = setup();
     const go = held(w);
@@ -290,14 +335,39 @@ describe("one thing at a time on a saved reply: the reply goes to exactly one se
     expect(w.takeAll()).toEqual(["Go ahead."]);
   });
 
-  test("no run line between the press and the session taking the reply; once it took it, the run line is back", async () => {
+  test("once the resumed session took the answer: no Starting line, the row says delivered at once", async () => {
     const w = setup();
     const saved = w.reply("r1", "Go ahead.");
     await w.press(saved.id);
     await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    w.fake.poll(SESSION, false, Date.now());
+    expect(w.takeAll()).toEqual(["Go ahead."]);
+    expect(await w.launch.runOf(saved.thread_id)).toBeNull();
+    const row = w.store.listRows({ projectId: w.project.id }).find((r) => r.thread_id === saved.thread_id)!;
+    expect(w.launch.decorateLaunched(row).delivery?.state).toBe("delivered");
+  });
+
+  test("no run line while it starts; once started, the ordinary run line: a session that never connects says so, with Stop", async () => {
+    let clock = Date.now();
+    const w = setup({ adopts: true, now: () => clock });
+    const go = held(w);
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => w.fake.calls.length === 1);
     expect(await w.launch.runOf(saved.thread_id)).toBeFalsy();
-    w.takeAll();
-    expect(!!(await w.launch.runOf(saved.thread_id))).toBe(true);
+    go();
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    expect((await w.launch.runOf(saved.thread_id))?.state).toBe("starting");
+    // Never connects: past the start's grace, main's own line for an agent the Inbox started.
+    clock += 61_000;
+    const run = await w.launch.runOf(saved.thread_id);
+    expect(run?.state).toBe("failed");
+    expect(run?.cause?.startsWith("Started, but not connected to the Inbox.")).toBe(true);
+    // Its Stop: the Inbox's own process for it.
+    const id = w.store.message(saved.id)!.launch!.id;
+    const stopped = await w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/stop`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), `/api/inbox/launch/${id}/stop`, "local");
+    expect(stopped!.status).toBe(200);
+    expect(w.fake.calls.includes(`stop ${SESSION}`)).toBe(true);
   });
 });
 
@@ -358,5 +428,41 @@ describe("checked again where it could be stale", () => {
     expect(w.store.message(saved.id)!.launch!.error!.text).toContain("still running this session somewhere else");
     expect(w.fake.calls).toEqual([]);
     expect(w.store.pendingReplies(SESSION).map((m) => m.id)).toEqual([saved.id]);
+  });
+
+  test("Delete of a resumed session (after it took, or while it starts) stops the Inbox's own process, never removes the person's session", async () => {
+    const del = (w: ReturnType<typeof setup>, id: string) =>
+      w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), `/api/inbox/launch/${id}/delete`, "local");
+    const w = setup();
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    w.takeAll();
+    expect((await del(w, w.store.message(saved.id)!.launch!.id))!.status).toBe(200);
+    expect(w.fake.calls.includes(`stop ${SESSION}`)).toBe(true);
+    expect(w.fake.calls.some((c) => c.startsWith("remove"))).toBe(false);
+    const starting = setup();
+    const go = held(starting);
+    const other = starting.reply("r1", "Go.");
+    await starting.press(other.id);
+    await until(() => starting.fake.calls.length === 1);
+    expect((await del(starting, starting.store.message(other.id)!.launch!.id))!.status).toBe(200);
+    go();
+    await until(() => starting.fake.calls.includes(`stop ${SESSION}`));
+    await Bun.sleep(20);
+    expect(starting.fake.calls.some((c) => c.startsWith("remove"))).toBe(false);
+  });
+
+  test("refused as still running elsewhere, then that session takes the reply by itself: nothing failed any more, no run line", async () => {
+    const w = setup({ adopts: true, listing: async () => `  4242     1 ${FAKE} --session ${SESSION}\n` });
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    expect(w.takeAll()).toEqual(["Go."]);
+    expect(w.store.message(saved.id)!.launch).toBeUndefined();
+    expect(await w.launch.runOf(saved.thread_id)).toBeFalsy();
+    const row = w.store.listRows({ projectId: w.project.id }).find((r) => r.thread_id === saved.thread_id)!;
+    expect(w.launch.decorateLaunched(row).delivery?.state === "undelivered").toBe(false);
+    expect(w.launch.attentionSince()(saved.thread_id)).toBeNull();
   });
 });

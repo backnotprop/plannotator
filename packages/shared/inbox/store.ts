@@ -676,6 +676,15 @@ function intoTurnOf(by: InboxDeliverNowBy | null | undefined, intoTurn: boolean 
   return by === "auto" && typeof intoTurn === "boolean" ? { into_turn: intoTurn } : {};
 }
 
+/**
+ * A reply as it is delivered: a saved reply's Resume that failed goes (`inboxSavedResume`): the reply arrived (the
+ * session came back by itself), so nothing failed any more, and no run line says it didn't start.
+ */
+function withoutFailedResume(message: InboxMessage): InboxMessage {
+  const { launch, ...rest } = message;
+  return launch && inboxSavedResume(launch) && launch.error ? rest : message;
+}
+
 /** The tag a person's message carries for `session`, or null. */
 function tagOf(message: InboxMessage, session: string): InboxTag | null {
   return message.tags?.find((tag) => tag.session === session) ?? null;
@@ -4375,7 +4384,7 @@ export class InboxStore {
       // A session it answers when it had one; else the reader's (a message and a read that both name none: "").
       const session = asked.author.session ?? reader ?? "";
       const readBy = this.readByAnother(message, reader);
-      this.appendMessage({ ...message, delivery: { state: "delivered", host: asked.author.host ?? "agent", session, at, ...(readBy ? { read_by: readBy } : {}) } }, at);
+      this.appendMessage({ ...withoutFailedResume(message), delivery: { state: "delivered", host: asked.author.host ?? "agent", session, at, ...(readBy ? { read_by: readBy } : {}) } }, at);
     }
   }
 
@@ -7464,7 +7473,7 @@ export class InboxStore {
     }
     if (reply.delivery) return reply;
     const at = this.stamp();
-    const { t3_wait: _t3Wait, ...kept } = reply;
+    const { t3_wait: _t3Wait, ...kept } = withoutFailedResume(reply);
     const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn) } };
     this.appendMessage(delivered, at);
     // Up to it, but never past a reply still owed to another session.

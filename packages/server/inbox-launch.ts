@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxId, inboxLaunchInRex, inboxLaunchRexUnstoppable, type InboxComposeLaunch, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxId, inboxLaunchInRex, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
@@ -705,7 +705,8 @@ export function createInboxLaunch(options: {
   const turnWaitingOf = (root: InboxMessage, memo: Memo): boolean => {
     if (!root.delivery) return true;
     if (root.to && personPending(root.to.session).length > 0) return true;
-    if (memo.busySeen) return false;
+    // A resumed session (the saved line's Resume) that took the answer: it was delivered, never "Starting" until a busy poll.
+    if (memo.busySeen || root.launch?.adopted_session) return false;
     // The note that the session's questions moved is not the person's: the latest is the message before it.
     const lastId = [...store.threadMessageIds(root.thread_id)].reverse().find((id) => !store.message(id)?.moved_note && store.message(id)?.ship_note?.kind !== "stop");
     const last = lastId ? store.message(lastId) : null;
@@ -722,12 +723,13 @@ export function createInboxLaunch(options: {
 
   /** The run line of a launched root; null for an agent with no host here. */
   const runOfRoot = (root: InboxMessage): InboxRun | null => {
-    const launch = root.launch!;
-    const host = hostOf(launch);
-    if (launch.deleted_at || !host) return null;
-    // The saved line's Resume (inbox-resume-saved.ts): no run line until the session took the reply. Starting, the busy
-    // Resume button is the only sign; failed, the saved line says why, with its buttons.
-    if (launch.adopted_session && !root.delivery && !root.sent_again_to) return null;
+    // Read again after an await: a saved reply's Resume a move or a take-back dropped meanwhile has no launch (no line).
+    const launch = root.launch;
+    const host = launch ? hostOf(launch) : null;
+    if (!launch || launch.deleted_at || !host) return null;
+    // The saved line's Resume (inbox-resume-saved.ts): no run line until the start succeeded. Starting, the busy Resume
+    // button is the only sign; failed, the saved line says why, with its buttons. Started: the ordinary line.
+    if (inboxSavedResume(launch)) return null;
     const state = stateOf(host);
     const memo = memoOf(launch);
     const live = liveOf(host, root, memo);
@@ -1041,8 +1043,9 @@ export function createInboxLaunch(options: {
       if (store.message(root.id)?.launch?.deleted_at) {
         if (result.ok && viaRex === null) {
           const stop = await host.stop(result.ref);
-          const rm = await host.remove(result.ref);
-          log(`Inbox launch ${launch.id}: deleted while starting; removed ${result.ref} (stop ${stop.exitCode}, rm ${rm.exitCode})`);
+          // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
+          const rm = launch.adopted_session ? null : await host.remove(result.ref);
+          log(`Inbox launch ${launch.id}: deleted while starting; ${rm ? "removed" : "stopped"} ${result.ref} (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
         }
         await removeScratch(host, launch);
         rmSync(launchDir(launch.id), { recursive: true, force: true });
@@ -1396,7 +1399,9 @@ ${result.text}`);
   /** The Inbox stopped (`stop`): a Rex check that answers after it starts nothing. */
   let closed = false;
   const maybeRespawn = (root: InboxMessage) => {
-    const launch = root.launch!;
+    // Queued (a microtask, a Rex check): a saved reply's Resume a move or a take-back dropped meanwhile has no launch.
+    const launch = root.launch;
+    if (!launch) return;
     const host = hostOf(launch);
     // A clone that failed or was cancelled: the person's reply clones again (E7: "Your reply starts it again"), once per reply.
     if (host && !launch.deleted_at && launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled") && root.to && !starting.has(launch.id)) {
@@ -1880,8 +1885,9 @@ ${result.text}`);
           if (launch.session_ref && !inRex) {
             await settleDeliveries(launch.id);
             const stop = await host.stop(launch.session_ref);
-            const rm = await host.remove(launch.session_ref);
-            log(`Inbox launch ${launch.id}: deleted (stop ${stop.exitCode}, rm ${rm.exitCode})`);
+            // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
+            const rm = launch.adopted_session ? null : await host.remove(launch.session_ref);
+            log(`Inbox launch ${launch.id}: deleted (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
           }
           state.permissions.withdrawAll(root);
           state.permissions.forget?.(launch.id);
@@ -1890,7 +1896,8 @@ ${result.text}`);
           // In Rex the agent may still run there: its scratch folder stays.
           const scratchRemoved = starting.has(launch.id) ? null : inRex ? false : await removeScratch(host, launch);
           rmSync(launchDir(launch.id), { recursive: true, force: true });
-          store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
+          // A saved reply's Resume a move or a take-back dropped meanwhile has no launch left to mark.
+          if (store.message(root.id)?.launch?.id === launch.id) store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
           memos.delete(launch.id);
           options.onChange();
           // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
@@ -1914,6 +1921,8 @@ ${result.text}`);
         // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
         await refuseIfRexHeld(launch);
         if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
+        // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
+        if (store.message(root.id)?.launch?.id !== launch.id) return json({ run: null });
         tryAgain(root, host);
         return json({ run: runOfRoot(store.message(root.id)!) });
       }
@@ -1982,8 +1991,8 @@ ${result.text}`);
 
   /** The start or restart waiting on Try again was refused for trust, and nothing is under way. */
   const refusedForTrust = (root: InboxMessage): boolean => {
-    const launch = root.launch!;
-    if (launch.deleted_at || starting.has(launch.id) || respawning.has(launch.id)) return false;
+    const launch = root.launch;
+    if (!launch || launch.deleted_at || starting.has(launch.id) || respawning.has(launch.id)) return false;
     return runOfRoot(root)?.untrusted === true;
   };
 
