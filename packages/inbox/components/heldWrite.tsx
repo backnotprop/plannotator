@@ -46,7 +46,16 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
   const [held, setHeld] = useState<{ for: string; key: string; at: number; machine: HeldMachine; then: HeldThen } | null>(null);
   const now = useRef({ thread, shown });
   now.current = { thread, shown };
-  useEffect(() => setHeld(null), [thread]);
+  const last = useRef({ held, setLine });
+  last.current = { held, setLine };
+  // Another thread: the last one's held write is not this one's, and its words leave the line (a line kept per
+  // thread, as Send now's, would otherwise come back to them red).
+  useEffect(() => {
+    const was = last.current.held;
+    if (!was) return;
+    setHeld(null);
+    last.current.setLine((current) => (current === was.for ? null : current));
+  }, [thread]);
   useEffect(() => {
     if (!held || !entries) return;
     const entry = entries.get(held.key);

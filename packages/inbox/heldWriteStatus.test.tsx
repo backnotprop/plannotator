@@ -311,3 +311,34 @@ test.skipIf(!hasDom)("Send now refused on Laptop: said once, by the thread's own
   // The thread's own line for that write is the one that says it.
   expect(document.querySelector('[data-outbox="k2"][data-outbox-state="refused"]')?.textContent).toContain(REFUSED);
 });
+
+test.skipIf(!hasDom)("another thread in the same pane: the last thread's held Send now neither acts there nor comes back red", async () => {
+  const other: InboxThread = { ...threadOf({ reply: true }), thread_id: 'msg_01KHELDPANESTATUS0000000B1', messages: threadOf({ reply: true }).messages.map((m) => ({ ...m, id: `${m.id.slice(0, -1)}9`, thread_id: 'msg_01KHELDPANESTATUS0000000B1', reply_to: m.reply_to ? 'msg_01KHELDPANESTATUS0000000B1' : null })) };
+  rememberMachine([M1, REPLY, other.thread_id, ...other.messages.map((m) => m.id)], LAPTOP_ID);
+  heldRoutes.set('/send-now', 'k2');
+  let changed = 0;
+  let outbox: ReadonlyMap<string, OutboxView> = new Map();
+  let shownThread = threadOf({ reply: true });
+  const draw = () => <ThreadPane thread={shownThread} machine={laptop()} outbox={threadOutbox(outbox, shownThread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />;
+  const redraw = async () => {
+    await act(async () => root!.render(draw()));
+    await settle();
+  };
+  await mount(draw);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-send-now]')!.click());
+  await settle();
+  expect(statusWith(SENDING).length).toBe(1);
+
+  shownThread = other;
+  await redraw();
+  expect(statusWith(SENDING).length).toBe(0);
+  // The first thread's press lands while the pane shows the other one: nothing of it acts here.
+  outbox = new Map([['k2', entry('k2', 'delivered', `messages/${REPLY}/send-now`, M1)]]);
+  await redraw();
+  expect(changed).toBe(0);
+
+  shownThread = threadOf({ reply: true });
+  outbox = new Map();
+  await redraw();
+  expect(errorWith(SENDING)).toBe(0);
+});
