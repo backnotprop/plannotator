@@ -324,7 +324,7 @@ export function DecisionMode(props: DecisionModeProps) {
       }
       if (held.mark) reopenAction(held.id);
       if (held.mark?.note && thread && !reasons.text(held.id)) reasons.type(thread, held.id, held.mark.note);
-      setError(`Not saved. ${outboxLine(entry, farMachine(entry.machine))?.text ?? 'Not delivered.'}`);
+      setError(questionChanged(entry) ? QUESTION_CHANGED_WORDS : `Not saved. ${outboxLine(entry, farMachine(entry.machine))?.text ?? 'Not delivered.'}`);
       props.refresh();
     }
   };
