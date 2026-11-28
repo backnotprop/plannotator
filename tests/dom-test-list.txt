@@ -578,6 +578,7 @@ packages/ui/components/AnnotationPanel.breakUi.test.tsx
 packages/ui/hooks/useHtmlRefresh.test.tsx
 packages/ui/hooks/useSharing.contentRevision.test.tsx
 packages/ui/hooks/useSharing.shortUrlLifecycle.test.tsx
+packages/ui/hooks/useSharing.importLinkTail.test.tsx
 packages/ui/components/AnnotationToolbar.commentOnly.test.tsx
 packages/ui/components/AnnotationToolbar.selectionActions.test.tsx
 packages/ui/components/CommentPopover.mentionSource.test.tsx
@@ -820,6 +821,8 @@ packages/ui/components/html-viewer/HtmlViewer.frameUrl.test.tsx
 packages/ui/components/Viewer.reopenComment.test.tsx
 packages/ui/components/CodeFilePopout.reopen.test.tsx
 packages/ui/components/AnnotationPanel.reopenEdit.test.tsx
+packages/ui/components/AnnotationPanel.parity.test.tsx
+packages/ui/components/AnnotationCard.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.reopenComment.test.tsx
 packages/ui/components/StarAskCard.test.tsx
 packages/system/test/change.test.tsx
@@ -1009,6 +1012,7 @@ packages/inbox/decisionHeldRetry.test.tsx
 packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/settingsReadKeepsFlip.test.tsx
+packages/inbox/heldCommentDurable.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx

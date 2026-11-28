@@ -16,6 +16,8 @@ export class InboxApiError extends Error {
     readonly by: string | null = null,
     /** The linked machine (`ibx_` id) that could not be asked, when a far read failed (Combine across computers). */
     readonly machineId: string | null = null,
+    /** How this Inbox's outbox holds the write the answer is about (`X-Plannotator-Outbox`), when the answer is the outbox's. */
+    readonly outboxState: string | null = null,
   ) {
     super(code === 'question_answered_in_reply' ? ANSWERED_IN_REPLY_LINE : message);
     this.name = 'InboxApiError';
@@ -53,6 +55,7 @@ export async function readJson<T>(response: Response): Promise<T> {
       typeof body.current_revision === 'number' ? body.current_revision : null,
       typeof body.by === 'string' ? body.by : null,
       typeof body.machine === 'string' ? body.machine : null,
+      response.headers?.get('X-Plannotator-Outbox') ?? null,
     );
   }
   return body as T;
