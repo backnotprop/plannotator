@@ -378,6 +378,7 @@ packages/inbox/commentRowSkills.test.tsx
 packages/inbox/skillReferences.test.tsx
 packages/inbox/skillListRoom.test.tsx
 packages/inbox/pickerOpensOnTyping.test.tsx
+packages/inbox/pickerEscapeFirst.test.tsx
 packages/inbox/fullScreenComposerRenders.test.tsx
 packages/inbox/messageComments.test.tsx
 packages/inbox/messageDelete.test.tsx
@@ -742,6 +743,7 @@ packages/inbox/broRevealApp.test.tsx
 packages/inbox/grillMeTip.test.tsx
 packages/inbox/personalAgentsIntro.test.tsx
 packages/inbox/codeReviewOffer.test.tsx
+packages/inbox/reviewOnly.test.tsx
 packages/inbox/routinesIntro.test.tsx
 packages/inbox/tabIconChoice.test.tsx
 packages/inbox/themeChooser.test.tsx
@@ -1005,3 +1007,4 @@ packages/ui/components/diagram/diagramSourceAccept.test.tsx
 packages/inbox/decisionHeldRetry.test.tsx
 packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
+packages/inbox/threadFootHeld.test.tsx
