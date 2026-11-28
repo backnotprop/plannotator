@@ -21,7 +21,8 @@ import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
 import { snoozeBackAbove } from '../snoozeBack';
 import { HeldWrites } from './HeldWrites';
-import { FootLine, HeldLine, useFootHeld } from './FootLine';
+import { FootLine } from './FootLine';
+import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
 import { CommentPictures } from '../commentPictures';
@@ -2340,7 +2341,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const [heldPicks] = useState(() => createHeldPicks(revisions.current));
   const outboxNow = useRef(outbox);
   outboxNow.current = outbox;
-  const footHeld = useFootHeld({ entries: outboxAll, shown: outbox, machine, thread: thread.thread_id, setLine: setError }); // a comment held for that machine: a status on the foot's line
+  const footHeld = useHeldWrite(setError, { entries: outboxAll, shown: outbox, machine, thread: thread.thread_id }); // a comment held for that machine: a status on the foot's line
   const machineNow = useRef(machine);
   machineNow.current = machine;
   const onToastNow = useRef(onToast);
@@ -4546,8 +4547,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   });
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}>
-    <>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}>
     <section
       ref={sectionRef}
       className={`ib-pane${fileOpen ? ' ib-withfile' : ''}`}
@@ -5286,7 +5286,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         <SendingReply sends={sendsDrawn} held={outbox} machine={machine} />
         {showNew && !phone && newPill}
         <div className="ib-sr" aria-live="polite" data-fold-live="">{announced}</div>
-        {footHeld.live(error)}
+        {footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
@@ -5628,8 +5628,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     {!openAttachment && file === null && namedFile && (
       <ReferencedFilePane threadId={thread.thread_id} fileRef={namedFile} skillMessage={namedFile.skill ? thread.messages.find((m) => m.id === namedFile.messageId) : undefined} agent={asker} phone={phone} full={phone || fileStacked} onOpen={(ref) => onOpenNamedFile?.(ref)} onClose={() => onOpenNamedFile?.(null)} onAttached={openAttachedRef} />
     )}
-    </>
-    </ReuseContext.Provider>
+    </HeldScopeContext.Provider></ReuseContext.Provider>
     </CommentPictures>
   );
 }
