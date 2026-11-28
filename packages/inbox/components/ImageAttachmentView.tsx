@@ -21,6 +21,7 @@ import { useRowDraft } from '../fileCommentDrafts';
 import { markImageComposer } from '../pageMarks';
 import { useCommentFiles } from '../commentFiles';
 import { InboxComposerField } from './ComposerField';
+import { wordsBack } from './refusedWords';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -108,7 +109,8 @@ export function ImageAttachmentView({
   annotations: readonly Annotation[];
   selectedId: string | null;
   readOnly: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  /** True once saved, or on its way to a linked computer (`back`: that computer refused it). */
+  onSave: (annotation: Annotation, back?: () => void) => Promise<boolean>;
   onError: (message: string) => void;
   /** Fit or Actual size when it opens (the pane's memory of this file). */
   initialFit?: 'fit' | 'actual';
@@ -157,10 +159,20 @@ export function ImageAttachmentView({
   const [markup, setMarkup] = useState<ImageAttachment | null>(waiting?.markup ?? null);
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
-  const sendRow = async (annotation: Annotation) => {
-    sentWords.current = text;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+  const sendRow = async (annotation: Annotation, drawn: ImageAttachment | null = null) => {
+    const words = (sentWords.current = text);
     const back = commentFiles.sending(annotation.images);
-    const ok = await onSave(annotation);
+    // Held, then refused there: the words (and the drawing) are back in the box.
+    const ok = await onSave(annotation, () => {
+      if (!mounted.current) return;
+      setText((now) => wordsBack(words, now));
+      if (drawn) setMarkup((now) => now ?? drawn);
+    });
     if (!ok) {
       sentWords.current = null;
       back();
@@ -310,7 +322,7 @@ export function ImageAttachmentView({
       if (!words && !markup && added.length === 0) return;
       setSaving(true);
       const images = markup ? [markup, ...addedToComment(keptNow)] : (keptNow.images ?? []);
-      const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, words), ...(markup || added.length > 0 ? { images: [...images, ...added] } : {}) });
+      const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, words), ...(markup || added.length > 0 ? { images: [...images, ...added] } : {}) }, markup);
       setSaving(false);
       if (ok) {
         setText('');
@@ -328,7 +340,7 @@ export function ImageAttachmentView({
       text: markupWords(words, markup !== null),
       markup,
     });
-    const ok = await sendRow(added.length > 0 ? { ...annotation, images: [...(annotation.images ?? []), ...added] } : annotation);
+    const ok = await sendRow(added.length > 0 ? { ...annotation, images: [...(annotation.images ?? []), ...added] } : annotation, markup);
     setSaving(false);
     if (ok) {
       setText('');

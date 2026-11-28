@@ -19,7 +19,7 @@ import type { InboxAnnotationRecord, InboxMessageWire, InboxThread } from '@plan
 import type { CodeAnnotation } from '@plannotator/ui/types';
 import { inboxApi, type OutboxView } from '../api';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
-import { useHeldWrite, type HeldMachine } from './heldWrite';
+import { commentThen, useHeldWrite, type HeldMachine } from './heldWrite';
 import { guideCommentOf } from '../attachments';
 import { readsServedFor } from '../linkedReads';
 
@@ -112,20 +112,21 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire, ou
   const comments = useMemo(() => records.map(guideCommentOf).filter((c): c is CodeAnnotation => c !== null), [records]);
 
   const save = useCallback(
-    (annotation: CodeAnnotation): Promise<boolean> => {
+    (annotation: CodeAnnotation, back?: () => void): Promise<boolean> => {
       setSaveError(null);
       localWrites.current += 1;
+      const listed = (record: InboxAnnotationRecord) => {
+        // Again on the answer: a read that started while the write was in flight may not hold it.
+        localWrites.current += 1;
+        setRecords((list) => [...list.filter((r) => r.id !== record.id), record]);
+      };
       return inboxApi.saveGuideAnnotation(message.id, annotation).then(
         (saved) => {
-          // Again on the answer: a read that started while the write was in flight may not hold it.
-          localWrites.current += 1;
-          setRecords((list) => [...list.filter((r) => r.id !== saved.annotation.id), saved.annotation]);
+          listed(saved.annotation);
           return true;
         },
-        (cause: unknown) => {
-          held.say(cause, 'The comment was not saved.');
-          return false;
-        },
+        // Held for the linked computer: on its way (true), listed once it lands, `back` if refused there.
+        (cause: unknown) => held.say(cause, 'The comment was not saved.', commentThen(listed, back)),
       );
     },
     [message.id],

@@ -46,6 +46,7 @@ import type ReaderShape from './reader-module';
 import { GuideHostProvider, GuideView, type GuideDiffRendererContext, type GuideDiffRendererProps, type GuideGlobalComments } from '@plannotator/guide-viewer';
 import { GuideCodeSpanContext } from '@plannotator/guide-viewer/renderInlineMarkdown';
 import { CommentPopover, restoreCommentDraft } from '@plannotator/ui/components/CommentPopover';
+import { wordsBack } from '../components/refusedWords';
 import { CodeSpanContext } from '@plannotator/ui/components/LocalLinkContext';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { parseDiffToFiles } from '@plannotator/guide-viewer/diffParser';
@@ -473,11 +474,13 @@ function Reader({
     if (!wiring || (!trimmed && !images?.length)) return;
     const draftKey = `guide-global:${wiring.draftScope}`;
     // The review app's general comment: no file and no lines (its '' / 0 / 0 sentinels).
+    // Refused (too long, the thread resolved elsewhere, offline), at once or by the linked computer it was held for:
+    // the words wait in the composer for the next open (with any typed there since, after them).
+    const back = () => restoreCommentDraft(draftKey, text, images, wordsBack);
     void wiring
-      .onSave({ id: newCommentId(), type: 'comment', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0, side: 'new', text: trimmed, ...(images?.length ? { images } : {}), ...signed(), createdAt: Date.now() })
-      // Refused (too long, the thread resolved elsewhere, offline): the words wait in the composer for the next open.
+      .onSave({ id: newCommentId(), type: 'comment', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0, side: 'new', text: trimmed, ...(images?.length ? { images } : {}), ...signed(), createdAt: Date.now() }, back)
       .then((saved) => {
-        if (!saved) restoreCommentDraft(draftKey, text, images);
+        if (!saved) back();
       });
   }, [signed]);
   const addComment = useCallback<GuideDiffComments['onAddAnnotationForFile']>(

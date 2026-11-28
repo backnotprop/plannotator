@@ -61,7 +61,7 @@ import { OpenInControl, type OpenInSurface } from './OpenIn';
 import { AttachmentStepper, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
-import { useHeldWrite } from './heldWrite';
+import { commentThen, useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
@@ -1558,7 +1558,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [annotations]);
 
   const save = useCallback(
-    (annotation: Annotation): Promise<boolean> => {
+    (annotation: Annotation, back?: () => void): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
@@ -1579,8 +1579,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           props.onSaved(record);
           return true;
         } catch (cause) {
-          held.say(cause, 'The annotation was not saved.');
-          return false;
+          // Held for the linked computer: on its way, so the box lets it go; listed once it lands, `back` if refused.
+          return held.say(cause, 'The annotation was not saved.', commentThen(props.onSaved, back));
         }
       })();
       return answer;

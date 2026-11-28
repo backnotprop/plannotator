@@ -36,6 +36,7 @@ import { FullScreenCommentBin } from './FullScreenComposer';
 import { TagNotes } from './TagPicker';
 import { useCommentFiles, type CommentFiles } from '../commentFiles';
 import { usePhone } from '../phone';
+import { wordsBack } from './refusedWords';
 import type { InboxUpload } from '@plannotator/core/inbox-types';
 
 export interface HtmlPageCommentOptions {
@@ -343,11 +344,17 @@ export function HtmlPageCommentRow({
   parking: PageCommentParking;
   /** A pin's or a selection's card is in the tab (a phone's): the row stays drawn, hidden, its words kept. */
   hidden?: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  /** True once saved, or on its way to a linked computer (`back`: that computer refused it). */
+  onSave: (annotation: Annotation, back?: () => void) => Promise<boolean>;
 }) {
   const enterSavesComment = useConfigValue('enterSavesComment');
   /** The words as a save took them: the file closing before the save answers keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   const wordsRef = useRef('');
   const waiting = useRowDraft(() => {
     const kept = filesRef.current?.kept() ?? [];
@@ -400,8 +407,9 @@ export function HtmlPageCommentRow({
     const images = files.images();
     if ((!text && images.length === 0) || saving || files.uploading) return;
     setSaving(true);
-    sentWords.current = words;
+    const sent = (sentWords.current = words);
     const back = files.sending(images);
+    // Held, then refused there: the words are back in the row.
     const ok = await onSave({
       id: pageCommentId(),
       blockId: '',
@@ -413,7 +421,7 @@ export function HtmlPageCommentRow({
       createdA: Date.now(),
       ...(mentions.current.length > 0 ? { mentions: mentions.current } : {}),
       ...(images.length > 0 ? { images } : {}),
-    });
+    }, () => void (mounted.current && setWords((now) => wordsBack(sent, now))));
     setSaving(false);
     if (!ok) {
       sentWords.current = null;

@@ -13,8 +13,8 @@ export interface GuideReaderComments {
   /** The comment selected (a card in the panel, or one clicked in the diff). */
   selectedId: string | null;
   onSelect: (id: string | null) => void;
-  /** A new comment, or an edit of one (same id). Answers whether the store kept it. */
-  onSave: (annotation: CodeAnnotation) => Promise<boolean>;
+  /** A new comment, or an edit of one (same id). Answers whether the store kept it, or it is on its way to a linked computer (`back`: that computer refused it). */
+  onSave: (annotation: CodeAnnotation, back?: () => void) => Promise<boolean>;
   onDelete: (id: string) => void;
   /** Bumped with an id to bring that comment into view (the panel's card). */
   scrollTarget: { id: string; token: number } | null;

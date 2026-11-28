@@ -193,10 +193,14 @@ const draftStore = new Map<string, { text: string; images: ImageAttachment[] }>(
 /**
  * Put words back as the `draftKey` draft after their save failed (the
  * popover clears the draft on submit), so the next open of that composer
- * shows them. A draft typed since is newer and is kept.
+ * shows them. A draft typed since is newer and is kept; with `join`, the
+ * words go in with it (`join(words, kept)` the text, the images of both).
  */
-export function restoreCommentDraft(draftKey: string, text: string, images: ImageAttachment[] = []): void {
-  if (!draftStore.has(draftKey) && (text.trim() !== '' || images.length > 0)) draftStore.set(draftKey, { text, images });
+export function restoreCommentDraft(draftKey: string, text: string, images: ImageAttachment[] = [], join?: (words: string, kept: string) => string): void {
+  if (text.trim() === '' && images.length === 0) return;
+  const kept = draftStore.get(draftKey);
+  if (!kept) draftStore.set(draftKey, { text, images });
+  else if (join) draftStore.set(draftKey, { text: join(text, kept.text), images: [...images, ...kept.images] });
 }
 
 /** Whether words (or images) wait as the `draftKey` draft: a closed composer that kept them. */

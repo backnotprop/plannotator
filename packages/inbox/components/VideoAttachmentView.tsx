@@ -22,6 +22,7 @@ import { AudioScrub, useAudioPeaks } from './AudioPlayer';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
 import { useTouchPhone } from '../phone';
 import { InboxComposerField } from './ComposerField';
+import { wordsBack } from './refusedWords';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -99,7 +100,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   readOnly: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  /** True once saved, or on its way to a linked computer (`back`: that computer refused it). */
+  onSave: (annotation: Annotation, back?: () => void) => Promise<boolean>;
   onError: (message: string) => void;
   phone?: boolean;
   /** A still to show before it plays; absent: the film's first frame. */
@@ -155,10 +157,16 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   });
   /** The row's words as a save took them: the file closing before the save answers (and the row clears) keeps no draft of them. */
   const sentWords = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   const sendRow = async (annotation: Annotation) => {
-    sentWords.current = text;
+    const words = (sentWords.current = text);
     const back = files.sending(annotation.images);
-    const ok = await onSave(annotation);
+    // Held, then refused there: the words are back in the row.
+    const ok = await onSave(annotation, () => void (mounted.current && setText((now) => wordsBack(words, now))));
     if (!ok) {
       sentWords.current = null;
       back();

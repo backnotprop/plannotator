@@ -1009,3 +1009,4 @@ packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
+packages/inbox/heldCommentKept.test.tsx

@@ -97,16 +97,20 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let saves: string[] = [];
+/** Each comment write's annotation, in order. */
+let written: Record<string, unknown>[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   resetMachineRoutes();
   savedFetch = globalThis.fetch;
   saves = [];
+  written = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST' && path.includes('/guide/annotations')) {
       saves.push(path);
+      written.push((JSON.parse(String(init.body)) as { annotation: Record<string, unknown> }).annotation);
       return Response.json({ outbox: entry('k1', 'queued'), machine: laptop() }, { status: 202 });
     }
     if (init?.method === 'POST') return Response.json({});
@@ -193,4 +197,39 @@ test.skipIf(!hasDom)("refused on Laptop: the review says it once, as an error", 
   expect(statusWith(SENDING)).toBe(0);
   expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
   expect(errorWith(REFUSED)).toBe(1);
+});
+
+/** The global comment composer opened again, and the words it holds. */
+async function reopened(): Promise<string> {
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-guide-global-comment-add]')!.click());
+  await settle();
+  return document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a global comment..."]')!.value;
+}
+
+/** What Laptop's Inbox kept for the comment the review sent. */
+const keptOnLaptop = (annotation: Record<string, unknown>) => ({
+  annotation: { id: String(annotation.id), project_id: PROJECT.id, thread_id: GUIDE, message_id: GUIDE, attachment_id: '', path: '', version: 'current', guide: { title: 'Token refresh', file: '', side: 'new' }, annotation, created_at: '2026-11-20T11:00:00.000Z', updated_at: '2026-11-20T11:00:00.000Z', removed_at: null, sent_reply_id: null },
+});
+
+test.skipIf(!hasDom)('held: the composer opens empty again, so the comment cannot go twice; Laptop took it: it is listed', async () => {
+  await render();
+  await comment('Split the guard and the retry into two PRs.');
+  expect(await reopened()).toBe('');
+  const add = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === 'Add');
+  if (add && !add.disabled) await act(async () => add.click());
+  await settle();
+  expect(written.length).toBe(1);
+  const listed = () => having('.pn-inbox *', 'Split the guard and the retry into two PRs.').filter((el) => el.children.length === 0 && !el.closest('textarea')).length;
+  expect(listed()).toBe(0);
+  await frame(new Map([['k1', { ...entry('k1', 'delivered'), answer: keptOnLaptop(written[0]!) }]]));
+  expect(listed()).toBeGreaterThan(0);
+  expect(written.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('refused on Laptop: the words wait in the composer again', async () => {
+  await render();
+  await comment('Split the guard and the retry into two PRs.');
+  await frame(new Map([['k1', entry('k1', 'refused')]]));
+  expect(errorWith(REFUSED)).toBe(1);
+  expect(await reopened()).toBe('Split the guard and the retry into two PRs.');
 });
