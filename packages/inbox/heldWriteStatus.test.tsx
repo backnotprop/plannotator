@@ -222,7 +222,7 @@ test.skipIf(!hasDom)("a comment on a Laptop thread's file, held: a status where 
   await commentOnFile('The legend is cut off.');
   expect(posts.filter((p) => p.endsWith('/annotations'))).toEqual([`/api/inbox/m/${LAPTOP_ID}/annotations`]);
   expect(errorWith(SENDING)).toBe(0);
-  expect(document.querySelector('.ib-view-error')).toBeNull();
+  expect(document.querySelector('.ib-view-error')?.textContent ?? null).toBeNull();
   const status = statusWith(SENDING);
   expect(status.length).toBe(1);
   expect(status[0]!.closest('[data-attachment-pane]')).not.toBeNull();
@@ -266,4 +266,48 @@ test.skipIf(!hasDom)('held while Laptop is away, and Laptop going away meanwhile
   expect(waiting.length).toBe(1);
   expect(waiting[0]!.querySelector('svg')?.getAttribute('data-icon')).toBe('clock');
   expect(errorWith(WAITING)).toBe(0);
+});
+
+test.skipIf(!hasDom)("Send now on a Laptop thread, held: a status under the reply, not Send now's error; gone, and the thread read again, once Laptop confirms", async () => {
+  rememberMachine([M1, REPLY], LAPTOP_ID);
+  heldRoutes.set('/send-now', 'k2');
+  let changed = 0;
+  let outbox: ReadonlyMap<string, OutboxView> = new Map();
+  const thread = threadOf({ reply: true });
+  const draw = () => <ThreadPane thread={thread} machine={laptop()} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />;
+  await mount(draw);
+  const button = document.querySelector<HTMLButtonElement>('[data-send-now]');
+  expect(button).not.toBeNull();
+  await act(async () => button!.click());
+  await settle();
+  expect(posts.filter((p) => p.endsWith('/send-now'))).toEqual([`/api/inbox/m/${LAPTOP_ID}/messages/${REPLY}/send-now`]);
+  expect(document.querySelector('[data-send-now-error]')?.textContent ?? null).toBeNull();
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING).length).toBe(1);
+  expect(announcedWith(SENDING)).toBe(1);
+  expect(changed).toBe(0);
+
+  outbox = new Map([['k2', entry('k2', 'delivered', `messages/${REPLY}/send-now`, M1)]]);
+  await act(async () => root!.render(draw()));
+  await settle();
+  expect(statusWith(SENDING).length).toBe(0);
+  expect(changed).toBe(1);
+});
+
+test.skipIf(!hasDom)("Send now refused on Laptop: said once, by the thread's own \"Not delivered … · Dismiss\"", async () => {
+  rememberMachine([M1, REPLY], LAPTOP_ID);
+  heldRoutes.set('/send-now', 'k2');
+  let outbox: ReadonlyMap<string, OutboxView> = new Map();
+  const thread = threadOf({ reply: true });
+  await mount(() => pane(thread, outbox));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-send-now]')!.click());
+  await settle();
+  outbox = new Map([['k2', entry('k2', 'refused', `messages/${REPLY}/send-now`, M1)]]);
+  await act(async () => root!.render(pane(thread, outbox)));
+  await settle();
+  expect(statusWith(SENDING).length).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
+  // The thread's own line for that write is the one that says it.
+  expect(document.querySelector('[data-outbox="k2"][data-outbox-state="refused"]')?.textContent).toContain(REFUSED);
 });

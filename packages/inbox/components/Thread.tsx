@@ -3596,7 +3596,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       ? toName(last, last.to)
       : hostName(lastTo.host)
     : recipientName(repliedTo);
-  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections);
+  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: sendHeld } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections, footHeld.scope);
   const { takeBack, takeBackOf } = useThreadTakeBack({
     threadId: thread.thread_id,
     messages: thread.messages,
@@ -5190,11 +5190,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     ))}
                   </ul>
                 )}
-                {message === last && tagSendNow?.id === last.id && tagSendNow.error && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {tagSendNow.error}
-                  </p>
-                )}
+                {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
                   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
                   <UndeliveredBand
@@ -5241,11 +5237,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   </div>
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} />
-                {message === last && sendNowError && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {sendNowError}
-                  </p>
-                )}
+                {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {/* A plain reply saved for a session that ended, or that its session took and will never deliver, moves the same way (the server checks). */}
                 {message === last && (delivered?.ended || delivered?.stuck) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) && (
                   <SendToAnotherSession
