@@ -8,9 +8,9 @@
 import type { InboxDecision, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import { InboxApiError } from '../apiError';
-import type { QueueState } from './model';
+import type { GroupSend, QueueState } from './model';
 
-/** The red line under the strip, for this refusal only (approved words). */
+/** The red line under the strip, for this refusal only (approved words); the thread card's toast too (heldPicks.ts). */
 export const QUESTION_CHANGED_WORDS = 'Not sent. This question changed after you opened it.';
 
 const CODE = 'question_revision_conflict';
@@ -22,6 +22,17 @@ export function questionChanged(refusal: unknown): boolean {
   if (!entry || typeof entry !== 'object' || entry.state !== 'refused') return false;
   const answer = entry.answer as { code?: unknown } | null | undefined;
   return !!answer && typeof answer === 'object' && answer.code === CODE;
+}
+
+/**
+ * A group's Send that failed after `went` of its `of` replies. Refused because a question changed, with nothing of the
+ * group sent: the approved line, and its Try again shows that question (`changed`). Any other failure, and this one
+ * after a reply of the group went, is told as before: the chip says how much went (`sent` of `of`), never "Not sent".
+ */
+export function sendFailure(cause: unknown, went: number, of: number): { send: Extract<GroupSend, { kind: 'failed' }>; result: 'changed' | 'failed' } {
+  if (went === 0 && questionChanged(cause)) return { send: { kind: 'failed', error: QUESTION_CHANGED_WORDS, changed: true }, result: 'changed' };
+  const error = cause instanceof InboxApiError ? cause.message : 'The reply was not sent.';
+  return { send: { kind: 'failed', error, ...(went > 0 ? { sent: went, of } : {}) }, result: 'failed' };
 }
 
 /** Each question a group's replies answered and the revision they named, from their contents (`a:<id>@<revision>`). */
