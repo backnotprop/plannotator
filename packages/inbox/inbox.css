@@ -2493,7 +2493,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-linknote > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-view.ib-fullview.ib-phone .ib-linknote { bottom: calc(80px + max(var(--ib-fvfoot, 0px), env(safe-area-inset-bottom))); }
 @media (prefers-reduced-motion: reduce) { .ib-linknote, .ib-linknote.ib-on { transition: none; } }
-.ib-view-error { position: absolute; top: 12px; left: 16px; right: 16px; z-index: 5; margin: 0; }
+.ib-view-error, .ib-view-held { position: absolute; top: 12px; left: 16px; right: 16px; z-index: 5; margin: 0; }
+/* A comment held for the thread's linked computer, where the file's error line goes: the thread's held look. */
+.ib-view-held > .ib-delivered { margin: 0; }
 /* The bar under the open file (stepping design record, v2): a row of the pane's
    grid, never over the file. The stepper at its left; in full screen the
    reply strip at its right. Its height matches the thread's own foot. */

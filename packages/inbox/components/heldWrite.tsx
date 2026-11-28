@@ -74,13 +74,19 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
   const shownMachine = machine ?? held?.machine ?? null;
   /** A polite region, always there (only its words change), so a screen reader says the status when it comes. */
   const live = (line: string | null, foot = false) => <div className="ib-sr" role="status" data-held-live="" data-foot-held-live={foot ? '' : undefined}>{isHeld(line) ? line : null}</div>;
-  /** `line` as the place draws it: the held status, or `error(line)` (its own red line); with its polite region. */
-  const view = (line: string | null, error: (text: string) => ReactNode) => (
-    <>
-      {live(line)}
-      {line !== null && (isHeld(line) ? <HeldLine text={line} machine={shownMachine} /> : error(line))}
-    </>
-  );
+  /**
+   * `line` as the place draws it: the held status (in a `wrap` box, where the place puts its line), or `error(line)`,
+   * its own red line; with its polite region.
+   */
+  const view = (line: string | null, error: (text: string) => ReactNode, wrap?: string) => {
+    const status = line !== null && isHeld(line) ? <HeldLine text={line} machine={shownMachine} /> : null;
+    return (
+      <>
+        {live(line)}
+        {line === null ? null : status === null ? error(line) : wrap ? <div className={wrap} data-held-line="">{status}</div> : status}
+      </>
+    );
+  };
   const scope = useMemo<HeldScope>(() => ({ entries, shown, machine, thread }), [entries, shown, machine, thread]);
   return { say, isHeld, live, view, scope, waiting: held !== null, machine: shownMachine };
 }
