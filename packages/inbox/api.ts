@@ -113,6 +113,7 @@ import type {
 
 import { newUuid } from './uuid';
 import { trackCommentWrite } from './commentSaves';
+import { threadHeader, threadOfMessage } from './forwardThread';
 
 /**
  * A dialog of the line of one-time dialogs, as the Inbox names it (the queue: packages/shared/inbox/reveals.ts, server
@@ -931,19 +932,6 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
   return answer;
 }
 
-/** The thread a message belongs to, for another machine's messages (learned from its thread reads). */
-const threadOfMessage = new Map<string, string>();
-/**
- * The thread a forwarded write is about, named to this Inbox in `X-Plannotator-Thread` (kept on the outbox entry, never
- * sent on), so a held answer shows even where that thread cannot open.
- */
-function threadHeader(path: string, about?: string): Record<string, string> { // `about`: the message a write on no thread route is about (a file's comment)
-  const match = /^\/api\/inbox\/m\/ibx_[^/]+\/(messages|threads)\/([^/?]+)/.exec(path);
-  if (!match && !about) return {};
-  const id = match ? decodeURIComponent(match[2]!) : about!;
-  const thread = match?.[1] === 'threads' ? id : threadOfMessage.get(id);
-  return thread ? { 'X-Plannotator-Thread': thread } : {};
-}
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
 const remoteThreadCursor = new Map<string, number>();
 
@@ -1600,8 +1588,16 @@ export const inboxApi = {
   /** A page an attached HTML page links to (not attached itself), by a path relative to that page's folder: read-only. */
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
-  saveAnnotation: (attachmentId: string, version: string, annotation: object, own: { key?: string; message?: string } = {}) => // `key`: a press again is the same write; `message`: its thread is named (threadHeader)
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machineOf(attachmentId)), { attachment_id: attachmentId, version, annotation, ...(own.key && machineOf(attachmentId) ? { idempotency_key: own.key } : {}) }, { ...WITHIN, about: own.message }), { on: attachmentId, id: (annotation as { id?: unknown }).id }),
+  /**
+   * `row`: a picture's or a film's own comment row (heldRowComment.ts). Its key makes a press again the same write, and
+   * its message names the thread the write is about (forwardThread.ts).
+   */
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message: string }) => {
+    const machine = machineOf(attachmentId);
+    const body = { attachment_id: attachmentId, version, annotation, ...(row && machine ? { idempotency_key: row.key } : {}) };
+    const saved = post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machine), body, { ...WITHIN, about: row?.message });
+    return trackCommentWrite(saved, { on: attachmentId, id: (annotation as { id?: unknown }).id });
+  },
   removeAnnotation: (id: string) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
   /** "Open in": the file as it is now, in a catalog app or the default app, by the attachment's id (on this computer only). */

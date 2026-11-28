@@ -100,8 +100,8 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     const kept = await inboxApi.uploadMarkup(blob);
     return { path: kept.path, name: kept.name };
   },
-  // The thread it is on is named to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
-  saveAnnotation: async (attachment, version, annotation, key) => (await inboxApi.saveAnnotation(attachment.id, version, annotation, { key, message: attachment.message_id })).annotation,
+  // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
+  saveAnnotation: async (attachment, version, annotation, key) => (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: attachment.message_id } : undefined)).annotation,
   removeAnnotation: async (id) => {
     await inboxApi.removeAnnotation(id);
   },
