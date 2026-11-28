@@ -15,7 +15,7 @@ export class InboxApiError extends Error {
     /** The linked machine (`ibx_` id) that could not be asked, when a far read failed (Combine across computers). */
     readonly machineId: string | null = null,
     /** How this Inbox's outbox holds the write the answer is about (`X-Plannotator-Outbox`), when the answer is the outbox's. */
-    readonly outbox: string | null = null,
+    readonly outboxState: string | null = null,
   ) {
     super(message);
     this.name = 'InboxApiError';

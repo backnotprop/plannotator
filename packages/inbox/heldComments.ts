@@ -9,7 +9,7 @@
  */
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import type { InboxUpload } from '@plannotator/core/inbox-types';
-import { keepFileDrafts, peekFileDrafts } from './fileCommentDrafts';
+import { keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
 
 /** What the row held as it was pressed: its words, a drawing, a film's moment, the files added to it. */
 export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; files: readonly InboxUpload[] };
@@ -85,7 +85,10 @@ export function settleHeldComment(file: string, key: string, landed: boolean): v
   write(file, list.filter((one) => one !== done));
   if (!landed) return;
   const waiting = peekFileDrafts(file);
-  const rest = waiting.flatMap((draft) => (draft.kind === 'row' ? (rowAfter(draft, done.row) ?? []) : [draft]));
+  const rest = waiting.flatMap((draft): FileCommentDraft[] => {
+    const left = draft.kind === 'row' ? rowAfter(draft, done.row) : draft;
+    return left ? [left] : [];
+  });
   if (rest.length !== waiting.length || rest.some((draft, n) => draft !== waiting[n])) keepFileDrafts(file, rest);
   for (const listener of [...listeners]) listener(file, done);
 }

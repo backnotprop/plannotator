@@ -28,7 +28,7 @@ const newKey = (): string => (typeof crypto.randomUUID === 'function' ? crypto.r
 export function rowWrote(save: RowSave | undefined, annotation: Annotation, cause: unknown, listed: (record: InboxAnnotationRecord) => void): HeldThen | undefined {
   if (!save) return undefined;
   if (!(cause instanceof InboxHeldError)) {
-    const ended = cause instanceof InboxApiError && (cause.outbox === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
+    const ended = cause instanceof InboxApiError && (cause.outboxState === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
     if (ended) settleHeldComment(save.file, save.key, false);
     return undefined;
   }
