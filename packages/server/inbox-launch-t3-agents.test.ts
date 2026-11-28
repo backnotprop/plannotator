@@ -147,7 +147,7 @@ describe("Codex, OpenCode and Pi in T3 Code reach the Inbox under their own sess
     // Brought in by the person before it wrote: not it. A reply to it afterwards changes nothing.
     const toIt = { author: { kind: "person" as const }, created_at: at(500), to: { host: "codex", session: "codex-a" } };
     expect(of([toIt, agent("codex", "codex-a")])).toBeNull();
-    expect(of([{ author: { kind: "person" as const }, created_at: at(500), tags: [{ host: "codex", session: "codex-a" }] }, agent("codex", "codex-a")])).toBeNull();
+    expect(of([{ author: { kind: "person" as const }, created_at: at(500), tags: [{ host: "codex", session: "codex-a", wakes: false }] }, agent("codex", "codex-a")])).toBeNull();
     expect(of([agent("codex", "codex-a"), { ...toIt, created_at: at(2_000) }])).toEqual({ host: "codex", session: "codex-a" });
   });
 });
