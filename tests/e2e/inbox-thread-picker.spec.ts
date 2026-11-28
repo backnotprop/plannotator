@@ -59,11 +59,11 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const billing = scratchProject(join(root, 'src'), 'billing');
   const api = scratchProject(join(root, 'src'), 'api');
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  const cookie = await agent.send({ project_path: billing, subject: 'Cookie domains in staging', thread: 'cookie', body: 'Staging cookies now use the shared domain.' });
-  const card = await agent.send({ project_path: api, subject: 'Rate card for the API', thread: 'card', body: 'The rate card is drafted.' });
-  const rate = await agent.send({ project_path: billing, subject: 'Rate limit for the public API', thread: 'rate', body: 'The public API now allows 100 requests a minute.' });
-  const news = await agent.send({ project_path: billing, subject: 'Nightly is green', thread: 'news', body: 'The nightly build is green.' });
-  const cache = await agent.send({ project_path: billing, subject: 'Cache warmup plan', thread: 'cache', body: 'The cache warms up from the nightly snapshot. Anything to add?' });
+  const cookie = await agent.send({ project_path: billing, subject: 'Cookie domains in staging', body: 'Staging cookies now use the shared domain.' });
+  const card = await agent.send({ project_path: api, subject: 'Rate card for the API', body: 'The rate card is drafted.' });
+  const rate = await agent.send({ project_path: billing, subject: 'Rate limit for the public API', body: 'The public API now allows 100 requests a minute.' });
+  const news = await agent.send({ project_path: billing, subject: 'Nightly is green', body: 'The nightly build is green.' });
+  const cache = await agent.send({ project_path: billing, subject: 'Cache warmup plan', body: 'The cache warms up from the nightly snapshot. Anything to add?' });
   world = {
     url,
     agent,
@@ -84,12 +84,15 @@ test.afterAll(async () => {
   }
 });
 
-/** The cache thread open, its reply box open, the field focused. */
-async function openReply(page: Page) {
+/**
+ * The cache thread open, its reply box open, the field focused. `draft`: the thread holds an earlier test's unsent
+ * words, so the box opens by itself once the draft is read (the Reply button shows until then).
+ */
+async function openReply(page: Page, draft = false) {
   await rowButton(page, world.threads.cache).click();
   await expect(page.locator(`section.ib-pane[data-thread-id="${world.threads.cache}"]`)).toBeVisible();
-  await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
   const field = page.locator('.ib-rbox textarea').first();
+  if (!draft) await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
   await expect(field).toBeVisible();
   await field.click();
   return field;
@@ -134,7 +137,7 @@ test('an archived thread is offered after the open ones and picks as a grey ment
   await expect(page.locator('[data-inbox-toast]')).toContainText('Archived');
   await page.locator('[data-list-refresh]').click();
   await expect(rowButton(page, threads.cookie)).toHaveCount(0);
-  const field = await openReply(page);
+  const field = await openReply(page, true);
   await field.fill('');
   await page.keyboard.type('Unlike [[co');
   await expect(list(page)).toBeVisible();

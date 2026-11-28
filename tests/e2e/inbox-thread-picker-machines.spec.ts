@@ -115,11 +115,14 @@ async function shot(p: Page, name: string): Promise<void> {
   await p.screenshot({ path: join(proofDir, `${name}.png`) });
 }
 
-/** `threadId` open in `m`'s window, its reply box open and focused. */
-async function openReply(m: Machine, threadId: string): Promise<void> {
+/**
+ * `threadId` open in `m`'s window, its reply box open and focused. `draft`: the thread holds an earlier test's unsent
+ * words, so the box opens by itself once the draft is read (the Reply button shows until then).
+ */
+async function openReply(m: Machine, threadId: string, draft = false): Promise<void> {
   await page.goto(m.url);
   await row(page, threadId).click();
-  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+  if (!draft) await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
   await expect(box(page)).toBeVisible();
   await box(page).click();
 }
@@ -185,7 +188,7 @@ test("2. The other way: from MacBook's window, Studio's thread is offered, named
 });
 
 test("3. MacBook's archived thread is offered from Studio, named with MacBook and Archived, and picks grey", async () => {
-  await openReply(studio, studioThread);
+  await openReply(studio, studioThread, true);
   await box(page).fill('');
   await page.keyboard.type('Unlike [[retry');
   await expect(titles(page)).toHaveText(['Retry budget from last week.']);
