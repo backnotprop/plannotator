@@ -4,9 +4,14 @@
 // every plan-annotation card with this same component.
 //
 // Host-fed: the annotation, the selected state and every callback come in as
-// props. The card fetches nothing, stores nothing in the browser, never
-// scrolls, and keeps no module-level state; several cards and panels can share
-// a page. Its look is Tailwind classes on its own elements only.
+// props. The card fetches nothing, never scrolls, and keeps no module-level
+// state; several cards and panels can share a page. Without `onEdit` it reads
+// and writes no browser storage. With `onEdit`, opening the edit box reads the
+// `enterSavesComment` setting from the shared settings store (configStore),
+// which on its first use writes every missing setting, a generated name
+// included, to the live storage: cookies on an unconfigured page, the host's
+// own backend once `configurePlannotatorUI` installs one. Its look is
+// Tailwind classes on its own elements only.
 import React, { createContext, forwardRef, memo, useContext, useEffect, useId, useRef, useState } from 'react';
 import { AnnotationType, type Annotation } from '../types';
 import type { MentionSource } from '../utils/mentions';
@@ -27,6 +32,7 @@ import {
   ANNOTATION_TYPE_LABEL,
   AnnotationCardByline,
 } from './AnnotationCardParts';
+import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
 
 /** What a region card (#2100) needs from its panel: each region's number on
  *  its image, and how to load the image for the crop thumbnail.
@@ -35,20 +41,6 @@ import {
 export const RegionCardContext = createContext<{ numbers: ReadonlyMap<string, number>; thumbSrc?: (src: string) => string | null }>({
   numbers: new Map(),
 });
-
-/** The card's edit icon (also the panel's code card's). */
-export const PencilIcon = () => (
-  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-  </svg>
-);
-
-/** The card's delete icon (also the panel's code card's). */
-export const TrashCardIcon = () => (
-  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-  </svg>
-);
 
 /** Comment text, with each `#Heading text` as a link that scrolls to that heading. */
 const AnnotationText: React.FC<{
@@ -202,8 +194,12 @@ export interface AnnotationCardProps {
    *  (`[data-annotation-card-header]`). A click or key inside it does not select the card. */
   header?: React.ReactNode;
   /** The host's own body, drawn where the comment's words go, inside the card (a click on it selects the card).
-   *  Not drawn on a Global comment, whose words are drawn instead. */
+   *  Not drawn on a Global comment, whose words are drawn instead, unless `bodyOnGlobal`. */
   body?: React.ReactNode;
+  /** On a Global comment (no quoted text), draw `body` in place of the words, and let `parts.text: false` hide
+   *  the words. Default false: a Global comment draws its words, never `body`, whatever `parts.text` says
+   *  (`AnnotationPanel` does not pass it). The edit box still opens only with `onEdit`, and replaces both. */
+  bodyOnGlobal?: boolean;
   /** The host's own foot (`[data-annotation-card-footer]`): replies, Reply, Resolve. A click or key inside it does
    *  not select the card. */
   footer?: React.ReactNode;
@@ -242,6 +238,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     unanchored = false,
     parts,
     body,
+    bodyOnGlobal = false,
     sectionRefs,
     onNavigateAnchor,
     reopenEdit,
@@ -389,7 +386,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
                   onClick={handleStartEdit}
                   className="relative rounded-md p-1.5 text-muted-foreground transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground"
                 >
-                  <PencilIcon />
+                  <PencilIcon className="w-3 h-3" />
                 </button>
               </HostTitle>
             )}
@@ -400,7 +397,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
                   onClick={(e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); onDelete(); }}
                   className="relative rounded-md p-1.5 text-muted-foreground transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:text-destructive"
                 >
-                  <TrashCardIcon />
+                  <TrashCardIcon className="w-3 h-3" />
                 </button>
               </HostTitle>
             )}
@@ -412,6 +409,20 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       {isGlobal ? (
         isEditing ? (
           editComposer
+        ) : bodyOnGlobal ? (
+          // The host's opt-in: its body in place of the words; `parts.text: false` hides the words.
+          body != null && body !== false ? (
+            body
+          ) : (
+            shownText && (
+              <AnnotationText
+                text={shownText}
+                className={ANNOTATION_TEXT_CLASS}
+                sectionRefs={sectionRefs}
+                onNavigateAnchor={onNavigateAnchor}
+              />
+            )
+          )
         ) : (
           <AnnotationText
             text={annotation.text || ''}

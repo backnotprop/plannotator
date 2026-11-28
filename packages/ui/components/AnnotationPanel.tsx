@@ -28,7 +28,8 @@ import {
 } from './AnnotationCardParts';
 // The plan-annotation card is its own export (AnnotationCard.tsx), so a host
 // can lay cards out itself; this panel draws every plan card with it.
-import { AnnotationCard, PencilIcon, RegionCardContext, TrashCardIcon } from './AnnotationCard';
+import { AnnotationCard, RegionCardContext } from './AnnotationCard';
+import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
 
 // The card's parts (type word and colour, byline, quote and text styles) live
 // in AnnotationCardParts so the contents rail's mark card reads the same.
@@ -1012,7 +1013,7 @@ const CodeAnnotationCard: React.FC<{
                   onClick={(e) => { e.stopPropagation(); setIsEditing(true); }}
                   className="relative rounded-md p-1.5 text-muted-foreground transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground"
                 >
-                  <PencilIcon />
+                  <PencilIcon className="w-3 h-3" />
                 </button>
               </HostTitle>
             )}
@@ -1022,7 +1023,7 @@ const CodeAnnotationCard: React.FC<{
                 onClick={(e) => { e.stopPropagation(); onDelete(); }}
                 className="relative rounded-md p-1.5 text-muted-foreground transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:text-destructive"
               >
-                <TrashCardIcon />
+                <TrashCardIcon className="w-3 h-3" />
               </button>
             </HostTitle>
           </div>

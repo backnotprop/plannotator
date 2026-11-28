@@ -6,7 +6,10 @@
  * or edit box showing for a host that passes no `onEdit`, any scroll the card makes by itself (the panel scrolls to the
  * selected card; the card must not), a ref that does not reach the outer element the host measures, a selection the
  * card keeps on its own, a role the host cannot set, two cards sharing an edit, a redraw of a card whose props did
- * not change (a host memoises per thread), and any request or browser storage the card makes.
+ * not change (a host memoises per thread), any request or browser storage the card makes without `onEdit` (and, with
+ * it, that opening the edit box seeds the shared settings store), a Global comment that ignores `bodyOnGlobal` or
+ * draws the host's body without it, Enter / Space that stop selecting a focused card or select from inside the
+ * header slot, and edit box keys that differ from the panel's.
  *
  * Assertions compare booleans and strings, never elements.
  */
@@ -19,6 +22,7 @@ import { AnnotationPanel } from './AnnotationPanel';
 import { QuestionBlock } from './blocks/QuestionBlock';
 import { AnnotationType, type Annotation } from '../types';
 import { parseMarkdownToBlocks } from '../utils/parser';
+import { describeCommentSubmitKeys, pressKey, typeInto } from '../test-setup/commentSubmitKeys';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -101,9 +105,72 @@ beforeEach(() => {
     };
     restore.push(() => ((Storage.prototype as unknown as Record<string, unknown>)[name] = original));
   }
+  // document.cookie, read and written (the settings store's default storage). The test page is about:blank,
+  // which keeps no cookie, so the writes are counted, not read back.
+  let owner: object | null = document;
+  while (owner && !Object.prototype.hasOwnProperty.call(owner, 'cookie')) owner = Object.getPrototypeOf(owner);
+  const cookie = owner ? Object.getOwnPropertyDescriptor(owner, 'cookie') : undefined;
+  if (owner && cookie?.get && cookie.set) {
+    const { get, set } = cookie;
+    Object.defineProperty(owner, 'cookie', {
+      configurable: true,
+      get(this: Document) {
+        touches.push('cookie.get');
+        return get.call(this);
+      },
+      set(this: Document, value: string) {
+        touches.push(`cookie.set:${value.split('=')[0]}`);
+        set.call(this, value);
+      },
+    });
+    restore.push(() => Object.defineProperty(owner!, 'cookie', cookie));
+  }
 });
 afterEach(() => {
   while (restore.length > 0) restore.pop()!();
+});
+
+// First in the file on purpose: the shared settings store loads once per process, on its first use, so only the
+// first edit box opened in this file shows the defaults being written. Before it, nothing has used the store, so
+// a card that read a setting would show up in the first test as a cookie read and writes.
+describe.if(hasDom)('AnnotationCard alone: requests and browser storage', () => {
+  test('without onEdit: no request, no Storage call and no cookie, drawn, selected, clicked, Enter and redrawn as a host draws it', async () => {
+    const props: AnnotationCardProps = {
+      annotation: ann({ id: 'a1', images: [{ path: '/tmp/shot.png', name: 'shot.png' }] }),
+      onSelect: () => {},
+      header: <button type="button">Edit</button>,
+      body: <p>Host words</p>,
+      footer: <button type="button">Reply</button>,
+      parts: { text: false },
+    };
+    const el = await mount(<AnnotationCard {...props} />);
+    await redraw(<AnnotationCard {...props} isSelected />);
+    await act(async () => card(el, 'a1').click());
+    await act(async () => {
+      card(el, 'a1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    // A Global comment drawn with the host's body too.
+    await redraw(<AnnotationCard {...props} annotation={ann({ id: 'a1', type: AnnotationType.GLOBAL_COMMENT, originalText: '' })} bodyOnGlobal />);
+    expect(touches.join(',')).toBe('');
+    // Control: the spies see a read, and a cookie read.
+    window.localStorage.getItem('x');
+    void document.cookie;
+    expect(touches.join(',')).toBe('localStorage.getItem,cookie.get');
+  });
+
+  test('with onEdit: opening the edit box reads the shared settings store, which on an unconfigured page writes its defaults as cookies', async () => {
+    const el = await mount(<AnnotationCard annotation={ann({ id: 'a1' })} onEdit={() => {}} onDelete={() => {}} />);
+    // Drawn with onEdit, not editing: nothing read or written yet.
+    expect(touches.join(',')).toBe('');
+    await act(async () => card(el, 'a1').querySelector<HTMLButtonElement>('.ml-auto button')!.click());
+    expect(card(el, 'a1').querySelector('textarea') !== null).toBe(true);
+    // The store's first use read the cookies and wrote every missing setting: the save key's default and a
+    // generated name among them. No request.
+    expect(touches.includes('cookie.get')).toBe(true);
+    expect(touches.includes('cookie.set:plannotator-enter-saves-comment')).toBe(true);
+    expect(touches.includes('cookie.set:plannotator-identity')).toBe(true);
+    expect(touches.includes('fetch')).toBe(false);
+  });
 });
 
 describe.if(hasDom)('AnnotationCard alone', () => {
@@ -276,24 +343,6 @@ describe.if(hasDom)('AnnotationCard alone', () => {
     expect((reads.get('a1') ?? 0) > after).toBe(true);
   });
 
-  test('no request and no browser storage, drawn, selected, clicked and redrawn as a host draws it', async () => {
-    const props: AnnotationCardProps = {
-      annotation: ann({ id: 'a1', images: [{ path: '/tmp/shot.png', name: 'shot.png' }] }),
-      onSelect: () => {},
-      header: <button type="button">Edit</button>,
-      body: <p>Host words</p>,
-      footer: <button type="button">Reply</button>,
-      parts: { text: false },
-    };
-    const el = await mount(<AnnotationCard {...props} />);
-    await redraw(<AnnotationCard {...props} isSelected />);
-    await act(async () => card(el, 'a1').click());
-    expect(touches.join(',')).toBe('');
-    // Control: the spies see a read.
-    window.localStorage.getItem('x');
-    expect(touches.join(',')).toBe('localStorage.getItem');
-  });
-
   test('a question card in the foot stays the package\'s QuestionBlock and does not select the card', async () => {
     const blocks = parseMarkdownToBlocks(':::question\nWhere should conflicts live?\n\n- [ ] Local only\n- [ ] Server-side\n:::\n');
     const [q] = indexQuestionBlocks(blocks);
@@ -314,4 +363,103 @@ describe.if(hasDom)('AnnotationCard alone', () => {
     await act(async () => option!.click());
     expect(selected).toBe(0);
   });
+
+  test('Enter and Space on the focused card select it; a key inside the header slot does not', async () => {
+    let selected = 0;
+    const el = await mount(
+      <AnnotationCard annotation={ann({ id: 'a1' })} onSelect={() => (selected += 1)} header={<button type="button" data-test-stamp="">Stamp</button>} />,
+    );
+    const root_ = card(el, 'a1');
+    root_.focus();
+    expect(document.activeElement === root_).toBe(true);
+    const enter = await pressKey(root_, 'Enter');
+    expect(selected).toBe(1);
+    expect(enter.defaultPrevented).toBe(true);
+    await pressKey(root_, ' ');
+    expect(selected).toBe(2);
+    const stamp = root_.querySelector<HTMLButtonElement>('[data-test-stamp]')!;
+    stamp.focus();
+    await pressKey(stamp, 'Enter');
+    await pressKey(stamp, ' ');
+    expect(selected).toBe(2);
+  });
+
+  test('the edit box on a lone card: Escape cancels and keeps the stored words; an IME Escape only ends the composition', async () => {
+    const saved: Array<Partial<Annotation>> = [];
+    const el = await mount(<AnnotationCard annotation={ann({ id: 'a1', text: 'Stored' })} onEdit={(u) => saved.push(u)} />);
+    await act(async () => card(el, 'a1').querySelector<HTMLButtonElement>('.ml-auto button')!.click());
+    const field = () => card(el, 'a1').querySelector('textarea');
+    await typeInto(field()!, 'Changed');
+    let reachedDocument = 0;
+    const spy = () => { reachedDocument += 1; };
+    document.addEventListener('keydown', spy);
+    try {
+      await pressKey(field()!, 'Escape', { isComposing: true });
+      await pressKey(field()!, 'Escape', { keyCode: 229 });
+      expect(field()?.value).toBe('Changed');
+      expect(reachedDocument).toBe(0);
+    } finally {
+      document.removeEventListener('keydown', spy);
+    }
+    await pressKey(field()!, 'Escape');
+    expect(field() === null).toBe(true);
+    expect(saved.length).toBe(0);
+    expect((card(el, 'a1').textContent ?? '').includes('Stored')).toBe(true);
+  });
 });
+
+// Global comments (no quoted text): the host's opt-in to draw its own body there.
+const globalAnn = (over: Partial<Annotation> = {}) =>
+  ann({ id: 'g1', type: AnnotationType.GLOBAL_COMMENT, originalText: '', text: 'Stored global words', ...over });
+
+describe.if(hasDom)('AnnotationCard alone: bodyOnGlobal', () => {
+  test('off (the default): a Global comment draws its words and never the body, whatever parts.text says', async () => {
+    const el = await mount(<AnnotationCard annotation={globalAnn()} parts={{ text: false }} body={<p data-test-body="">Host body</p>} />);
+    const absent = card(el, 'g1').outerHTML;
+    expect(absent.includes('Stored global words')).toBe(true);
+    expect(card(el, 'g1').querySelector('[data-test-body]') === null).toBe(true);
+    await redraw(<AnnotationCard annotation={globalAnn()} parts={{ text: false }} body={<p data-test-body="">Host body</p>} bodyOnGlobal={false} />);
+    expect(card(el, 'g1').outerHTML).toBe(absent);
+  });
+
+  test('on, with a body: the body is drawn and the words are not', async () => {
+    const el = await mount(<AnnotationCard annotation={globalAnn()} body={<p data-test-body="">Host body</p>} bodyOnGlobal />);
+    const text = card(el, 'g1').textContent ?? '';
+    expect(card(el, 'g1').querySelector('[data-test-body]') !== null).toBe(true);
+    expect(text.includes('Host body')).toBe(true);
+    expect(text.includes('Stored global words')).toBe(false);
+  });
+
+  test('on, parts.text false and no body: no paragraph; parts.text absent and no body: the words', async () => {
+    const el = await mount(<AnnotationCard annotation={globalAnn()} parts={{ text: false }} bodyOnGlobal />);
+    expect(card(el, 'g1').querySelector('p') === null).toBe(true);
+    expect((card(el, 'g1').textContent ?? '').includes('Stored global words')).toBe(false);
+    await redraw(<AnnotationCard annotation={globalAnn()} bodyOnGlobal />);
+    expect((card(el, 'g1').textContent ?? '').includes('Stored global words')).toBe(true);
+  });
+
+  test('on, without onEdit: no pencil and no edit box, even with an edit put back; with onEdit the box replaces the body', async () => {
+    const body = <p data-test-body="">Host body</p>;
+    const el = await mount(<AnnotationCard annotation={globalAnn()} parts={{ text: false }} body={body} bodyOnGlobal reopenEdit={{ id: 'g1', text: 'Kept' }} />);
+    expect(card(el, 'g1').querySelectorAll('button').length).toBe(0);
+    expect(card(el, 'g1').querySelector('textarea') === null).toBe(true);
+    await redraw(<AnnotationCard annotation={globalAnn()} parts={{ text: false }} body={body} bodyOnGlobal onEdit={() => {}} />);
+    await act(async () => card(el, 'g1').querySelector<HTMLButtonElement>('.ml-auto button')!.click());
+    // parts.text false: the stored text is the host's stand-in, so the box starts empty.
+    expect(card(el, 'g1').querySelector('textarea')?.value).toBe('');
+    expect(card(el, 'g1').querySelector('[data-test-body]') === null).toBe(true);
+  });
+});
+
+// The edit box's save key on a lone card, the same cases every comment composer runs (the panel's included).
+let loneSaves = 0;
+describeCommentSubmitKeys(
+  'AnnotationCard alone: the edit box',
+  async (text) => {
+    loneSaves = 0;
+    const el = await mount(<AnnotationCard annotation={ann({ id: 'a1', text })} onEdit={() => (loneSaves += 1)} />);
+    await act(async () => card(el, 'a1').querySelector<HTMLButtonElement>('.ml-auto button')!.click());
+    return { field: () => card(el, 'a1').querySelector('textarea')!, saves: () => loneSaves };
+  },
+  { skip: !hasDom },
+);
