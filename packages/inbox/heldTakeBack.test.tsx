@@ -54,6 +54,11 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: string[] = [];
 let heldRoutes = new Map<string, string>();
+/** Routes answered with a real failure: the end of the path, and the server's words. */
+let failRoutes = new Map<string, string>();
+/** What a Send's reply answers with (a hand-off's reply, for its toast), when set. */
+let replyAnswer: InboxMessageWire | null = null;
+let toasts: { onUndo?: () => void }[] = [];
 let connection: RecipientConnection | undefined;
 const DRAFT = { v: 1, thread_id: ASKED, body: TAKEN, created_at: '2026-11-20T10:30:00.000Z', updated_at: '2026-11-20T10:30:00.000Z' };
 
@@ -63,12 +68,17 @@ beforeEach(() => {
   rememberMachine([ASKED, REPLY], LAPTOP_ID);
   posts = [];
   heldRoutes = new Map();
+  failRoutes = new Map();
+  replyAnswer = null;
+  toasts = [];
   connection = { busy: true, idle_since: null, send_now: true, waits: { [REPLY]: { since: new Date(Date.now() - 4 * 60_000).toISOString(), auto_since: null } } } as RecipientConnection;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
       posts.push(path);
+      for (const [end, words] of failRoutes) if (path.endsWith(end)) return Response.json({ error: words, code: 'conflict' }, { status: 409 });
+      if (replyAnswer && path.endsWith('/reply')) return Response.json({ reply: replyAnswer });
       for (const [end, key] of heldRoutes) if (path.endsWith(end)) return Response.json({ outbox: entry(key, 'queued', end.replace(/^\//, '')), machine: LAPTOP }, { status: 202 });
       if (path.endsWith('/draft')) return Response.json({ draft: { ...DRAFT, body: String(JSON.parse(String(init.body)).body ?? ''), updated_at: new Date().toISOString() } });
       return Response.json({ message: {} });
@@ -104,7 +114,7 @@ let outbox: ReadonlyMap<string, OutboxView> = new Map();
 let changed = 0;
 const draw = () => (
   <div className="pn-inbox">
-    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onToast={(next) => void (next && toasts.push(next))} />
   </div>
 );
 async function mount(value = threadOf()) {
@@ -260,4 +270,55 @@ test.skipIf(!hasDom)("a hand-off's Undo refused on Laptop: said once (by the thr
   expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
   expect(document.querySelector('[data-outbox="ku"][data-outbox-state="refused"]')?.textContent).toContain(REFUSED);
   expect(document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)("a hand-off's Undo that fails for real: its words in red, as before, and Undo usable again", async () => {
+  failRoutes.set('/handoff/undo', 'The hand-off can no longer be taken back.');
+  connection = undefined;
+  await mount(handedOff());
+  await click('[data-handoff-undo]');
+  expect(statusWith('The hand-off can no longer')).toBe(0);
+  expect(errorWith('The hand-off can no longer be taken back.')).toBe(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)("a hand-off's Undo held, then the pane gone: Laptop's answer later acts on nothing and throws nothing", async () => {
+  heldRoutes.set('/handoff/undo', 'ku');
+  connection = undefined;
+  await mount(handedOff());
+  await click('[data-handoff-undo]');
+  const before = changed;
+  await act(async () => root!.render(<div className="pn-inbox" />));
+  outbox = new Map([['ku', entry('ku', 'delivered', `messages/${REPLY}/handoff/undo`, { message: {} })]]);
+  await act(async () => root!.render(<div className="pn-inbox" />));
+  await settle();
+  expect(changed).toBe(before);
+  expect(postsTo('/handoff/undo')).toBe(1);
+});
+
+test.skipIf(!hasDom)("the hand-off toast's Undo, held: one take-back however often it is pressed, its status in the hand-off's line, undone once Laptop took it", async () => {
+  connection = undefined;
+  await mount();
+  replyAnswer = handedOff().messages[1]!;
+  await typeInBox('Over to the harbor worker.');
+  await click('.ib-rbox [data-reply-send]');
+  const toast = toasts.find((one) => one.onUndo);
+  expect(!!toast).toBe(true);
+  heldRoutes.set('/handoff/undo', 'ku');
+  thread = handedOff();
+  await redraw();
+  await act(async () => toast!.onUndo!());
+  await settle();
+  await act(async () => toast!.onUndo!());
+  await settle();
+  expect(postsTo('/handoff/undo')).toBe(1);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.disabled).toBe(true);
+  const before = changed;
+  outbox = new Map([['ku', entry('ku', 'delivered', `messages/${REPLY}/handoff/undo`, { message: {} })]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(changed).toBe(before + 1);
+  expect(postsTo('/handoff/undo')).toBe(1);
 });

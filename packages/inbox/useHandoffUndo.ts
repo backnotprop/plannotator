@@ -1,4 +1,4 @@
-import { useCallback, useState, type SetStateAction } from 'react';
+import { useCallback, useRef, useState, type SetStateAction } from 'react';
 import { inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
 
@@ -11,12 +11,17 @@ export function useHandoffUndo(changed: () => Promise<void>, announce: (text: st
   const [state, setState] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
   const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, error: typeof next === 'function' ? next(s.error) : next } : s)), []);
   const held = useHeldWrite(setLine, scope);
+  // The toast's Undo (and its key) stays pressable while the line's is busy: one take-back at a time.
+  const going = useRef(false);
+  going.current = !!state?.busy || held.waiting;
   const done = async () => {
     setState(null);
     announce('Hand-off taken back: your reply goes as an Ask, and the thread stays where it was.');
     await changed();
   };
   const undo = async (id: string) => {
+    if (going.current) return;
+    going.current = true;
     setState({ id, busy: true, error: null });
     try {
       await inboxApi.undoHandoff(id);
