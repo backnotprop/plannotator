@@ -50,6 +50,7 @@
     "./inbox-codex-wake": "./inbox-codex-wake.ts",
     "./inbox-agent-notes": "./inbox-agent-notes.ts",
     "./inbox-launch-env": "./inbox-launch-env.ts",
+    "./inbox-scheduled-login": "./inbox-scheduled-login.ts",
     "./inbox-rex-where": "./inbox-rex-where.ts"
   },
   "files": [

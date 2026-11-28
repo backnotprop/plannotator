@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { execLoginCommand, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
+import { applyLoginItemPath, execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, mergeLoginItemPath, type LoginRunner } from "./inbox-scheduled-login";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -34,6 +34,7 @@ test("macOS: a launchd item that starts the Inbox with no window; removing it de
   const plist = readFileSync(item.path!, "utf8");
   expect(plist).toContain("<string>/opt/plannotator &amp; co/plannotator</string>\n    <string>inbox</string>\n    <string>--no-open</string>");
   expect(plist).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+  expect(plist).toContain(`<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`);
   expect(plist).toContain("<key>RunAtLoad</key><true/>");
   // Writing it starts nothing now: launchd reads it at the next login.
   expect(w.ran).toEqual([]);
@@ -93,6 +94,7 @@ const freshPlist = (dataDir: string) => {
     "  <key>EnvironmentVariables</key>",
     "  <dict>",
     `    <key>PLANNOTATOR_DATA_DIR</key><string>${dataDir}</string>`,
+    `    <key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`,
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
     "  <key>ProcessType</key><string>Background</string>",
@@ -149,6 +151,7 @@ test("macOS: what plutil reads is kept: every string entry, sorted; other values
       "<key>HTTPS_PROXY</key><string>http://proxy.harbor.invalid:8080</string>",
       "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>",
       `<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`,
+      `<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`,
     ].join("\n"),
   );
 });
@@ -176,7 +179,7 @@ test("macOS: a kept value is written escaped, so the file still loads and reads 
   expect(plist).not.toContain("LONE");
   if (process.platform === "darwin") {
     execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
-    expect(readBack(item.path!)).toEqual({ ...values, PLANNOTATOR_DATA_DIR: w.dataDir });
+    expect(readBack(item.path!)).toEqual({ ...values, PLANNOTATOR_DATA_DIR: w.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" });
   }
 });
 
@@ -251,7 +254,7 @@ onMac("macOS, real plutil: binary, commented, <string/>, CDATA and character-ref
     expect(await item.add(), why).toBe("added");
     expect(w.ran, why).toEqual([plutilArgv(item).join(" ")]);
     execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
-    expect(readBack(item.path!), why).toEqual({ ...kept, PLANNOTATOR_DATA_DIR: w.dataDir });
+    expect(readBack(item.path!), why).toEqual({ ...kept, PLANNOTATOR_DATA_DIR: w.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" });
   }
 });
 
@@ -289,6 +292,7 @@ onMac("macOS: EnvironmentVariables a person added survive a rewrite, sorted, and
       "<key>NO_PROXY</key><string>mac-mini.tailnet</string>",
       "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>",
       `<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`,
+      `<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`,
     ].join("\n"),
   );
 });
@@ -332,6 +336,7 @@ test("Linux: a user unit only where systemctl --user answers", async () => {
   const unit = readFileSync(item.path!, "utf8");
   expect(unit).toContain('ExecStart="/usr/local/bin/plannotator" "inbox" "--no-open"');
   expect(unit).toContain('Environment="PLANNOTATOR_DATA_DIR=/srv/100%%/data"');
+  expect(unit).toContain(`Environment="${INBOX_LOGIN_ITEM_ENV}=1"`);
   expect(w.ran).toEqual(["systemctl --user show-environment", "systemctl --user enable plannotator-inbox.service"]);
   await item.remove();
   expect(w.ran.at(-1)).toBe("systemctl --user disable plannotator-inbox.service");
@@ -344,4 +349,59 @@ test("Windows: none", async () => {
   expect(item.path).toBeNull();
   expect(await item.add()).toBe("unavailable");
   expect(w.ran).toEqual([]);
+});
+
+test("PATH merge: the shell's folders first, then the Inbox's own the shell lacks, none twice", () => {
+  expect(mergeLoginItemPath("/opt/homebrew/bin:/usr/bin:/bin", "/usr/bin:/bin:/usr/sbin:/sbin", "darwin")).toBe(
+    "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+  );
+  expect(mergeLoginItemPath("/home/me/.local/bin:/usr/bin", "/usr/local/bin:/usr/bin:/bin", "linux")).toBe(
+    "/home/me/.local/bin:/usr/bin:/usr/local/bin:/bin",
+  );
+  expect(mergeLoginItemPath(undefined, "/usr/bin:/bin", "linux")).toBe("/usr/bin:/bin");
+  expect(mergeLoginItemPath("/opt/homebrew/bin", undefined, "darwin")).toBe("/opt/homebrew/bin");
+});
+
+test("login-item PATH: with the marker, the start reads the shell once and drops the marker; without it, no shell is read; a failed read leaves PATH", async () => {
+  const logs: string[] = [];
+  const log = (line: string) => logs.push(line);
+
+  const plain = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: "/Users/me" };
+  expect(await applyLoginItemPath({ env: plain, readLogin: async () => ({ PATH: "/opt/homebrew/bin" }), platform: "darwin", log })).toBe("skipped");
+  expect(plain.PATH).toBe("/usr/bin:/bin:/usr/sbin:/sbin");
+  expect(logs).toEqual([]);
+
+  const fromLogin = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: "/Users/me", [INBOX_LOGIN_ITEM_ENV]: "1" };
+  let reads = 0;
+  expect(
+    await applyLoginItemPath({
+      env: fromLogin,
+      readLogin: async () => (reads++, { PATH: "/opt/homebrew/bin:/Users/me/.local/bin:/usr/bin:/bin", HOME: "/Users/me" }),
+      platform: "darwin",
+      log,
+    }),
+  ).toBe("applied");
+  expect(reads).toBe(1);
+  expect(fromLogin[INBOX_LOGIN_ITEM_ENV]).toBeUndefined();
+  expect(fromLogin.PATH).toBe("/opt/homebrew/bin:/Users/me/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+  expect(logs).toEqual([]);
+
+  const failed = { PATH: "/usr/bin:/bin", [INBOX_LOGIN_ITEM_ENV]: "1" };
+  expect(await applyLoginItemPath({ env: failed, readLogin: async () => null, platform: "linux", log })).toBe("failed");
+  expect(failed[INBOX_LOGIN_ITEM_ENV]).toBeUndefined();
+  expect(failed.PATH).toBe("/usr/bin:/bin");
+  expect(logs).toEqual(["Inbox login item: could not read the login shell's PATH; keeping launchd's PATH."]);
+
+  const empty = { PATH: "/usr/bin:/bin", [INBOX_LOGIN_ITEM_ENV]: "1" };
+  logs.length = 0;
+  expect(await applyLoginItemPath({ env: empty, readLogin: async () => ({ HOME: "/home/me" }), platform: "linux", log })).toBe("failed");
+  expect(empty.PATH).toBe("/usr/bin:/bin");
+  expect(logs).toEqual(["Inbox login item: the login shell had no PATH; keeping launchd's PATH."]);
+
+  const win = { PATH: "C:\\Windows\\System32", [INBOX_LOGIN_ITEM_ENV]: "1" };
+  let winReads = 0;
+  expect(await applyLoginItemPath({ env: win, readLogin: async () => (winReads++, { PATH: "C:\\Tools" }), platform: "win32", log })).toBe("skipped");
+  expect(winReads).toBe(0);
+  expect(win[INBOX_LOGIN_ITEM_ENV]).toBeUndefined();
+  expect(win.PATH).toBe("C:\\Windows\\System32");
 });

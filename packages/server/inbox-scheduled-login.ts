@@ -6,13 +6,20 @@
  * nothing now). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
  * `default.target`, only when `systemctl --user` answers; otherwise there is no login item and the Settings row says
  * so. Windows: none (routines are not offered there). Tests pass their own `home` and `run`.
+ *
+ * The item sets `PLANNOTATOR_INBOX_LOGIN_ITEM=1` so the Inbox can tell a login start from any other
+ * (`applyLoginItemPath`): launchd and systemd give a short PATH, and the Inbox then reads the person's
+ * login shell once for PATH before it serves.
  */
 import { execFile } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { envPathOf, joinPathFolders, pathFoldersOf } from "./env-path";
 
 export const INBOX_LOGIN_LABEL = "ai.plannotator.inbox";
 export const INBOX_LOGIN_UNIT = "plannotator-inbox.service";
+/** Set by the login item; the Inbox deletes it after reading the login shell's PATH (#4176). */
+export const INBOX_LOGIN_ITEM_ENV = "PLANNOTATOR_INBOX_LOGIN_ITEM";
 
 export type LoginRunner = (argv: string[]) => Promise<{ code: number; stdout?: string }>;
 
@@ -63,10 +70,10 @@ async function existingEnvOf(path: string, run: LoginRunner): Promise<Record<str
 /** One argument of a systemd ExecStart line: quoted, with `%` doubled (systemd's specifiers). */
 const unitArg = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
 
-/** The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries are carried over; the generated data dir stays authoritative. */
+/** The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries are carried over; the generated data dir and login-item marker stay authoritative. */
 export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; log: string }, env: Record<string, string> = {}): string {
   const string = (s: string) => `<string>${xml(s)}</string>`;
-  const merged: Record<string, string> = { ...env, PLANNOTATOR_DATA_DIR: o.dataDir };
+  const merged: Record<string, string> = { ...env, PLANNOTATOR_DATA_DIR: o.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" };
   const envEntries = Object.keys(merged).sort().map((k) => `    <key>${xml(k)}</key>${string(merged[k]!)}`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -100,11 +107,54 @@ export function inboxLoginUnit(o: { argv: readonly string[]; dataDir: string }):
     "[Service]",
     `ExecStart=${[...o.argv, "inbox", "--no-open"].map(unitArg).join(" ")}`,
     `Environment=${unitArg(`PLANNOTATOR_DATA_DIR=${o.dataDir}`)}`,
+    `Environment=${unitArg(`${INBOX_LOGIN_ITEM_ENV}=1`)}`,
     "",
     "[Install]",
     "WantedBy=default.target",
     "",
   ].join("\n");
+}
+
+/** The shell's PATH folders first, then any of the Inbox's own the shell lacks (#4176). */
+export function mergeLoginItemPath(shellPath: string | undefined, ownPath: string | undefined, platform: NodeJS.Platform = process.platform): string {
+  return joinPathFolders([...pathFoldersOf(shellPath, platform), ...pathFoldersOf(ownPath, platform)], platform);
+}
+
+/**
+ * When the login item started this Inbox (`PLANNOTATOR_INBOX_LOGIN_ITEM=1`), read the person's login
+ * shell once for PATH, put its folders ahead of launchd/systemd's, and drop the marker so a restart
+ * the Inbox starts inherits the fuller PATH and reads no shell. Without the marker, or on Windows,
+ * nothing changes. `readLogin` returns null when the shell did not answer; PATH stays as it was and
+ * one log line is written. Only PATH is taken from the shell.
+ */
+export async function applyLoginItemPath(options: {
+  env: Record<string, string | undefined>;
+  readLogin: () => Promise<Readonly<Record<string, string>> | null>;
+  platform?: NodeJS.Platform;
+  log?: (line: string) => void;
+}): Promise<"applied" | "skipped" | "failed"> {
+  if (options.env[INBOX_LOGIN_ITEM_ENV] !== "1") return "skipped";
+  delete options.env[INBOX_LOGIN_ITEM_ENV];
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32") return "skipped";
+  const ownPath = envPathOf(options.env, platform);
+  try {
+    const login = await options.readLogin();
+    if (!login) {
+      options.log?.("Inbox login item: could not read the login shell's PATH; keeping launchd's PATH.");
+      return "failed";
+    }
+    const shellPath = envPathOf(login, platform);
+    if (!shellPath) {
+      options.log?.("Inbox login item: the login shell had no PATH; keeping launchd's PATH.");
+      return "failed";
+    }
+    options.env.PATH = mergeLoginItemPath(shellPath, ownPath, platform);
+    return "applied";
+  } catch {
+    options.log?.("Inbox login item: could not read the login shell's PATH; keeping launchd's PATH.");
+    return "failed";
+  }
 }
 
 const writeAtomic = (path: string, text: string) => {

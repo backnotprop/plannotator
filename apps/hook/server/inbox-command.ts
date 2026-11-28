@@ -80,8 +80,9 @@ import { describeCfAccessRecord, runCfAccessCommand } from "./inbox-cf-access-co
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { isRemoteSession } from "@plannotator/server/remote";
 import { assertTestHome } from "@plannotator/server/test-home-guard";
-import { agentSpec, createAgentEnvironment, formatConnectReport, inboxConnectDisabled } from "@plannotator/server/inbox-agents";
-import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
+import { agentSpec, createAgentEnvironment, createAgentEnvironmentFor, formatConnectReport, inboxConnectDisabled } from "@plannotator/server/inbox-agents";
+import { createLoginEnv, LOGIN_ENV_FALLBACKS, withoutRexPane } from "@plannotator/server/inbox-launch-env";
+import { applyLoginItemPath } from "@plannotator/server/inbox-scheduled-login";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, INBOX_NOTE_BODY, inboxNotesDisabled, markNotesAsked } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
@@ -401,12 +402,34 @@ async function reportDebugNeedsStart(dataDir: string): Promise<void> {
   process.stderr.write("PLANNOTATOR_INBOX_DEBUG is read at start, so it does nothing for the Inbox already running. Run plannotator inbox stop first, or set inboxDebug: true in config.json and Restart.\n");
 }
 
+/**
+ * A login-item start (`PLANNOTATOR_INBOX_LOGIN_ITEM=1`): read the person's login shell once for PATH
+ * before serving, so gh/codex/claude are found the same as from a terminal (#4176). No marker: nothing.
+ */
+async function applyLoginItemPathAtStart(): Promise<void> {
+  if (process.env.PLANNOTATOR_TEST_SANDBOX) return;
+  const readLogin = createLoginEnv({
+    run: (argv, o) => createAgentEnvironmentFor({ platform: process.platform, homeDir: homedir(), env: o.env }).run(argv, { timeoutMs: o.timeoutMs }),
+    env: () => process.env,
+  });
+  await applyLoginItemPath({
+    env: process.env,
+    readLogin: async () => {
+      const login = await readLogin();
+      return LOGIN_ENV_FALLBACKS.has(login) ? null : login;
+    },
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+}
+
 /** Run the Inbox server in this process until a signal or the stop route ends it. */
 async function serveInbox(dataDir: string, open: boolean, htmlContent: string | undefined, tailscale: boolean, connect: boolean): Promise<never> {
   // A detached Inbox runs under its starter's lock; anyone else takes it, so
   // two people (or a person and an agent) never start two writers on one store.
   const lockHeldByStarter = process.env[LOCK_HELD_ENV] === "1";
   delete process.env[LOCK_HELD_ENV];
+  // Login item only: fuller PATH before any tool lookup or spawn (applyLoginItemPath).
+  await applyLoginItemPathAtStart();
   const trace = inboxStartTrace(dataDir, lockHeldByStarter ? "detached" : "direct");
   // Held for this start now too: a starter that exits early never makes it look abandoned.
   if (lockHeldByStarter) joinInboxStartLock(dataDir);
