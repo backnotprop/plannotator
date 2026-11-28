@@ -13,7 +13,7 @@ import { createLaunchQuestions } from "../../packages/server/inbox-launch-permis
 /** Not an agent the product knows (`InboxLaunchAgent` is Claude Code's alone until the next agent widens it). */
 export const FAKE = "fake-agent" as InboxLaunchAgent;
 
-export function fakeLaunchHost(options: { adopts?: boolean } = {}) {
+export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchAgent } = {}) {
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
   // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
@@ -31,7 +31,8 @@ export function fakeLaunchHost(options: { adopts?: boolean } = {}) {
   const sessions = new Map<string, { ref: string; live: LaunchLive | null; state: "running" | "stopped" }>();
   const byRef = (ref: string) => [...sessions.values()].find((s) => s.ref === ref);
   const host: LaunchHost = {
-    agent: FAKE,
+    // `agent`: it stands in for that agent (one T3 Code runs, say), in place of its real host.
+    agent: options.agent ?? FAKE,
     name: "Fake Agent",
     shellNames: [],
     available: async () => ({ ok: true, version: "1.0.0" }),

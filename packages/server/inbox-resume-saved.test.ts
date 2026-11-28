@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 import { INBOX_REX_STILL_RUNS, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
@@ -36,7 +37,9 @@ function setEnv(name: string, value: string) {
 
 const SESSION = "ses-ended";
 
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; now?: () => number; rex?: boolean } = { adopts: true }) {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; now?: () => number; rex?: boolean; t3?: boolean } = { adopts: true }) {
+  // Start new agents in T3 Code: the fake stands in for OpenCode (an agent T3 Code runs), in place of its real host.
+  const agent = options.t3 ? ("opencode" as InboxLaunchAgent) : FAKE;
   const root = mkdtempSync(join(tmpdir(), "plannotator-resume-saved-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -45,10 +48,10 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   for (const dir of [dataDir, home, folder]) mkdirSync(dir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : options.t3 ? { startIn: "t3" } : {}) } }));
   const store = InboxStore.open(dataDir, { now: () => new Date() });
   const project = store.ensureProject({ name: "harbor", root: folder });
-  const fake = fakeLaunchHost({ adopts: options.adopts });
+  const fake = fakeLaunchHost({ adopts: options.adopts, agent });
   const launch = createInboxLaunch({
     store,
     live: { runStateOf: () => null },
@@ -90,7 +93,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   // A session the person started in a terminal (no launch): its question came through a waking connection.
   const asked = store.sendMessage({
     project_id: project.id,
-    author: { kind: "agent", host: FAKE, session: SESSION, name: "Fake Agent" },
+    author: { kind: "agent", host: agent, session: SESSION, name: "Fake Agent" },
     body: "Retry 3 times with backoff?",
     subject: "Retry policy for the nightly sync",
     wakes: true,
@@ -103,7 +106,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   /** The resumed session's plugin polls: it takes what waits for it, as the bridge records a delivery. */
   const takeAll = () =>
     store.pendingReplies(SESSION).map((m) => {
-      store.recordDelivery(store.deliveryIdOf(m, SESSION), { host: FAKE, session: SESSION });
+      store.recordDelivery(store.deliveryIdOf(m, SESSION), { host: agent, session: SESSION });
       return m.body;
     });
   /** Send to another session, as the route asks the store (inbox-compose.ts `readdress`): the asker ended as read now. */
@@ -151,6 +154,19 @@ describe("the saved line's Resume", () => {
     await w.press(saved.id);
     await Bun.sleep(20);
     expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+  });
+
+  test("with new agents starting in T3 Code: the agent's own host resumes the same session, never a T3 thread", async () => {
+    const w = setup({ adopts: true, t3: true });
+    const saved = w.reply("r1", "Yes, and cap the wait at 10 minutes.");
+    expect((await w.press(saved.id))!.status).toBe(200);
+    await until(() => !!w.store.message(saved.id)!.launch?.session_ref || !!w.store.message(saved.id)!.launch?.error);
+    // T3 Code can't take a session it never made: nothing of T3 is on the launch, and the reply goes to that session.
+    expect(w.store.message(saved.id)!.launch?.t3).toBeUndefined();
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+    expect(w.store.message(saved.id)!.to).toEqual({ host: "opencode", session: SESSION });
+    expect(w.takeAll()).toEqual(["Yes, and cap the wait at 10 minutes."]);
+    expect(w.launch.agents().map((a) => [a.session, a.adopted, a.t3])).toEqual([[SESSION, true, false]]);
   });
 
   test("pressed twice, and a second reply while it starts: one start, and both replies go once, in order", async () => {
