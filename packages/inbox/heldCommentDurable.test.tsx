@@ -727,6 +727,19 @@ test.skipIf(!hasDom)('held, the box emptied by hand: it stays empty when the fil
   expect(queued.size).toBe(1);
 });
 
+test.skipIf(!hasDom)('a stored value not of this shape (another or older one under the name) is dropped: the row works and the press is a new comment', async () => {
+  const bad = [{ key: 'old-key', annotation: { id: 'ann-old' } }, { key: 'k2', annotation: { id: 'a2' }, row: { text: 1 }, at: Date.now(), boxed: true }, null, 'x'];
+  sessionStorage.setItem(`plannotator-inbox-held-comments:${FILE}`, JSON.stringify(bad));
+  forgetHeldCommentsInMemory();
+  await mount();
+  expect(heldComments(FILE).length).toBe(0);
+  await typeInto(WORDS);
+  await press();
+  expect(posts.length).toBe(1);
+  expect(box()!.value).toBe(WORDS);
+  expect(heldComments(FILE).map((one) => one.key)).toEqual([keyOf(0)]);
+});
+
 test.skipIf(!hasDom)('a save Laptop answers at once: listed, the box empties, nothing waits (as before)', async () => {
   await mount();
   next = 'taken';

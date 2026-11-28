@@ -30,13 +30,25 @@ function storage(): Storage | null {
   }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** A stored entry as this window writes it (another or older value under the name is dropped, never read). */
+function isHeldComment(one: unknown): one is HeldComment {
+  if (!isObject(one) || typeof one.key !== 'string' || !isObject(one.annotation) || typeof one.annotation.id !== 'string') return false;
+  if (typeof one.at !== 'number' || typeof one.boxed !== 'boolean' || !isObject(one.row)) return false;
+  const { text, markup, time, files } = one.row;
+  const markupOk = markup === null || (isObject(markup) && typeof markup.path === 'string');
+  const timeOk = time === undefined || time === null || typeof time === 'number';
+  return typeof text === 'string' && markupOk && timeOk && Array.isArray(files) && files.every((upload) => isObject(upload) && typeof upload.upload_id === 'string');
+}
+
 /** The file's row comments still on their way (or not heard of since: refused while no pane followed them). */
 export function heldComments(file: string): readonly HeldComment[] {
   let kept = memory.get(file);
   if (!kept) {
     try {
       const parsed: unknown = JSON.parse(storage()?.getItem(PREFIX + file) ?? '[]');
-      kept = Array.isArray(parsed) ? (parsed as HeldComment[]).filter((one) => typeof one?.key === 'string' && typeof one.annotation?.id === 'string') : [];
+      kept = Array.isArray(parsed) ? parsed.filter(isHeldComment) : [];
     } catch {
       kept = [];
     }
