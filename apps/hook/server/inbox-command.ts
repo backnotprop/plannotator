@@ -14,6 +14,9 @@
  *                                   show that thread in the Inbox window open
  *                                   on this computer (the one used last), or
  *                                   open one at it; print its URL, exit 0
+ *   plannotator inbox --review      open it on Reviews, Code review on; where the Inbox
+ *                                   was never on, the Inbox for code review only
+ *                                   (inbox-review-command.ts)
  *   plannotator inbox --tailscale   also publish it over the tailnet for this
  *                                   run (with any of the above; a running
  *                                   Inbox is asked to publish), for the
@@ -82,10 +85,11 @@ import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, INBOX_NOTE_BODY, inboxNotesDisabled, markNotesAsked } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
-import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
@@ -94,6 +98,8 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxPairedRouteFetch } from "./inbox-call-command";
 import { loadEmbeddedSemDiff } from "./sem-diff";
+import { runInboxReviewCommand } from "./inbox-review-command";
+import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
 export const INBOX_LOG_FILE = "inbox.log";
 /** Set by a starter that holds the start lock for the detached Inbox it spawns. */
@@ -321,6 +327,8 @@ async function publishRunningInbox(entry: InboxRegistryEntry): Promise<void> {
   }
 }
 
+const INBOX_OPEN_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 /**
  * The thread `--open` names: a thread or message id (`msg_…`), or a link
  * with `#thread=` (the Inbox's own, or the one the agent tools hand out).
@@ -330,7 +338,9 @@ export function inboxThreadRef(arg: string): string | null {
   const value = arg.trim();
   const hash = value.indexOf("#");
   const id = hash === -1 ? value : new URLSearchParams(value.slice(hash + 1)).get("thread");
-  return id && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : null;
+  // A link copied with the punctuation of the sentence it sat in (`…#thread=msg_…).`): no id ends with it.
+  const kept = id ? withoutLinkTail(id, INBOX_OPEN_ID) : null;
+  return kept && INBOX_OPEN_ID.test(kept) ? kept : null;
 }
 
 /**
@@ -797,6 +807,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       claude: inboxClaudeMcpSessionFromEnv(process.env),
       sessionProject: inboxSessionProjectFromEnv(process.env),
       qwen: inboxQwenShimContext(process.env, homedir(), process.cwd(), process.ppid),
+      piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
     });
@@ -868,6 +879,27 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   if (args[0] === "--notes") {
     if (args.length !== 2) usageError("--notes takes one list of agents, e.g. --notes codex,gemini, and no other option.");
     process.exit(await writeNotes(dataDir, args[1]!));
+  }
+
+  // `--review`: the Inbox for code review (inbox-review-command.ts). Alone: it starts detached and opens Reviews itself.
+  if (args[0] === "--review") {
+    if (args.length > 1) usageError("--review takes no other option: plannotator inbox --review");
+    process.exit(
+      await runInboxReviewCommand({
+        firstRun: !isInboxTurnedOn(dataDir),
+        markOn: () => markInboxTurnedOn(dataDir),
+        load: () => loadConfig({ quiet: true }),
+        save: (patch) => saveConfig(patch),
+        runningInbox: async () => {
+          const status = await inboxStatus(dataDir);
+          return status.state === "running" ? status.entry : null;
+        },
+        ensureInbox: () => ensureInboxRunning(dataDir),
+        openUrl: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }),
+        remoteHint: inboxRemoteOpenHint,
+        ...(connect ? { connect: (entry: InboxRegistryEntry) => connectRunningInbox(entry, OPEN_DONE_WITHIN_MS) } : {}),
+      }),
+    );
   }
 
   let background = false;
