@@ -35,10 +35,11 @@ import {
 } from '@plannotator/core/inbox-permission';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { InboxApiError, inboxApi } from '../api';
+import { inboxApi } from '../api';
 import { AuthorMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
+import { useHeldWrite } from './heldWrite';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
@@ -381,6 +382,7 @@ export function PermissionCard({
   const waiting = q?.state === 'open' || q?.state === 'picked';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // an answer held for the thread's linked computer: a status until it confirms
   const [mode, setMode] = useState<'answers' | 'reason' | 'confirmFull'>('answers');
   const [stopping, setStopping] = useState(false);
   const onceRef = useRef<HTMLButtonElement>(null);
@@ -436,15 +438,28 @@ export function PermissionCard({
     setBusy(true);
     setError(null);
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
-    try {
-      const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
-      const revision = saved.questions.find((x) => x.key === q.key)?.revision ?? q.revision;
+    const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
+    const reply = async (revision: number) => {
       await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
       await onChanged();
+    };
+    // Held for the linked computer: the card stays busy, a status, and goes on once that computer took it (the pick:
+    // its reply then goes, with the revision from its answer). Refused there, or a real failure: Try again.
+    const failed = (cause: unknown, then: (answer: unknown) => void) => {
+      if (!held.say(cause, 'Your answer was not sent. Try again.', { delivered: then, lost: () => setBusy(false) })) setBusy(false);
+    };
+    const replied = () => void onChanged();
+    try {
+      const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
+      try {
+        await reply(revisionIn(saved));
+      } catch (cause) {
+        failed(cause, replied);
+        return false;
+      }
       return true;
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'Your answer was not sent. Try again.');
-      setBusy(false);
+      failed(cause, (answer) => void reply(revisionIn(answer)).catch((late: unknown) => failed(late, replied)));
       return false;
     }
   };
@@ -602,11 +617,11 @@ export function PermissionCard({
             )}
           </>
         )}
-        {error && (
+        {held.view(error, (text) => (
           <p className="ib-error" role="alert">
-            {error}
+            {text}
           </p>
-        )}
+        ))}
       </footer>
     </section>
   );

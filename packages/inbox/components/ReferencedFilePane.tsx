@@ -30,6 +30,7 @@ import { ImageAttachmentView } from './ImageAttachmentView';
 import { SkillFilePane } from './SkillFilePane';
 import { VideoAttachmentView } from './VideoAttachmentView';
 import { Tip } from './Tip';
+import { useHeldWrite } from './heldWrite';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 
@@ -113,6 +114,8 @@ function ReferencedFile({
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
+  const retryRef = useRef<() => Promise<boolean>>(async () => false);
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId }), [threadId, fileRef.messageId]);
   const key = `${fileRef.messageId}\u0000${fileRef.path}`;
   const attachedRef = useRef(onAttached);
@@ -170,7 +173,8 @@ function ReferencedFile({
           await attachedRef.current(id, first);
         },
         failed: (cause, left) => {
-          setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+          // Held for the linked computer: a status (the words wait unshown); once it took it, the rest go on.
+          held.say(cause, 'The annotation was not saved.', { delivered: () => void retryRef.current() });
           setUnsaved(left);
         },
       }),
@@ -179,6 +183,7 @@ function ReferencedFile({
     [key],
   );
   useEffect(() => setUnsaved([]), [key]);
+  retryRef.current = comments.retry;
   const save = useCallback((annotation: Annotation | object): Promise<boolean> => comments.add(annotation), [comments]);
 
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;
@@ -242,9 +247,9 @@ function ReferencedFile({
       <div />
       <div className="ib-vbody">
         <div className={`ib-docarea${kind === 'html' ? ' ib-html' : ''}`}>
-          {error && (
+          {held.view(error, (text) => (
             <div className="ib-error ib-view-error" role="alert" data-ref-error="">
-              {error}
+              {text}
               {unsaved.map((annotation, index) => (
                 <q key={index} className="ib-ref-unsaved" data-ref-unsaved="">
                   {(annotation as { text?: string }).text ?? ''}
@@ -256,7 +261,7 @@ function ReferencedFile({
                 </button>
               )}
             </div>
-          )}
+          ), 'ib-view-held')}
           {failed && (
             <div className="ib-error ib-view-error" role="alert" data-ref-failed="">
               {failed}

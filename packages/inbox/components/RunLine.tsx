@@ -9,6 +9,7 @@ import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
 import { Tip } from './Tip';
 import { useMinuteClock } from './Undelivered';
+import { useHeldWrite } from './heldWrite';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -67,6 +68,7 @@ export function RunLine({
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // Stop, Retry or Trust held for the thread's linked computer: a status until it confirms
   /** Try again on an agent in Rex that may still run: why nothing started, as a plain note (it is not an error). */
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -96,7 +98,7 @@ export function RunLine({
         setNote(cause.message);
         return;
       }
-      setError(cause instanceof InboxApiError ? cause.message : what === 'open' ? 'Terminal did not open; copy the command instead.' : 'That did not work; try again.');
+      if (held.say(cause, what === 'open' ? 'Terminal did not open; copy the command instead.' : 'That did not work; try again.', { delivered: onChanged })) return;
       // The folder changed since this line was read: draw the new warning for the next click.
       if (cause instanceof InboxApiError && cause.code === 'trust_warning_changed') onChanged();
     } finally {
@@ -460,11 +462,11 @@ export function RunLine({
         </span>
       </span>
       {actions && <span className="ib-run-acts">{actions}</span>}
-      {error && (
+      {held.view(error, (text) => (
         <p className="ib-error" role="alert" data-run-error="">
-          {error}
+          {text}
         </p>
-      )}
+      ))}
     </div>
   );
 }

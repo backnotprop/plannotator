@@ -3,6 +3,7 @@ import { InboxApiError, inboxApi, type LiveSessionsModel } from '../api';
 import { HostMark, Icon } from '../icons';
 import { shortLabel } from '../sessionLabels';
 import { busyWord, hostLabel, startedLine } from './model';
+import { useHeldWrite } from '../components/heldWrite';
 
 /** The longest label the Send button names, in characters; cut in the middle past it, so the button stays one line on a phone. */
 const SEND_LABEL_MAX = 24;
@@ -58,6 +59,7 @@ export function SendToAnotherSession({
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a move held for the thread's linked computer: a status until it confirms
   const [busy, setBusy] = useState(false);
   const openRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -113,7 +115,8 @@ export function SendToAnotherSession({
         focusAfterMove(messageId);
         return;
       }
-      setError(cause instanceof InboxApiError ? cause.message : 'It was not moved; try again.');
+      // Held for the linked computer: a status where the error goes, Send kept busy; once it took it, moved.
+      if (held.say(cause, 'It was not moved; try again.', { delivered: () => void onMoved().then(() => setOpen(false)) })) return;
       void onReload();
     } finally {
       setBusy(false);
@@ -196,14 +199,14 @@ export function SendToAnotherSession({
               </label>
             ))}
           </fieldset>
-          {error && (
+          {held.view(error, (text) => (
             <div className="ib-error ib-route-error" role="alert">
-              {error}
+              {text}
             </div>
-          )}
+          ))}
           <div className="ib-acts ib-route-acts">
             {chosen && (
-              <button type="submit" className="ib-btn ib-pri" disabled={busy} data-readdress-send="">
+              <button type="submit" className="ib-btn ib-pri" disabled={busy || held.waiting} data-readdress-send="">
                 <Icon name="send" size={15} />
                 {chosen.label ? (
                   // One flex item, so the button's gap does not open between "Send to" and the label.

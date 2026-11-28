@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useState, type SetStateAction } from 'react';
 import type { InboxDraft, InboxMessageWire, InboxReplyDraft } from '@plannotator/core/inbox-types';
-import { InboxApiError, inboxApi } from './api';
+import { InboxApiError, InboxHeldError, inboxApi } from './api';
+import { useHeldWrite, type HeldScope } from './components/heldWrite';
 
 export const TAKE_BACK_LABEL = 'Take back';
 
@@ -39,8 +40,23 @@ export function useTakeBack(host: {
   fill: (draft: InboxReplyDraft) => void;
   compose: (draft: InboxDraft) => void;
   changed: () => Promise<void>;
+  /** The thread's held writes (its pane's): a take-back held for its linked computer is a status until it confirms. */
+  scope?: HeldScope;
 }) {
   const [state, setState] = useState<TakeBackState | null>(null);
+  const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, line: typeof next === 'function' ? next(s.line) : next } : s)), []);
+  const held = useHeldWrite(setLine, host.scope);
+  const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>) => {
+    if (answer.compose) {
+      setState(null);
+      host.compose(answer.compose);
+      return;
+    }
+    const draft = (await host.reload()) ?? answer.draft;
+    if (draft) host.fill(draft);
+    setState({ id, busy: false, line: null, note: `Taken back. ${name} never got it. Send it again when it's ready.` });
+    await host.changed();
+  };
   const take = async (id: string, name: string) => {
     setState({ id, busy: true, line: null, note: null });
     if (!(await host.settle())) {
@@ -48,19 +64,13 @@ export function useTakeBack(host: {
       return;
     }
     try {
-      const answer = await inboxApi.takeBack(id);
-      if (answer.compose) {
-        setState(null);
-        host.compose(answer.compose);
-        return;
-      }
-      const draft = (await host.reload()) ?? answer.draft;
-      if (draft) host.fill(draft);
-      setState({ id, busy: false, line: null, note: `Taken back. ${name} never got it. Send it again when it's ready.` });
-      await host.changed();
+      await took(id, name, await inboxApi.takeBack(id));
     } catch (error) {
-      setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
+      setState({ id, busy: false, line: null, note: null });
+      // Held for the thread's linked computer: nothing failed; once it confirms, taken back as above.
+      if (error instanceof InboxHeldError) held.say(error, '', { delivered: (answer) => void took(id, name, (answer ?? {}) as Awaited<ReturnType<typeof inboxApi.takeBack>>) });
+      else setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
     }
   };
-  return { state, take, clear: () => setState(null) };
+  return { state, take, held, clear: () => setState(null) };
 }

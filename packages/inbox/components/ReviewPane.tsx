@@ -114,6 +114,7 @@ import type { PullChangesTreeHandle } from '../guide/pullRepoTypes';
 import { reviewFiles } from '../pulls/reviewFiles';
 import { FileTreeMark } from '../pulls/fileTreeMark';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
+import { heldIsSent } from './heldWrite';
 
 // `#guide-reader` is packages/inbox/guide/GuideReader.tsx (package.json `imports`).
 const GuideReader = GuideReaderPart.Part;
@@ -604,20 +605,23 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
         const failed = failedCommentWrite(writes, new Set([message.id, ...records.map((r) => r.id)]));
         if (failed) {
           if (!mounted.current) return;
-          setSendError(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
+          // One still on its way to the linked computer keeps its status line; the verdict waits for it.
+          if (!failed.held) setSendError(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
           setSending(false);
           return;
         }
         const carried = withCommentWrites(records, writes, thread.thread_id).filter((r) => r.guide && r.message_id === message.id);
         if (plan.discard) {
-          for (const record of carried) await inboxApi.removeAnnotation(record.id);
+          // A removal held for the linked computer goes on: that computer takes its writes in order, the verdict after.
+          for (const record of carried) await inboxApi.removeAnnotation(record.id).catch(heldIsSent);
           setRecords([]);
         }
         // Only the session that wrote this review is asked for just what changed since it: no other one saw it.
         const toReviewer = asking !== null && !to && !askerEnded;
         const parts = verdictReply(plan, message.guide?.title ?? snapshot.guide.title, plan.discard ? [] : carried, note, verdictRecheckBlock(plan.verdict, toReviewer));
         const input = { words: parts.words, questions: [], ...(parts.feedback ? { feedback: parts.feedback, annotation_ids: parts.annotation_ids } : {}), ...(parts.uploads ? { uploads: parts.uploads } : {}), review_verdict: plan.verdict, ...(to ? { to } : {}) };
-        await inboxApi.reply(message.id, { idempotency_key: keys.current.keyFor(input), ...input });
+        // Held for the linked computer: sent, as a reply's Send is; the thread shows it on its way, and a refusal there.
+        await inboxApi.reply(message.id, { idempotency_key: keys.current.keyFor(input), ...input }).catch(heldIsSent);
         keys.current.done();
         clearReviewNotes(message.id);
         routed.current = null;

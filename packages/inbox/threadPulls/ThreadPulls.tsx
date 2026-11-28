@@ -36,14 +36,15 @@ import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS, RefCardView } from '@plannotator/
 import { forgetRefCard, loadRefCard } from '@plannotator/ui/utils/refCard';
 import { cardProblem } from '@plannotator/core/problem-words';
 import { PullProblems, pullProblems } from './PullProblems';
-import { inboxApi } from '../api';
+import { inboxApi, InboxHeldError } from '../api';
+import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { OPEN_IN_REVIEWS } from '../pulls/refCardReviews';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
-import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, type PullReviewLink } from './model';
+import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 const WIDTH = 400;
@@ -531,6 +532,7 @@ export function PullsCard({
 }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a change held for the thread's linked computer: a status until it confirms
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<InboxThreadPullWire | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -545,7 +547,9 @@ export function PullsCard({
       onAnswer(next);
       return next;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
+      // Held for the linked computer: a status where the error goes; once it took it, its answer is the list.
+      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => onAnswer(threadPullsOf(answer)) });
+      else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
       return null;
     } finally {
       setBusy(false);
@@ -646,11 +650,11 @@ export function PullsCard({
             Add
           </button>
         </form>
-        {error && (
+        {held.view(error, (text) => (
           <div className="ib-prpop-err" role="alert" data-pr-error="">
-            {error}
+            {text}
           </div>
-        )}
+        ))}
         {pulls.length === 1 && (
           <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={busy} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
             Remove {shortOf(pulls[0]!)} from this thread

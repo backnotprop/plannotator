@@ -10,9 +10,10 @@ import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 
 /**
  * How one write ended: the record the server answered with, or a refusal or no answer (`on`: the message, file,
- * thread or comment it was for; `id`: the comment's, when the request names it).
+ * thread or comment it was for; `id`: the comment's, when the request names it; `held`: not failed, on its way to a
+ * linked computer that has not confirmed it yet: api.ts's InboxHeldError, by name, as api.ts imports this file).
  */
-export type CommentWrite = { kind: 'answered'; record: InboxAnnotationRecord } | { kind: 'failed'; remove: boolean; on: string; id: string | null };
+export type CommentWrite = { kind: 'answered'; record: InboxAnnotationRecord } | { kind: 'failed'; remove: boolean; on: string; id: string | null; held: boolean };
 
 const inFlight = new Set<Promise<CommentWrite>>();
 const watchers = new Set<CommentWrite[]>();
@@ -22,7 +23,7 @@ export function trackCommentWrite<T extends { annotation: InboxAnnotationRecord 
   const ended: Promise<CommentWrite> = write
     .then(
       (answer): CommentWrite => ({ kind: 'answered', record: answer.annotation }),
-      (): CommentWrite => ({ kind: 'failed', remove: how.remove === true, on: how.on, id: typeof how.id === 'string' ? how.id : null }),
+      (cause: unknown): CommentWrite => ({ kind: 'failed', remove: how.remove === true, on: how.on, id: typeof how.id === 'string' ? how.id : null, held: cause instanceof Error && cause.name === 'InboxHeldError' }),
     )
     .then((outcome) => {
       inFlight.delete(ended);

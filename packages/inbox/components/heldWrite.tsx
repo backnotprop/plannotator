@@ -40,6 +40,11 @@ export const commentThen = (listed: (record: InboxAnnotationRecord) => void, los
 
 type Held = { for: string; key: string; at: number; machine: HeldMachine; then: HeldThen };
 
+/** A write's failure, unless it is held for a linked computer (on its way: as good as sent where the thread says the rest). */
+export const heldIsSent = (cause: unknown): undefined => {
+  if (!(cause instanceof InboxHeldError)) throw cause;
+};
+
 /**
  * A line that a write's failure sets (`setLine`), for a write that may be held for a linked computer. `say` sets it
  * from the failure; a held one is remembered by its outbox key, beside its words, so the line reads as a status

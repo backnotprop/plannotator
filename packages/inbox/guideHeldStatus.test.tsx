@@ -94,11 +94,17 @@ const entry = (key: string, state: OutboxView['state']): OutboxView => ({
 });
 
 let root: Root | null = null;
+let sent = 0;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let saves: string[] = [];
 /** Each comment write's annotation, in order. */
 let written: Record<string, unknown>[] = [];
+/** How a comment save is answered: held (the default), kept at once by Laptop, or held only after `gate` opens. */
+let saveMode: 'held' | 'kept' = 'held';
+let gate: Promise<void> | null = null;
+/** Every other POST, by path, in order. */
+let others: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -106,14 +112,25 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   saves = [];
   written = [];
+  others = [];
+  saveMode = 'held';
+  gate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST' && path.includes('/guide/annotations')) {
       saves.push(path);
-      written.push((JSON.parse(String(init.body)) as { annotation: Record<string, unknown> }).annotation);
+      const annotation = (JSON.parse(String(init.body)) as { annotation: Record<string, unknown> }).annotation;
+      written.push(annotation);
+      if (saveMode === 'kept') return Response.json(keptOnLaptop(annotation));
+      if (gate) await gate;
       return Response.json({ outbox: entry('k1', 'queued'), machine: laptop() }, { status: 202 });
     }
-    if (init?.method === 'POST') return Response.json({});
+    if (init?.method === 'POST') {
+      others.push(path);
+      // Laptop is away: a removal and the verdict wait in the outbox.
+      if (path.endsWith('/remove') || path.endsWith('/reply')) return Response.json({ outbox: { ...entry(`k${others.length + 1}`, 'queued'), route: path.replace(/^.*\/m\/[^/]+\//, '') }, machine: laptop() }, { status: 202 });
+      return Response.json({});
+    }
     if (path.includes('/guide')) return Response.json({ message_id: GUIDE, guide: message.guide, snapshot });
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], asker: { session: 'ses_review', live: true } });
@@ -141,11 +158,12 @@ async function settle() {
 
 const draw = (outbox: ReadonlyMap<string, OutboxView>) => (
   <div className="pn-inbox">
-    <ReviewPane thread={thread} message={message} outbox={outbox} codeReview onBack={() => {}} onClose={() => {}} onSent={() => {}} />
+    <ReviewPane thread={thread} message={message} outbox={outbox} codeReview onBack={() => {}} onClose={() => {}} onSent={() => void (sent += 1)} />
   </div>
 );
 
 async function render() {
+  sent = 0;
   rememberMachine([GUIDE], LAPTOP_ID);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -232,4 +250,54 @@ test.skipIf(!hasDom)('refused on Laptop: the words wait in the composer again', 
   await frame(new Map([['k1', entry('k1', 'refused')]]));
   expect(errorWith(REFUSED)).toBe(1);
   expect(await reopened()).toBe('Split the guard and the retry into two PRs.');
+});
+
+const menuItem = (words: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((el) => el.textContent?.includes(words));
+const buttonNamed = (words: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((el) => el.textContent?.trim() === words);
+
+test.skipIf(!hasDom)('Approve, discard 1 comment… while Laptop is away: the held removal carries on, the verdict goes after it, and nothing says it failed', async () => {
+  saveMode = 'kept';
+  await render();
+  await comment('Split the guard and the retry into two PRs.');
+  expect(written.length).toBe(1);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-decision-caret]')!.click());
+  await settle();
+  const discard = menuItem('Approve, discard');
+  expect(discard).toBeDefined();
+  await act(async () => discard!.click());
+  await settle();
+  await act(async () => buttonNamed('Discard & approve')!.click());
+  await settle();
+  expect(others.map((p) => p.split('/').slice(-1)[0])).toEqual(['remove', 'reply']);
+  expect(errorWith('Sending to Laptop')).toBe(0);
+  expect(errorWith('not removed')).toBe(0);
+  expect(sent).toBe(1);
+});
+
+test.skipIf(!hasDom)("a comment still on its way when Approve is pressed: its status stays, not \"The comment was not saved.\", and the verdict waits", async () => {
+  await render();
+  let open = () => {};
+  gate = new Promise<void>((done) => (open = done));
+  await comment('Split the guard and the retry into two PRs.');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+  open();
+  await settle();
+  await settle();
+  expect(errorWith('The comment was not saved.')).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(others.filter((p) => p.endsWith('/reply')).length).toBe(0);
+  expect(sent).toBe(0);
+});
+
+test.skipIf(!hasDom)('a real failure of the reviewed tick: said in red, as before', async () => {
+  await render();
+  const failing = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'POST' && String(input).includes('/guide/reviewed') ? Response.json({ error: 'That review was closed on Laptop.' }, { status: 409 }) : failing(input, init)) as typeof fetch;
+  const tick = document.querySelector<HTMLElement>('button[aria-label="Mark as reviewed"], button[title="Mark as reviewed"]');
+  expect(tick).not.toBeNull();
+  await act(async () => tick!.click());
+  await settle();
+  expect(errorWith('That review was closed on Laptop.')).toBe(1);
+  expect(statusWith('That review was closed')).toBe(0);
 });
