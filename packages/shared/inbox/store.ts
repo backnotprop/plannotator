@@ -974,6 +974,8 @@ export class InboxStore {
    * answer lost) is answered with the draft as it is, nothing written again (`saveReplyDraft`).
    */
   private readonly replyDraftKeys = new Map<string, string>();
+  /** A discarded version remains reserved until a new draft is written or its thread is removed. */
+  private readonly replyDraftDiscardedAt = new Map<string, string>();
   /**
    * The threads pinned to the window's sidebar, in pin order (pins.ts,
    * approval "inbox-pinned-threads"): a file outside the event log, read at
@@ -6953,8 +6955,12 @@ export class InboxStore {
   ): InboxReplyDraft {
     // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart. The
     // quote (approval "inbox-reply-quote") and the mentions (approval "inbox-drag-threads") as `projectReplyDraft` says.
-    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions }, this.stamp());
+    const now = this.stamp();
+    const discardedAt = this.replyDraftDiscardedAt.get(threadId);
+    const at = discardedAt && now <= discardedAt ? new Date(Date.parse(discardedAt) + 1).toISOString() : now;
+    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions }, at);
     writeInboxReplyDraft(this.dir, draft, key);
+    this.replyDraftDiscardedAt.delete(threadId);
     this.replyDrafts.set(threadId, draft);
     if (key) this.replyDraftKeys.set(threadId, key);
     else this.replyDraftKeys.delete(threadId);
@@ -7032,6 +7038,8 @@ export class InboxStore {
     // and with no key: a replay of a save before the Discard is the compare-and-set again.
     this.replyDraftRemovals.delete(threadId);
     this.replyDraftKeys.delete(threadId);
+    const discarded = this.replyDrafts.get(threadId);
+    if (discarded) this.replyDraftDiscardedAt.set(threadId, discarded.updated_at);
     const had = this.replyDrafts.delete(threadId);
     this.changes += 1;
     const removed = removeInboxReplyDraft(this.dir, threadId) || had;
@@ -7267,6 +7275,9 @@ export class InboxStore {
       this.replyDraftRemovals.delete(threadId);
       this.replyDraftKeys.delete(threadId);
       this.changes += 1;
+    }
+    for (const threadId of this.replyDraftDiscardedAt.keys()) {
+      if (this.messages.get(threadId)?.thread_id !== threadId) this.replyDraftDiscardedAt.delete(threadId);
     }
     // So does its Ask AI conversation.
     pruneInboxAsks(this.dir, (threadId) => this.messages.get(threadId)?.thread_id === threadId);

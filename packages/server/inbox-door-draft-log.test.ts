@@ -23,10 +23,10 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-async function door() {
+async function door(now = () => new Date()) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-door-draft-log-"));
   roots.push(dataDir);
-  const store = InboxStore.open(join(dataDir, "store"));
+  const store = InboxStore.open(join(dataDir, "store"), { now });
   const project = store.ensureProject({ name: "billing-svc", root: join(dataDir, "billing-svc") });
   const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: null }, body: "Retry the webhook?", thread: "refunds" }).message.thread_id;
   const told: string[] = [];
@@ -67,7 +67,8 @@ const ops = { files_add: [], files_remove: [], files_place: [] };
 
 describe("the reply draft through the door keeps no words in the command log", () => {
   test("autosaves, a save's conflict, a Discard and a Discard's conflict: no draft words in the log, and it does not grow per save", async () => {
-    const d = await door();
+    let now = new Date("2026-11-29T00:00:00.000Z");
+    const d = await door(() => now);
     const secret = "Charlie's refund for the March invoice";
     let base: string | null = null;
     let saved = "";
@@ -98,6 +99,7 @@ describe("the reply draft through the door keeps no words in the command log", (
     expect(d.store.replyDraft(d.thread)).toBeNull();
     expect(d.lines()).toEqual([]);
     // A replay after newer words were typed there: refused, and they stay.
+    now = new Date(base!);
     const newer = d.store.saveReplyDraft(d.thread, { body: "Typed there after the Discard", base: null })!;
     const late = await d.post(`threads/${d.thread}/draft/delete`, { idempotency_key: "discard", base });
     expect([late.status, late.body.draft?.body]).toEqual([409, newer.body]);
