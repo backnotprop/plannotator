@@ -870,6 +870,7 @@ describe('register', () => {
 
   test('/plannotator-inbox on typed while a turn runs: the next prompt carries the on sentence once', async ($: any, on: any) => {
     const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []) })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
     on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
     await $.session.start(SESSION)
     await $.prompt.submit({ text: 'Refactor the handler.' })
