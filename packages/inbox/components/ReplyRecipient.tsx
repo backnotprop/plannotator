@@ -33,6 +33,8 @@ import { recipientNames } from '../thread/recipientNames';
 import { TagStack } from './TagPicker';
 import { isTextCut, Tip } from './Tip';
 import { markRecipientList } from '../pageMarks';
+import { SwarmSelectAll } from '../swarm/SwarmSelectAll';
+import type { SwarmReplyPicks } from '../swarm/swarmReplyPicks';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
@@ -379,6 +381,7 @@ export function ReplyRecipient({
   noun = 'reply',
   chip = false,
   max,
+  many,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -403,6 +406,8 @@ export function ReplyRecipient({
   chip?: boolean;
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
+  /** A swarm thread (swarm/swarmReplyPicks.ts): a row's tap ticks it in or out, under "Select all". Absent: as ever. */
+  many?: SwarmReplyPicks;
 }) {
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
@@ -452,6 +457,7 @@ export function ReplyRecipient({
 
   const list = open ? (
     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={`Who gets this ${noun}`} onMouseDown={(event) => event.preventDefault()} style={spot}>
+      {many && <SwarmSelectAll many={many} phone={false} />}
       {rows.map((row) => {
         const on = chosenIds.includes(row.session);
         const { title, agent } = named.get(row.session)!;
@@ -497,7 +503,16 @@ export function ReplyRecipient({
         }
         return (
           <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined}>
-            <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
+            <button
+              type="button"
+              className="ib-rpick-name"
+              // A swarm thread: the row ticks its agent in or out, a checkbox named by the row's words.
+              role={many ? 'checkbox' : undefined}
+              aria-checked={many ? on : undefined}
+              data-recipient-pick={many ? row.session : undefined}
+              disabled={many ? !many.can(row) : row.alone === false}
+              onClick={() => (many ? many.onRow(row) : onOnly(row))}
+            >
               <span className="ib-atile">
                 <HostMark host={row.host} agent={row.session} />
               </span>
@@ -522,11 +537,14 @@ export function ReplyRecipient({
               type="button"
               role="checkbox"
               aria-checked={on}
-              aria-label={`Also send to ${nameOf(row)}`}
+              aria-label={many ? undefined : `Also send to ${nameOf(row)}`}
+              // A swarm thread: the circle only shows the row's tick (the row is the checkbox), and taps as the row does.
+              aria-hidden={many ? 'true' : undefined}
+              tabIndex={many ? -1 : undefined}
               className="ib-rpick-tick"
               data-recipient-tick={row.session}
-              disabled={!canAddRecipient(row, chosenIds, rows, max)}
-              onClick={() => onToggle!(row)}
+              disabled={many ? !many.can(row) : !canAddRecipient(row, chosenIds, rows, max)}
+              onClick={() => (many ? many.onRow(row) : onToggle!(row))}
             >
               <span>
                 <Icon name="check" size={12} />

@@ -22,6 +22,9 @@ import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
 import { SwipeToRemove } from './SwipeToRemove';
+import { SwarmSelectAll } from '../swarm/SwarmSelectAll';
+import { SwarmToButton } from '../swarm/SwarmToButton';
+import type { SwarmReplyPicks } from '../swarm/swarmReplyPicks';
 
 
 const AtSign = () => (
@@ -44,6 +47,7 @@ export function PhoneReplyRecipient({
   folderOf,
   noun = 'reply',
   max,
+  many,
 }: {
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -68,6 +72,11 @@ export function PhoneReplyRecipient({
   noun?: 'reply' | 'message';
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
+  /**
+   * A swarm thread (swarm/swarmReplyPicks.ts): a row's tap ticks it in or out and the sheet stays open, under "Select
+   * all"; several agents show as New message's several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
+   */
+  many?: SwarmReplyPicks;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -89,11 +98,14 @@ export function PhoneReplyRecipient({
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
         <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
+      ) : many ? (
+        <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
       <BottomSheet open={open} onClose={() => onOpen(false)} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+          {many && <SwarmSelectAll many={many} phone />}
           {rows.map((row) => {
             const on = chosenIds.includes(row.session);
             if (row.start) {
@@ -134,11 +146,12 @@ export function PhoneReplyRecipient({
                 title={named.name}
                 detail={named.detail}
                 selected={on}
-                disabled={row.alone === false}
+                disabled={many ? !many.can(row) : row.alone === false}
                 attrs={{ 'data-recipient-row': row.session }}
-                onClick={() => onOnly(row)}
+                // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
+                onClick={() => (many ? many.onRow(row) : onOnly(row))}
                 end={
-                  !onToggle ? (
+                  !onToggle || many ? (
                     <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
                       <Icon name="check" size={13} />
                     </span>

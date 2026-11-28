@@ -38,6 +38,12 @@ export interface ReplyBoxRecipients {
   folderOf?: (session: string) => string;
   /** A phone: the pane its sheet is drawn in. */
   section?: HTMLElement | null;
+  /**
+   * A swarm thread with Swarm on (the Inbox's own wiring only, swarm/useThreadSwarm.tsx `useSwarmReply`): a tap on a
+   * row ticks or unticks it, "Select all" leads the list, and `lead` is the one agent the reply goes to by itself.
+   * Absent: the list as ever (a plain host never sets it).
+   */
+  swarm?: { lead: string | null };
 }
 
 /** The reply's skills: the button in the row and the list a `/` opens. Absent from the box: neither shows. */

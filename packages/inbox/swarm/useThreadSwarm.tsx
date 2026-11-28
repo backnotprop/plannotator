@@ -7,6 +7,7 @@ import { GhostButton } from './GhostButton';
 import { GhostPane } from './GhostPane';
 import { SwarmSummary } from './SwarmSummary';
 import type { SwarmRemoveHost } from './swarmRemove';
+import type { ReplyBoxRecipients } from '../components/reply/replyBoxSeams';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),
@@ -82,4 +83,13 @@ export function useThreadSwarm(input: {
     row: <SwarmSummary threadId={threadId} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} onGhost={show} />,
     pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} onClose={close} /> : null,
   };
+}
+
+/**
+ * The reply's recipients in a swarm thread while Swarm is on: the same control, its rows ticked in and out
+ * (swarmReplyPicks.ts); `lead` is the agent the reply goes to by itself (Thread's followed session). Otherwise `box` as is.
+ */
+export function useSwarmReply(thread: { swarm?: InboxThreadSwarm }, lead: string | null, box: ReplyBoxRecipients | undefined): ReplyBoxRecipients | undefined {
+  const on = useSwarmSwitch();
+  return box && on && thread.swarm ? { ...box, swarm: { lead } } : box;
 }

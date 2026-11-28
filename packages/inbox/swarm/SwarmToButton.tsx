@@ -10,7 +10,8 @@ export const SWARM_TO_MARKS = 3;
  * that says who gets the words: their marks, stacked as a list row's are, and "N agents". It opens To's list, where
  * agents are added and taken out and Swarm is turned on (useSwarmPicks.tsx). With Swarm on it wears the badge's on
  * look (swarmBadge.css). A narrow row keeps the marks and the number; the word gives way (swarm.css).
- * One agent is To's own pill (AgentPill), naming it.
+ * One agent is To's own pill (AgentPill), naming it. A swarm thread's reply to several agents on a phone shows the same
+ * button in the reply box's row (components/PhoneReplyRecipient.tsx), so the two read alike.
  */
 export function SwarmToButton({
   marks,
@@ -20,6 +21,7 @@ export function SwarmToButton({
   ariaLabel,
   buttonRef,
   attrs,
+  keepFocus,
 }: {
   /** Every agent the words go to, To's first. */
   marks: readonly { host: string; agent: string | null; key: string }[];
@@ -30,6 +32,8 @@ export function SwarmToButton({
   ariaLabel: string;
   buttonRef?: Ref<HTMLButtonElement>;
   attrs?: Record<string, string | boolean | undefined>;
+  /** A press leaves focus where it is, as AgentPill's `keepFocus` (a swarm thread's reply row: the words keep it). */
+  keepFocus?: boolean;
 }) {
   const shown = marks.slice(0, SWARM_TO_MARKS);
   return (
@@ -45,6 +49,7 @@ export function SwarmToButton({
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={ariaLabel}
+      onMouseDown={keepFocus ? (event) => event.preventDefault() : undefined}
       onClick={onClick}
     >
       <span className="ib-atiles" aria-hidden="true">

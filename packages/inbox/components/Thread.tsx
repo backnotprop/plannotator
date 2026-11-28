@@ -19,7 +19,7 @@ import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
-import { useThreadSwarm } from '../swarm/useThreadSwarm';
+import { useSwarmReply, useThreadSwarm } from '../swarm/useThreadSwarm';
 import { snoozeBackAbove } from '../snoozeBack';
 import { HeldWrites } from './HeldWrites';
 import { FootLine } from './FootLine';
@@ -4067,7 +4067,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // The reply's recipients, as the box's control takes them (reply/ReplyBoxRecipients.tsx): a phone's in the box's
   // row, a computer's the field's lead. A row picked alone, or ticked in or out, aims the reply and says to whom.
   const rcptFolderOf = (session: string) => sessionFolder(session, thread, taggable) ?? thread.project.name;
-  const rcptBox: ReplyBoxRecipients | undefined = !pillActive ? undefined : {
+  const rcptBox: ReplyBoxRecipients | undefined = useSwarmReply(thread, rcptAim.lead, !pillActive ? undefined : {
     rows: rcptAgents,
     chosen: rcptChosen,
     open: rcptOpen,
@@ -4083,7 +4083,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     section: sectionRef.current,
     labels: sessionLabels,
     folderOf: rcptFolderOf,
-  };
+  });
   const routeChoice = asking ? (
     <RouteChoice
       kind={routeFor}
