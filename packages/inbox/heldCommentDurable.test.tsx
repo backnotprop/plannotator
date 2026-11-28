@@ -589,6 +589,20 @@ test.skipIf(!hasDom)('taken, then removed on Laptop while the file was closed: r
   expect(laptopComments()).toBe(0);
 });
 
+test.skipIf(!hasDom)('held, then a trailing space or new line typed: the words sent are the same, so a press again is the same write', async () => {
+  await mount();
+  await typeInto(WORDS);
+  await press();
+  await typeInto(`${WORDS} \n`);
+  await press();
+  expect(keyOf(1)).toBe(keyOf(0));
+  expect(idOf(1)).toBe(idOf(0));
+  expect(queued.size).toBe(1);
+  await landAll();
+  expect(laptopComments()).toBe(1);
+  expect(box()!.value).toBe('');
+});
+
 test.skipIf(!hasDom)('held, then a different comment pressed: a new comment, and both land (neither replaces the other)', async () => {
   await mount();
   await typeInto(WORDS);

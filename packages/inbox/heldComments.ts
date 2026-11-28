@@ -107,11 +107,11 @@ export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
   return left ? { ...row, text: '', markup: null, time: null, ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
-/** Whether the row holds exactly what was pressed (same words, drawing, moment and files). */
+/** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment and files). */
 export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
   const ids = (files: readonly InboxUpload[] | undefined) => (files ?? []).map((file) => file.upload_id).join('\u0000');
   const sameMarkup = (a.markup?.path ?? null) === (b.markup?.path ?? null);
-  return a.text === b.text && sameMarkup && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
+  return a.text.trim() === b.text.trim() && sameMarkup && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
 }
 
 export function onHeldCommentLanded(listener: (file: string, landed: HeldComment) => void): () => void {
