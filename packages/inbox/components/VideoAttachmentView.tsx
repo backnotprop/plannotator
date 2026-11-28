@@ -18,6 +18,7 @@ import { useCommentFiles } from '../commentFiles';
 import { DRAWING_SCREEN, KeptMarkup, markupAddedToast, OverWindow, type Notice } from './Markup';
 import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
+import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
 import { AudioScrub, useAudioPeaks } from './AudioPlayer';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
@@ -166,7 +167,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   /** `held`: the drawing and moment the row holds as it is pressed; absent for a note onto a comment already listed. */
   const sendRow = async (made: Annotation, held?: { markup: ImageAttachment | null; time: number }) => {
     sentWords.current = text;
-    const { annotation, save } = held ? heldRow.write(made, { text, ...held, files: files.kept() }) : { annotation: made, save: undefined };
+    const { annotation, save } = held ? heldRow.write(made, { text, ...held, files: filesSent(files.kept(), made) }) : { annotation: made, save: undefined };
     sentId.current = annotation.id;
     const back = files.sending(annotation.images);
     const ok = await onSave(annotation, save);
@@ -301,7 +302,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   markupNow.current = markup;
   const pinnedNow = useRef(pinned);
   pinnedNow.current = pinned;
-  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), () => reset());
+  // Landed while the row held it: files that did not go with it stay for the next comment.
+  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), (sent) => reset(sent.files.length === 0 && (files.ready > 0 || files.uploading)));
   useEffect(() => heldRow.typed({ text, markup, time: pinned, files: files.kept() }));
 
   const shownTime = pinned ?? current;

@@ -19,6 +19,7 @@ import { DRAWING_SCREEN, KeptMarkup, markupAddedToast, OverWindow, type Notice }
 import { FullScreenCommentBin, FullScreenComposer, FullScreenComposerContext } from './FullScreenComposer';
 import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
+import { filesSent } from '../heldComments';
 import { markImageComposer } from '../pageMarks';
 import { useCommentFiles } from '../commentFiles';
 import { InboxComposerField } from './ComposerField';
@@ -167,7 +168,7 @@ export function ImageAttachmentView({
   /** `drawn`: the drawing the row holds as it is pressed; undefined for a note onto a comment already listed. */
   const sendRow = async (made: Annotation, drawn?: ImageAttachment | null) => {
     sentWords.current = text;
-    const { annotation, save } = drawn !== undefined ? heldRow.write(made, { text, markup: drawn, files: commentFiles.kept() }) : { annotation: made, save: undefined };
+    const { annotation, save } = drawn !== undefined ? heldRow.write(made, { text, markup: drawn, files: filesSent(commentFiles.kept(), made) }) : { annotation: made, save: undefined };
     sentId.current = annotation.id;
     const back = commentFiles.sending(annotation.images);
     const ok = await onSave(annotation, save);
@@ -253,10 +254,11 @@ export function ImageAttachmentView({
     file,
     annotations,
     () => ({ text: textNow.current, markup: markupNow.current, files: commentFiles.kept() }),
-    () => {
+    (sent) => {
       setText('');
       setMarkup(null);
-      commentFiles.clear();
+      // Files that did not go with it stay for the next comment.
+      if (sent.files.length > 0) commentFiles.clear();
     },
   );
   useEffect(() => heldRow.typed({ text, markup, files: commentFiles.kept() }));

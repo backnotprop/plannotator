@@ -10,7 +10,7 @@ import type { Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError } from './api';
 import type { HeldThen } from './components/heldWrite';
-import { boxHolds, heldComments, keepHeldComment, onHeldCommentLanded, sameRow, settleHeldComment, type HeldRow } from './heldComments';
+import { boxHolds, heldComments, holds, keepHeldComment, onHeldCommentLanded, rowAfter, sameRow, settleHeldComment, type HeldComment, type HeldRow } from './heldComments';
 
 /** What a row's press hands the pane's save beside its comment: the write's key, the file, what the row held. */
 export type RowSave = { key: string; file: string; row: HeldRow };
@@ -49,17 +49,17 @@ export function rowWrote(save: RowSave | undefined, annotation: Annotation, caus
  */
 export function heldRowStart<D extends Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: HeldRow['files'] }>(file: string, waiting: D | null, listed: readonly Annotation[]): D | HeldRow | null {
   const held = heldComments(file);
-  const landed = (row: D) => held.some((one) => sameRow(row, one.row) && listed.some((annotation) => annotation.id === one.annotation.id));
-  if (waiting) return landed(waiting) ? null : waiting;
-  return held.filter((one) => one.boxed && !listed.some((annotation) => annotation.id === one.annotation.id)).pop()?.row ?? null;
+  const isListed = (one: HeldComment) => listed.some((annotation) => annotation.id === one.annotation.id);
+  if (waiting) return held.filter(isListed).reduce<D | null>((row, one) => (row ? rowAfter(row, one.row) : null), waiting);
+  return held.filter((one) => one.boxed && !isListed(one)).pop()?.row ?? null;
 }
 
-/** For the row: `now` reads the box as it is; `clear` empties it (a held comment landed while the box held exactly it). */
-export function useHeldRow(file: string, listed: readonly Annotation[], now: () => HeldRow, clear: () => void) {
+/** For the row: `now` reads the box as it is; `clear` empties it of what was sent (a held comment landed while the box held it). */
+export function useHeldRow(file: string, listed: readonly Annotation[], now: () => HeldRow, clear: (sent: HeldRow) => void) {
   const live = useRef({ now, clear });
   live.current = { now, clear };
   useEffect(() => onHeldCommentLanded((at, landed) => {
-    if (at === file && sameRow(live.current.now(), landed.row)) live.current.clear();
+    if (at === file && holds(live.current.now(), landed.row)) live.current.clear(landed.row);
   }), [file]);
   // Listed (its landing read in another way: the file opened again, a reload): it waits no more.
   useEffect(() => {

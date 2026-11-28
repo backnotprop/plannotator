@@ -73,16 +73,38 @@ export function settleHeldComment(file: string, key: string, landed: boolean): v
   write(file, list.filter((one) => one !== done));
   if (!landed) return;
   const waiting = peekFileDrafts(file);
-  const rest = waiting.filter((draft) => !(draft.kind === 'row' && sameRow(draft, done.row)));
-  if (rest.length !== waiting.length) keepFileDrafts(file, rest);
+  const rest = waiting.flatMap((draft) => (draft.kind === 'row' ? (rowAfter(draft, done.row) ?? []) : [draft]));
+  if (rest.length !== waiting.length || rest.some((draft, n) => draft !== waiting[n])) keepFileDrafts(file, rest);
   for (const listener of [...listeners]) listener(file, done);
 }
 
-/** The box holds `row` now: each comment is put back by a reload only while the box holds exactly it. */
+/** The box holds `row` now: each comment is put back by a reload only while the box holds it. */
 export function boxHolds(file: string, row: HeldRow): void {
   const list = heldComments(file);
-  if (list.every((one) => one.boxed === sameRow(row, one.row))) return;
-  write(file, list.map((one) => ({ ...one, boxed: sameRow(row, one.row) })));
+  if (list.every((one) => one.boxed === holds(row, one.row))) return;
+  write(file, list.map((one) => ({ ...one, boxed: holds(row, one.row) })));
+}
+
+/** The files of the row that ride `annotation` (a drawing's check with no words sends none of them). */
+export function filesSent(files: readonly InboxUpload[], annotation: Annotation): InboxUpload[] {
+  return files.filter((upload) => (annotation.images ?? []).some((image) => image.path.startsWith(`${upload.upload_id}/`)));
+}
+
+/** Whether a row (the box, a kept draft) holds what was sent: the same words, drawing and moment, and its files when it sent any. */
+export function holds(row: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[] }, sent: HeldRow): boolean {
+  return sameRow({ ...row, files: sent.files.length > 0 ? row.files : [] }, sent);
+}
+
+type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[]; late?: readonly unknown[]; frame?: Blob | null };
+
+/**
+ * A row once `sent` landed: as it is when it does not hold it; else what did not go with it (the files a drawing's
+ * check left in the box), or null when nothing is left.
+ */
+export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
+  if (!holds(row, sent)) return row;
+  const left = sent.files.length === 0 && ((row.files?.length ?? 0) > 0 || (row.late?.length ?? 0) > 0);
+  return left ? { ...row, text: '', markup: null, time: null, ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
 /** Whether the row holds exactly what was pressed (same words, drawing, moment and files). */

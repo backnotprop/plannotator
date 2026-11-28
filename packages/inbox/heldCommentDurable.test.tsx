@@ -489,6 +489,64 @@ test.skipIf(!hasDom)('held, then a reload: the words and the file are back, noth
   expect(laptopComments()).toBe(1);
 });
 
+/** A page URL, so the picture's route parses (at about:blank happy-dom fails it, and Mark up is off). */
+function pageUrl() {
+  const happy = (globalThis as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const was = location.href;
+  happy.setURL('http://127.0.0.1:4100/');
+  restores.push(() => happy.setURL(was));
+}
+
+/** Draw one stroke on the drawing screen and press its ✓ (the drawing goes as its own comment). */
+async function drawAndCheck() {
+  // happy-dom has no Path2D and no pointer capture; its 2D context draws nothing.
+  const ctx = new Proxy({}, { get: () => () => {} });
+  stub(HTMLCanvasElement.prototype, 'getContext', { value: () => ctx, writable: true });
+  stub(Element.prototype, 'setPointerCapture', { value: () => {}, writable: true });
+  stub(globalThis, 'Path2D', { value: class {}, writable: true });
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-image-composer] [data-markup-open]')!.click());
+  await settle();
+  const stage = document.querySelector('[data-pn-image-annotator-stage]')!;
+  await act(async () => stage.querySelector('img')!.dispatchEvent(new Event('load')));
+  const canvas = stage.querySelector('canvas')!;
+  const at = (type: string, x: number, y: number) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
+  await act(async () => at('pointerdown', 10, 10));
+  await act(async () => at('pointermove', 40, 30));
+  await act(async () => at('pointerup', 40, 30));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-pn-image-annotator-toolbar] button[title^="Save"]')!.click());
+  await settle();
+}
+
+test.skipIf(!hasDom)('a file in the box, no words, a drawing checked and held: once it lands the file is still in the box (it never went)', async () => {
+  pageUrl();
+  await mount();
+  await attach('notes.txt');
+  await drawAndCheck();
+  expect(posts.length).toBe(1);
+  expect((posts[0]!.body.annotation as { images?: { path: string }[] }).images?.length).toBe(1);
+  expect(tiles()).toBe(1);
+  await landAll();
+  expect(laptopComments()).toBe(1);
+  expect(tiles()).toBe(1);
+  expect(heldComments(FILE).length).toBe(0);
+});
+
+test.skipIf(!hasDom)('the same with the file closed while it was held: opened again, the drawing is gone (it landed) and the file is still there', async () => {
+  pageUrl();
+  await mount();
+  await attach('notes.txt');
+  await drawAndCheck();
+  await showFile(false);
+  await landAll();
+  // The thread reads its files again (as on Laptop's event of it, or the window's focus).
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await settle();
+  await showFile(true);
+  expect(tiles()).toBe(1);
+  expect(document.querySelector('[data-image-composer] [data-markup-open]')!.getAttribute('aria-label')).toBe('Mark up');
+  expect(posts.length).toBe(1);
+});
+
 test.skipIf(!hasDom)('held, the window reloaded, refused meanwhile: the words are back in the box, the refusal is said once, nothing is sent', async () => {
   await mount();
   await typeInto(WORDS);
