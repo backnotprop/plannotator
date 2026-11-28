@@ -18,7 +18,7 @@ import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/compon
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
 import type { Annotation } from '@plannotator/ui/types';
-import { inboxApi, InboxApiError } from '../api';
+import { inboxApi, InboxApiError, InboxHeldError } from '../api';
 import { referencedFileRawUrl, type ReferencedFileScope, type ReferencedFileView } from '../openInWire';
 import { attachmentBlocks, codeCommentAnnotation, inboxViewKind } from '../attachments';
 import { referencedCommentQueue } from '../referencedComments';
@@ -115,7 +115,7 @@ function ReferencedFile({
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
-  const retryRef = useRef<() => Promise<boolean>>(async () => false);
+  const queueRef = useRef<Pick<ReturnType<typeof referencedCommentQueue>, 'landed' | 'resume'>>({ landed: async () => false, resume: () => {} });
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId }), [threadId, fileRef.messageId]);
   const key = `${fileRef.messageId}\u0000${fileRef.path}`;
   const attachedRef = useRef(onAttached);
@@ -173,17 +173,23 @@ function ReferencedFile({
           await attachedRef.current(id, first);
         },
         failed: (cause, left) => {
-          // Held for the linked computer: a status (the words wait unshown); once it took it, the rest go on.
-          held.say(cause, 'The annotation was not saved.', { delivered: () => void retryRef.current() });
+          // Held for the linked computer: a status (the words wait unshown); once it took it, it is kept (never sent
+          // again) and the rest go on. Refused there: its words, with Try again.
+          const ids = (answer: unknown) => {
+            const named = answer as { attachment?: { id?: string }; annotation?: { id?: string } } | null;
+            return { attachment: named?.attachment?.id ?? null, annotation: named?.annotation?.id ?? null };
+          };
+          held.say(cause, 'The annotation was not saved.', { delivered: (answer) => void queueRef.current.landed(ids(answer)), lost: () => queueRef.current.resume() });
           setUnsaved(left);
         },
+        held: (cause) => cause instanceof InboxHeldError,
       }),
     // A new file, a new queue. `key` names the message and the path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key],
   );
   useEffect(() => setUnsaved([]), [key]);
-  retryRef.current = comments.retry;
+  queueRef.current = comments;
   const save = useCallback((annotation: Annotation | object): Promise<boolean> => comments.add(annotation), [comments]);
 
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;

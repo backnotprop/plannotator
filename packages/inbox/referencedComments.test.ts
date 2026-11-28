@@ -111,4 +111,72 @@ describe('comments on a file a message names, before it is attached', () => {
     expect(await Promise.all([one, two])).toEqual([true, false]);
     expect(t.failures.at(-1)!.unsaved).toEqual([{ text: 'bad' }]);
   });
+
+  // A save held for the thread's linked computer (202) is on its way, not failed: sent again, it would land twice.
+  const HELD = new Error('held');
+  test('a held save: nothing more goes while it waits (a comment made meanwhile waits too); once it landed it is never sent again and the rest go on', async () => {
+    let holds = true;
+    const t = steps({
+      save: async (id, annotation) => {
+        t.log.push(`save ${id} ${(annotation as { text: string }).text}`);
+        if (holds) {
+          holds = false;
+          throw HELD;
+        }
+        return 'rec_9';
+      },
+      held: (cause) => cause === HELD,
+    });
+    const queue = referencedCommentQueue(t.steps);
+    const one = queue.add({ text: 'first' });
+    t.release();
+    await one;
+    expect(t.log).toEqual(['attach', 'save att_1 first']);
+    await queue.add({ text: 'second' });
+    expect(await queue.retry()).toBe(false);
+    expect(t.log).toEqual(['attach', 'save att_1 first']);
+    expect(await queue.landed({ attachment: null, annotation: 'rec_1' })).toBe(true);
+    expect(t.log).toEqual(['attach', 'save att_1 first', 'save att_1 second', 'done att_1 rec_1']);
+  });
+
+  test('a held save refused there: Try again sends it again', async () => {
+    let holds = true;
+    const t = steps({
+      save: async (id, annotation) => {
+        t.log.push(`save ${id} ${(annotation as { text: string }).text}`);
+        if (holds) {
+          holds = false;
+          throw HELD;
+        }
+        return 'rec_2';
+      },
+      held: (cause) => cause === HELD,
+    });
+    const queue = referencedCommentQueue(t.steps);
+    const one = queue.add({ text: 'first' });
+    t.release();
+    await one;
+    queue.resume();
+    expect(await queue.retry()).toBe(true);
+    expect(t.log).toEqual(['attach', 'save att_1 first', 'save att_1 first', 'done att_1 rec_2']);
+  });
+
+  test('a held attach: once it landed, its attachment is used, never attached again', async () => {
+    let holds = true;
+    const t = steps({
+      attach: async () => {
+        t.log.push('attach');
+        if (holds) {
+          holds = false;
+          throw HELD;
+        }
+        return 'att_2';
+      },
+      held: (cause) => cause === HELD,
+    });
+    const queue = referencedCommentQueue(t.steps);
+    await queue.add({ text: 'first' });
+    expect(await queue.landed({ attachment: 'att_7', annotation: null })).toBe(true);
+    expect(t.log).toEqual(['attach', 'save att_7 first', 'done att_7 rec_1']);
+  });
 });

@@ -15,6 +15,8 @@ export interface ReferencedCommentSteps {
   done: (attachmentId: string, first: string | null) => Promise<void> | void;
   /** Some were not kept: the reason, and those comments (their words stay on screen). */
   failed: (cause: unknown, unsaved: object[]) => void;
+  /** The failure is a write held for a linked computer (on its way): nothing goes until `landed` or `resume`. */
+  held?: (cause: unknown) => boolean;
 }
 
 export interface ReferencedCommentQueue {
@@ -22,6 +24,10 @@ export interface ReferencedCommentQueue {
   add: (annotation: object) => Promise<boolean>;
   /** Go on with the comments a failure left: true when every one is kept. */
   retry: () => Promise<boolean>;
+  /** The held write landed (with the ids its answer names): the attachment, or the first waiting comment, kept and never sent again; the rest go on. */
+  landed: (ids: { attachment: string | null; annotation: string | null }) => Promise<boolean>;
+  /** The held write did not land: Try again sends it again. */
+  resume: () => void;
 }
 
 interface Waiting {
@@ -40,8 +46,10 @@ export function referencedCommentQueue(steps: ReferencedCommentSteps): Reference
   let attached: string | null = null;
   let first: string | null = null;
   let running: Promise<boolean> | null = null;
+  let paused = false;
   const run = (): Promise<boolean> => {
     if (running) return running;
+    if (paused) return Promise.resolve(false);
     running = (async () => {
       // Kept in this run: told true once the attachment has opened with them.
       const kept: Waiting[] = [];
@@ -58,6 +66,7 @@ export function referencedCommentQueue(steps: ReferencedCommentSteps): Reference
         } while (waiting.length > 0);
         return true;
       } catch (cause) {
+        if (steps.held?.(cause)) paused = true;
         steps.failed(cause, waiting.map((item) => item.annotation));
         for (const item of waiting) tell(item, false);
         return false;
@@ -71,9 +80,27 @@ export function referencedCommentQueue(steps: ReferencedCommentSteps): Reference
   return {
     add: (annotation) =>
       new Promise<boolean>((answer) => {
+        // Behind a held write: on its way after it (that computer takes them in order), never sent ahead of it.
+        if (paused) {
+          waiting.push({ annotation, answer: null });
+          answer(true);
+          return;
+        }
         waiting.push({ annotation, answer });
         void run();
       }),
     retry: run,
+    landed: (ids) => {
+      if (!paused) return Promise.resolve(false);
+      paused = false;
+      if (attached === null) attached = ids.attachment;
+      else {
+        const item = waiting.shift();
+        if (item) tell(item, true);
+        first ??= ids.annotation;
+      }
+      return run();
+    },
+    resume: () => void (paused = false),
   };
 }
