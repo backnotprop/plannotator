@@ -5,9 +5,8 @@
  * launch and takes the thread over, and the agent starts once, never again for a replayed or doubled Send; the new
  * session's first wake is the redirected and launched one; the thread's run line, its respawn and its owner follow the
  * reply's launch (the engine no longer reads launches off a thread's root alone); a start that fails keeps the reply,
- * on its placeholder, with the failed line; with the switch off nothing is prepared. The Resume row: the ended session
- * itself is resumed (never a new one), only for the session the reply answers and an agent that adopts, and never while
- * a process still runs it.
+ * on its placeholder, with the failed line; with the switch off nothing is prepared. A `to.launch.resume` (no field of
+ * the wire) is ignored on a reply and on New message: no request names a session to resume.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -244,7 +243,7 @@ describe("the order a reply's new session is refused in", () => {
   });
 });
 
-describe("a reply that resumes the ended session itself (the Resume row)", () => {
+describe("no request names a session to resume", () => {
   /** An ended session of the fake agent, started outside the Inbox (no launch): its question came through a waking connection. */
   function endedOwn(world: ReturnType<typeof setup>) {
     return world.store.sendMessage({
@@ -258,49 +257,26 @@ describe("a reply that resumes the ended session itself (the Resume row)", () =>
   }
   const resumeTo = (world: ReturnType<typeof setup>, session = "ses-ended") => ({ launch: { agent: FAKE, project_id: world.project.id, resume: session } });
 
-  test("resumes that session as itself, never a new one, and the reply goes to it as a plain reply", async () => {
+  // `to.launch.resume` is no field of the wire: ignored, as any field `to.launch` does not know. Only the saved line's
+  // Resume route resumes a session (inbox-resume-saved.ts), and only the one its saved reply answers.
+  test("a reply's to.launch.resume is ignored: a new session starts, never the one it names", async () => {
     const world = setup({ adopts: true });
     const asked = endedOwn(world);
-    const body = { idempotency_key: "r1", words: "New day new emails?", to: resumeTo(world) };
+    const body = { idempotency_key: "r1", words: "Go.", to: resumeTo(world) };
     const prepared = await world.replyLaunch.prepare(asked.id, body, null);
-    expect(prepared!.launch.adopted_session).toBe("ses-ended");
-    const { reply } = world.store.sendReply(asked.id, { words: body.words, idempotency_key: "r1", to: prepared!.to, launch: prepared!.launch, took_over: true });
+    expect(prepared!.launch.adopted_session).toBeUndefined();
+    const { reply } = world.store.sendReply(asked.id, { words: "Go.", idempotency_key: "r1", to: prepared!.to, launch: prepared!.launch, took_over: true });
     world.replyLaunch.settle(prepared, { message: reply, replayed: false });
-    await until(() => world.store.message(reply.id)!.launch!.session_ref === "ses-ended");
-    expect(world.fake.calls).toEqual(["resume ses-ended"]);
-    const now = world.store.message(reply.id)!;
-    expect(now.to).toEqual({ host: FAKE, session: "ses-ended" });
-    // Its own session: the wake is no "written to another session that has ended" line, and the session keeps the thread.
-    expect(world.store.redirectedFrom(now)).toBeNull();
-    expect(world.store.threadOwner(asked.thread_id)).toEqual({ host: FAKE, session: "ses-ended" });
-    // From now on it is a launched session: a reply to it is not to an ended one (its launch resumes it).
-    expect(world.launch.resumes(asked.thread_id, "ses-ended")).toBe(true);
+    await until(() => !!world.store.message(reply.id)!.launch!.session_ref);
+    expect(starts(world.fake.calls)).toHaveLength(1);
+    expect(world.fake.calls.some((call) => call.startsWith("resume"))).toBe(false);
+    expect(world.store.message(reply.id)!.to!.session).not.toBe("ses-ended");
   });
 
-  test("refused before anything is written: another session than the one answered, or an agent that can't adopt", async () => {
+  test("New message's to.launch.resume is ignored: its target names no session to resume", () => {
     const world = setup({ adopts: true });
-    const asked = endedOwn(world);
-    await expect(world.replyLaunch.prepare(asked.id, { idempotency_key: "r1", words: "Go.", to: resumeTo(world, "ses-other") }, null)).rejects.toMatchObject({ code: "validation_error" });
-    // The Claude Code session of the base thread: the reply answers it, but the resume names the fake agent.
-    await expect(world.replyLaunch.prepare(world.asked.id, { idempotency_key: "r2", words: "Go.", to: resumeTo(world, "ses-asker") }, null)).rejects.toMatchObject({ code: "validation_error" });
-    const plain = setup();
-    const own = endedOwn(plain);
-    await expect(plain.replyLaunch.prepare(own.id, { idempotency_key: "r3", words: "Go.", to: resumeTo(plain) }, null)).rejects.toMatchObject({ code: "validation_error" });
-    expect(world.store.threadMessageIds(asked.thread_id)).toHaveLength(1);
-    expect(plain.fake.calls).toEqual([]);
-  });
-
-  test("never a second writer: a process still running that session (a terminal), or a ps that can't be read, fails the start with the reply kept", async () => {
-    for (const listing of [async () => "  4242     1 opencode2 --session ses-ended\n", async () => null]) {
-      const world = setup({ adopts: true, listing });
-      const asked = endedOwn(world);
-      const body = { idempotency_key: "r1", words: "Go.", to: resumeTo(world) };
-      const prepared = await world.replyLaunch.prepare(asked.id, body, null);
-      const { reply } = world.store.sendReply(asked.id, { words: "Go.", idempotency_key: "r1", to: prepared!.to, launch: prepared!.launch, took_over: true });
-      world.replyLaunch.settle(prepared, { message: reply, replayed: false });
-      await until(() => !!world.store.message(reply.id)!.launch!.error);
-      expect(world.store.message(reply.id)!.launch!.error!.text).toContain("still running this session");
-      expect(world.fake.calls).toEqual([]);
-    }
+    const target = world.launch.target({ launch: { agent: FAKE, project_id: world.project.id, resume: "ses-anyone" } })!;
+    expect(target.agent).toBe(FAKE);
+    expect("resume" in target).toBe(false);
   });
 });

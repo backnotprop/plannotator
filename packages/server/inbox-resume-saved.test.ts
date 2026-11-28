@@ -14,7 +14,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
-
+import { replacesEndedAsker, thereInThread } from "./inbox-sessions";
 const restore: (() => void)[] = [];
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();
@@ -31,7 +31,7 @@ function setEnv(name: string, value: string) {
 
 const SESSION = "ses-ended";
 
-function setup(options: { adopts?: boolean } = { adopts: true }) {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null> } = { adopts: true }) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-resume-saved-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -60,8 +60,8 @@ function setup(options: { adopts?: boolean } = { adopts: true }) {
     onChange: () => {},
     selfCommand: ["plannotator"],
     hosts: () => [fake.host],
-    // Never the real `ps`: no process runs the session.
-    processListing: async () => "",
+    // Never the real `ps`: no process runs the session (or, given, what the test lists).
+    processListing: options.listing ?? (async () => ""),
   });
   restore.push(() => launch.stop());
   /** The sessions the Inbox hears from now: none, so the session that asked has ended. */
@@ -71,7 +71,8 @@ function setup(options: { adopts?: boolean } = { adopts: true }) {
     store,
     launch,
     live,
-    resolveProject: async () => project,
+    // As the server's: a folder becomes a project.
+    resolveProject: async (root: string) => store.ensureProject({ name: "made", root }),
     serverSession: "srv",
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
@@ -95,7 +96,17 @@ function setup(options: { adopts?: boolean } = { adopts: true }) {
       store.recordDelivery(store.deliveryIdOf(m, SESSION), { host: FAKE, session: SESSION });
       return m.body;
     });
-  return { store, fake, launch, asked, reply, press, takeAll, liveSessions };
+  /** Send to another session, as the route asks the store (inbox-compose.ts `readdress`): the asker ended as read now. */
+  const move = (id: string, session = "ses-other") =>
+    store.readdressMessage(id, { host: FAKE, session }, { askerEnded: replacesEndedAsker(asked, thereInThread(live, launch, asked.thread_id)) });
+  return { store, fake, launch, asked, reply, press, takeAll, liveSessions, move, project };
+}
+
+/** A resume that waits until the test lets it go on. */
+function held(w: ReturnType<typeof setup>) {
+  let release!: () => void;
+  w.fake.faults.resumeGate = new Promise<void>((done) => (release = done));
+  return () => release();
 }
 
 async function until(check: () => boolean) {
@@ -177,5 +188,162 @@ describe("the saved line's Resume", () => {
     await expect(w.press(again.id, { window: false, from: null })).rejects.toMatchObject({ code: "window_only" });
     expect(w.store.message(again.id)!.launch).toBeUndefined();
     expect(w.fake.calls).toEqual([]);
+  });
+});
+
+describe("one thing at a time on a saved reply: the reply goes to exactly one session", () => {
+  test("Send to another session while the resume starts: the move stands, the start writes nothing back, and its session is stopped", async () => {
+    const w = setup();
+    const go = held(w);
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => w.fake.calls.length === 1);
+    expect(w.move(saved.id).to).toEqual({ host: FAKE, session: "ses-other" });
+    go();
+    await until(() => w.fake.calls.length === 2);
+    await Bun.sleep(20);
+    const now = w.store.message(saved.id)!;
+    expect(now.to).toEqual({ host: FAKE, session: "ses-other" });
+    expect(now.launch).toBeUndefined();
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`, `stop ${SESSION}`]);
+    // The resumed session never gets it; the session it was sent to does.
+    expect(w.takeAll()).toEqual([]);
+    expect(w.store.pendingReplies("ses-other").map((m) => m.id)).toEqual([saved.id]);
+    // A press now (an old window): refused quietly, nothing starts.
+    expect((await w.press(saved.id))!.status).toBe(200);
+    await Bun.sleep(20);
+    expect(w.fake.calls).toHaveLength(2);
+  });
+
+  test("Send to another session after a resume that failed: the failed start goes with the move, and nothing pulls it back", async () => {
+    const w = setup();
+    w.fake.faults.resumeFails = "fake-agent is not on the Inbox's PATH.";
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    w.move(saved.id);
+    const now = w.store.message(saved.id)!;
+    expect(now.to).toEqual({ host: FAKE, session: "ses-other" });
+    expect(now.launch).toBeUndefined();
+    expect(w.store.launchedRoots().map((m) => m.id)).not.toContain(saved.id);
+    w.fake.faults.resumeFails = null;
+    await w.press(saved.id);
+    await Bun.sleep(20);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+    expect(w.store.message(saved.id)!.to).toEqual({ host: FAKE, session: "ses-other" });
+  });
+
+  test("Take back while the resume starts: taken back, nothing delivered to the resumed session", async () => {
+    const w = setup();
+    const go = held(w);
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => w.fake.calls.length === 1);
+    const taken = w.store.takeBack(saved.id);
+    expect(!!taken.taken_back_at).toBe(true);
+    go();
+    await until(() => w.fake.calls.length === 2);
+    await Bun.sleep(20);
+    const now = w.store.message(saved.id)!;
+    expect(now.launch).toBeUndefined();
+    expect(now.to).toBeUndefined();
+    expect(w.takeAll()).toEqual([]);
+  });
+
+  test("a resume that failed leaves the reply as it was: still saved, Take back works, and the thread has no run line", async () => {
+    const w = setup();
+    w.fake.faults.resumeFails = "fake-agent is not on the Inbox's PATH.";
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    expect(await w.launch.runOf(saved.thread_id)).toBeFalsy();
+    const taken = w.store.takeBack(saved.id);
+    expect(!!taken.taken_back_at).toBe(true);
+    expect(taken.launch).toBeUndefined();
+    // Taken back: a press finds nothing to start.
+    await w.press(saved.id);
+    await Bun.sleep(20);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+  });
+
+  test("two presses at the same moment (two windows): one start, and the second is a quiet no-op", async () => {
+    const w = setup();
+    const saved = w.reply("r1", "Go ahead.");
+    const [a, b] = await Promise.all([w.press(saved.id), w.press(saved.id)]);
+    expect([a!.status, b!.status]).toEqual([200, 200]);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    await Bun.sleep(20);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+    expect(w.takeAll()).toEqual(["Go ahead."]);
+  });
+
+  test("no run line between the press and the session taking the reply; once it took it, the run line is back", async () => {
+    const w = setup();
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    expect(await w.launch.runOf(saved.thread_id)).toBeFalsy();
+    w.takeAll();
+    expect(!!(await w.launch.runOf(saved.thread_id))).toBe(true);
+  });
+});
+
+describe("checked again where it could be stale", () => {
+  test("pressed again after a failed start: refused when starting agents was turned off, or the session came back by itself", async () => {
+    const w = setup();
+    w.fake.faults.resumeFails = "fake-agent is not on the Inbox's PATH.";
+    const saved = w.reply("r1", "Go ahead.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    w.fake.faults.resumeFails = null;
+    w.liveSessions.add(SESSION);
+    await expect(w.press(saved.id)).rejects.toMatchObject({ code: "session_still_live" });
+    w.liveSessions.delete(SESSION);
+    writeFileSync(join(process.env.PLANNOTATOR_DATA_DIR!, "config.json"), JSON.stringify({ inboxLaunch: { enabled: false } }));
+    await expect(w.press(saved.id)).rejects.toMatchObject({ code: "launch_off" });
+    await Bun.sleep(20);
+    expect(w.fake.calls).toEqual([`resume ${SESSION}`]);
+  });
+
+  test("the folder is a project the Inbox has, never one made from the agent's words", async () => {
+    const w = setup();
+    const elsewhere = w.store.sendMessage({
+      project_id: w.project.id,
+      author: { kind: "agent", host: FAKE, session: "ses-far", name: "Fake Agent" },
+      body: "Done?",
+      subject: "Far",
+      from_project: { name: "nowhere", root: "/no/such/folder" },
+      wakes: true,
+      idempotency_key: "far",
+    }).message;
+    const saved = w.store.sendReply(elsewhere.id, { words: "Yes.", idempotency_key: "rf" }).reply;
+    const projects = w.store.listProjects().length;
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === "ses-far");
+    expect(w.store.message(saved.id)!.launch!.folder).toBe(w.project.root);
+    expect(w.store.listProjects()).toHaveLength(projects);
+  });
+
+  test("where the process list can't be read: no Resume offered, and a press is refused before anything is written", async () => {
+    const w = setup({ adopts: true, listing: async () => null });
+    const block = await w.launch.composeBlock();
+    expect(block!.agents.find((a) => a.agent === FAKE)!.adopts).toBeUndefined();
+    const saved = w.reply("r1", "Go.");
+    await expect(w.press(saved.id)).rejects.toMatchObject({ code: "validation_error" });
+    expect(w.store.message(saved.id)!.launch).toBeUndefined();
+    expect(w.fake.calls).toEqual([]);
+    // Where it can be read: offered.
+    const here = setup();
+    expect((await here.launch.composeBlock())!.agents.find((a) => a.agent === FAKE)!.adopts).toBe(true);
+  });
+
+  test("never a second writer: a process still running that session fails the start with the reply kept", async () => {
+    const w = setup({ adopts: true, listing: async () => `  4242     1 ${FAKE} --session ${SESSION}\n` });
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => !!w.store.message(saved.id)!.launch?.error);
+    expect(w.store.message(saved.id)!.launch!.error!.text).toContain("still running this session somewhere else");
+    expect(w.fake.calls).toEqual([]);
+    expect(w.store.pendingReplies(SESSION).map((m) => m.id)).toEqual([saved.id]);
   });
 });

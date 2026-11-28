@@ -123,7 +123,7 @@ const HOST_TTL_MS = 10_000;
  * this reading of it; the press is the consent, so the Send saves the trust ("Trusting a folder").
  */
 export type InboxLaunchTarget = (
-  // `resume`: a reply's Resume row, the ended session it answers, resumed as itself (`adopted_session`).
+  // `resume`: the saved line's Resume (`resumeTarget` only, never a request's `to`): the ended session, resumed as itself (`adopted_session`).
   | { agent: InboxLaunchAgent; project_id: string; resume?: string }
   | { agent: InboxLaunchAgent; scratch: true }
   | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }
@@ -725,8 +725,9 @@ export function createInboxLaunch(options: {
     const launch = root.launch!;
     const host = hostOf(launch);
     if (launch.deleted_at || !host) return null;
-    // The saved line's Resume, not taken yet (starting, or it failed): that line says so, with its buttons (inbox-resume-saved.ts).
-    if (launch.adopted_session && !launch.session_ref && !root.to) return null;
+    // The saved line's Resume (inbox-resume-saved.ts): no run line until the session took the reply. Starting, the busy
+    // Resume button is the only sign; failed, the saved line says why, with its buttons.
+    if (launch.adopted_session && !root.delivery && !root.sent_again_to) return null;
     const state = stateOf(host);
     const memo = memoOf(launch);
     const live = liveOf(host, root, memo);
@@ -982,7 +983,19 @@ export function createInboxLaunch(options: {
    */
   const adoptHeld = async (launch: InboxLaunchRecord, host: LaunchHost): Promise<LaunchStartFailure | null> => {
     const found = await sessionPidsOf(launch, host);
-    return found === null || found.wrapped || found.pids.length > 0 ? { code: "failed", text: `${host.name} is still running this session somewhere else. Quit it there, then try again.` } : null;
+    // No process list (no `ps` here): whether it runs elsewhere can't be known, so it is not resumed (`adoptsHere`).
+    if (found === null) return { code: "failed", text: resumeRefusedText(host) };
+    return found.wrapped || found.pids.length > 0 ? { code: "failed", text: `${host.name} is still running this session somewhere else. Quit it there, then try again.` } : null;
+  };
+  /** The saved line's Resume refused where it can't be done: an agent that doesn't resume from outside, or no process list. */
+  const resumeRefusedText = (host: LaunchHost) => `${host.name} can't resume that session from the Inbox.`;
+  /** Whether a process list can be read here (`ps`): only then is a session known not to run elsewhere. Once read, kept. */
+  let listingReadable = false;
+  const listingHere = async (): Promise<boolean> => (listingReadable ||= (await (options.processListing ?? inboxProcessListing)()) !== null);
+  /** The saved line's Resume still stands for `root`: its launch `launchId` is on it, and it is still only saved (not moved, taken back or delivered elsewhere). */
+  const savedResumeStands = (rootId: string, launchId: string): boolean => {
+    const now = store.message(rootId);
+    return now?.launch?.id === launchId && !now.taken_back_at && !now.to && (!now.delivery || now.delivery.session === now.launch.adopted_session);
   };
   /** A reply's Resume row, in the background: the host resumes the ended session as itself. */
   const adopt = async (launch: InboxLaunchRecord, host: LaunchHost): Promise<{ ok: true; session: string; ref: string } | ({ ok: false } & LaunchStartFailure)> => {
@@ -1035,13 +1048,20 @@ export function createInboxLaunch(options: {
         rmSync(launchDir(launch.id), { recursive: true, force: true });
         return;
       }
+      // The saved line's Resume, and the reply moved or taken back while it started: the move or take-back stands (it
+      // dropped this launch); nothing is written, and a session started in the background for it only is stopped.
+      if (adopted && !savedResumeStands(root.id, launch.id)) {
+        if (result.ok && viaRex === null) log(`Inbox launch ${launch.id}: its reply moved while it started; stopped ${result.ref} (${(await host.stop(result.ref)).exitCode})`);
+        return;
+      }
       if (result.ok) store.settleLaunch(root.id, { to: { host: launch.agent, session: result.session }, session_ref: result.ref, ...(rex ? { rex } : {}) });
       else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}) });
       log(`Inbox launch ${launch.id}: ${result.ok ? `started ${result.ref}` : `did not start (${result.code})`}`);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       startLog(launch.id, `error: ${text}`);
-      if (!store.message(root.id)?.launch?.deleted_at) store.settleLaunch(root.id, { error: { code: "failed", text, at: new Date(now()).toISOString() } });
+      const current = store.message(root.id)?.launch;
+      if (current?.id === launch.id && !current.deleted_at) store.settleLaunch(root.id, { error: { code: "failed", text, at: new Date(now()).toISOString() } });
     } finally {
       starting.delete(launch.id);
       stateOf(host).view = null;
@@ -2141,13 +2161,21 @@ ${result.text}`);
         const agent = hostList.map((h) => `"${h.agent}"`).join(" | ");
         throw new InboxError("validation_error", `to.launch: { agent: ${agent}, project_id }, { agent: ${agent}, folder } or { agent: ${agent}, scratch: true }.`, { field: "to.launch" });
       }
-      if (value!.resume !== undefined) {
-        const session = value!.resume;
-        if (typeof session !== "string" || !host.adopts?.(session)) throw new InboxError("validation_error", `${host.name} can't resume that session from the Inbox. Nothing was sent.`, { field: "to.launch.resume" });
-        // The session keeps its own model and agent: a resume takes no choice and no trust press.
-        return { agent: host.agent, project_id: value!.project_id, resume: session };
-      }
       return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!) };
+    },
+
+    /**
+     * The saved line's Resume's own target (inbox-resume-saved.ts; never from a request's `to`): the ended `session`
+     * resumed as itself in `project_id`, with its own model and agent (no choice, no trust press). Null while the switch
+     * is off. Refused, in the agent's name, where it can't be done: an agent that doesn't resume a session it never
+     * started, or no process list here (`adoptsHere`).
+     */
+    async resumeTarget(agent: string, project_id: string, session: string): Promise<InboxLaunchTarget | null> {
+      if (!enabled()) return null;
+      const host = Object.hasOwn(hosts, agent) ? hosts[agent]! : null;
+      if (!host) throw new InboxError("agent_unavailable", `${agent} can't be started here. Nothing was sent.`);
+      if (!host.adopts?.(session) || !(await listingHere())) throw new InboxError("validation_error", `${resumeRefusedText(host)} Nothing was sent.`);
+      return { agent: host.agent, project_id, resume: session };
     },
 
     /**
@@ -2424,6 +2452,8 @@ ${result.text}`);
         look(INBOX_SCRATCH_PICK, root);
         return untrusted;
       };
+      // The saved line's Resume only where a session is known not to run elsewhere (a process list here).
+      const adoptable = hostList.some((h) => h.adopts) && (await listingHere());
       const offered = await Promise.all(
         hostList.map(async (host) => {
           const state = stateOf(host);
@@ -2455,7 +2485,7 @@ ${result.text}`);
           const choices = lists
             ? { ...lists, ...(lists.default_model && namedHere ? { default_for: namedHere } : {}), ...(last && (last.model || last.effort || last.primary_agent) ? { last } : {}) }
             : null;
-          return [{ agent: host.agent, name: host.name, scratch_trusted: host.trusts(root), ...(owner ? { untrusted: untrustedOf(host, owner.pick) } : {}), ...(choices ? { choices } : {}), ...(host.adopts ? { adopts: true as const } : {}) }];
+          return [{ agent: host.agent, name: host.name, scratch_trusted: host.trusts(root), ...(owner ? { untrusted: untrustedOf(host, owner.pick) } : {}), ...(choices ? { choices } : {}), ...(host.adopts && adoptable ? { adopts: true as const } : {}) }];
         }),
       );
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).

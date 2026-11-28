@@ -6,14 +6,17 @@
  *   POST /api/inbox/messages/:id/resume   `{ serverSession }`
  *
  * `:id` is the saved reply. Only for a session this machine's agent resumes from outside (`LaunchHost.adopts`;
- * OpenCode), asked through a waking connection and ended as the server reads it. The reply takes a launch that adopts
- * the session (`adopted_session`, inbox-launch.ts `run`); it keeps no placeholder, so it stays that session's to deliver,
- * once, whenever it polls, and any later reply waits behind it in order. Pressed again while it starts: the same answer,
- * nothing more. After a start that failed (the reply still saved): it starts once more. Refused before anything is
- * written as a reply's start row is (`replyLaunchRefusal`), and by `prepare` (no agent, no folder). A linked machine's
- * request reaches here only for a press in a window there (`startsAgentThere`, the door's `window`).
+ * OpenCode) where a process list can be read, asked through a waking connection and ended as the server reads it. The
+ * reply takes a launch that adopts the session (`adopted_session`, inbox-launch.ts `run`); it keeps no placeholder, so it
+ * stays that session's to deliver, once, whenever it polls, and any later reply waits behind it in order. Until the
+ * start took, the reply is still only saved (`inboxSavedResume`): Send to another session or Take back drop the launch
+ * and win, and the start then writes nothing. Pressed again while it starts, or at the same moment from another window:
+ * the same answer, nothing more. After a start that failed: it starts once more, checked again. Refused before anything
+ * is written as a reply's start row is (`replyLaunchRefusal`), and by `prepare` (no agent, no folder). A linked
+ * machine's request reaches here only for a press in a window there (`startsAgentThere`, the door's `window`).
  */
 
+import { existsSync } from "node:fs";
 import type { InboxLaunchFrom, InboxMessage, InboxProject } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -32,9 +35,10 @@ export function createInboxResumeSaved(options: {
   store: {
     message(id: string): InboxMessage | null | undefined;
     threadMessageIds(threadId: string): readonly string[];
-    resumeSavedLaunch(messageId: string, launch: NonNullable<InboxMessage["launch"]>): InboxMessage;
+    resumeSavedLaunch(messageId: string, launch: NonNullable<InboxMessage["launch"]>): InboxMessage | null;
+    projectByRoot(root: string): InboxProject | null;
   };
-  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumeAgain" | "resumes" | "gone">;
+  launch: Pick<InboxLaunch, "enabled" | "resumeTarget" | "prepare" | "abandon" | "begin" | "resumeAgain" | "resumes" | "gone">;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
   serverSession: string;
@@ -47,31 +51,40 @@ export function createInboxResumeSaved(options: {
     const saved = store.message(messageId);
     const asked = saved?.reply_to ? store.message(saved.reply_to) : null;
     const author = asked?.author.kind === "agent" ? asked.author : null;
-    if (!saved || saved.author.kind !== "person" || !author?.session) throw new InboxError("message_not_found", `No saved reply ${messageId}.`);
+    if (!saved || saved.author.kind !== "person" || !author?.session || !author.host) throw new InboxError("message_not_found", `No saved reply ${messageId}.`);
     const session = author.session;
+    const agent = author.host;
     const answer = (message: InboxMessage) => json({ message: store.message(message.id) ?? message });
-    // Already on its way (a second press, a later reply's Resume): never a second start; after a failed one, again.
-    const pending = pendingSavedResume(store.threadMessageIds(saved.thread_id).map((id) => store.message(id)), session);
+    const pendingNow = () => pendingSavedResume(store.threadMessageIds(saved.thread_id).map((id) => store.message(id)), session);
+    const refusal = () => replyLaunchRefusal({ door, switchOn: launch.enabled(), askerEnded: () => replacesEndedAsker(asked, thereInThread(options.live, launch, saved.thread_id)) });
+    // Already on its way (a second press, a later reply's Resume): never a second start. After a failed one, again,
+    // checked as a first press is (the switch, the session back by itself).
+    if (door && !door.window) throw replyLaunchRefusal({ door, switchOn: true, askerEnded: () => true })!;
+    const pending = pendingNow();
     if (pending) {
-      if (door && !door.window) throw replyLaunchRefusal({ door, switchOn: true, askerEnded: () => true })!;
+      if (!pending.launch!.error) return answer(pending);
+      const refused = refusal();
+      if (refused) throw refused;
       launch.resumeAgain(pending);
       return answer(pending);
     }
-    // Taken meanwhile (the session came back by itself, or the press came twice): nothing to start.
-    if (saved.delivery || saved.launch) return answer(saved);
-    const refused = replyLaunchRefusal({ door, switchOn: launch.enabled(), askerEnded: () => replacesEndedAsker(asked, thereInThread(options.live, launch, saved.thread_id)) });
+    // No longer only saved (moved, taken back, delivered, or the session took it after a resume): nothing to start.
+    if (saved.delivery || saved.launch || saved.to || saved.taken_back_at) return answer(saved);
+    const refused = refusal();
     if (refused) throw refused;
-    // The session's own folder when it wrote from another one (where its agent keeps it), else the thread's project.
-    const project = asked!.from_project?.root ? await options.resolveProject(asked!.from_project.root) : null;
-    const target = launch.target({ launch: { agent: author.host, project_id: project?.id ?? saved.project_id, resume: session } });
+    // The folder the window names: the session's own folder when it wrote from another one and that is a project here,
+    // else the thread's project. Never a project made from what the agent wrote.
+    const own = asked!.from_project?.root ? store.projectByRoot(asked!.from_project.root) : null;
+    const project = own && existsSync(own.root) ? own : null;
+    const target = await launch.resumeTarget(agent,project?.id ?? saved.project_id, session);
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
     const prepared = await launch.prepare(target, { name: null, body: saved.body, resolveProject: options.resolveProject, from: door?.from ?? null });
-    let written: InboxMessage;
-    try {
-      written = store.resumeSavedLaunch(saved.id, prepared.launch);
-    } catch (error) {
+    // Checked again as it is written: a press at the same moment (another window), a move or a take-back meanwhile wins,
+    // and this one is a quiet no-op.
+    const written = pendingNow() ? null : store.resumeSavedLaunch(saved.id, prepared.launch);
+    if (!written) {
       launch.abandon(prepared.launch, prepared.project);
-      throw error;
+      return answer(pendingNow() ?? saved);
     }
     launch.begin(written);
     return answer(written);

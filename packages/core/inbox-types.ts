@@ -337,6 +337,14 @@ export type InboxAuthor =
  * not the person's reply and not a look: the list's `sent`, `unseen`, the
  * look boundary and "came back" all read past them.
  */
+/**
+ * A saved reply's Resume that has not taken yet (starting, or it failed): the reply is still only saved for the ended
+ * session, so it moves, is taken back and is drawn as the saved reply it was; a move or a take-back drops this launch.
+ */
+export function inboxSavedResume(launch: { adopted_session?: string; session_ref?: string | null } | null | undefined): boolean {
+  return !!launch?.adopted_session && !launch.session_ref;
+}
+
 export function isInboxNote(message: {
   author: { kind: string };
   set_aside?: readonly string[] | null;
@@ -1362,8 +1370,9 @@ export interface InboxLaunchRecord {
   /** OpenCode's own primary agent the session started as (build, plan, …); absent: its default. */
   primary_agent?: string;
   /**
-   * A reply's Resume row: the ended session the person started outside the Inbox (in a terminal), resumed as itself
-   * instead of a new session. The start resumes this session (the host's `resume`), never makes one.
+   * The saved line's Resume (packages/server/inbox-resume-saved.ts): the ended session a saved reply answers, one the
+   * person started outside the Inbox, resumed as itself. The start resumes this session (the host's `resume`), never
+   * makes one. Until it took (`session_ref`), the reply is still the saved reply it was (`inboxSavedResume`).
    */
   adopted_session?: string;
   error?: InboxLaunchError | null;
