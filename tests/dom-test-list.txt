@@ -820,6 +820,8 @@ packages/ui/components/html-viewer/HtmlViewer.frameUrl.test.tsx
 packages/ui/components/Viewer.reopenComment.test.tsx
 packages/ui/components/CodeFilePopout.reopen.test.tsx
 packages/ui/components/AnnotationPanel.reopenEdit.test.tsx
+packages/ui/components/AnnotationPanel.parity.test.tsx
+packages/ui/components/AnnotationCard.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.reopenComment.test.tsx
 packages/ui/components/StarAskCard.test.tsx
 packages/system/test/change.test.tsx

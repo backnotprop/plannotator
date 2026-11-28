@@ -47,6 +47,14 @@ test("Oh My Pi: Pi's note holds the rules, but OMP reads its own folder, so its 
 	expect(piInboxReminder({ ...config, inboxReminder: false }, { host: "oh-my-pi", env: {}, place })).toBeNull();
 });
 
+test("nothing set: the tool is on by default in Oh My Pi, so its reminder (with the rules) goes; Pi's stays off", () => {
+	const unset = { prompts: { inbox: { rules: RULES } } };
+	expect(piInboxReminder(unset, { host: "oh-my-pi", env: {}, place })).toBe(`${inboxReminderText()}\n\n${INBOX_RULES_LEAD}\n${RULES}`);
+	expect(piInboxReminder(unset, { env: {}, place })).toBeNull();
+	// The person's own switch still decides in Oh My Pi.
+	expect(piInboxReminder({ ...unset, inboxTool: false }, { host: "oh-my-pi", env: {}, place })).toBeNull();
+});
+
 /** A stand-in for the ExtensionAPI's `on`, with a way to raise an event. */
 function fakeOn() {
 	const handlers = new Map<string, ((event: unknown) => unknown)[]>();
