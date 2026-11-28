@@ -4,7 +4,7 @@ import path from "node:path";
 import { createTestEnvironment } from "../../tests/helpers/environment";
 import PlannotatorPlugin from "./index";
 import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT } from "@plannotator/shared/inbox/connection";
-import { isInboxSessionOff } from "@plannotator/shared/inbox/session-off";
+import { clearInboxSessionsOff, isInboxSessionOff } from "@plannotator/shared/inbox/session-off";
 import { handleCliCommand } from "./cli-bridge";
 
 /**
@@ -131,22 +131,23 @@ describe("OpenCode 1 command interception", () => {
 
     const offParts: any[] = [{ type: "text", text: "stub body" }];
     await plugin["command.execute.before"]({ command: "plannotator-inbox", sessionID: "ses_1", arguments: " OFF " }, { parts: offParts });
-    expect(isInboxSessionOff(root, "ses_1")).toBe(true);
-    expect(isInboxSessionOff(root, "ses_2")).toBe(false);
+    expect(isInboxSessionOff("ses_1")).toBe(true);
+    expect(isInboxSessionOff("ses_2")).toBe(false);
     expect(offParts.map((part) => part.text).join("\n")).toContain(INBOX_OFF_AGENT_TEXT);
 
     const onParts: any[] = [{ type: "text", text: "stub body" }];
     await plugin["command.execute.before"]({ command: "plannotator-inbox", sessionID: "ses_1", arguments: "on" }, { parts: onParts });
-    expect(isInboxSessionOff(root, "ses_1")).toBe(false);
+    expect(isInboxSessionOff("ses_1")).toBe(false);
     expect(onParts.map((part) => part.text).join("\n")).toContain(INBOX_ON_AGENT_TEXT);
     expect(existsSync(calls)).toBe(false);
 
     const lines: string[] = [];
     const client: any = { ...makeClient(), notifyLine: async (text: string) => void lines.push(text) };
     await handleCliCommand({ command: "plannotator-inbox", client, sessionId: "ses_3", rawArgs: "off" });
-    expect(isInboxSessionOff(root, "ses_3")).toBe(true);
+    expect(isInboxSessionOff("ses_3")).toBe(true);
     expect(lines).toEqual([INBOX_OFF_NOTICE]);
     expect(existsSync(calls)).toBe(false);
+    clearInboxSessionsOff();
   });
 
   // OpenCode runs a model turn for the command's own message whatever the hook

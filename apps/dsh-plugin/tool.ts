@@ -348,7 +348,7 @@ export function createDshNative(
             if (!agent || typeof agent.id !== "string") return { kind: "error", text: "No DSH session received this command." };
             const word = inboxOffArgument(rawInput ?? "");
             if (word) {
-              setInboxSessionOff(options.dataDir, rootAgentOf(agents, agent).id, word === "off");
+              setInboxSessionOff(rootAgentOf(agents, agent).id, word === "off");
               return { kind: "success", text: word === "off" ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE };
             }
             const opened = await openInboxInBrowser({ dataDir: options.dataDir, ...(options.resolveBinary() ? { command: options.resolveBinary() } : {}) });

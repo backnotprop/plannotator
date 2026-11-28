@@ -1675,12 +1675,13 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		description: "Open the Plannotator Inbox in the browser, show its address, and brief the agent on it",
 		handler: async (args, ctx) => {
 			try {
-				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { setInboxSessionOff }] = await importFresh(() =>
+				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }] = await importFresh(() =>
 					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts")]),
 				);
 				const word = inboxOffArgument(args);
 				if (word) {
-					setInboxSessionOff(getPlannotatorDataDir(), ctx.sessionManager.getSessionId(), word === "off");
+					if (word === "off") setInboxSessionOff(ctx.sessionManager.getSessionId(), true);
+					else clearInboxSessionsOff();
 					ctx.ui.notify(word === "off" ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE, "info");
 					return;
 				}

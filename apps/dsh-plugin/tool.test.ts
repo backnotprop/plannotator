@@ -239,10 +239,10 @@ describe("non-blocking reviews", () => {
     const main = dsh.add(new FakeAgent("session-main", dsh.project));
     const off = await dsh.command(DSH_INBOX_COMMAND)!.handler({ agent: main, rawInput: "off" });
     expect(off).toEqual({ kind: "success", text: INBOX_OFF_NOTICE });
-    expect(isInboxSessionOff(dsh.dataDir, "session-main")).toBe(true);
-    expect(isInboxSessionOff(dsh.dataDir, "session-other")).toBe(false);
+    expect(isInboxSessionOff("session-main")).toBe(true);
+    expect(isInboxSessionOff("session-other")).toBe(false);
     await dsh.command(DSH_INBOX_COMMAND)!.handler({ agent: main, rawInput: "on" });
-    expect(isInboxSessionOff(dsh.dataDir, "session-main")).toBe(false);
+    expect(isInboxSessionOff("session-main")).toBe(false);
     expect(dsh.calls()).toEqual([]);
   });
 

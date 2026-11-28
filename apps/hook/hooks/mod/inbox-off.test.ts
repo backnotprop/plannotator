@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxReplyCommand } from './inbox-contract'
-import { readOffSessions, withOffSession } from './inbox-off'
 import { fakeHost } from './testing/fake-host'
 
 const DATA = '/data'
@@ -85,11 +84,5 @@ describe('Inbox off in one Claude Code session', () => {
     expect(inboxOffRefuses('{"action":"read_thread"}')).toBe(false)
     for (const action of ['send_message', 'submit_guide', 'steps', 'card', 'routine', 'resolve_message', 'snooze_thread', 'thread_pulls']) expect(inboxOffRefuses({ action })).toBe(true)
     expect(inboxOffRefuses('not json')).toBe(true)
-  })
-
-  test('the stored record keeps a resumed session off and drops it on on', () => {
-    const off = withOffSession(readOffSessions(undefined), 'sess-1', true, 5)
-    expect(Object.hasOwn(readOffSessions(off), 'sess-1')).toBe(true)
-    expect(withOffSession(off, 'sess-1', false, 6)).toEqual({})
   })
 })

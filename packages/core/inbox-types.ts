@@ -4020,7 +4020,6 @@ export interface InboxAgent {
    */
   state: "waiting" | "working" | "idle" | "ended";
   inbox_off?: true;
-  inbox_off_unknown?: true;
   /** How many of its threads wait on the person (0 when none). */
   waiting: number;
   /** Its session is live now (polls, or a launch that a reply starts again); false for an ended one. */

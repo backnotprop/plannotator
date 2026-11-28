@@ -2484,7 +2484,6 @@ public struct InboxAgent: Codable, Hashable, Sendable {
   public var project: InboxAgentProject?
   public var state: InboxAgentState
   public var inboxOff: Bool?
-  public var inboxOffUnknown: Bool?
   public var waiting: Double
   public var live: Bool
   public var startedAt: String?
@@ -2500,9 +2499,9 @@ public struct InboxAgent: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "session", "continues", "launch", "host", "runtime", "label", "title", "first_thread", "project", "state", "inbox_off", "inbox_off_unknown", "waiting", "live", "started_at", "last_seen_at", "model", "effort", "context", "place", "rex_status", "rex_mark", "status_mark", "turns_unknown"]
+  static let knownKeys: Set<String> = ["id", "session", "continues", "launch", "host", "runtime", "label", "title", "first_thread", "project", "state", "inbox_off", "waiting", "live", "started_at", "last_seen_at", "model", "effort", "context", "place", "rex_status", "rex_mark", "status_mark", "turns_unknown"]
 
-  public init(id: String, session: String, continues: [String]? = nil, launch: InboxAgentLaunch? = nil, host: String? = nil, runtime: InboxAgentRuntime? = nil, label: String? = nil, title: String? = nil, firstThread: InboxAgentFirstThread? = nil, project: InboxAgentProject? = nil, state: InboxAgentState, inboxOff: Bool? = nil, inboxOffUnknown: Bool? = nil, waiting: Double, live: Bool, startedAt: String? = nil, lastSeenAt: String? = nil, model: String? = nil, effort: String? = nil, context: Double? = nil, place: InboxAgentPlace? = nil, rexStatus: InboxAgentRexStatus? = nil, rexMark: InboxRexMark? = nil, statusMark: InboxAgentMark? = nil, turnsUnknown: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, session: String, continues: [String]? = nil, launch: InboxAgentLaunch? = nil, host: String? = nil, runtime: InboxAgentRuntime? = nil, label: String? = nil, title: String? = nil, firstThread: InboxAgentFirstThread? = nil, project: InboxAgentProject? = nil, state: InboxAgentState, inboxOff: Bool? = nil, waiting: Double, live: Bool, startedAt: String? = nil, lastSeenAt: String? = nil, model: String? = nil, effort: String? = nil, context: Double? = nil, place: InboxAgentPlace? = nil, rexStatus: InboxAgentRexStatus? = nil, rexMark: InboxRexMark? = nil, statusMark: InboxAgentMark? = nil, turnsUnknown: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.session = session
     self.continues = continues
@@ -2515,7 +2514,6 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     self.project = project
     self.state = state
     self.inboxOff = inboxOff
-    self.inboxOffUnknown = inboxOffUnknown
     self.waiting = waiting
     self.live = live
     self.startedAt = startedAt
@@ -2545,7 +2543,6 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     self.project = try c.decodeIfPresent(InboxAgentProject.self, forKey: WireKey("project"))
     self.state = try c.decode(InboxAgentState.self, forKey: WireKey("state"))
     self.inboxOff = try c.decodeIfPresent(Bool.self, forKey: WireKey("inbox_off"))
-    self.inboxOffUnknown = try c.decodeIfPresent(Bool.self, forKey: WireKey("inbox_off_unknown"))
     self.waiting = try c.decode(Double.self, forKey: WireKey("waiting"))
     self.live = try c.decode(Bool.self, forKey: WireKey("live"))
     self.startedAt = try c.decodeIfPresent(String.self, forKey: WireKey("started_at"))
@@ -2575,7 +2572,6 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     try c.encode(self.project, forKey: WireKey("project"))
     try c.encode(self.state, forKey: WireKey("state"))
     try c.encodeIfPresent(self.inboxOff, forKey: WireKey("inbox_off"))
-    try c.encodeIfPresent(self.inboxOffUnknown, forKey: WireKey("inbox_off_unknown"))
     try c.encode(self.waiting, forKey: WireKey("waiting"))
     try c.encode(self.live, forKey: WireKey("live"))
     try c.encode(self.startedAt, forKey: WireKey("started_at"))

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxAgent, InboxListRow } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SESSION_LIVE_MS, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -19,12 +19,12 @@ afterEach(async () => {
 
 const base = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
 
-async function setup() {
+async function setup(options: { sessionsNow?: () => number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-session-off-")));
   roots.push(root);
   const project = join(root, "harbor");
   mkdirSync(project, { recursive: true });
-  const server = await startInboxServer({ dataDir: join(root, "data") });
+  const server = await startInboxServer({ dataDir: join(root, "data"), ...options });
   servers.push(server);
   const client = new Client({ name: "inbox-session-off-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base(server)}/mcp`)));
@@ -41,6 +41,24 @@ async function list(server: InboxServer) {
 
 const rowOf = async (server: InboxServer, threadId: string) => (await list(server)).sections.flatMap((s) => s.threads).find((r) => r.thread_id === threadId)!;
 const agentOf = async (server: InboxServer, session: string) => (await list(server)).agents.flatMap((g) => g.agents).find((a) => a.session === session);
+
+async function askAndReply(server: InboxServer, client: Client, project: string, session: string, key: string) {
+  const sent = (
+    await client.callTool({
+      name: "send_message",
+      arguments: { body: "The harbor build is green. Merge?", project_path: project, agent_session: session, agent_host: "claude-code" },
+      _meta: { [INBOX_WAKES_META_KEY]: true },
+    })
+  ).structuredContent as { message_id: string; thread_id: string };
+  const replied = (await (
+    await fetch(`${base(server)}/api/inbox/messages/${sent.message_id}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: key, words: "Yes, after Bob Tully signs off." }),
+    })
+  ).json()) as { reply: { id: string } };
+  return { ...sent, replyId: replied.reply.id };
+}
 
 describe("a session with its Inbox turned off", () => {
   test("its connection says off: the reply waits as Inbox off on the row, the thread and the Agents card; on, it is sent", async () => {
@@ -73,13 +91,32 @@ describe("a session with its Inbox turned off", () => {
     expect((await agentOf(server, "ses-off"))?.inbox_off).toBeUndefined();
   }, 20_000);
 
-  test("a Part 1 host whose poll lacks the field reads as too old to turn off; a host outside Part 1 does not", async () => {
-    const { server, project } = await setup();
-    await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-old", host: "pi", project_path: project, waitMs: 0, busy: false });
-    await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-new", host: "pi", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: false });
-    await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-codex", host: "codex", project_path: project, waitMs: 0, busy: false });
-    expect((await agentOf(server, "ses-old"))?.inbox_off_unknown).toBe(true);
-    expect((await agentOf(server, "ses-new"))?.inbox_off_unknown).toBeUndefined();
-    expect((await agentOf(server, "ses-codex"))?.inbox_off_unknown).toBeUndefined();
+  test("a session that ends while off reads as any ended session, not Inbox off", async () => {
+    let clock = Date.now();
+    const { server, client, project } = await setup({ sessionsNow: () => clock });
+    const off = await askAndReply(server, client, project, "ses-off", "k-1");
+    const plain = await askAndReply(server, client, project, "ses-plain", "k-2");
+    await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-off", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: true });
+    await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-plain", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: false });
+    expect((await rowOf(server, off.thread_id)).delivery).toMatchObject({ reason: "inbox_off" });
+
+    clock += INBOX_SESSION_LIVE_MS * 3;
+    const ended = (await rowOf(server, off.thread_id)).delivery;
+    expect(ended?.reason).not.toBe("inbox_off");
+    expect({ ...ended, message_id: null }).toEqual({ ...(await rowOf(server, plain.thread_id)).delivery, message_id: null });
+  }, 20_000);
+
+  test("a reply waiting on a session turned off can be taken back, and the session never gets it", async () => {
+    const { server, client, project } = await setup();
+    const poll = async () =>
+      (await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-off", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: true })).json()) as { commands: { id: string }[] };
+    await poll();
+    const asked = await askAndReply(server, client, project, "ses-off", "k-3");
+    expect((await rowOf(server, asked.thread_id)).delivery).toMatchObject({ reason: "inbox_off" });
+    const taken = await fetch(`${base(server)}/api/inbox/messages/${asked.replyId}/take-back`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession }) });
+    expect(taken.status).toBe(200);
+    await bridge(server, INBOX_BRIDGE_EVENT_PATH, { session: "ses-off", host: "claude-code", type: "state", busy: false, [INBOX_OFF_POLL_FIELD]: false });
+    const after = await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-off", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: false })).json() as { commands: { id: string }[] };
+    expect(after.commands.map((c) => c.id)).not.toContain(asked.replyId);
   }, 20_000);
 });

@@ -975,7 +975,6 @@
       "InboxAgent.host",
       "InboxAgent.id",
       "InboxAgent.inbox_off",
-      "InboxAgent.inbox_off_unknown",
       "InboxAgent.label",
       "InboxAgent.last_seen_at",
       "InboxAgent.launch",

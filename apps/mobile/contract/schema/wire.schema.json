@@ -1869,10 +1869,6 @@
           "type": "boolean",
           "const": true
         },
-        "inbox_off_unknown": {
-          "type": "boolean",
-          "const": true
-        },
         "waiting": {
           "type": "number"
         },

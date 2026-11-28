@@ -406,7 +406,7 @@ export function registerPiInbox(pi: InboxPi, connection: InboxAgentConnection, o
 	let lastSessionId: string | null = null;
 	const offNow = (current: ExtensionContext | null): boolean => {
 		try {
-			return !!current && isInboxSessionOff(connection.dataDir, current.sessionManager.getSessionId());
+			return !!current && isInboxSessionOff(current.sessionManager.getSessionId());
 		} catch {
 			return false;
 		}
@@ -545,7 +545,7 @@ export function registerPiInbox(pi: InboxPi, connection: InboxAgentConnection, o
 		toldOff = false;
 		const before = lastSessionId;
 		lastSessionId = sessionId;
-		if (before && before !== sessionId && !isInboxSessionOff(connection.dataDir, sessionId) && inboxOffCarriesAcrossClear(isInboxSessionOff(connection.dataDir, before))) setInboxSessionOff(connection.dataDir, sessionId, true);
+		if (before && before !== sessionId && !isInboxSessionOff(sessionId) && inboxOffCarriesAcrossClear(isInboxSessionOff(before))) setInboxSessionOff(sessionId, true);
 		if (wake && wake.sessionId !== sessionId) {
 			wake.dispose();
 			wake = null;

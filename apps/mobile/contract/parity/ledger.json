@@ -23899,20 +23899,6 @@
       }
     },
     {
-      "id": "undecided-field-inboxagent-inbox-off-unknown",
-      "title": "field:InboxAgent.inbox_off_unknown",
-      "surface": [
-        "field:InboxAgent.inbox_off_unknown"
-      ],
-      "flows": [],
-      "mobile": "undecided",
-      "why": "",
-      "since": "2026-11-28",
-      "ios": {
-        "state": "not-started"
-      }
-    },
-    {
       "id": "undecided-field-inboxcomposesession-inbox-off",
       "title": "field:InboxComposeSession.inbox_off",
       "surface": [

@@ -1,6 +1,21 @@
-import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
-import { isInboxSessionOff } from "@plannotator/shared/inbox/session-off";
+import { anyInboxSessionOff, isInboxSessionOff } from "@plannotator/shared/inbox/session-off";
 
 export function openCodeInboxOff(sessionID: string | undefined): boolean {
-  return !!sessionID && isInboxSessionOff(getPlannotatorDataDir(), sessionID);
+  return !!sessionID && isInboxSessionOff(sessionID);
+}
+
+export type ParentOf = (sessionID: string) => Promise<unknown>;
+
+export async function openCodeRootInboxOff(sessionID: string | undefined, parentOf: ParentOf): Promise<boolean> {
+  if (!sessionID || !anyInboxSessionOff()) return false;
+  const seen = new Set<string>();
+  let current = sessionID;
+  for (let depth = 0; depth < 16 && !seen.has(current); depth++) {
+    if (isInboxSessionOff(current)) return true;
+    seen.add(current);
+    const parent = await parentOf(current).catch(() => undefined);
+    if (typeof parent !== "string" || !parent) return false;
+    current = parent;
+  }
+  return false;
 }

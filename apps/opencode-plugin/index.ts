@@ -52,8 +52,8 @@ import { executeSubmitPlan } from "./submit-plan-executor";
 import { getPlanningPrompt } from "./planning-prompt";
 import { announceSessionUrl } from "./session-url";
 import { addInboxReminderOpenCode1, findInboxConnection, inboxToolArgs, openCode1AgentHasInbox } from "./inbox";
-import { inboxAgentTool, inboxAgentWords, INBOX_OFF_AGENT_TEXT } from "@plannotator/shared/inbox/connection";
-import { openCodeInboxOff } from "./inbox-off";
+import { inboxAgentTool, inboxAgentWords, inboxOffRefuses, INBOX_OFF_AGENT_TEXT, INBOX_OFF_TOOL_TEXT } from "@plannotator/shared/inbox/connection";
+import { openCodeInboxOff, openCodeRootInboxOff } from "./inbox-off";
 import {
   appendCommandFeedback,
   CommandMessageAgents,
@@ -751,6 +751,8 @@ Do NOT proceed with implementation until your plan is approved.`;
           description: spec.description,
           args: inboxToolArgs(spec.inputSchema, tool.schema),
           async execute(args, context) {
+            const parentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: context.directory } }))?.data?.parentID;
+            if (inboxOffRefuses(args) && (await openCodeRootInboxOff(context.sessionID, parentOf))) throw new Error(INBOX_OFF_TOOL_TEXT);
             const result = await inbox.callTool(args, { sessionId: context.sessionID, cwd: context.directory });
             if (result.isError) throw new Error(result.text);
             return result.text;

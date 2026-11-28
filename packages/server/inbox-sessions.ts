@@ -106,7 +106,6 @@ export interface InboxAgentSession {
    */
   blocked?: InboxBlockedKind | null;
   inboxOff?: true;
-  offUnknown?: true;
   label: string | null;
   model: string | null;
   effort: string | null;
@@ -209,7 +208,6 @@ interface SeenSession {
   /** Its connection said Claude Code holds its replies until the person types there (`held`). Absent: no. */
   held?: boolean;
   inboxOff?: boolean;
-  offKnown?: boolean;
   /** Its poll said it understands a reply it was tagged in (`tags`): only then can it be tagged. */
   tags: boolean;
   /** The title its latest poll sent (`label`, cleaned). Display only: nothing routes on it, and no MCP call reaches it. */
@@ -499,7 +497,6 @@ export function createInboxLiveSessions(options: {
   };
   const setInboxOff = (entry: SeenSession, value: unknown) => {
     if (typeof value !== "boolean") return;
-    entry.offKnown = true;
     if ((entry.inboxOff === true) !== value) {
       deliveryChanges += 1;
       agentChanges += 1;
@@ -651,7 +648,6 @@ export function createInboxLiveSessions(options: {
     setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
     setInboxOff(entry, body[INBOX_OFF_POLL_FIELD] === true);
-    entry.offKnown = typeof body[INBOX_OFF_POLL_FIELD] === "boolean";
     entry.tags = body[INBOX_TAGS_POLL_FIELD] === true;
     // Sent on every poll, so the latest stands: a poll without it (an older connection, or no longer in Rex) says none.
     entry.place = parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]);
@@ -1044,7 +1040,6 @@ export function createInboxLiveSessions(options: {
         busy: live ? entry.busy : null,
         blocked: live ? blockedOf(entry) : null,
         ...(live && entry.inboxOff === true ? { inboxOff: true as const } : {}),
-        ...(live && entry.polls && !entry.offKnown ? { offUnknown: true as const } : {}),
         label: entry.label ?? null,
         model: live ? entry.model : null,
         effort: live ? entry.effort : null,
@@ -1592,7 +1587,7 @@ export function createInboxLiveSessions(options: {
     continuesOf: continuations.lineOf,
     stuck,
     inboxOff: (session: string): boolean => {
-      const entry = sessions.get(session);
+      const entry = standInOf(session)?.entry;
       return !!entry && isLive(entry) && entry.inboxOff === true;
     },
     replyTarget,

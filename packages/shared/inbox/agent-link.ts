@@ -251,7 +251,7 @@ export class InboxAgentConnection {
 
   /** A `plannotator_inbox` call from `sessionId`, working in `cwd`; `wakes` when this session's wake runs (replies arrive as turns). */
   async callTool(input: unknown, at: { sessionId: string; cwd: string; wakes?: boolean }): Promise<{ text: string; isError: boolean }> {
-    if (isInboxSessionOff(this.dataDir, at.sessionId) && inboxOffRefuses(input)) return { text: INBOX_OFF_TOOL_TEXT, isError: true };
+    if (isInboxSessionOff(at.sessionId) && inboxOffRefuses(input)) return { text: INBOX_OFF_TOOL_TEXT, isError: true };
     const call = inboxToolCall(input, this.tools, {
       project_path: at.cwd,
       agent_session: at.sessionId,
@@ -765,7 +765,7 @@ export class InboxWake {
   }
 
   private noteOff(): void {
-    const off = isInboxSessionOff(this.connection.dataDir, this.sessionId);
+    const off = isInboxSessionOff(this.sessionId);
     if (off === this.off) return;
     this.off = off;
     if (!this.leader || this.disposed) return;

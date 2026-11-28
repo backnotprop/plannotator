@@ -831,21 +831,56 @@ describe('register', () => {
     expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
   })
 
-  test('a session turned off, resumed in a new process: its first prompt carries the off sentence and no reminder, sends are refused, polls say off', async ($: any, on: any) => {
+  test('a session turned off, resumed in a new process: the Inbox is on again (off lives in the process that typed it)', async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
-    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls), store: { inboxReminderSessions: { 'session-1': 1 }, inboxOffSessions: { 'session-1': 1 } } })
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls), store: { inboxReminderSessions: { 'session-1': 1 } } })
     on('session.messages', () => ({ value: [{ role: 'user', text: 'Ship the ledger fix.' }, { role: 'assistant', text: 'Shipped.' }] }))
     await $.session.start(SESSION)
 
     await $.prompt.submit({ text: 'Where were we?' })
-    await $.prompt.submit({ text: 'Go on.' })
-    expect(w.contexts).toEqual([[INBOX_OFF_AGENT_TEXT], null])
-    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBe(INBOX_OFF_AGENT_TEXT)
-    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    expect(w.contexts.flat()).not.toContain(INBOX_OFF_AGENT_TEXT)
+    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBe(REMINDER)
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
     await w.clock.advance(3_000)
     const polls = calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll'))
     expect(polls.length).toBeGreaterThan(0)
-    expect(polls.every((c) => c.body[INBOX_OFF_POLL_FIELD] === true)).toBe(true)
+    expect(polls.every((c) => c.body[INBOX_OFF_POLL_FIELD] === false)).toBe(true)
+  })
+
+  test('/plannotator-inbox off survives /clear in the same process; on clears it', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls), sessionId: () => sessionId })
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    expect(w.contexts.at(-1)).toEqual([INBOX_OFF_AGENT_TEXT])
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    await w.clock.advance(3_000)
+    expect(calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll') && c.body.session === 'session-2').at(-1)?.body[INBOX_OFF_POLL_FIELD]).toBe(true)
+
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
+    await w.clock.advance(3_000)
+    expect(calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll')).at(-1)?.body[INBOX_OFF_POLL_FIELD]).toBe(false)
+  })
+
+  test('/plannotator-inbox on typed while a turn runs: the next prompt carries the on sentence once', async ($: any, on: any) => {
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []) })
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    await $.turn.start({ text: 'Go on.', turnId: 'turn-2' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-2', ...firstTurn })
+
+    await $.prompt.submit({ text: 'And the tests.' })
+    await $.prompt.submit({ text: 'Go on.' })
+    expect(w.contexts.slice(-2)).toEqual([[INBOX_ON_AGENT_TEXT], null])
   })
 
   test('a guarded machine: the same, the reminder once per conversation, again after /clear, and the plain reminder for the compact hook', { plugins: [GUARD] }, async ($: any, on: any) => {
@@ -1472,6 +1507,20 @@ describe('register', () => {
     await $.prompt.submit({ text: 'Refactor the handler.' })
     expect(w.contexts).toEqual([null])
     expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBeUndefined()
+  })
+
+  test("the desktop app's Code tab: /plannotator-inbox off turns the Inbox off instead of opening it", async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, fetch: inbox(TOOLS, calls) })
+    on('command.run', () => ({ text: 'the skill opened the Inbox' }))
+    await $.session.start(SDK_SESSION)
+
+    const off = await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    expect(off.text).toBe(INBOX_OFF_NOTICE)
+    expect(off.context).toEqual([INBOX_OFF_AGENT_TEXT])
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    expect((await $.command.run({ command: 'plannotator-inbox', args: '', origin: { kind: 'composer' } })).text).toBe('the skill opened the Inbox')
+    expect(w.runs.filter((argv) => argv.includes('--open'))).toEqual([])
   })
 
   test("the desktop app's Code tab with the Inbox not turned on here: no plannotator_inbox, nothing asked", async ($: any, on: any) => {

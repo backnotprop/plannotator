@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxAgentConnection, InboxWake, type InboxWakeTarget } from "./agent-link";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, type InboxReplyCommand } from "./connection";
-import { setInboxSessionOff } from "./session-off";
+import { clearInboxSessionsOff, setInboxSessionOff } from "./session-off";
 
 const dirs: string[] = [];
 const wakes: InboxWake[] = [];
 afterEach(() => {
+  clearInboxSessionsOff();
   for (const wake of wakes.splice(0)) wake.dispose();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -38,7 +39,7 @@ function dataDirOf(): string {
 
 test("a session turned off keeps polling and saying so, and its reply waits; turned on, the reply goes in once", async () => {
   const dataDir = dataDirOf();
-  setInboxSessionOff(dataDir, "ses-1", true);
+  setInboxSessionOff("ses-1", true);
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   let acked = false;
   const connection = {
@@ -63,7 +64,7 @@ test("a session turned off keeps polling and saying so, and its reply waits; tur
   expect(delivered).toEqual([]);
   expect(polls().slice(1).every((body) => body[INBOX_OFF_POLL_FIELD] === true)).toBe(true);
 
-  setInboxSessionOff(dataDir, "ses-1", false);
+  setInboxSessionOff("ses-1", false);
   await until(() => delivered.length === 1);
   expect(delivered[0]).toContain(REPLY.body);
   expect(sent.some((entry) => entry.path === INBOX_BRIDGE_EVENT_PATH && entry.body.type === "state" && entry.body[INBOX_OFF_POLL_FIELD] === false)).toBe(true);
@@ -73,7 +74,7 @@ test("a session turned off keeps polling and saying so, and its reply waits; tur
 
 test("a send from a session turned off is refused with the one line and reaches no Inbox", async () => {
   const dataDir = dataDirOf();
-  setInboxSessionOff(dataDir, "ses-1", true);
+  setInboxSessionOff("ses-1", true);
   const connection = new InboxAgentConnection({ dataDir, host: "pi", agentName: "Pi", tools: [], env: {} });
   expect(await connection.callTool({ action: "send_message", body: "Ready?" }, { sessionId: "ses-1", cwd: dataDir })).toEqual({ text: INBOX_OFF_TOOL_TEXT, isError: true });
 });
