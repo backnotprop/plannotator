@@ -32,6 +32,7 @@ export function PhoneToSheet({
   machines,
   opensOn,
   checked,
+  onAdd,
   aside,
 }: {
   open: boolean;
@@ -52,6 +53,8 @@ export function PhoneToSheet({
   opensOn?: string;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
+  /** Given: each running row not picked carries Add an agent's `+` at its end, which adds it beside To (swarm/useSwarmPicks.tsx). */
+  onAdd?: (target: ComposeTarget, machine: string | null) => void;
   /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
   aside?: ReactNode;
 }) {
@@ -200,6 +203,21 @@ export function PhoneToSheet({
             const agent = hostLabel(target.host, target.runtime);
             const time = target.started_at ? whenTime(target.started_at) : null;
             const asleep = item.machine.asleep;
+            const state = parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null;
+            const add = onAdd && !on && !asleep && (
+              <button
+                type="button"
+                className="ib-swarm-add"
+                data-compose-add-agent={target.session}
+                aria-label="Add an agent"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAdd(target, item.machine.machine);
+                }}
+              >
+                <Icon name="plus" size={16} />
+              </button>
+            );
             return (
               <SheetRow
                 key={item.key}
@@ -213,7 +231,7 @@ export function PhoneToSheet({
                 highlighted={i >= 0 && i === hl}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
-                end={check || (parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null)}
+                end={check || (add ? <>{state}{add}</> : state)}
                 ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(item)}

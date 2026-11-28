@@ -27,6 +27,11 @@
 @media (max-width: 352px) { .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swto):has(.ib-vmic) > [data-compose-skills] { display: none; } }
 /* The badge at To's list's head, at its right end, level with the title. */
 .ib-sheet-aside { position: absolute; top: 17px; right: 16px; z-index: 1; display: flex; align-items: center; }
+/* A finger's height: the 26 px badge answers a press 9 px above and below it. */
+.ib-sheet-aside .ib-swarm-badge::after { content: ""; position: absolute; inset: -9px -4px; }
+/* A running row's `+` in that list: a finger's size inside the row's 56 px. */
+.ib-sheet-end .ib-swarm-add { min-width: 44px; height: 44px; margin: -6px -8px -6px 0; }
+.ib-sheet-end:has(> .ib-swarm-add) { gap: 8px; }
 
 /* ── The ghost mark: the owner's drawing as a mask over the colour of the words around it ── */
 .ib-ghost-g { display: inline-block; flex: none; background-color: currentColor; -webkit-mask: var(--ib-ghost-src) center / contain no-repeat; mask: var(--ib-ghost-src) center / contain no-repeat; }

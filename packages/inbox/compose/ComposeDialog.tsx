@@ -39,6 +39,7 @@ import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFi
 import { SessionDetail, ToPicker } from './ToPicker';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
+import { toNameOf } from './toName';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
 import { unpluggedDrive } from './homeFolders';
@@ -1193,15 +1194,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
-  const toName = target
-    ? `To: ${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${targetMachineName ? `, on ${targetMachineName}` : ''}. Change`
-    : start
-      ? `To: a new ${start.name} session. Change`
-      : endedNote
-        ? `To: ${hostLabel(endedNote.host)}, ended. Pick a session`
-        : loading
-          ? 'To: looking for live agents'
-          : 'To: choose an agent';
+  const toName = toNameOf({ target, targetMachineName, start, endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone ? null : (
@@ -1349,7 +1342,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     setStartPick(null);
     setPicker(false);
     setError(null);
-    afterPicker();
+    if (picker) afterPicker(); // Swarm's phone list (swarm/useSwarmPicks.tsx) can stay open and keep the focus.
   };
   const closePicker = () => {
     setPicker(false);
@@ -1369,8 +1362,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const swarmOn = useSwarmSwitch();
   const swarm = useSwarmPicks({
     on: swarmOn && !transport && !box,
-    first: target ? { session: target.session, machineKey: targetOn ?? HERE } : null,
-    starting: start ? { machineKey: start.machine ?? HERE } : null,
+    first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
+    starting: start ? { machineKey: start.machine ?? HERE, name: start.name } : null,
     machines: toMachines,
     threadMachine: start ? start.machine : targetOn,
     selfId: selfView?.id ?? null,
@@ -1380,7 +1373,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     after: afterPicker,
     words: body,
     setWords: setBody,
-    to: { selected: toSelected, start: pickStart, pick: pickSession },
+    to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart },
   });
 
   const reviewRows = box && (

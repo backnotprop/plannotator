@@ -156,8 +156,8 @@ async function tapTo() {
   click(toButton());
   await until(() => sheet() !== null, 'the To list');
 }
-async function pickInList(session: string) {
-  click(sheetRow(session));
+async function closeList() {
+  click(document.querySelector('[data-sheet-scrim]'));
   await until(() => sheet() === null || !sheet()!.hasAttribute('data-shown'), 'the To list closed');
 }
 
@@ -190,13 +190,15 @@ test.skipIf(!hasDom)('a phone, two agents: the button shows both marks and "2 ag
   const badge = () => sheet()!.querySelector<HTMLElement>('[data-swarm-badge]');
   expect(badge()?.getAttribute('aria-pressed')).toBe('false');
   expect(sheetRow('ses_claude')?.getAttribute('aria-selected')).toBe('true');
-  await pickInList('ses_codex');
+  // A second agent comes in by its row's + (a tap on the row would change To).
+  click(sheetRow('ses_codex')!.querySelector('[data-compose-add-agent]'));
+  await closeList();
 
   const button = toButton();
   expect(button.hasAttribute('data-swarm-to')).toBe(true);
   expect(button.querySelectorAll('.ib-atile').length).toBe(2);
   expect(button.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
-  expect(button.getAttribute('aria-label')).toBe('To: Claude Code and Codex. Change');
+  expect(button.getAttribute('aria-label')).toBe('To: Claude Code in ledger and Codex in ledger. Change');
   expect(button.getAttribute('data-swarm')).toBe('off');
   expect(foot().querySelector('[data-swarm-badge], [data-compose-add-agent], [data-compose-also]')).toBeNull();
 
@@ -210,11 +212,11 @@ test.skipIf(!hasDom)('a phone, two agents: the button shows both marks and "2 ag
   expect(toButton().getAttribute('data-swarm')).toBe('on');
 
   // A third, then the first taken out: the next one is To now.
-  await pickInList('ses_pi');
+  click(sheetRow('ses_pi'));
   expect(toButton().querySelector('[data-swarm-to-count]')?.textContent).toBe('3 agents');
-  await tapTo();
-  await pickInList('ses_claude');
-  expect(toButton().getAttribute('aria-label')).toBe('To: Codex and Pi. Change');
+  click(sheetRow('ses_claude'));
+  await closeList();
+  expect(toButton().getAttribute('aria-label')).toBe('To: Codex in ledger and Pi in ledger. Change');
 
   click(inDialog('[data-compose-send]'));
   await until(() => starts().length === 1, 'the send');

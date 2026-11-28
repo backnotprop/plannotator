@@ -538,7 +538,8 @@ test('a phone: the plan card fits the screen, each part in one column', async ({
 
 /**
  * New message to Claude Code, then Codex added, with words; the first-time note answered "show" for this page. A phone
- * adds Codex in To's own list (layout B: one To button in the row); a computer by Add an agent.
+ * adds Codex by the `+` at its row's end in To's own list (layout B: one To button in the row; a tap on the row would
+ * change To), then closes the list by its scrim; a computer by Add an agent.
  */
 async function newMessageTwoAgents(page: Page, width: number, height: number) {
   await page.route('**/api/inbox/reveal', async (route) => {
@@ -557,9 +558,17 @@ async function newMessageTwoAgents(page: Page, width: number, height: number) {
   await row(CLAUDE.session).click();
   await expect(to).toHaveAttribute('data-compose-to', CLAUDE.session);
   await dialog.getByRole('textbox', { name: 'Message' }).fill("Refunds are off by a cent after Bob Tully's rounding change. Claude, find the cause in the ledger. Codex, find every refund that went out wrong and get a replay ready. Don't replay anything until I say so.");
-  await (phone ? to : dialog.locator('[data-compose-add-agent]')).click();
-  await row(CODEX.session).click();
-  if (phone) await expect(dialog.locator('.ib-cp-foot [data-swarm-to]')).toHaveAttribute('data-swarm-to', '2');
+  if (!phone) {
+    await dialog.locator('[data-compose-add-agent]').click();
+    await row(CODEX.session).click();
+    return dialog;
+  }
+  await to.click();
+  await row(CODEX.session).locator('[data-compose-add-agent]').click();
+  await expect(row(CODEX.session)).toHaveAttribute('aria-selected', 'true');
+  await page.locator('[data-sheet-scrim][data-shown]').click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('[data-compose-to-sheet][data-shown]')).toHaveCount(0);
+  await expect(dialog.locator('.ib-cp-foot [data-swarm-to]')).toHaveAttribute('data-swarm-to', '2');
   return dialog;
 }
 
@@ -574,7 +583,7 @@ for (const [width, height] of [[390, 844], [360, 800], [320, 700]] as const) {
     const dialog = await newMessageTwoAgents(page, width, height);
     const to = dialog.locator('.ib-cp-foot [data-swarm-to]');
     await expect(to).toBeVisible();
-    await expect(to).toHaveAccessibleName('To: Claude Code and Codex. Change');
+    await expect(to).toHaveAccessibleName('To: Claude Code in ledger and Codex in ledger. Change');
     await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent], .ib-cp-foot [data-compose-also]')).toHaveCount(0);
     // The fullest row: the saved draft's check is in it too.
     await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
