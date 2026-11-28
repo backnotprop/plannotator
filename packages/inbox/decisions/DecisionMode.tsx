@@ -41,9 +41,10 @@ import { choiceName } from '../optionSets';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
 import { useInboxQueryClient } from '../data/client';
-import { changeThread } from '../data/queries/thread';
+import { changeThread, putThread, readThread } from '../data/queries/thread';
 import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
+import { QUESTION_CHANGED_WORDS, changedCard, questionChanged, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
 import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
@@ -148,8 +149,8 @@ interface Banner {
   withdrawn: boolean;
 }
 
-/** What one group's Send came to. */
-type SendResult = 'sent' | 'draft' | 'failed';
+/** What one group's Send came to (`changed`: refused because a question changed after the window read it). */
+type SendResult = 'sent' | 'draft' | 'failed' | 'changed';
 
 /**
  * What a reply carries, for its key (`replyKeysToRenew`): each pick with its revision, so a changed answer (a new
@@ -274,9 +275,12 @@ export function DecisionMode(props: DecisionModeProps) {
           return known ? { ...current, cache: new Map(current.cache).set(id, { ...known, question: saved }) } : current;
         });
       },
-      onFailed: (_id, message) => {
+      onFailed: (id, message, refused) => {
+        // A held pick refused there because the question changed: said plainly, and Try again shows that card again.
+        const changed = questionChanged(refused);
+        if (changed) refusedPicks.current.add(id);
         if (awayRef.current) away('save');
-        else setError(message);
+        else setError(changed ? QUESTION_CHANGED_WORDS : message);
       },
       onChanged: () => propsRef.current.refresh(),
       // A thread on a linked computer that is away: the answer waits for it, and saying so goes once it applied there.
@@ -285,6 +289,8 @@ export function DecisionMode(props: DecisionModeProps) {
       machine: farMachine,
     }),
   );
+  /** Held picks refused on the linked computer because the question changed there (`<message id>/<key>`). */
+  const refusedPicks = useRef(new Set<string>());
   /** What waits for a linked computer ("Waiting for Laptop: …"): a status, not an error; it goes once nothing waits. */
   const [heldNote, setHeldNote] = useState<string | null>(null);
   const sayHeld = (words: string) => {
@@ -331,7 +337,9 @@ export function DecisionMode(props: DecisionModeProps) {
     for (const [group, state] of sendsRef.current) {
       const lost = state.kind === 'sent' ? state.held?.map((key) => props.outbox!.get(key)).find(outboxNotApplied) : undefined;
       if (!lost) continue;
-      setSend(group, { kind: 'failed', error: outboxLine(lost, farMachine(lost.machine))?.text ?? 'Not sent.' });
+      const changed = questionChanged(lost);
+      setSend(group, { kind: 'failed', error: changed ? QUESTION_CHANGED_WORDS : (outboxLine(lost, farMachine(lost.machine))?.text ?? 'Not sent.'), ...(changed ? { changed } : {}) });
+      if (changed && !awayRef.current) setError(QUESTION_CHANGED_WORDS);
       setCarried((current) => {
         const next = new Map(current);
         next.delete(group);
@@ -597,9 +605,11 @@ export function DecisionMode(props: DecisionModeProps) {
     } catch (cause) {
       // One reply went and another did not: the chip says how much went, never "Not sent".
       const part = replies.went > 0 ? { sent: replies.went, of: replies.of } : {};
-      setSend(key, { kind: 'failed', error: cause instanceof InboxApiError ? cause.message : 'The reply was not sent.', ...part });
+      // A question changed after the window read it (another window answered it): said plainly; Try again shows it.
+      const changed = questionChanged(cause);
+      setSend(key, { kind: 'failed', error: changed ? QUESTION_CHANGED_WORDS : cause instanceof InboxApiError ? cause.message : 'The reply was not sent.', ...part, ...(changed ? { changed } : {}) });
       props.refresh();
-      return 'failed';
+      return changed ? 'changed' : 'failed';
     }
   };
 
@@ -633,11 +643,49 @@ export function DecisionMode(props: DecisionModeProps) {
     } finally {
       release();
     }
-    const failed = results.filter((r) => r === 'failed').length;
+    const failed = results.filter((r) => r === 'failed' || r === 'changed').length;
     // A reply draft waiting in the thread (`draft`) sends from there: the chip says so, the toast once away.
     if (awayRef.current) {
       if (failed > 0 || results.includes('draft')) away('send');
-    } else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
+    } else if (failed > 0 && !results.includes('failed')) setError(QUESTION_CHANGED_WORDS);
+    else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
+  };
+  /** A chip's Try again: sends again, except after "This question changed", where it shows that question first. */
+  const tryAgain = (key: string) => {
+    const state = sendsRef.current.get(key);
+    if (state?.kind === 'failed' && state.changed) void showChanged(key);
+    else void sendGroups([key]);
+  };
+  /** Groups whose changed question is being read again (a second press waits for it). */
+  const reading = useRef(new Set<string>());
+  /**
+   * Try again after "This question changed": nothing is sent. The thread is read again (this window's copy is stale),
+   * and that question's card comes back with the answer the thread holds now; the person keeps it or picks another,
+   * and only their Send sends. A read that fails changes nothing: the chip keeps its Try again.
+   */
+  const showChanged = async (key: string) => {
+    const ids = groupIds(queueRef.current, key);
+    const threadId = ids.length > 0 ? queueRef.current.cache.get(ids[0]!)?.thread.id : undefined;
+    if (!threadId || reading.current.has(key)) return;
+    reading.current.add(key);
+    try {
+      const model = await readThread(threadId, sendReadMs());
+      putThread(client, threadId, model);
+      const sent = sentRevisions([...sendContents.current].flatMap(([keyId, contents]) => (keyId.startsWith(`${key}\u0002`) ? contents.answers : [])));
+      const id = changedCard(ids, refusedPicks.current, sent, model.thread) ?? ids[0]!;
+      for (const m of model.thread.messages) for (const q of m.questions ?? []) revisions.current.set(`${m.id}/${q.key}`, Math.max(revisions.current.get(`${m.id}/${q.key}`) ?? 0, q.revision));
+      const waiting = saves.pending();
+      setQueue((current) => withThreadQuestions(current, model.thread, ids.filter((i) => !waiting.has(i))));
+      for (const i of ids) refusedPicks.current.delete(i);
+      setSend(key, { kind: 'waiting' });
+      setError(null);
+      goTo(id);
+      props.refresh();
+    } catch {
+      // Not read: nothing changes, and Try again stays.
+    } finally {
+      reading.current.delete(key);
+    }
   };
   /** The Send button: what is answered goes, one reply per agent; what is not stays open. */
   const sendAnswered = () => sendGroups(sendableKeys);
@@ -954,7 +1002,7 @@ export function DecisionMode(props: DecisionModeProps) {
         busy={busy}
         queue={queue}
         outbox={props.outbox}
-        onSendNow={(key) => void sendGroups([key])}
+        onSendNow={tryAgain}
         onOpenThread={(key) => {
           const first = queue.cache.get(groupIds(queue, key)[0]!);
           if (first) props.onTuck(first.thread.id);
