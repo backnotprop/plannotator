@@ -106,6 +106,7 @@ packages/inbox/paneFailureKeepsReply.test.tsx
 packages/inbox/replyFootPhone.test.tsx
 packages/inbox/sendAlwaysEnds.test.tsx
 packages/inbox/replyDraftNeverLost.test.tsx
+packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
 packages/inbox/composeAutosave.test.tsx
 packages/inbox/issueRefs.test.tsx
@@ -378,6 +379,7 @@ packages/inbox/commentRowSkills.test.tsx
 packages/inbox/skillReferences.test.tsx
 packages/inbox/skillListRoom.test.tsx
 packages/inbox/pickerOpensOnTyping.test.tsx
+packages/inbox/pickerEscapeFirst.test.tsx
 packages/inbox/fullScreenComposerRenders.test.tsx
 packages/inbox/messageComments.test.tsx
 packages/inbox/messageDelete.test.tsx
@@ -674,6 +676,11 @@ packages/ui/components/ThemeProvider.test.tsx
 packages/ui/components/MarkdownEditor.embedPicker.test.ts
 packages/ui/hooks/useViewportEnvironment.test.tsx
 packages/ui/hooks/useIsMobile.test.tsx
+packages/ui/hooks/useEdgeSwipe.test.tsx
+packages/ui/hooks/usePanelPresence.test.tsx
+packages/ui/hooks/usePanelScrollLock.test.tsx
+packages/ui/components/OverlayScrollArea.scrollMemory.test.tsx
+packages/editor/App.edgeSwipe.mobile.test.tsx
 packages/ui/hooks/useVimDocumentFocus.test.tsx
 packages/ui/hooks/useScrollKeyRouting.test.tsx
 packages/ui/hooks/useScrollViewport.test.ts
@@ -737,6 +744,7 @@ packages/inbox/broRevealApp.test.tsx
 packages/inbox/grillMeTip.test.tsx
 packages/inbox/personalAgentsIntro.test.tsx
 packages/inbox/codeReviewOffer.test.tsx
+packages/inbox/reviewOnly.test.tsx
 packages/inbox/routinesIntro.test.tsx
 packages/inbox/tabIconChoice.test.tsx
 packages/inbox/themeChooser.test.tsx
@@ -1000,3 +1008,9 @@ packages/ui/components/diagram/diagramSourceAccept.test.tsx
 packages/inbox/decisionHeldRetry.test.tsx
 packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
+packages/inbox/settingsReadKeepsFlip.test.tsx
+packages/inbox/threadFootHeld.test.tsx
+packages/inbox/heldWriteStatus.test.tsx
+packages/inbox/guideHeldStatus.test.tsx
+packages/inbox/heldControls.test.tsx
+packages/inbox/heldTakeBack.test.tsx

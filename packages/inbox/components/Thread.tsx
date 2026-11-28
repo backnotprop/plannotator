@@ -21,6 +21,8 @@ import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
 import { snoozeBackAbove } from '../snoozeBack';
 import { HeldWrites } from './HeldWrites';
+import { FootLine } from './FootLine';
+import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
 import { CommentPictures } from '../commentPictures';
@@ -89,6 +91,7 @@ import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered'
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
+import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
@@ -224,7 +227,7 @@ export { routeSendAnnotations, sendTargetsOf, type SendTarget };
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter }: ThreadPaneProps) {
+export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -537,7 +540,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     debugNote('send_press', { thread: id });
     return () => debugNote('send_clear', { thread: id });
   }, [sending]);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError } = replyComposer.handle.wired; // the line under the box: the controller's, cleared as files come in
   /** A failed Send's own words, behind Details on its line (decision D3), for as long as that line is the error shown. */
   const [errorDetails, setErrorDetails] = useState<{ for: string; text: string } | null>(null);
   /** The error line names a machine that needs an update (a Delete it refused): its Update follows the words. */
@@ -1292,7 +1295,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         setErrorUpdate({ for: line, machine: home });
         return false;
       }
-      setError(cause instanceof InboxApiError ? cause.message : 'The comment was not saved.');
+      footHeld.say(cause, 'The comment was not saved.');
       return false;
     }
   };
@@ -1509,7 +1512,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           : await inboxApi.saveAnnotation(record.attachment_id, record.version, next);
       saveRecord(result.annotation);
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The comment was not saved.');
+      footHeld.say(cause, 'The comment was not saved.');
     }
   };
   const removeRecord = async (record: InboxAnnotationRecord) => {
@@ -1517,7 +1520,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       await inboxApi.removeAnnotation(record.id);
       dropRecord(record.id);
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The comment was not removed.');
+      footHeld.say(cause, 'The comment was not removed.');
     }
   };
   /** The list of comments: open or not, one state for its four ways in (reply box, foot, highlights, full-screen card). */
@@ -2339,6 +2342,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const [heldPicks] = useState(() => createHeldPicks(revisions.current));
   const outboxNow = useRef(outbox);
   outboxNow.current = outbox;
+  const footHeld = useHeldWrite(setError, { entries: outboxAll, shown: outbox, machine, thread: thread.thread_id }); // a comment held for that machine: a status on the foot's line
   const machineNow = useRef(machine);
   machineNow.current = machine;
   const onToastNow = useRef(onToast);
@@ -3440,7 +3444,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       await inboxApi.resolve(root.id, next);
       await onChanged();
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The thread did not change.');
+      footHeld.say(cause, 'The thread did not change.');
     }
   };
 
@@ -3593,7 +3597,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       ? toName(last, last.to)
       : hostName(lastTo.host)
     : recipientName(repliedTo);
-  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections);
+  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: sendHeld } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections, footHeld.scope);
   const { takeBack, takeBackOf } = useThreadTakeBack({
     threadId: thread.thread_id,
     messages: thread.messages,
@@ -3602,30 +3606,18 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     nameOf: (message) => (message.to ? toName(message, message.to) : recipientName(askedBy(message))),
     settle: () => (boxRef.current.open ? replyDraft.settle(boxRef.current.text, replyFiles.draftFiles(boxRef.current.text)) : replyDraft.settle(null)),
     reload: async () => (await replyDraft.reload(() => null))?.draft,
-    fill: (body, files) => {
+    fill: (body, files, late) => {
       setBox({ open: true, text: body });
-      takeDraftFiles([...files], body);
+      takeDraftFiles(late ? draftFilesWithMine(files) : [...files], body, late ? 'add' : 'replace');
     },
     compose: (draft) => onTakenBack?.(draft),
-    changed: onChanged,
+    changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
-  const takingBack = takeBack.state?.id === last.id && takeBack.state.busy;
+  const takingBack = (takeBack.state?.id === last.id && takeBack.state.busy) || (sendNowState?.id === last.id && sendNowState.busy) || sendHeld.now.waiting, sendingNow = takingBack; // one write for the reply at a time: Take back and Send now both busy while either is on its way (held too)
 
   // Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask.
-  const [handoffUndo, setHandoffUndo] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
-  const undoHandoff = async (id: string) => {
-    setHandoffUndo({ id, busy: true, error: null });
-    try {
-      await inboxApi.undoHandoff(id);
-      setHandoffUndo(null);
-      announce('Hand-off taken back: your reply goes as an Ask, and the thread stays where it was.');
-      await onChanged();
-    } catch (cause) {
-      setHandoffUndo({ id, busy: false, error: cause instanceof InboxApiError ? cause.message : 'The hand-off was not taken back. Try again.' });
-      await onChanged();
-    }
-  };
+  const { state: handoffUndo, undo: undoHandoff, held: handoffHeld } = useHandoffUndo(onChanged, announce, footHeld.scope);
   // The lines that say who the thread is with now (thread/threadMoves.ts): a hand-off not taken back and the sessions a
   // reply added, above that reply, and an agent the person removed. The given name, else the header's (a removed one's
   // title), else the tag's label or the agent.
@@ -3633,7 +3625,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const moveLine = (move: ThreadMove, message?: InboxMessageWire) => {
     const handoff = move.kind === 'handoff' && message ? message : null;
     const mine = !!handoff && handoffUndo?.id === handoff.id;
-    const undo = handoff ? { busy: mine && handoffUndo!.busy, error: mine ? handoffUndo!.error : null, onUndo: () => void undoHandoff(handoff.id) } : null;
+    const undo = handoff ? { busy: mine && (handoffUndo!.busy || handoffHeld.waiting), error: mine ? handoffUndo!.error : null, view: handoffHeld.view, onUndo: () => void undoHandoff(handoff.id) } : null;
     const key = move.kind === 'removed' ? `removed-${move.session}-${move.at}` : `move-${message?.id}`;
     return <ThreadMoveLine key={key} move={move} time={whenTime(move.at ?? message?.created_at ?? '')} quiet={sessions.length > 1} held={!!handoff && !handoff.handoff?.settled_at} undo={undo} />;
   };
@@ -3895,7 +3887,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             openQuestions: unanswered.length,
             openActions: openActions.length,
             conflict: replyDraft.conflict !== null,
-            error: lineError,
+            error: footHeld.isHeld(error) ? null : lineError, held: footHeld.isHeld(error) && error ? <HeldLine text={error} machine={machine} at="card" /> : null,
             errorActions: error ? undefined : lateMissActions,
             sentAt: composerSentAt,
             onOpenThread: replyInThread,
@@ -3906,27 +3898,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       : null;
   const errorMore = error !== null && errorDetails?.for === error ? errorDetails.text : null;
   const errorUpdateFor = error !== null && errorUpdate?.for === error && onMachineUpdate ? errorUpdate.machine : null;
-  const errorLine = (
-    <div className="ib-error" role="alert" data-foot-error={errorAbove ? 'above' : undefined}>
-      {lineError}
-      {errorUpdateFor !== null && (
-        <>
-          {' · '}
-          <button type="button" className="ib-errup" data-error-update={errorUpdateFor} onClick={() => onMachineUpdate?.(errorUpdateFor)}>
-            Update
-          </button>
-        </>
-      )}
-      {/* A failed Send's own words (a path, the Inbox's message), one press away (decision D3). */}
-      {errorMore && (
-        <details className="ib-errd" data-error-details="">
-          <summary>Details</summary>
-          <span className="ib-errd-t">{errorMore}</span>
-        </details>
-      )}
-      {!error && lateMissActions}
-    </div>
-  );
+  const errorLine = <FootLine line={lineError} held={footHeld.isHeld(error)} machine={machine} above={errorAbove} updateFor={errorUpdateFor} onUpdate={onMachineUpdate} details={errorMore} extra={!error && lateMissActions} />;
   // What describes Send and Edit draft in the closed foot: the draft note (drawn at the row's end on a computer, hidden
   // text on a phone) and what this Send does with the unanswered questions (hidden text; the list shows it).
   const draftNoteId = `ib-foot-draft-${thread.thread_id}`;
@@ -4544,7 +4516,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     recipients: rcptBox,
     voice: { handle: voice, parts: replyVoiceParts },
     skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands },
-    errorLine: lineError && errorLine, draftNotSaved: stampTooLong || stampFailed, change: changeReply,
+    errorLine: lineError && errorLine, change: changeReply,
     // ⌘/Ctrl+Enter: with the choice open, the shortcut goes to it; else Send (the thread's own Send key never sees it).
     chord: () => {
       if (route.open) setRoute((current) => ({ ...current, focus: current.focus + 1 }));
@@ -4555,17 +4527,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       return false;
     },
     escape: () => (route.open ? routeBack : setAside)(),
-    close: setAside, discard: discardReply, added: () => setError(null),
-    attach: (list) => {
-      if (phone) replyFiles.attach(list);
-      else replyFiles.add(list);
-      setError(null);
-    },
+    close: setAside, discard: discardReply,
+    attach: (list) => (phone ? replyFiles.attach(list) : replyFiles.add(list)),
   });
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}>
-    <>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}>
     <section
       ref={sectionRef}
       className={`ib-pane${fileOpen ? ' ib-withfile' : ''}`}
@@ -5183,7 +5150,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                       {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <span className="ib-dl-text">{delivered.text}</span>}
                       {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                       {delivered.sendNow && (
-                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendNowState?.id === last.id && sendNowState.busy} onClick={() => void sendNow()}>
+                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
                           Send now
                         </button>
                       )}
@@ -5208,18 +5175,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     ))}
                   </ul>
                 )}
-                {message === last && tagSendNow?.id === last.id && tagSendNow.error && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {tagSendNow.error}
-                  </p>
-                )}
+                {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
                   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
                   <UndeliveredBand
                     wait={delivered.wait}
                     name={ownerLineName}
                     onSendNow={delivered.sendNow ? () => void sendNow() : null}
-                    sending={sendNowState?.id === last.id && sendNowState.busy}
+                    sending={sendingNow}
                     onTakeBack={takeBackLast}
                     takingBack={takingBack}
                     restart={restart}
@@ -5248,7 +5211,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                           type="button"
                           className="ib-sendnow"
                           data-send-now=""
-                          disabled={sendNowState?.id === last.id && sendNowState.busy}
+                          disabled={sendingNow}
                           onClick={() => void sendNow()}
                         >
                           Send now
@@ -5258,12 +5221,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     {restart && <RestartLine note={restart} name={restartName} />}
                   </div>
                 )}
-                <TakeBackLine state={takeBack.state} id={message.id} />
-                {message === last && sendNowError && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {sendNowError}
-                  </p>
-                )}
+                <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
+                {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {/* A plain reply saved for a session that ended, or that its session took and will never deliver, moves the same way (the server checks). */}
                 {message === last && (delivered?.ended || delivered?.stuck) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) && (
                   <SendToAnotherSession
@@ -5304,6 +5263,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         <SendingReply sends={sendsDrawn} held={outbox} machine={machine} />
         {showNew && !phone && newPill}
         <div className="ib-sr" aria-live="polite" data-fold-live="">{announced}</div>
+        {footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
@@ -5645,8 +5605,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     {!openAttachment && file === null && namedFile && (
       <ReferencedFilePane threadId={thread.thread_id} fileRef={namedFile} skillMessage={namedFile.skill ? thread.messages.find((m) => m.id === namedFile.messageId) : undefined} agent={asker} phone={phone} full={phone || fileStacked} onOpen={(ref) => onOpenNamedFile?.(ref)} onClose={() => onOpenNamedFile?.(null)} onAttached={openAttachedRef} />
     )}
-    </>
-    </ReuseContext.Provider>
+    </HeldScopeContext.Provider></ReuseContext.Provider>
     </CommentPictures>
   );
 }

@@ -212,6 +212,7 @@
   "inbox-review-jumps.spec.ts": 18,
   "inbox-review-keys.spec.ts": 30,
   "inbox-review-markdown.spec.ts": 35,
+  "inbox-review-only.spec.ts": 90,
   "inbox-review-plus-button-firefox.spec.ts": 60,
   "inbox-review-plus-button.spec.ts": 14,
   "inbox-review-risk-bars.spec.ts": 30,
@@ -340,5 +341,7 @@
   "toolstrip-rtl.spec.ts": 9,
   "toolstrip-stacking.spec.ts": 31,
   "vscode-guides-answer.spec.ts": 3,
-  "vscode-guides-sanitize.spec.ts": 9
+  "vscode-guides-sanitize.spec.ts": 9,
+  "compact-navigation-scroll.spec.ts": 20,
+  "compact-panel-swipe.spec.ts": 60
 }
