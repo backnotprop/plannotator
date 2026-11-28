@@ -139,6 +139,8 @@ describe("the saved line's Resume", () => {
     expect(w.takeAll()).toEqual([]);
     // From now on its launch resumes it: a later reply is not saved for an ended session.
     expect(w.launch.resumes(saved.thread_id, SESSION)).toBe(true);
+    // The Agents section lists it as a session the Inbox only resumed (`adopted`): the window offers it no Delete.
+    expect(w.launch.agents().map((a) => [a.session, a.adopted])).toEqual([[SESSION, true]]);
     // Pressed again after it came back: nothing more starts.
     await w.press(saved.id);
     await Bun.sleep(20);

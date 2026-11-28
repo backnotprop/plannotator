@@ -6492,13 +6492,17 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-sendnow.ib-sendnow-go::after { inset: -4px -4px; }
 }
 /* The saved line for a session that ended (compose/ResumeSession.tsx), the same card for every agent: the words with
-   Take back at their end, then one row, Resume (where it can) beside Send to another session, never stacked. Resume
-   never loses its word: only a long name is cut with "…". Send's choice open: it alone, full width. */
+   Take back at their end where they fit, as main's plain line has it (no width cap, so it is not pushed to a row of
+   its own), then Resume (where it can) beside Send to another session. Too narrow for both: the row wraps inside the
+   card, each button its own width; Resume never loses its word, only a long name is cut with "…", and Send is never
+   cut. Send's choice open: it alone, full width. */
+.pn-inbox .ib-delivered.ib-undl[data-saved-ended] { max-width: 100%; }
 .pn-inbox .ib-saved-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; max-width: 100%; }
-.pn-inbox .ib-saved-acts { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: nowrap; }
-.pn-inbox .ib-saved-acts > [data-resume-saved] { flex: 0 1 auto; }
-.pn-inbox .ib-saved-acts .ib-resume-l { display: inline-flex; white-space: nowrap; }
-.pn-inbox .ib-saved-acts .ib-resume-name { min-width: 1.2em; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox .ib-saved-acts { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.pn-inbox .ib-saved-acts > [data-resume-saved] { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.pn-inbox .ib-saved-acts .ib-resume-l { display: inline-flex; white-space: nowrap; min-width: 0; }
+.pn-inbox .ib-saved-acts .ib-resume-l > :first-child { flex: none; }
+.pn-inbox .ib-saved-acts .ib-resume-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pn-inbox .ib-saved-acts > .ib-readdress { flex: none; margin-top: 0; }
 .pn-inbox .ib-saved-acts:has([data-readdress-choice]) { flex: 1 1 100%; flex-wrap: wrap; }
 .pn-inbox .ib-saved-acts:has([data-readdress-choice]) > [data-resume-saved] { display: none; }

@@ -171,6 +171,47 @@ test.skipIf(!hasDom)('the saved line, its agent resumes there: one card, the sam
   expect(pillRows(fresh)).toEqual(['ses_asker', 'new:claude-code']);
 });
 
+// The window's stylesheet: happy-dom computes the cascade, not the layout. The faults these catch (seen at 320 and
+// 390 px, and at 1440 for Claude Code): the button row running off the card instead of wrapping inside it, the name
+// never cut because Resume keeps its whole label's width, and Take back pushed under the words by a width cap.
+async function withSheet(check: (card: HTMLElement, css: (sel: string) => CSSStyleDeclaration, el: HTMLElement) => void) {
+  const style = document.createElement('style');
+  style.textContent = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
+  document.head.appendChild(style);
+  try {
+    launchBlock = ADOPTS;
+    const el = await render(threadOf(asking(), personReply()), SAVED_AT);
+    const card = savedCard(el) as HTMLElement;
+    check(card, (sel) => getComputedStyle(card.querySelector(sel)!), el);
+  } finally {
+    style.remove();
+  }
+}
+const zero = (v: string) => (v === '0px' ? '0' : v); // happy-dom reads a 0 length back as "0"
+
+test.skipIf(!hasDom)('the stylesheet: the button row wraps inside the card, only the name shrinks (full label on hover), Send never shrinks', async () => {
+  await withSheet((_card, css, el) => {
+    // The row wraps (never runs off the card), with Resume free to shrink to the card's width and Send never shrinking.
+    expect(css('.ib-saved-acts').flexWrap).toBe('wrap');
+    expect([zero(css('[data-resume-saved]').minWidth), css('[data-resume-saved]').maxWidth]).toEqual(['0', '100%']);
+    expect(css('.ib-saved-acts > .ib-readdress').flexShrink).toBe('0');
+    // Inside Resume only the name gives way, with "…"; the word Resume never shrinks; the full label is its title.
+    expect(zero(css('.ib-resume-l').minWidth)).toBe('0');
+    expect(css('.ib-resume-l > :first-child').flexShrink).toBe('0');
+    const name = css('.ib-resume-name');
+    expect([zero(name.minWidth), name.overflow, name.textOverflow]).toEqual(['0', 'hidden', 'ellipsis']);
+    expect(resumeButton(el)!.title).toBe('Resume Claude Code');
+  });
+});
+
+test.skipIf(!hasDom)("the stylesheet: Take back stays on the words' line where it fits, as main's plain line (no width cap on the card)", async () => {
+  await withSheet((card, css, el) => {
+    expect(getComputedStyle(card).maxWidth).toBe('100%');
+    expect(card.querySelector('.ib-saved-line')!.contains(takeBackButton(el))).toBe(true);
+    expect(css('.ib-saved-line').flexWrap).toBe('wrap');
+  });
+});
+
 test.skipIf(!hasDom)('the same card for every agent, Resume only where it can work: not for an agent that doesn\'t resume from outside, nor before the launch block loads; none for a delivered reply or a session still there', async () => {
   const today = (el: HTMLElement) => ({
     resume: !!resumeButton(el),

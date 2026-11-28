@@ -91,7 +91,7 @@ export function SavedLine({
       </span>
       <span className="ib-dl-acts ib-saved-acts">
         {resumable && (
-          <button type="button" className="ib-btn ib-sm" disabled={others || moving} aria-busy={resuming || undefined} onClick={() => void press()} data-resume-saved="">
+          <button type="button" className="ib-btn ib-sm" disabled={others || moving} aria-busy={resuming || undefined} onClick={() => void press()} title={`Resume ${name}`} data-resume-saved="">
             <Icon name="restart" size={14} />
             <span className="ib-resume-l">
               <span>Resume&nbsp;</span>

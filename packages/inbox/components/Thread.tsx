@@ -293,8 +293,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             : null,
           // A resting agent (no line) still runs in the background: Stop is offered then too.
           stop: inboxLaunchStops(!!launched.session_ref, runLine?.state ?? null, inboxLaunchRexUnstoppable(launched)) ? () => void launchAct(() => inboxApi.launchStop(launched.id, machine?.id ?? null)) : null,
-          // On a phone too (owner ruling 2026-11-11: one person, the same app on every device).
-          remove: () => setConfirmDelete(true),
+          // On a phone too (owner ruling 2026-11-11: one person, the same app on every device). None for a session it only resumed (`adopted_session`): the Inbox did not start it.
+          remove: launched.adopted_session ? null : () => setConfirmDelete(true),
         }
       : null;
   // Archived (resolved). What an agent wrote after the archive line behaves as

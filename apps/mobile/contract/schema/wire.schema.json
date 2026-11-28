@@ -1778,6 +1778,10 @@
             "rex": {
               "type": "boolean",
               "const": true
+            },
+            "adopted": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
