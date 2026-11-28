@@ -4,6 +4,7 @@ import { heldWords, idsIn, InboxApiError, InboxHeldError, type MachineView, type
 import { rememberMachine } from '../inboxUrl';
 import { outboxLine, outboxPending, outboxReadAskedAt } from '../machines';
 import { OutboxStateLine } from './HeldWrites';
+import { useWindowOutbox } from '../windowOutbox';
 
 export type HeldMachine = Pick<MachineView, 'name' | 'state'> | null;
 
@@ -55,11 +56,12 @@ export const heldIsSent = (cause: unknown): undefined => {
  * once none is on its way. Gone from the outbox counts only in a whole read of it asked after the write: it waits
  * there from before the 202.
  * One thread at a time: another thread drops it, and a held write of the last one answered late never shows here.
- * `own`: the scope, where no thread pane gives it (or the thread pane itself).
+ * `own`: the scope, where no thread pane gives it (or the thread pane itself). With neither, the window's outbox.
  */
 export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, own: Partial<HeldScope> = {}) {
   const context = useContext(HeldScopeContext);
-  const entries = own.entries ?? context?.entries;
+  const windowEntries = useWindowOutbox();
+  const entries = own.entries ?? context?.entries ?? windowEntries;
   const shown = own.shown ?? context?.shown ?? NONE;
   const machine = own.machine !== undefined ? own.machine : (context?.machine ?? null);
   const thread = own.thread !== undefined ? own.thread : (context?.thread ?? null);

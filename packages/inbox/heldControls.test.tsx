@@ -415,3 +415,27 @@ test.skipIf(!hasDom)("a thread's PRs, a real error: the server's words in red, a
   expect(fieldText()).toBe('fern');
   expect(disabled('[data-pr-add]')).toBe(false);
 });
+
+test.skipIf(!hasDom)("a list row's PRs card (no thread pane around it, so no scope), held: the window's outbox settles it once Laptop took it, as in the thread", async () => {
+  const { publishWindowOutbox } = await import('./windowOutbox');
+  heldRoutes.set('/pulls', 'kr');
+  answers = [];
+  outbox = new Map();
+  const rowCard = () => <PullsCard threadId={THREAD} answer={{ pulls: [], groups: [], removed: [] }} onAnswer={(next) => void answers.push(next)} sheet={false} onClose={() => {}} />;
+  try {
+    act(() => publishWindowOutbox(new Map()));
+    await mount(rowCard);
+    await typeRef('harbor/fern-api#12');
+    await click('[data-pr-add]');
+    expect(statusWith(SENDING)).toBe(1);
+    expect(disabled('[data-pr-add]')).toBe(true);
+    await act(async () => publishWindowOutbox(new Map([['kr', entry('kr', 'delivered', `threads/${THREAD}/pulls`, { pulls: [], groups: [], removed: [] })]])));
+    await settle();
+    expect(answers.length).toBe(1);
+    expect(statusWith(SENDING)).toBe(0);
+    expect(fieldText()).toBe('');
+    expect(postsTo('/pulls').length).toBe(1);
+  } finally {
+    act(() => publishWindowOutbox(undefined));
+  }
+});
