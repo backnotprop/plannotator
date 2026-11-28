@@ -8,29 +8,25 @@
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
 .ib-cp-to:has(.ib-swarm-end) .ib-cp-dsaved { margin-left: 10px; }
-/* A phone: the other agents' marks, the + and the badge inline after To's pill in the foot's row. */
-.ib-swarm-phoneline { display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: none; }
-.ib-swarm-phoneline .ib-swarm-also { padding: 0 4px; }
-.ib-swarm-phoneline .ib-swarm-add { min-width: 36px; height: 36px; padding: 0; }
-.ib-swarm-phoneline .ib-swarm-end { margin-left: 2px; }
-/* With them in it the row's gaps narrow (8 → 4 px, the saved check's own 6 px gone), so Send stays on a 390 px screen. */
-.pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swarm-phoneline) { gap: 4px; }
-.pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swarm-phoneline) > .ib-cp-savedline { margin-left: 0; }
-/* A stop-gap until the phone row's design is picked (PR #4013): only so Send is never off the screen.
-   Narrower than 390 px that is still too long, so the least needed give way, only as far as each width needs: Skills
-   first, as it does for a Send with words (phoneComposer.css); under 360 px the badge also keeps only its mark, the
-   word staying its name, and wide enough that its stars above and below stay on it. Nothing wraps to a second row. */
-@media (max-width: 389px) {
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swarm-phoneline) > [data-compose-skills] { display: none; }
-}
-@media (max-width: 359px) {
-  .ib-swarm-phoneline .ib-swarm-badge { padding: 0 13px; }
-  .ib-swarm-phoneline .ib-sw-lab-off .ib-sw-word { display: none; }
-  .ib-swarm-phoneline .ib-sw-lab-on .ib-sw-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-}
-/* In the row the badge's neighbours are 4 px away: its stars keep to the badge's own width (those beside it are cut
-   away whole, never sliced) and to its glow's reach above and below, so none lies on the + or the saved check. */
-.ib-swarm-phoneline .ib-sw-stars { clip-path: inset(-18px 0); }
+/* A phone (layout B, the owner's pick 2026-11-28): To's one button in the foot's row says who gets the words
+   (SwarmToButton.tsx, its look on: swarmBadge.css), and To's list holds the badge at its head. The button is as wide
+   as it says: marks (list tiles, 20 px, 5 px under each other), the number, " agents", the chevron. Where the row has
+   no room for the word it gives way whole and the marks and the number stay (widths worked out in PR #4013): with
+   the paperclip, Skills, the saved check and Send, two marks keep the word from 348 px and three from 363; with the
+   mic as well, from 392 and 407. With the mic, Skills gives its room under 353 px, as it does for a Send with words. */
+/* A larger text size than these sums: the button gives way only once the saved check has, its words cut, never Send. */
+.pn-inbox dialog.ib-cp[data-phone] .ib-apill.ib-swto { flex: 0 0.001 auto; min-width: 0; max-width: none; }
+.ib-swto .ib-atiles { margin: 0; }
+.ib-swto-n { flex: 0 1 auto; min-width: 0; overflow: hidden; font-variant-numeric: tabular-nums; }
+.ib-apill[data-swarm="on"] .ib-atile { background: oklch(1 0 0 / 0.82); }
+.ib-apill[data-swarm="on"] .ib-apill-c { color: inherit; }
+@media (max-width: 347px) { .ib-swto[data-marks="2"] .ib-swto-w { display: none; } }
+@media (max-width: 362px) { .ib-swto[data-marks="3"] .ib-swto-w { display: none; } }
+@media (max-width: 391px) { .ib-cp-foot:has(.ib-vmic) .ib-swto[data-marks="2"] .ib-swto-w { display: none; } }
+@media (max-width: 406px) { .ib-cp-foot:has(.ib-vmic) .ib-swto[data-marks="3"] .ib-swto-w { display: none; } }
+@media (max-width: 352px) { .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swto):has(.ib-vmic) > [data-compose-skills] { display: none; } }
+/* The badge at To's list's head, at its right end, level with the title. */
+.ib-sheet-aside { position: absolute; top: 17px; right: 16px; z-index: 1; display: flex; align-items: center; }
 
 /* ── The ghost mark: the owner's drawing as a mask over the colour of the words around it ── */
 .ib-ghost-g { display: inline-block; flex: none; background-color: currentColor; -webkit-mask: var(--ib-ghost-src) center / contain no-repeat; mask: var(--ib-ghost-src) center / contain no-repeat; }

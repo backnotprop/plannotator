@@ -88,13 +88,14 @@ const click = (el: Element | null) => {
   act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 };
 
-async function open(options: { phone?: boolean; onClose?: () => void } = {}) {
+async function open(options: { phone?: boolean; onClose?: () => void; session?: string | null } = {}) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
+  const request = options.session === null ? {} : { session: options.session ?? 'ses_claude' };
   act(() => {
     root = createRoot(host!);
-    root.render(<ComposeDialog request={{ session: 'ses_claude' }} phone={options.phone ?? false} current={null} lastSent={null} home="/home/charlie" onSent={() => {}} onJoined={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={options.onClose ?? (() => {})} />);
+    root.render(<ComposeDialog request={request} phone={options.phone ?? false} current={null} lastSent={null} home="/home/charlie" onSent={() => {}} onJoined={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={options.onClose ?? (() => {})} />);
   });
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
 }
@@ -144,14 +145,94 @@ test.skipIf(!hasDom)('the Swarm tip says only what is true today (no task list y
   expect(inDialog('[data-swarm-badge]')?.getAttribute('aria-pressed')).toBe('true');
 });
 
-test.skipIf(!hasDom)('a phone: the other agents sit inline after To in the foot\'s row, never a row of their own', async () => {
+// A phone (layout B, the owner's pick 2026-11-28): one button in the foot's row says who gets the words; its list
+// holds adding, taking out and Swarm's switch. These catch a second control creeping back into the row (a +, a badge,
+// a mark per agent), the button not naming who it goes to, Swarm's state missing from it, and the list without Swarm.
+const foot = () => inDialog('.ib-cp-foot')!;
+const toButton = () => foot().querySelector<HTMLElement>('[data-compose-to]')!;
+const sheet = () => document.querySelector<HTMLElement>('[data-compose-to-sheet]');
+const sheetRow = (session: string) => sheet()?.querySelector<HTMLElement>(`[data-compose-session="${session}"]`) ?? null;
+async function tapTo() {
+  click(toButton());
+  await until(() => sheet() !== null, 'the To list');
+}
+async function pickInList(session: string) {
+  click(sheetRow(session));
+  await until(() => sheet() === null || !sheet()!.hasAttribute('data-shown'), 'the To list closed');
+}
+
+test.skipIf(!hasDom)('a phone, nobody in To yet: the row asks for an agent as it always has, with no Swarm in it', async () => {
+  adoptSwarmOn(true);
+  await open({ phone: true, session: null });
+  expect(toButton().getAttribute('data-compose-to')).toBe('choose');
+  expect(toButton().textContent).toContain('Choose an agent');
+  expect(foot().querySelector('[data-swarm-badge], [data-compose-add-agent], [data-swarm-to]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a phone, one agent: one button in the row names that agent; no +, no badge, no other marks beside it', async () => {
   adoptSwarmOn(true);
   await open({ phone: true });
-  const foot = inDialog('.ib-cp-foot')!;
-  const line = inDialog('[data-compose-swarm-line]')!;
-  expect(line.parentElement).toBe(foot);
-  expect(line.previousElementSibling?.matches('[data-compose-to]') || line.previousElementSibling?.querySelector('[data-compose-to]') !== null).toBe(true);
-  expect(line.tagName).toBe('SPAN');
+  expect(foot().querySelectorAll('[data-compose-to]').length).toBe(1);
+  expect(toButton().textContent).toContain('Claude Code');
+  expect(toButton().getAttribute('data-swarm')).toBe('off');
+  expect(foot().querySelector('[data-swarm-badge], [data-compose-add-agent], [data-compose-also], [data-compose-swarm-line]')).toBeNull();
+  // Swarm on (typed): the same button wears its look.
+  type(words(), 'Find the rounding bug. /swarm ');
+  expect(toButton().getAttribute('data-swarm')).toBe('on');
+  expect(toButton().textContent).toContain('Claude Code');
+});
+
+test.skipIf(!hasDom)('a phone, two agents: the button shows both marks and "2 agents", its list checks both and holds Swarm\'s switch, and on it takes Swarm\'s look', async () => {
+  adoptSwarmOn(true);
+  await open({ phone: true });
+  await tapTo();
+  // Swarm's on and off lives in the list, at its head.
+  const badge = () => sheet()!.querySelector<HTMLElement>('[data-swarm-badge]');
+  expect(badge()?.getAttribute('aria-pressed')).toBe('false');
+  expect(sheetRow('ses_claude')?.getAttribute('aria-selected')).toBe('true');
+  await pickInList('ses_codex');
+
+  const button = toButton();
+  expect(button.hasAttribute('data-swarm-to')).toBe(true);
+  expect(button.querySelectorAll('.ib-atile').length).toBe(2);
+  expect(button.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(button.getAttribute('aria-label')).toBe('To: Claude Code and Codex. Change');
+  expect(button.getAttribute('data-swarm')).toBe('off');
+  expect(foot().querySelector('[data-swarm-badge], [data-compose-add-agent], [data-compose-also]')).toBeNull();
+
+  // Opened again: both checked; the switch turns Swarm on, and the button takes its look.
+  await tapTo();
+  expect(sheetRow('ses_claude')?.getAttribute('aria-selected')).toBe('true');
+  expect(sheetRow('ses_codex')?.getAttribute('aria-selected')).toBe('true');
+  click(badge());
+  expect(badge()?.getAttribute('aria-pressed')).toBe('true');
+  expect(words().value).toContain('/swarm');
+  expect(toButton().getAttribute('data-swarm')).toBe('on');
+
+  // A third, then the first taken out: the next one is To now.
+  await pickInList('ses_pi');
+  expect(toButton().querySelector('[data-swarm-to-count]')?.textContent).toBe('3 agents');
+  await tapTo();
+  await pickInList('ses_claude');
+  expect(toButton().getAttribute('aria-label')).toBe('To: Codex and Pi. Change');
+
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ session: 'ses_codex' });
+  expect(starts()[0]!.body.tags).toEqual([{ host: 'pi', session: 'ses_pi' }]);
+});
+
+test.skipIf(!hasDom)('a computer is unchanged: To, then the other agents, Add an agent and the badge in To\'s row; no phone button', async () => {
+  adoptSwarmOn(true);
+  await open();
+  const row = inDialog('.ib-cp-to')!;
+  expect(row.querySelector('[data-compose-add-agent]')).not.toBeNull();
+  expect(row.querySelector('[data-swarm-badge]')).not.toBeNull();
+  expect(inDialog('[data-swarm-to]')).toBeNull();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  expect(row.querySelector('[data-compose-also="ses_codex"]')).not.toBeNull();
+  expect(inDialog('[data-swarm-to]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Swarm on: two more agents join To beside the first, each checked in the picker, the badge puts /swarm in the words, and Send carries them as tags', async () => {

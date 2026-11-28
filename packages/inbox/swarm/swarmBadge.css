@@ -15,11 +15,11 @@
 .ib-sw-clip { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
 .ib-sw-clip > * { position: absolute; inset: 0; }
 .ib-sw-offbg { background: color-mix(in oklch, var(--foreground) 7%, transparent); opacity: 0; }
-.ib-sw-on, .ib-sw-look { background: linear-gradient(115deg, oklch(0.90 0.085 305), oklch(0.92 0.07 255) 38%, oklch(0.94 0.075 185) 68%, oklch(0.95 0.09 100)); }
+.ib-sw-on, .ib-sw-look, .ib-apill[data-swarm="on"] { background: linear-gradient(115deg, oklch(0.90 0.085 305), oklch(0.92 0.07 255) 38%, oklch(0.94 0.075 185) 68%, oklch(0.95 0.09 100)); }
 .ib-sw-ring { position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 1px rgb(126 114 231 / 0.45); pointer-events: none; }
 .ib-sw-face { position: relative; display: grid; }
 .ib-sw-lab { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; }
-.ib-sw-lab-on, .ib-sw-look { font-weight: 650; color: oklch(0.30 0.16 285); }
+.ib-sw-lab-on, .ib-sw-look, .ib-apill[data-swarm="on"] { font-weight: 650; color: oklch(0.30 0.16 285); }
 .ib-sw-lab-off { font-weight: 550; color: var(--muted-foreground); opacity: 0; }
 /* "Swarm" centred on its cap height, not its line box (round 3, measured). */
 .ib-sw-word { display: inline-block; text-box: trim-both cap alphabetic; }
@@ -78,9 +78,10 @@
 @keyframes ib-sw-st-c { 0% { transform: translate(0, 0); } 50% { transform: translate(1.5px, 2.5px); } 100% { transform: translate(3px, -1px); } }
 @keyframes ib-sw-tw { 0%, 100% { opacity: 1; transform: scale(1) rotate(0deg); } 50% { opacity: 0.35; transform: scale(0.72) rotate(18deg); } }
 
-/* The on look alone (a swarm thread's line): the badge's face, not a control. */
-.ib-sw-look { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 7px; border-radius: 999px; font-size: 12px;
-  box-shadow: 0 0 0 1px rgb(126 114 231 / 0.45); }
+/* The on look alone (a swarm thread's line): the badge's face, not a control. A phone's To button for several agents
+   (or one) wears it too while Swarm is on (swarm/SwarmToButton.tsx). */
+.ib-sw-look { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 7px; border-radius: 999px; font-size: 12px; }
+.ib-sw-look, .ib-apill[data-swarm="on"] { box-shadow: 0 0 0 1px rgb(126 114 231 / 0.45); }
 
 /* The first-time card (useSwarmTip): it hangs from the badge, its caret at the badge's centre; the badge is its one action. */
 .ib-sw-tip { position: absolute; top: calc(100% + 10px); right: -6px; z-index: 9; padding: 10px 12px 11px; border-radius: 10px;
@@ -99,6 +100,9 @@
    A computer with no room beside the badge but room over it (swarmTipPlace.ts `above`): the same. */
 .pn-inbox[data-phone] .ib-sw-tip, [data-phone] .ib-sw-tip, .ib-sw-tip[data-side="above"] { top: auto; bottom: calc(100% + 10px); transform-origin: calc(100% - 40px) 100%; }
 :is([data-phone] .ib-sw-tip, .ib-sw-tip[data-side="above"])::before { top: auto; bottom: -5px; border-radius: 0 0 2px 0; box-shadow: 1px 1px 0 0 color-mix(in oklch, var(--border) 70%, transparent); }
+/* A phone: the badge is at the head of To's list, so the card hangs under it, over the list. */
+[data-sheet-aside] .ib-sw-tip, .pn-inbox[data-phone] [data-sheet-aside] .ib-sw-tip { top: calc(100% + 10px); bottom: auto; transform-origin: calc(100% - 40px) 0; }
+[data-sheet-aside] .ib-sw-tip::before { top: -5px; bottom: auto; border-radius: 2px 0 0 0; box-shadow: -1px -1px 0 0 color-mix(in oklch, var(--border) 70%, transparent); }
 /* A computer (swarmTipPlace.ts `right`): right of the badge, level with To, its caret pointing left at the badge, so it
    lies over the dialog's edge and not over the words being written. */
 .ib-sw-tip[data-side="right"] { top: calc(50% - 24px); right: auto; left: calc(100% + 10px); transform-origin: 0 24px; }

@@ -536,7 +536,10 @@ test('a phone: the plan card fits the screen, each part in one column', async ({
   await cardShot(page, '12-phone-plan-card');
 });
 
-/** New message to Claude Code, then Codex added, with words; the first-time note answered "show" for this page. */
+/**
+ * New message to Claude Code, then Codex added, with words; the first-time note answered "show" for this page. A phone
+ * adds Codex in To's own list (layout B: one To button in the row); a computer by Add an agent.
+ */
 async function newMessageTwoAgents(page: Page, width: number, height: number) {
   await page.route('**/api/inbox/reveal', async (route) => {
     const body = JSON.parse(route.request().postData() ?? '{}') as { id?: string };
@@ -548,75 +551,71 @@ async function newMessageTwoAgents(page: Page, width: number, height: number) {
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('[data-compose-to]').first();
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+  const phone = width < 768;
+  const row = (session: string) => page.locator(`${phone ? '[data-compose-to-sheet][data-shown] ' : ''}[data-compose-session="${session}"]`).first();
   await to.click();
-  await page.locator(`[data-compose-session="${CLAUDE.session}"]`).first().click();
+  await row(CLAUDE.session).click();
+  await expect(to).toHaveAttribute('data-compose-to', CLAUDE.session);
   await dialog.getByRole('textbox', { name: 'Message' }).fill("Refunds are off by a cent after Bob Tully's rounding change. Claude, find the cause in the ledger. Codex, find every refund that went out wrong and get a replay ready. Don't replay anything until I say so.");
-  await dialog.locator('[data-compose-add-agent]').click();
-  await page.locator(`[data-compose-session="${CODEX.session}"]`).first().click();
+  await (phone ? to : dialog.locator('[data-compose-add-agent]')).click();
+  await row(CODEX.session).click();
+  if (phone) await expect(dialog.locator('.ib-cp-foot [data-swarm-to]')).toHaveAttribute('data-swarm-to', '2');
   return dialog;
 }
 
 type Rect = { left: number; right: number; top: number; bottom: number };
 const overlaps = (a: Rect, b: Rect) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
-// Send is never pushed off a phone's screen, at 390 with the whole row there (Skills and the badge's word). Narrower,
-// what gives way is a stop-gap until the row's design is picked, so only Send and the badge's name are held to here.
+// A phone (layout B): who gets the words is one button in the row. With the paperclip, Skills, the saved check and
+// Send beside it, nothing is cut and nothing scrolls at 390, 360 and 320; "2 agents" keeps its word where it fits
+// (348 px and up, swarm.css) and is the marks and the number below that.
 for (const [width, height] of [[390, 844], [360, 800], [320, 700]] as const) {
-  const whole = width >= 390;
-  test(`a phone ${width} px wide: New message with a second agent and the Swarm badge in its row keeps Send whole on the screen, in one row`, async ({ page }) => {
+  test(`a phone ${width} px wide: New message to two agents has one To button in its row, and the row fits whole`, async ({ page }) => {
     const dialog = await newMessageTwoAgents(page, width, height);
-    const badge = dialog.locator('[data-compose-swarm-line] [data-swarm-badge]');
-    await expect(badge).toBeVisible();
+    const to = dialog.locator('.ib-cp-foot [data-swarm-to]');
+    await expect(to).toBeVisible();
+    await expect(to).toHaveAccessibleName('To: Claude Code and Codex. Change');
+    await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent], .ib-cp-foot [data-compose-also]')).toHaveCount(0);
     // The fullest row: the saved draft's check is in it too.
     await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
-    await expect(badge).toHaveAccessibleName('Swarm');
     const fit = await page.evaluate(() => {
-      const foot = document.querySelector('dialog[data-compose] .ib-cp-foot')!;
-      const send = document.querySelector('dialog[data-compose] [data-compose-send]')!.getBoundingClientRect();
-      const clip = document.querySelector('dialog[data-compose] .ib-cp-foot > .ib-cp-clip')!.getBoundingClientRect();
-      const inner = foot.getBoundingClientRect().right - parseFloat(getComputedStyle(foot).paddingRight);
-      const shown = (selector: string) => {
-        const el = document.querySelector<HTMLElement>(`dialog[data-compose] ${selector}`);
-        return !!el && el.getBoundingClientRect().width > 2;
-      };
+      const d = document.querySelector('dialog[data-compose]')!;
+      const foot = d.querySelector<HTMLElement>('.ib-cp-foot')!;
+      const box = foot.getBoundingClientRect();
+      const inner = { left: box.left + parseFloat(getComputedStyle(foot).paddingLeft), right: box.right - parseFloat(getComputedStyle(foot).paddingRight) };
+      const r = (selector: string) => d.querySelector(selector)!.getBoundingClientRect();
+      const parts = ['.ib-cp-foot > .ib-cp-clip', '[data-compose-skills]', '[data-swarm-to]', '[data-compose-saved]', '[data-compose-send]'].map(r);
+      const send = r('[data-compose-send]');
+      const word = d.querySelector<HTMLElement>('[data-swarm-to] .ib-swto-w')!;
       return {
-        inRow: send.right <= inner + 0.5,
-        onScreen: send.left >= 0 && send.right <= window.innerWidth + 0.5,
+        noScroll: foot.scrollWidth <= foot.clientWidth,
+        inRow: parts.every((p) => p.left >= inner.left - 0.5 && p.right <= inner.right + 0.5 && p.width > 2),
+        apart: parts.every((p, i) => i === 0 || p.left >= parts[i - 1]!.right - 0.5),
+        oneRow: parts.every((p) => Math.abs(p.top + p.height / 2 - (send.top + send.height / 2)) < 1),
         tappable: send.width >= 36 && send.height >= 36,
-        oneRow: Math.abs(send.top + send.height / 2 - (clip.top + clip.height / 2)) < 1,
-        skills: shown('[data-compose-skills]'),
-        word: shown('[data-swarm-badge] .ib-sw-lab-on .ib-sw-word'),
+        count: d.querySelector('[data-swarm-to-count]')!.textContent!.trim().startsWith('2'),
+        word: word.getBoundingClientRect().width > 2,
       };
     });
-    expect(fit).toEqual({ inRow: true, onScreen: true, tappable: true, oneRow: true, ...(whole ? { skills: true, word: true } : { skills: fit.skills, word: fit.word }) });
+    expect(fit).toEqual({ noScroll: true, inRow: true, apart: true, oneRow: true, tappable: true, count: true, word: width >= 348 });
   });
 }
 
-test('a phone: the Swarm badge on, its stars lie on none of the row\'s other controls', async ({ page }) => {
+test("a phone: Swarm is turned on in To's list, and the To button then wears Swarm's look", async ({ page }) => {
   const dialog = await newMessageTwoAgents(page, 390, 844);
-  await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
-  const badge = dialog.locator('[data-compose-swarm-line] [data-swarm-badge]');
+  const to = dialog.locator('.ib-cp-foot [data-swarm-to]');
+  await expect(to).toHaveAttribute('data-swarm', 'off');
+  await to.click();
+  const badge = page.locator('[data-compose-to-sheet][data-shown] [data-swarm-badge]');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveAttribute('aria-pressed', 'false');
   await badge.click();
   await expect(badge).toHaveAttribute('aria-pressed', 'true');
-  // The press writes `/swarm` into the words: the draft's check leaves the row until the pause saves them again.
-  await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
-  const hits = await page.evaluate(() => {
-    const d = document.querySelector('dialog[data-compose]')!;
-    const layer = d.querySelector('.ib-sw-stars')!;
-    const box = layer.getBoundingClientRect();
-    // What the layer shows: its box grown or cut by its clip-path's inset (none: everything).
-    const inset = /^inset\((.*)\)$/.exec(getComputedStyle(layer).clipPath)?.[1]?.split(/\s+/).map(parseFloat);
-    const [t, r = t, b = t, l = r] = inset ?? [-Infinity];
-    const seen = { left: box.left + l!, right: box.right - r!, top: box.top + t!, bottom: box.bottom - b! };
-    const stars = [...d.querySelectorAll('.ib-sw-st')].map((s) => {
-      const a = s.getBoundingClientRect();
-      return { left: Math.max(a.left, seen.left), right: Math.min(a.right, seen.right), top: Math.max(a.top, seen.top), bottom: Math.min(a.bottom, seen.bottom) };
-    }).filter((a) => a.right > a.left && a.bottom > a.top);
-    const others = ['[data-compose-saved]', '[data-compose-add-agent]', '[data-compose-send]', '[data-compose-also]'].map((s) => d.querySelector(s)!.getBoundingClientRect());
-    return { stars: stars.length, others: others.map((o) => ({ left: o.left, right: o.right, top: o.top, bottom: o.bottom })), seen: stars };
-  });
-  expect(hits.stars).toBeGreaterThan(0);
-  expect(hits.seen.filter((star) => hits.others.some((o) => overlaps(star, o)))).toEqual([]);
+  await expect(dialog.getByRole('textbox', { name: 'Message' })).toHaveValue(/\/swarm/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-compose-to-sheet][data-shown]')).toHaveCount(0);
+  await expect(to).toHaveAttribute('data-swarm', 'on');
+  expect(await to.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain('gradient');
 });
 
 // The first-time note opens away from the message box on a computer: it covers none of the words being written.

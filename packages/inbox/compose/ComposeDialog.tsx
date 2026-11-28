@@ -1380,6 +1380,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     after: afterPicker,
     words: body,
     setWords: setBody,
+    to: { selected: toSelected, start: pickStart, pick: pickSession },
   });
 
   const reviewRows = box && (
@@ -1540,8 +1541,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <Icon name="cube" size={20} />
           </button>
         )}
-        {phoneTo}
-        {swarm.phoneLine}
+        {swarm.phoneTo(phoneTo)}
         {phone && noSkills && (
           <span className="ib-cp-hint" data-compose-hint="">
             No skills are installed

@@ -9,7 +9,7 @@
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
  *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ and Enter work from it, as in ToPicker.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
@@ -32,6 +32,7 @@ export function PhoneToSheet({
   machines,
   opensOn,
   checked,
+  aside,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -51,6 +52,8 @@ export function PhoneToSheet({
   opensOn?: string;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
+  /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
+  aside?: ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -106,7 +109,7 @@ export function PhoneToSheet({
   const indexOf = new Map(options.map((o, i) => [o.key, i]));
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }}>
+    <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
       <div className="ib-sheet-body" onKeyDown={onKey}>
         <label className="ib-sheet-filter">
           <Icon name="search" size={18} />
