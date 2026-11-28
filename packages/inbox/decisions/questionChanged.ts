@@ -59,6 +59,16 @@ export function changedCard(ids: readonly string[], refusedPicks: ReadonlySet<st
   return ids.find((id) => refusedPicks.has(id)) ?? ids.find((id) => sent.has(id) && now.get(id)?.revision !== sent.get(id)) ?? ids.find((id) => sent.has(id)) ?? null;
 }
 
+/**
+ * The group's other changed questions, still to show once `shown` has been: each whose held pick was refused there,
+ * and each a refused reply answered (`sent`) at a revision the thread no longer holds. Each later Send or Try again
+ * shows the next, and the group sends only when none is left.
+ */
+export function changedLeft(ids: readonly string[], shown: string, refusedPicks: ReadonlySet<string>, sent: ReadonlyMap<string, number>, thread: InboxThread): string[] {
+  const now = questionsOf(thread);
+  return ids.filter((id) => id !== shown && (refusedPicks.has(id) || (sent.has(id) && now.get(id)?.revision !== sent.get(id))));
+}
+
 /** The queue with these questions (`ids`) as the thread read now holds them: answer, state and revision. */
 export function withThreadQuestions(state: QueueState, thread: InboxThread, ids: Iterable<string>): QueueState {
   const now = questionsOf(thread);

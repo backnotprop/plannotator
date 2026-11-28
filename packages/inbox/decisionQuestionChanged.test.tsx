@@ -367,6 +367,61 @@ test.skipIf(!hasDom)('a held pick Laptop refused before any Send: Send shows tha
   expect(replies.length).toBe(0);
 });
 
+test.skipIf(!hasDom)('Send again on the card it showed, keeping the answer: one reply, with the answer Laptop holds', async () => {
+  await heldSendRefused(conflict(2));
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with Laptop's answer");
+  expect(replies.length).toBe(1);
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => replies.length === 2 && told().startsWith('Sent'), 'the reply, sent');
+  expect(replies[1]!.questions).toEqual([expect.objectContaining({ key: plainKey(), revision: 2 })]);
+  expect(truth[0]!.answer?.selected).toEqual(['No, wait for Monday']);
+});
+
+test.skipIf(!hasDom)('both questions of one message changed: each Send shows the next card, and only then one reply goes', async () => {
+  rememberMachine([T, M, M2, 'prj_1'], LAPTOP);
+  const studioSaw = asked();
+  // Laptop already holds an answer to both, which Studio never heard of.
+  truth = truth.map((q, i) => ({ ...q, state: 'picked', answer: chose(q, i === 0 ? 'No, wait for Monday' : 'Yes, keep it there'), revision: 2 }) as InboxQuestion);
+  away = true;
+  await render(studioSaw);
+  pick('Yes, tonight');
+  await until(() => picks === 1 && prompt() === CHANGE, 'the held pick, and the next card');
+  pick('No, leave it under the filters');
+  await until(() => picks === 2, 'the second held pick');
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => replies.length === 1, 'the held reply');
+  const held = [heldEntry('pick-1', `messages/${M}/picks`), heldEntry('pick-2', `messages/${M}/picks`), heldEntry(replies[0]!.key, `messages/${M}/reply`)];
+  act(() => setOutbox!(new Map(held.map((e) => [e.key, e]))));
+  await until(() => chipSends()[0] !== 'sending', 'the chip waiting for Laptop');
+  away = false;
+  const refusals = [conflict(2), { ...conflict(2), key: truth[1]!.key }, conflict(2)];
+  act(() => setOutbox!(new Map(held.map((e, i) => [e.key, refusedEntry(e, refusals[i])]))));
+  await until(() => tryAgain() !== null, 'Not sent · Try again');
+
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the first question, with Laptop's answer");
+  expect(chipSends()).not.toContain('sending');
+  expect(replies.length).toBe(1);
+
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => prompt() === CHANGE && option('Yes, keep it there')?.checked === true, "the second question, with Laptop's answer");
+  expect(chipSends()).not.toContain('sending');
+  expect(replies.length).toBe(1);
+
+  await until(() => !send().disabled, 'Send');
+  act(() => send().click());
+  await until(() => replies.length === 2 && told().startsWith('Sent'), 'the reply, sent');
+  expect(replies.length).toBe(2);
+  expect(replies[1]!.questions).toEqual([expect.objectContaining({ key: truth[0]!.key, revision: 2 }), expect.objectContaining({ key: truth[1]!.key, revision: 2 })]);
+  expect(truth.map((q) => q.answer?.selected[0])).toEqual(['No, wait for Monday', 'Yes, keep it there']);
+});
+
 test.skipIf(!hasDom)('a pick on the card Try again showed, then Send, sends one reply with that pick', async () => {
   await heldSendRefused(conflict(2));
   act(() => tryAgain()!.click());

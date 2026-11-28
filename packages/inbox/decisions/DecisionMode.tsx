@@ -44,7 +44,7 @@ import { useInboxQueryClient } from '../data/client';
 import { changeThread, putThread, readThread } from '../data/queries/thread';
 import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
-import { QUESTION_CHANGED_WORDS, changedCard, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
+import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
 import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
@@ -691,7 +691,12 @@ export function DecisionMode(props: DecisionModeProps) {
       }
       const waiting = saves.pending();
       setQueue((current) => withThreadQuestions(current, model.thread, ids.filter((i) => !waiting.has(i))));
+      // Only the card shown is seen: the group's other changed questions stay marked, so the next Send shows the next.
+      // (A refused reply's own revisions count only while its chip says so: once a card was shown, the marks do.)
+      const state = sendsRef.current.get(key);
+      const left = changedLeft(ids, id, refusedPicks.current, state?.kind === 'failed' && state.changed ? sent : new Map(), model.thread);
       for (const i of ids) refusedPicks.current.delete(i);
+      for (const i of left) refusedPicks.current.add(i);
       // A chip that failed is waiting again; any other keeps what it says.
       if (sendsRef.current.get(key)?.kind === 'failed') setSend(key, { kind: 'waiting' });
       setError(null);
