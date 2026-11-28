@@ -121,6 +121,8 @@ export interface CommentFiles {
   sending: (images: readonly ImageAttachment[] | undefined) => () => void;
   /** The comment was saved: its files go with it. */
   clear: () => void;
+  /** A comment landed: the files it carried go; any other (ready or still uploading) stays. */
+  forget: (sent: readonly InboxUpload[]) => void;
   /** Files to attach (a drop the card hands over). */
   add: (list: FileList) => void;
 }
@@ -286,6 +288,7 @@ export function useCommentFiles({
       };
     },
     clear: files.reset,
+    forget: (sent) => files.forget(new Set(current().flatMap((file) => (sent.some((upload) => upload.upload_id === file.upload?.upload_id) ? [file.key] : [])))),
     add,
   };
 }

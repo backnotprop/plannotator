@@ -1012,6 +1012,7 @@ packages/inbox/decisionHeldRetry.test.tsx
 packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/settingsReadKeepsFlip.test.tsx
+packages/inbox/heldCommentDurable.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
