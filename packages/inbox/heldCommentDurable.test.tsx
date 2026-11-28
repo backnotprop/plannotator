@@ -27,6 +27,7 @@ import { threadOutbox } from './machines';
 import { clearFileDrafts, fileDraftKey } from './fileCommentDrafts';
 import { INBOX_FILE_SOURCE } from './fileSource';
 import { clearHeldComments, forgetHeldCommentsInMemory, heldComments } from './heldComments';
+import { INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from '@plannotator/core/server-session';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -123,8 +124,11 @@ let answers = new Map<string, { status: number; body: Record<string, unknown> }>
 let laptopStore = new Map<string, InboxAnnotationRecord>();
 /** Every comment POST, in order (a press again of the same write is a POST that queues nothing). */
 let posts: { url: string; body: Record<string, unknown> }[] = [];
-/** How a new write fares: held (`202`), taken or refused at once by Laptop, or this Inbox not reached (offline, a 5xx). */
-let next: 'held' | 'taken' | { refused: string } | 'offline' | 'restarting' = 'held';
+/**
+ * How a new write fares: held (`202`), taken or refused at once by Laptop, this Inbox not reached (offline, a 5xx), or
+ * refused by this Inbox before its outbox (`stale`: it restarted while the page stayed open).
+ */
+let next: 'held' | 'taken' | { refused: string } | 'offline' | 'restarting' | 'stale' = 'held';
 
 const annotationOf = (key: string) => queued.get(key)!.annotation;
 const deliver = (key: string) => {
@@ -233,6 +237,7 @@ beforeEach(() => {
       posts.push({ url, body });
       if (next === 'offline') throw new TypeError('Failed to fetch');
       if (next === 'restarting') return Response.json({ error: 'The Inbox is starting.' }, { status: 503 });
+      if (next === 'stale') return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
       const annotation = body.annotation as Record<string, unknown>;
       // This computer's own file: saved here at once, no key.
       if (typeof body.idempotency_key !== 'string') return Response.json({ annotation: recordOf(annotation) });
@@ -243,10 +248,12 @@ beforeEach(() => {
         if (next === 'taken') deliver(key);
         else if (typeof next === 'object') refuse(key, next.refused, 422);
       }
-      // As the route answers (inbox-machines.ts outboxAnswer): Laptop's own answer once settled, else 202 and the entry.
+      // As the route answers (inbox-machines.ts outboxAnswer): Laptop's own answer once settled, else 202 and the entry,
+      // each saying how the outbox holds it.
       const settled = answers.get(key);
-      if (settled) return Response.json(settled.body, { status: settled.status });
-      return Response.json({ outbox: entry(key), machine: laptop() }, { status: 202 });
+      const headers = { 'X-Plannotator-Outbox': entry(key).state };
+      if (settled) return Response.json(settled.body, { status: settled.status, headers });
+      return Response.json({ outbox: entry(key), machine: laptop() }, { status: 202, headers });
     }
     if (init?.method === 'POST' && url.includes('/markups')) return Response.json({ path: FRAME, name: 'harbor-frame.jpg', url: '/api/inbox/markups/harbor-frame.jpg' });
     if (init?.method === 'POST') return Response.json({});
@@ -591,6 +598,24 @@ test.skipIf(!hasDom)('held, then this Inbox not reached (offline, restarting): a
   expect(idOf(3)).toBe(idOf(0));
   expect(queued.size).toBe(1);
   expect(statusWith(SENDING)).toBe(1);
+});
+
+test.skipIf(!hasDom)("held, then this Inbox refuses a press before its outbox (the page out of date): the write still waits there, so the next press is the same write", async () => {
+  await mount();
+  await typeInto(WORDS);
+  await press();
+  next = 'stale';
+  await press();
+  expect(heldComments(FILE).map((one) => one.key)).toEqual([keyOf(0)]);
+  next = 'held';
+  await reload();
+  expect(box()!.value).toBe(WORDS);
+  await press();
+  expect(keyOf(2)).toBe(keyOf(0));
+  expect(idOf(2)).toBe(idOf(0));
+  expect(queued.size).toBe(1);
+  await landAll();
+  expect(laptopComments()).toBe(1);
 });
 
 test.skipIf(!hasDom)('held, refused while no pane followed it: a press again hears the refusal (its 4xx), and the next press is a new comment', async () => {

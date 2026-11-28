@@ -19,13 +19,17 @@ const newKey = (): string => (typeof crypto.randomUUID === 'function' ? crypto.r
 
 /**
  * The pane's save, after its write failed (`cause`). Held: remembered, and the follow-up (listed once it lands,
- * forgotten once refused) is returned for `useHeldWrite.say`. A 4xx is that write's own answer (a refusal the outbox
- * replays): forgotten. No answer, or a 5xx: it may still be on its way, so it stays remembered.
+ * forgotten once refused) is returned for `useHeldWrite.say`. Forgotten only on the outbox's own answer that the write
+ * under this key ended unsent: its replayed refusal (`X-Plannotator-Outbox: refused`, inbox-machines.ts outboxAnswer)
+ * or a replayed entry that ended otherwise (api.ts post: `not_delivered`, `outbox_cancelled`). Anything else (no
+ * answer, a 5xx, this Inbox's own refusal before the outbox: the page out of date, not linked) says nothing of the
+ * write still waiting there, so it stays remembered.
  */
 export function rowWrote(save: RowSave | undefined, annotation: Annotation, cause: unknown, listed: (record: InboxAnnotationRecord) => void): HeldThen | undefined {
   if (!save) return undefined;
   if (!(cause instanceof InboxHeldError)) {
-    if (cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500) settleHeldComment(save.file, save.key, false);
+    const ended = cause instanceof InboxApiError && (cause.outbox === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
+    if (ended) settleHeldComment(save.file, save.key, false);
     return undefined;
   }
   keepHeldComment(save.file, { annotation, key: save.key, row: save.row, at: Date.now(), boxed: true });
