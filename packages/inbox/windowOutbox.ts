@@ -19,9 +19,10 @@ export function publishWindowOutbox(next: ReadonlyMap<string, OutboxView> | unde
   for (const listener of listeners) listener();
 }
 
-/** Publish `outbox` as the window's while mounted. */
+/** Publish `outbox` as the window's while mounted; once the publisher goes (another page), the window has none, not a stale one. */
 export function usePublishWindowOutbox(outbox: ReadonlyMap<string, OutboxView> | undefined): void {
   useEffect(() => publishWindowOutbox(outbox), [outbox]);
+  useEffect(() => () => publishWindowOutbox(undefined), []);
 }
 
 export function useWindowOutbox(): ReadonlyMap<string, OutboxView> | undefined {

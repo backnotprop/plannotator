@@ -35,7 +35,7 @@ import {
 } from '@plannotator/core/inbox-permission';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { inboxApi } from '../api';
+import { InboxHeldError, inboxApi } from '../api';
 import { AuthorMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
@@ -435,6 +435,8 @@ export function PermissionCard({
 
   /** One answer: the question's own label (or a Deny with words), picked and sent. Unsent-only: a stale window never reopens it. */
   const answer = async (label: string | null, reason?: string, confirmFull = false): Promise<boolean> => {
+    // One answer at a time (the reason's Enter is no button): a second while one is on its way would pick again.
+    if (busy) return false;
     setBusy(true);
     setError(null);
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
@@ -510,8 +512,15 @@ export function PermissionCard({
               void inboxApi
                 .launchStop(run.launch_id, machine?.id ?? null)
                 .then(() => onChanged())
-                .catch(() => setError('Stop did not work; try again.'))
-                .finally(() => setStopping(false));
+                .then(
+                  () => setStopping(false),
+                  (cause: unknown) => {
+                    // Held for the linked computer: a status, as the answers', and Stop busy until it confirms.
+                    if (cause instanceof InboxHeldError) return void held.say(cause, '', { delivered: () => (setStopping(false), void onChanged()), lost: () => setStopping(false) });
+                    setError('Stop did not work; try again.');
+                    setStopping(false);
+                  },
+                );
             }}
           >
             Stop
@@ -533,7 +542,8 @@ export function PermissionCard({
               <span className="pc-strong">Switch this session to Full permissions?</span> {agentNameOf(message.author)} will run commands, edit files and open pages without asking, until this session ends.
             </p>
             <div className="pc-acts">
-              <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={() => setMode('answers')}>
+              {/* Held for hours: going back is always possible (the answers stay busy until it confirms). */}
+              <button type="button" className="ib-btn ib-ghost" disabled={busy && !held.waiting} onClick={() => setMode('answers')}>
                 Cancel
               </button>
               <button type="button" className="ib-btn" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_FULL, undefined, true))} data-perm-full-confirm="">

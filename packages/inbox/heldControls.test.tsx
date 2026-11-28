@@ -7,7 +7,9 @@
  * follow-up (the permission reply with the revision the pick answered, the run read again, the reply moved, the
  * list) missing or done twice once Laptop took it; a refusal there not said in red, or the control left busy after
  * it; a real error said other than as before; a second press while it is on its way sending it again; a held write
- * landing after the control went acting on it.
+ * landing after the control went acting on it. The permission card: its Full permissions confirm stuck while held,
+ * its own Stop said red while held. The PRs card: an Add that lands late posting for a card since open for another
+ * thing. The window's outbox kept after its publisher went.
  *
  * Each control is drawn as the thread pane draws it, inside the scope a ThreadPane gives (HeldScopeContext); fetch
  * is stubbed, no Inbox server. DOM-gated (DOM_TESTS=1), listed in tests/dom-test-list.txt.
@@ -17,6 +19,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxMessageWire, InboxQuestion, InboxRun } from '@plannotator/core/inbox-types';
+import { inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import type { LiveSessionsModel, MachineView, OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 
@@ -66,6 +69,7 @@ beforeEach(() => {
   posts = [];
   heldRoutes = new Map();
   failRoutes = new Map();
+  fullOffered = false;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -131,8 +135,10 @@ const disabled = (selector: string) => document.querySelector<HTMLButtonElement>
 
 // ---- The permission card -------------------------------------------------------------------------------------------
 
+/** The session started with Full permissions allowed, so the card offers them (one test). */
+let fullOffered = false;
 function question(revision: number): InboxQuestion {
-  const asked = inboxPermissionQuestion({ session_id: 'ses_a', tool_name: 'Bash', tool_input: { command: 'bun run build' }, cwd: '/work/fern-api', permission_suggestions: [], permission_mode: 'default' }, { agent: 'Claude Code', folder: '/work/fern-api' });
+  const asked = inboxPermissionQuestion({ session_id: 'ses_a', tool_name: 'Bash', tool_input: { command: 'bun run build' }, cwd: '/work/fern-api', permission_suggestions: [], permission_mode: 'default' }, { agent: 'Claude Code', folder: '/work/fern-api', fullPermissions: fullOffered });
   return {
     key: 'q1', position: 0, kind: 'question', prompt: asked.prompt, context: null,
     choices: asked.choices.map((label) => ({ label, description: null, recommended: false, settled: false })),
@@ -225,6 +231,89 @@ test.skipIf(!hasDom)('permission card, Laptop never answers: the status stays an
   expect(changed).toBe(0);
 });
 
+test.skipIf(!hasDom)("permission card, Full permissions held: the confirm's Cancel still goes back (the card is never stuck there), the answers stay busy, the reply goes once Laptop took it", async () => {
+  heldRoutes.set('/picks', 'kp');
+  fullOffered = true;
+  await mountCard();
+  await click('[data-perm-mode="full"]');
+  expect(!!document.querySelector('[data-perm-confirm-full]')).toBe(true);
+  await click('[data-perm-full-confirm]');
+  expect(postsTo('/picks').length).toBe(1);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(disabled('[data-perm-full-confirm]')).toBe(true);
+  expect(disabled('[data-perm-confirm-full] .ib-ghost')).toBe(false);
+  await click('[data-perm-confirm-full] .ib-ghost');
+  expect(!!document.querySelector('[data-perm-confirm-full]')).toBe(false);
+  expect(disabled('[data-perm="once"]')).toBe(true);
+  expect(statusWith(SENDING)).toBe(1);
+  outbox = new Map([['kp', entry('kp', 'delivered', `messages/${CARD}/picks`, { questions: [question(4)] })]]);
+  await redraw();
+  await settle();
+  expect(postsTo('/reply').length).toBe(1);
+  expect(postsTo('/picks').length).toBe(1);
+});
+
+test.skipIf(!hasDom)('permission card, a Deny with words held: Enter in its words again sends nothing more', async () => {
+  heldRoutes.set('/picks', 'kp');
+  await mountCard();
+  await click('[data-perm="reason"]');
+  const words = document.querySelector<HTMLTextAreaElement>('[data-perm-reason] textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(words, 'Build in the harbor folder.');
+    words.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('[data-perm-deny-send]');
+  expect(postsTo('/picks').length).toBe(1);
+  expect(statusWith(SENDING)).toBe(1);
+  await act(async () => void document.querySelector('[data-perm-reason] textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  await settle();
+  expect(postsTo('/picks').length).toBe(1);
+});
+
+test.skipIf(!hasDom)("permission card's own Stop, held: a status (not \"Stop did not work\"), Stop busy so a second press sends nothing, the answers still usable; once Laptop took it, read again once", async () => {
+  heldRoutes.set('/stop', 'ks');
+  await mountCard();
+  await click('[data-run-stop]');
+  expect(postsTo('/stop').length).toBe(1);
+  expect(errorWith('Stop did not work')).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(disabled('[data-run-stop]')).toBe(true);
+  await click('[data-run-stop]');
+  expect(postsTo('/stop').length).toBe(1);
+  expect(disabled('[data-perm="once"]')).toBe(false);
+  expect(changed).toBe(0);
+  outbox = new Map([['ks', entry('ks', 'delivered', 'launch/lch_1/stop')]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(changed).toBe(1);
+  expect(disabled('[data-run-stop]')).toBe(false);
+  outbox = new Map(outbox);
+  await redraw();
+  expect(changed).toBe(1);
+});
+
+test.skipIf(!hasDom)("permission card's own Stop refused on Laptop: said once in red, Stop usable again", async () => {
+  heldRoutes.set('/stop', 'ks');
+  await mountCard();
+  await click('[data-run-stop]');
+  outbox = new Map([['ks', entry('ks', 'refused', 'launch/lch_1/stop')]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(errorWith(REFUSED)).toBe(1);
+  expect(changed).toBe(0);
+  expect(disabled('[data-run-stop]')).toBe(false);
+});
+
+test.skipIf(!hasDom)("permission card's own Stop, a real error: \"Stop did not work; try again.\" in red, as before, and Stop usable again", async () => {
+  failRoutes.set('/stop', { status: 500, error: 'The session did not stop.' });
+  await mountCard();
+  await click('[data-run-stop]');
+  expect(having('p.ib-error[role="alert"]', 'Stop did not work; try again.').length).toBe(1);
+  expect(statusWith('Stop did not work')).toBe(0);
+  expect(disabled('[data-run-stop]')).toBe(false);
+});
+
 // ---- A run line's Stop ---------------------------------------------------------------------------------------------
 
 const WORKING = { ...RUN, state: 'working' } as InboxRun;
@@ -277,6 +366,20 @@ test.skipIf(!hasDom)("Stop, a real error: the run line's red error, as before, a
   await click('[data-run-stop]');
   expect(document.querySelector('p.ib-error[role="alert"][data-run-error]')?.textContent).toBe('The session did not stop.');
   expect(disabled('[data-run-stop]')).toBe(false);
+});
+
+test.skipIf(!hasDom)('Stop held, then the run line gone: Laptop taking it later acts on nothing', async () => {
+  heldRoutes.set('/stop', 'ks');
+  changed = 0;
+  outbox = new Map();
+  await mount(runLine);
+  await click('[data-run-stop]');
+  await act(async () => root!.render(scoped(outbox, null)));
+  outbox = new Map([['ks', entry('ks', 'delivered', 'launch/lch_1/stop')]]);
+  await act(async () => root!.render(scoped(outbox, null)));
+  await settle();
+  expect(changed).toBe(0);
+  expect(postsTo('/stop').length).toBe(1);
 });
 
 // ---- Send to another session ---------------------------------------------------------------------------------------
@@ -342,6 +445,18 @@ test.skipIf(!hasDom)('Send to another session, a real error: its red line as bef
   expect(having('.ib-route-error[role="alert"]', 'That session ended.').length).toBe(1);
   expect(reloads).toBe(before + 1);
   expect(disabled('[data-readdress-send]')).toBe(false);
+});
+
+test.skipIf(!hasDom)('Send to another session held, then the form gone: Laptop taking it later moves nothing here', async () => {
+  heldRoutes.set('/to', 'km');
+  await openSendTo();
+  await click('[data-readdress-send]');
+  await act(async () => root!.render(scoped(outbox, null)));
+  outbox = new Map([['km', entry('km', 'delivered', `messages/${REPLY}/to`)]]);
+  await act(async () => root!.render(scoped(outbox, null)));
+  await settle();
+  expect(moved).toBe(0);
+  expect(postsTo('/to').length).toBe(1);
 });
 
 // ---- A thread's PRs ------------------------------------------------------------------------------------------------
@@ -438,4 +553,87 @@ test.skipIf(!hasDom)("a list row's PRs card (no thread pane around it, so no sco
   } finally {
     act(() => publishWindowOutbox(undefined));
   }
+});
+
+test.skipIf(!hasDom)("a thread's PRs held, then the card closed: Laptop taking it later acts on nothing in the card", async () => {
+  heldRoutes.set('/pulls', 'kr');
+  answers = [];
+  outbox = new Map();
+  await mount(pullsCard);
+  await typeRef('harbor/fern-api#12');
+  await click('[data-pr-add]');
+  await act(async () => root!.render(scoped(outbox, null)));
+  outbox = new Map([['kr', entry('kr', 'delivered', `threads/${THREAD}/pulls`, { pulls: [], groups: [], removed: [] })]]);
+  await act(async () => root!.render(scoped(outbox, null)));
+  await settle();
+  expect(answers.length).toBe(0);
+  expect(postsTo('/pulls').length).toBe(1);
+});
+
+/** The PRs card opened to add a PR and post the decisions on it (the ⋯ menu's "add, then post"). */
+let posted: string[] = [];
+let closed = 0;
+let postNow = true;
+const postCard = () => scoped(outbox, <PullsCard threadId={THREAD} answer={{ pulls: [], groups: [], removed: [] }} onAnswer={(next) => void answers.push(next)} sheet={false} onClose={() => void (closed += 1)} adding postOnAdd={postNow} onPost={(ref) => void posted.push(ref)} />);
+const addedPull = () => {
+  const parsed = parseInboxThreadPullRef('harbor/fern-api#12');
+  if (!('key' in parsed)) throw new Error('ref');
+  const pull = inboxThreadPullWire({ id: `${THREAD}:${parsed.key}`, project_id: 'prj_far', thread_id: THREAD, pull: parsed.key, url: parsed.url, added_by: { kind: 'person' }, added_at: '2026-11-20T10:55:00.000Z', state: 'open', title: 'Retry in the harbor client', base: 'main', head: 'retry', read_at: null } as Parameters<typeof inboxThreadPullWire>[0]);
+  return { pulls: [pull], groups: inboxThreadPullGroups([pull]), removed: [] };
+};
+async function addToPost() {
+  heldRoutes.set('/pulls', 'kr');
+  answers = [];
+  posted = [];
+  closed = 0;
+  postNow = true;
+  outbox = new Map();
+  await mount(postCard);
+  await typeRef('harbor/fern-api#12');
+  await click('[data-pr-add]');
+  expect(statusWith(SENDING)).toBe(1);
+  expect(posted.length).toBe(0);
+}
+
+test.skipIf(!hasDom)('a PR added to post on it, held, the card still open for that: once Laptop took it, the post goes once', async () => {
+  await addToPost();
+  outbox = new Map([['kr', entry('kr', 'delivered', `threads/${THREAD}/pulls`, addedPull())]]);
+  await redraw();
+  expect(posted).toEqual(['harbor/fern-api#12']);
+  expect(closed).toBe(1);
+  outbox = new Map(outbox);
+  await redraw();
+  expect(posted.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('a PR added to post on it, held, the card since open for something else: once Laptop took it, the list updates but no post opens and the card stays', async () => {
+  await addToPost();
+  postNow = false;
+  await redraw();
+  outbox = new Map([['kr', entry('kr', 'delivered', `threads/${THREAD}/pulls`, addedPull())]]);
+  await redraw();
+  expect(answers.length).toBe(1);
+  expect(posted.length).toBe(0);
+  expect(closed).toBe(0);
+});
+
+test.skipIf(!hasDom)("the window's outbox once its publisher (the thread panes) is gone: none, not the last one", async () => {
+  const { usePublishWindowOutbox, useWindowOutbox } = await import('./windowOutbox');
+  const Publisher = ({ map }: { map: ReadonlyMap<string, OutboxView> }) => (usePublishWindowOutbox(map), null);
+  const Reader = () => {
+    const value = useWindowOutbox();
+    return <i data-window-outbox={value ? String(value.size) : 'none'} />;
+  };
+  const read = () => document.querySelector('[data-window-outbox]')!.getAttribute('data-window-outbox');
+  const map = new Map([['kr', entry('kr', 'queued', `threads/${THREAD}/pulls`)]]);
+  await mount(() => (
+    <>
+      <Publisher map={map} />
+      <Reader />
+    </>
+  ));
+  expect(read()).toBe('1');
+  await act(async () => root!.render(<Reader />));
+  await settle();
+  expect(read()).toBe('none');
 });

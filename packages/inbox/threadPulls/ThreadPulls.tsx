@@ -541,6 +541,11 @@ export function PullsCard({
   }, [adding]);
   // While a change is on its way to the linked computer the buttons stay busy: a second press would send it again.
   const locked = busy || held.waiting;
+  // What the card is open for now: an Add that lands late posts only if it is still open for that post.
+  const live = useRef({ postOnAdd, onPost, onClose });
+  live.current = { postOnAdd, onPost, onClose };
+  const opened = useRef(0);
+  useEffect(() => void (opened.current += 1), [adding, postOnAdd]);
   /** One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it). */
   const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}) => {
     if (locked) return;
@@ -567,15 +572,17 @@ export function PullsCard({
     const refs = text.split(/[\s,]+/).filter(Boolean);
     if (refs.length === 0) return;
     const before = new Set((answer?.pulls ?? []).map((pull) => pull.pull));
+    const pressed = opened.current;
     await change({ add: refs }, (next) => {
+      const now = live.current;
       // Words typed since (a change that landed late) stay.
       setText((now) => (now === typed ? '' : now));
       setRemoved(null);
       // Added to post on it: the post goes on the first PR that is new here (or the one named, already on the thread).
       const target = next.pulls.find((pull) => !before.has(pull.pull)) ?? next.pulls.find((pull) => refs.includes(pull.ref));
-      if (postOnAdd && onPost && target) {
-        onPost(target.ref);
-        onClose();
+      if (pressed === opened.current && now.postOnAdd && now.onPost && target) {
+        now.onPost(target.ref);
+        now.onClose();
       }
     });
   };
