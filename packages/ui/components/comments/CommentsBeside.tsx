@@ -390,6 +390,7 @@ export const CommentsBeside = memo(function CommentsBeside({
   const layerRef = useRef<HTMLDivElement | null>(null);
   const naturalPadding = useRef<{ readonly at: string; readonly frame: HTMLElement | null; readonly value: number } | null>(null);
   const held = useRef<{ readonly element: HTMLElement; readonly beside: boolean } | null>(null);
+  const railHeld = useRef<{ readonly element: HTMLElement; readonly wanted: boolean } | null>(null);
   const painted = useRef<ReadonlyMap<string, readonly HTMLElement[]>>(new Map());
   const litNow = useRef<ReadonlyMap<HTMLElement, string>>(new Map());
   const [measure, setMeasure] = useState<Measure>(NO_MEASURE);
@@ -482,13 +483,19 @@ export const CommentsBeside = memo(function CommentsBeside({
     }
     held.current = { element: scrollViewport, beside: geometry.mode === 'beside' };
     const closedWidth = pageWidth + railRoom;
-    const railClosed = besideGeometry(closedWidth, textWidth, padding);
+    let railClosed = besideGeometry(closedWidth, textWidth, padding);
+    if (railClosed.mode === 'sheet' && railHeld.current?.element === scrollViewport && railHeld.current.wanted) {
+      // The same hold for the rail: a rail asked to close is not told it is free because the gutter's scrollbar
+      // took a few px, or a host that reopens it on that would close and open it in a loop.
+      railClosed = besideGeometry(closedWidth + BESIDE_HOLD, textWidth, padding);
+    }
     const railOpen = besideGeometry(closedWidth - railGain, textWidth, padding);
     const wanted =
       !none &&
       !phone &&
       railClosed.mode === 'beside' &&
       (current.list ? railOpen.mode !== 'beside' : railOpen.crowded);
+    railHeld.current = { element: scrollViewport, wanted };
     const contentTop = Math.round(contentRect.top + offset);
 
     // Every write.

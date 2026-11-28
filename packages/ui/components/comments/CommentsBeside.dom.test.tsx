@@ -212,6 +212,8 @@ interface RailNotes {
   asks: boolean[];
   width: number;
   gained: number;
+  /** A host that acts on the ask. */
+  onAsk?: (wanted: boolean) => void;
 }
 const railNotes = (): RailNotes => ({ asks: [], width: 0, gained: 0 });
 const asked = (rail: RailNotes) => rail.asks[rail.asks.length - 1] ?? false;
@@ -268,6 +270,7 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
   const ask = useCallback(
     (wanted: boolean) => {
       notes?.asks.push(wanted);
+      notes?.onAsk?.(wanted);
       if (!wanted) setOverruled(false);
     },
     [notes],
@@ -613,6 +616,22 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
       rail.width = width;
       await resizeTo(closed - width);
     }
+    expect(mode()).toBe('beside');
+    expect(timesAsked(rail)).toBe(1);
+    expect(rail.asks.slice(rail.asks.indexOf(true)).includes(false)).toBe(false);
+  });
+
+  test('a host that reopens its rail as soon as it is told it is free is not sent round in a loop when the gutter brings a scrollbar at the width where cards just fit', async () => {
+    scrollbar = 15;
+    const rail = railNotes();
+    rail.width = 264;
+    rail.gained = 264;
+    rail.onAsk = (wanted) => {
+      rail.width = wanted ? 0 : 264;
+      pageWidth = THRESHOLD - rail.width;
+    };
+    await open({ threads: three(), rail }, { marks, width: THRESHOLD - 264 });
+    for (let turn = 0; turn < 10; turn += 1) await measureAgain();
     expect(mode()).toBe('beside');
     expect(timesAsked(rail)).toBe(1);
     expect(rail.asks.slice(rail.asks.indexOf(true)).includes(false)).toBe(false);
