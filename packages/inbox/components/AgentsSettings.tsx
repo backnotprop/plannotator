@@ -7,6 +7,7 @@ import {
   type InboxAgentsModel,
   type InboxCodexAccount,
   type InboxHostSessions,
+  type InboxNoteAgentId,
   type InboxOpenSession,
   type InboxToolHostId,
 } from '@plannotator/core/inbox-types';
@@ -970,7 +971,7 @@ export function AgentsSettings({
           <AgentGroup
             // Code review only sends no reminder at session start (reviewOnly.ts): no switch that would read off and snap back.
             row={reviewOnly ? { ...row, reminder: null } : row}
-            noteText={model.note_text}
+            noteText={model.note_texts?.[row.id as InboxNoteAgentId] ?? model.note_text}
             pending={pending}
             busy={busy.has(row.id)}
             settling={model.connecting}
