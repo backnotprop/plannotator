@@ -26,8 +26,8 @@ export interface ReferencedCommentQueue {
   retry: () => Promise<boolean>;
   /** The held write landed (with the ids its answer names): the attachment, or the first waiting comment, kept and never sent again; the rest go on. */
   landed: (ids: { attachment: string | null; annotation: string | null }) => Promise<boolean>;
-  /** The held write did not land: Try again sends it again. */
-  resume: () => void;
+  /** The held write did not land: Try again sends it again. Every comment not kept (one made while it waited too). */
+  resume: () => object[];
 }
 
 interface Waiting {
@@ -101,6 +101,9 @@ export function referencedCommentQueue(steps: ReferencedCommentSteps): Reference
       }
       return run();
     },
-    resume: () => void (paused = false),
+    resume: () => {
+      paused = false;
+      return waiting.map((item) => item.annotation);
+    },
   };
 }

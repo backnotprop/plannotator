@@ -115,7 +115,7 @@ function ReferencedFile({
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
-  const queueRef = useRef<Pick<ReturnType<typeof referencedCommentQueue>, 'landed' | 'resume'>>({ landed: async () => false, resume: () => {} });
+  const queueRef = useRef<Pick<ReturnType<typeof referencedCommentQueue>, 'landed' | 'resume'>>({ landed: async () => false, resume: () => [] });
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId }), [threadId, fileRef.messageId]);
   const key = `${fileRef.messageId}\u0000${fileRef.path}`;
   const attachedRef = useRef(onAttached);
@@ -179,7 +179,7 @@ function ReferencedFile({
             const named = answer as { attachment?: { id?: string }; annotation?: { id?: string } } | null;
             return { attachment: named?.attachment?.id ?? null, annotation: named?.annotation?.id ?? null };
           };
-          held.say(cause, 'The annotation was not saved.', { delivered: (answer) => void queueRef.current.landed(ids(answer)), lost: () => queueRef.current.resume() });
+          held.say(cause, 'The annotation was not saved.', { delivered: (answer) => void queueRef.current.landed(ids(answer)), lost: () => setUnsaved(queueRef.current.resume()) });
           setUnsaved(left);
         },
         held: (cause) => cause instanceof InboxHeldError,

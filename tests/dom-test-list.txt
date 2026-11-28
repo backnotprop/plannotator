@@ -1014,3 +1014,4 @@ packages/inbox/guideHeldStatus.test.tsx
 packages/inbox/heldCommentKept.test.tsx
 packages/inbox/heldControls.test.tsx
 packages/inbox/heldTakeBack.test.tsx
+packages/inbox/referencedFileHeld.test.tsx
