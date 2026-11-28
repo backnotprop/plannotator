@@ -579,12 +579,19 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live]);
 
+  // A verdict pressed while a comment of this review (or its removal) is on its way to the linked computer: kept,
+  // with its status on the save line, and sent once nothing is on its way, carrying that comment's words. A refusal
+  // there (`refusals` moved) or another failure meanwhile drops it: the line says why, and the person presses again.
+  const [kept, setKept] = useState<{ id: DecisionActionId; note?: string; choice?: RouteState; refusals: number } | null>(null);
   // The verdict: one reply to the review's message, its comments (as the review app exports them) after the words.
   const sendVerdict = useCallback(
-    async (id: DecisionActionId, note?: string, choice?: RouteState) => {
-      if (sending || !snapshot) return;
+    async (id: DecisionActionId, note?: string, choice?: RouteState, again?: number) => {
+      if ((sending && again === undefined) || !snapshot) return;
+      const refusals = again ?? held.refusals.current;
+      const keep = () => setKept({ id, ...(note !== undefined ? { note } : {}), ...(choice ? { choice } : {}), refusals });
       if (!choice && askerEnded && anyOtherLive && asking) {
         routed.current = { id, ...(note !== undefined ? { note } : {}) };
+        setSending(false);
         setSendError(null);
         setRoute((current) => mergeRouteRows({ ...current, open: true, error: null, focus: current.focus + 1 }, asking, live));
         return;
@@ -597,6 +604,11 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
       const plan = verdictOf(id, records.length > 0);
       setSending(true);
       setSendError(null);
+      if (held.waiting) {
+        setSaveError(held.line);
+        keep();
+        return;
+      }
       const commentWrites = watchCommentWrites();
       try {
         // As a reply's Send does (Thread.tsx): a verdict that carries the comments carries one still saving too, and
@@ -606,7 +618,8 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
         if (failed) {
           if (!mounted.current) return;
           // One still on its way to the linked computer keeps its status line; the verdict waits for it.
-          if (!failed.held) setSendError(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
+          if (failed.held) return keep();
+          setSendError(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
           setSending(false);
           return;
         }
@@ -642,8 +655,16 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
         commentWrites.stop();
       }
     },
-    [sending, snapshot, records, setRecords, message.id, message.guide?.title, thread.thread_id, onSent, onBack, askerEnded, anyOtherLive, asking, live],
+    [sending, snapshot, records, setRecords, message.id, message.guide?.title, thread.thread_id, onSent, onBack, askerEnded, anyOtherLive, asking, live, held.waiting, held.line],
   );
+  useEffect(() => {
+    if (!kept || held.waiting) return;
+    setKept(null);
+    if (held.refusals.current !== kept.refusals || saveError !== null) setSending(false);
+    else void sendVerdict(kept.id, kept.note, kept.choice, kept.refusals);
+    // Only nothing being on its way any more runs it, with the comments as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kept, held.waiting]);
   const spec = useMemo(
     () => buildDecisionSpec({ app: 'review', gate: true, count: comments.length, hasFeedback: comments.length > 0, approvalNotesSupported: true }),
     [comments.length],

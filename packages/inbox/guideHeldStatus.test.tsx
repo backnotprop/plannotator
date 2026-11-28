@@ -105,6 +105,8 @@ let saveMode: 'held' | 'kept' = 'held';
 let gate: Promise<void> | null = null;
 /** Every other POST, by path, in order. */
 let others: string[] = [];
+/** Each verdict's body, as sent. */
+let replies: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -113,6 +115,7 @@ beforeEach(() => {
   saves = [];
   written = [];
   others = [];
+  replies = [];
   saveMode = 'held';
   gate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -127,6 +130,7 @@ beforeEach(() => {
     }
     if (init?.method === 'POST') {
       others.push(path);
+      if (path.endsWith('/reply')) replies.push(String(init.body));
       // Laptop is away: a removal and the verdict wait in the outbox.
       if (path.endsWith('/remove') || path.endsWith('/reply')) return Response.json({ outbox: { ...entry(`k${others.length + 1}`, 'queued'), route: path.replace(/^.*\/m\/[^/]+\//, '') }, machine: laptop() }, { status: 202 });
       return Response.json({});
@@ -274,19 +278,102 @@ test.skipIf(!hasDom)('Approve, discard 1 comment… while Laptop is away: the he
   expect(sent).toBe(1);
 });
 
-test.skipIf(!hasDom)("a comment still on its way when Approve is pressed: its status stays, not \"The comment was not saved.\", and the verdict waits", async () => {
+const WORDS = 'Split the guard and the retry into two PRs.';
+const approve = async () => act(async () => document.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+const landed = () => new Map([['k1', { ...entry('k1', 'delivered'), answer: keptOnLaptop(written[0]!) }]]);
+/** The verdict waiting: the comment's status only, nothing red, nothing sent. */
+const waits = () => {
+  expect(statusWith(SENDING)).toBe(1);
+  expect(errorWith('The comment was not saved.')).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(replies.length).toBe(0);
+  expect(sent).toBe(0);
+};
+
+test.skipIf(!hasDom)('a comment still on its way when Approve is pressed: its status stays, the verdict waits, then goes once with its words', async () => {
   await render();
   let open = () => {};
   gate = new Promise<void>((done) => (open = done));
-  await comment('Split the guard and the retry into two PRs.');
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+  await comment(WORDS);
+  await approve();
   open();
   await settle();
   await settle();
-  expect(errorWith('The comment was not saved.')).toBe(0);
-  expect(statusWith(SENDING)).toBe(1);
-  expect(others.filter((p) => p.endsWith('/reply')).length).toBe(0);
+  waits();
+  await frame(landed());
+  expect(replies.length).toBe(1);
+  expect(replies[0]!.includes(WORDS)).toBe(true);
+  expect(sent).toBe(1);
+  await frame(landed());
+  expect(replies.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('Approve pressed after a comment was held: kept until Laptop takes the comment, sent once with its words; a second press sends nothing more', async () => {
+  await render();
+  await comment(WORDS);
+  await approve();
+  await settle();
+  waits();
+  await approve();
+  await settle();
+  waits();
+  await frame(landed());
+  expect(replies.length).toBe(1);
+  expect(replies[0]!.includes(WORDS)).toBe(true);
+  expect(sent).toBe(1);
+});
+
+test.skipIf(!hasDom)('the held comment refused on Laptop: the verdict is not sent, the refusal is said once, and Approve can be pressed again', async () => {
+  await render();
+  await comment(WORDS);
+  await approve();
+  await settle();
+  waits();
+  await frame(new Map([['k1', entry('k1', 'refused')]]));
+  expect(replies.length).toBe(0);
   expect(sent).toBe(0);
+  expect(errorWith(REFUSED)).toBe(1);
+  expect(statusWith(SENDING)).toBe(0);
+  expect(document.querySelector<HTMLButtonElement>('[data-decision-primary]')!.disabled).toBe(false);
+  await approve();
+  await settle();
+  expect(replies.length).toBe(1);
+  expect(sent).toBe(1);
+});
+
+test.skipIf(!hasDom)('leaving the review while the verdict waits: nothing is sent and nothing throws', async () => {
+  await render();
+  await comment(WORDS);
+  await approve();
+  await settle();
+  waits();
+  act(() => root!.unmount());
+  root = null;
+  host?.remove();
+  await settle();
+  expect(replies.length).toBe(0);
+  expect(sent).toBe(0);
+  await render();
+  expect(document.querySelector<HTMLButtonElement>('[data-decision-primary]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)('a removal held when Approve is pressed: the verdict waits for it, then goes once without the removed comment', async () => {
+  saveMode = 'kept';
+  await render();
+  await comment(WORDS);
+  const remove = document.querySelector<HTMLButtonElement>('button[title="Delete annotation"]');
+  expect(remove).not.toBeNull();
+  await act(async () => remove!.click());
+  await settle();
+  expect(others.filter((p) => p.endsWith('/remove')).length).toBe(1);
+  await approve();
+  await settle();
+  expect(replies.length).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  await frame(new Map([['k2', entry('k2', 'delivered')]]));
+  expect(replies.length).toBe(1);
+  expect(replies[0]!.includes(WORDS)).toBe(false);
+  expect(sent).toBe(1);
 });
 
 test.skipIf(!hasDom)('a real failure of the reviewed tick: said in red, as before', async () => {

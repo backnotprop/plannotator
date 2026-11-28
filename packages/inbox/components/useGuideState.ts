@@ -134,13 +134,12 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire, ou
   const remove = useCallback((id: string) => {
     setSaveError(null);
     localWrites.current += 1;
-    inboxApi.removeAnnotation(id).then(
-      () => {
-        localWrites.current += 1;
-        setRecords((list) => list.filter((r) => r.id !== id));
-      },
-      (cause: unknown) => void held.say(cause, 'The comment was not removed.'),
-    );
+    const gone = () => {
+      localWrites.current += 1;
+      setRecords((list) => list.filter((r) => r.id !== id));
+    };
+    // Held for the linked computer: gone from the list once it took it (a verdict sent after must not carry it).
+    inboxApi.removeAnnotation(id).then(gone, (cause: unknown) => void held.say(cause, 'The comment was not removed.', { delivered: gone }));
   }, []);
   const edit = (id: string, updates: Partial<CodeAnnotation>) => {
     const before = comments.find((c) => c.id === id);

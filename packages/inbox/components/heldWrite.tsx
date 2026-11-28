@@ -66,6 +66,8 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
   const [helds, setHelds] = useState<readonly Held[]>([]);
   const now = useRef({ thread, shown });
   now.current = { thread, shown };
+  /** How many held writes did not land (refused there, or never sent), since the pane opened. */
+  const refusals = useRef(0);
   const last = useRef({ helds, setLine });
   last.current = { helds, setLine };
   // Another thread: the last one's held writes are not this one's, and their words leave the line (a line kept per
@@ -102,7 +104,10 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
         // Its answer's ids are that computer's, as a write answered at once (api.ts post).
         if (entry) rememberMachine(idsIn(entry.answer), entry.machine);
         one.then.delivered?.(entry?.answer);
-      } else one.then.lost?.();
+      } else {
+        refusals.current += 1;
+        one.then.lost?.();
+      }
     }
   }, [entries, helds, machine, setLine]);
   /** The line from a write's failure; true when it was held (on its way, not failed). */
@@ -134,5 +139,6 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
     );
   };
   const scope = useMemo<HeldScope>(() => ({ entries, shown, machine, thread }), [entries, shown, machine, thread]);
-  return { say, isHeld, live, view, scope, waiting: helds.length > 0, machine: shownMachine };
+  /** `line`: the latest one's words, while any is on its way (as `say` set them). */
+  return { say, isHeld, live, view, scope, waiting: helds.length > 0, machine: shownMachine, refusals, line: helds[helds.length - 1]?.for ?? null };
 }
