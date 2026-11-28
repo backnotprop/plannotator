@@ -313,7 +313,7 @@ test.skipIf(!hasDom)("Send now refused on Laptop: said once, by the thread's own
 });
 
 test.skipIf(!hasDom)("another thread in the same pane: the last thread's held Send now neither acts there nor comes back red", async () => {
-  const other: InboxThread = { ...threadOf({ reply: true }), thread_id: 'msg_01KHELDPANESTATUS0000000B1', messages: threadOf({ reply: true }).messages.map((m) => ({ ...m, id: `${m.id.slice(0, -1)}9`, thread_id: 'msg_01KHELDPANESTATUS0000000B1', reply_to: m.reply_to ? 'msg_01KHELDPANESTATUS0000000B1' : null })) };
+  const other: InboxThread = { ...threadOf({ reply: true }), thread_id: 'msg_01KHELDPANESTATUS0000000B1', messages: threadOf({ reply: true }).messages.map((m, at) => ({ ...m, id: `${m.id.slice(0, -2)}9${at}`, thread_id: 'msg_01KHELDPANESTATUS0000000B1', reply_to: m.reply_to ? 'msg_01KHELDPANESTATUS0000000B1' : null })) };
   rememberMachine([M1, REPLY, other.thread_id, ...other.messages.map((m) => m.id)], LAPTOP_ID);
   heldRoutes.set('/send-now', 'k2');
   let changed = 0;
