@@ -38,7 +38,8 @@ export interface BesideThread {
 
 /**
  * A side rail of the host's that can give way when the cards need its room.
- * Keep the object stable: `useOverruled` is called as a hook on every render.
+ * Plain values and functions: the host may pass it on one render and leave it
+ * out on the next. Keep `ask` the same function between renders.
  */
 export interface BesideRail {
   /** The width the rail takes from the page right now (0 when closed), measured from the scroll element. */
@@ -47,18 +48,16 @@ export interface BesideRail {
   gain(): number;
   /** Ask the rail to close (`true`) or say it is free to come back (`false`). */
   ask(wanted: boolean): void;
-  /** The reader opened the rail by hand while it was asked to stay closed. */
-  overruled(): boolean;
-  /** `overruled` as a hook, so the layout hears of it. */
-  useOverruled(): boolean;
+  /** The reader opened the rail by hand while it was asked to stay closed. The host reads this from its own
+   *  state and passes the value; when it turns true the layout calls `onGiveWay` and stops asking. */
+  overruled: boolean;
 }
 
 const NO_RAIL: BesideRail = {
   roomNow: () => 0,
   gain: () => 0,
   ask: () => {},
-  overruled: () => false,
-  useOverruled: () => false,
+  overruled: false,
 };
 
 /** Where the layout finds the page's parts inside `scrollViewport` (CSS selectors). */
@@ -163,8 +162,11 @@ export interface CommentsBesideProps {
   /** Draws the bottom sheet that holds the selected thread when there is no room beside the text. The sheet is
    *  the host's own; without this nothing is drawn in `sheet` mode and the host shows the selection its own way. */
   renderSheet?(sheet: BesideSheetSlot): ReactNode;
-  /** The layout wants this much room (`arrangement="list"` writes none itself, see below), or gives it back. */
-  onRoomChange?(room: { gutter: number; tight: boolean }): void;
+  /** `arrangement="list"` only. The list in the margin needs `gutter` px kept free at the right of the scroll
+   *  element, which the layout does not write itself: the host keeps it with a class on the scroll element or a
+   *  wrapper of its own, never with inline padding on the scroll element. Called with 0 when the list needs no
+   *  room (above the text on a phone, no threads), on leaving the list and on unmount. Never called in `beside`. */
+  onRoomChange?(room: { gutter: number }): void;
   /** The layout scrolls the page to a selected thread's words itself (`true`), so the host's viewer should not
    *  also centre them; `false` when it stops, and on unmount. */
   onOwnScrollChange?(owns: boolean): void;
@@ -179,6 +181,9 @@ const LIT = 'data-comment-lit';
 const MARK_SELECTOR = `[${ANCHOR}], [data-bind-id], [data-highlight-id], [data-highlight-id-extra]`;
 const QUOTE_SELECTOR = '[data-annotation-quote]';
 const MUTATION_SYNC_MS = 150;
+/** How much narrower than the width that gave the cards room the page may get before they leave it. */
+export const BESIDE_HOLD = 24;
+const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 const PHONE_BELOW = 768;
 const SHEET_TEXT_SHARE = 0.4;
 const CARD_LIFT = 10;
@@ -308,20 +313,30 @@ const ThreadSlot = memo(function ThreadSlot({
  * - Both arrangements: `rail.ask(...)`, ended with `rail.ask(false)`.
  * - `beside` only: one element appended to the scroll element
  *   (`data-comments-beside-host`, `display: contents`) that holds the
- *   cards, `padding-right` (the gutter) inline on the scroll element, `data-comments-tight` on the content's wrapper, and a `resize`
- *   event on `window` each time either changes, so that the host's measured
- *   parts follow. In `sheet` mode with a sheet, `padding-bottom` inline on
- *   the scroll element while the sheet covers the words. The inline values
- *   that were there before are put back.
+ *   cards, `padding-right` (the gutter) inline on the scroll element,
+ *   `data-comments-tight` on the content's wrapper, and a `resize` event on
+ *   `window` each time the gutter or the tight mark is put on or taken off
+ *   (also when the arrangement turns to `list` and on unmount), so that the
+ *   host's measured parts follow. In `sheet` mode with a sheet,
+ *   `padding-bottom` inline on the scroll element while the sheet covers
+ *   the words. An inline value that was there before is put back; one the
+ *   host wrote in the meantime is left alone.
  * - `list` only: one element prepended to the scroll element
  *   (`data-comments-list-host`, `margin` or `top`) that holds the list. No
- *   padding is written and no `resize` is sent: the host keeps the room the
- *   list needs at the right of the scroll element itself, told through
- *   `onRoomChange` (the list is drawn over the scroll element's right
- *   padding, or over its right edge when it has none).
+ *   padding is written and no `resize` is sent. The host keeps the room the
+ *   list needs at the right of the scroll element, told through
+ *   `onRoomChange`: a class on the scroll element or a wrapper of its own,
+ *   not inline padding. The list is drawn over the scroll element's right
+ *   padding, or over its right edge when it has none.
  *
- * While mounted, do not write `padding-right` or `padding-bottom` inline on
- * the scroll element.
+ * Until the page has been measured once nothing is drawn, the sheet stays
+ * closed and no own scroll is reported. Once cards are beside the text they
+ * stay there until the page is `BESIDE_HOLD` px narrower than the width that
+ * brought them, so a scrollbar that comes and goes with the gutter does not
+ * flip the layout.
+ *
+ * One layout per scroll element: two instances on the same element write
+ * over each other's marks and padding, and that is not supported.
  */
 export const CommentsBeside = memo(function CommentsBeside({
   threads,
@@ -347,7 +362,7 @@ export const CommentsBeside = memo(function CommentsBeside({
   labels,
 }: CommentsBesideProps) {
   const words = useMemo(() => ({ ...DEFAULT_LABELS, ...labels }), [labels]);
-  const railInsisted = rail.useOverruled();
+  const railInsisted = rail.overruled;
   useEffect(() => {
     if (railInsisted) onGiveWay?.();
   }, [railInsisted, onGiveWay]);
@@ -373,7 +388,10 @@ export const CommentsBeside = memo(function CommentsBeside({
   const [litId, setLitId] = useState<string | null>(null);
 
   const layerRef = useRef<HTMLDivElement | null>(null);
-  const naturalPadding = useRef<{ readonly at: string; readonly value: number } | null>(null);
+  const naturalPadding = useRef<{ readonly at: string; readonly frame: HTMLElement | null; readonly value: number } | null>(null);
+  const held = useRef<{ readonly element: HTMLElement; readonly beside: boolean } | null>(null);
+  const painted = useRef<ReadonlyMap<string, readonly HTMLElement[]>>(new Map());
+  const litNow = useRef<ReadonlyMap<HTMLElement, string>>(new Map());
   const [measure, setMeasure] = useState<Measure>(NO_MEASURE);
   const latest = {
     open,
@@ -394,6 +412,20 @@ export const CommentsBeside = memo(function CommentsBeside({
   const surfaceSelector = selectors?.surface ?? DEFAULT_SELECTORS.surface;
   const headerSelector = selectors?.header ?? DEFAULT_SELECTORS.header;
 
+  // Lights the marks of the pointed-at and the selected thread, from the marks the last measure found. Writes
+  // only: pointing from card to card measures nothing.
+  const relight = useCallback(() => {
+    const current = live.current;
+    const want = new Map<HTMLElement, string>();
+    if (current.litId !== null) for (const mark of painted.current.get(current.litId) ?? []) want.set(mark, 'near');
+    if (current.activeId !== null) {
+      for (const mark of painted.current.get(current.activeId) ?? []) want.set(mark, 'active');
+    }
+    for (const mark of litNow.current.keys()) if (!want.has(mark)) mark.removeAttribute(LIT);
+    for (const [mark, strength] of want) if (litNow.current.get(mark) !== strength) mark.setAttribute(LIT, strength);
+    litNow.current = want;
+  }, []);
+
   const sync = useCallback(() => {
     const current = live.current;
     const content = scrollViewport.querySelector<HTMLElement>(current.selectors.content);
@@ -402,87 +434,110 @@ export const CommentsBeside = memo(function CommentsBeside({
       setMeasure((previous) => (sameMeasure(previous, NO_MEASURE) ? previous : NO_MEASURE));
       return;
     }
-    const view = scrollViewport.getBoundingClientRect();
-    const contentRect = content.getBoundingClientRect();
     // The wrapper whose padding is the text's side room. Never the scroll element itself: the gutter is written there.
     const frame = content.parentElement === scrollViewport ? null : content.parentElement;
     const pageWidth = scrollViewport.clientWidth;
     const at = `${window.innerWidth}:${pageWidth}`;
-    if (naturalPadding.current?.at !== at) {
-      // The side room the text has when the layout asks for nothing: measured with the tight mark off.
+    const known = naturalPadding.current;
+    if (known === null || known.at !== at || known.frame !== frame) {
+      // The side room the text has when the layout asks for nothing: measured with the tight mark off. The one
+      // place a write comes before a read, and only when the page's width changed.
       const tight = frame?.hasAttribute(TIGHT) === true;
       if (tight) frame?.removeAttribute(TIGHT);
       const frameStyle = frame === null ? null : getComputedStyle(frame);
-      naturalPadding.current = { at, value: pixels(frameStyle?.paddingLeft) + pixels(frameStyle?.paddingRight) };
+      naturalPadding.current = { at, frame, value: pixels(frameStyle?.paddingLeft) + pixels(frameStyle?.paddingRight) };
       if (tight) frame?.setAttribute(TIGHT, '');
     }
-    const padding = naturalPadding.current.value;
+    const padding = naturalPadding.current!.value;
+
+    // Every read, before any write.
+    const view = scrollViewport.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
     const widest = Number.parseFloat(getComputedStyle(content).maxWidth);
+    const offset = scrollViewport.scrollTop - view.top;
+    const found = current.open.map((thread) => {
+      const marks = current.marksOf(surface, thread.id);
+      const first = marks[0];
+      return { thread, marks, top: first === undefined ? null : Math.round(first.getBoundingClientRect().top + offset) };
+    });
+    const header =
+      current.selectors.header === undefined ? null : surface.querySelector<HTMLElement>(current.selectors.header);
+    const toolsTop = Math.round((header?.getBoundingClientRect().top ?? contentRect.top) + offset);
+    const viewHeight = scrollViewport.clientHeight;
+    const padRight = current.list ? pixels(getComputedStyle(scrollViewport).paddingRight) : 0;
+    const railRoom = current.rail.roomNow(scrollViewport);
+    const railGain = current.rail.gain();
+    const stale = new Set(surface.querySelectorAll<HTMLElement>(`[${ANCHOR}]`));
+    const tightMarked = [...scrollViewport.querySelectorAll<HTMLElement>(`[${TIGHT}]`)];
+
     const textWidth = Number.isFinite(widest) ? widest : contentRect.width;
     const none = current.open.length === 0 && !current.listed;
     const phone = window.innerWidth < PHONE_BELOW;
-    const geometry = none || phone ? NO_BESIDE : besideGeometry(pageWidth, textWidth, padding);
-    const closedWidth = pageWidth + current.rail.roomNow(scrollViewport);
+    let geometry = none || phone ? NO_BESIDE : besideGeometry(pageWidth, textWidth, padding);
+    if (!none && !phone && geometry.mode === 'sheet' && held.current?.element === scrollViewport && held.current.beside) {
+      // The gutter can bring a scrollbar that takes the very width that made room for it. Having had room, the
+      // cards keep it until the page is clearly narrower.
+      const wider = besideGeometry(pageWidth + BESIDE_HOLD, textWidth, padding);
+      if (wider.mode === 'beside') geometry = wider;
+    }
+    held.current = { element: scrollViewport, beside: geometry.mode === 'beside' };
+    const closedWidth = pageWidth + railRoom;
     const railClosed = besideGeometry(closedWidth, textWidth, padding);
-    const railOpen = besideGeometry(closedWidth - current.rail.gain(), textWidth, padding);
+    const railOpen = besideGeometry(closedWidth - railGain, textWidth, padding);
     const wanted =
       !none &&
       !phone &&
       railClosed.mode === 'beside' &&
       (current.list ? railOpen.mode !== 'beside' : railOpen.crowded);
-    if (!wanted || !current.rail.overruled()) current.rail.ask(wanted);
+    const contentTop = Math.round(contentRect.top + offset);
+
+    // Every write.
+    if (!wanted || !current.rail.overruled) current.rail.ask(wanted);
     // The tight mark is the layout's own write, so it is kept off in the list arrangement.
     const tightFrame = !current.list && geometry.tight ? frame : null;
-    for (const marked of scrollViewport.querySelectorAll<HTMLElement>(`[${TIGHT}]`)) {
-      if (marked !== tightFrame) marked.removeAttribute(TIGHT);
-    }
-    if (tightFrame !== null && !tightFrame.hasAttribute(TIGHT)) tightFrame.setAttribute(TIGHT, '');
-    const offset = scrollViewport.scrollTop - view.top;
-    const contentTop = Math.round(contentRect.top + offset);
+    for (const marked of tightMarked) if (marked !== tightFrame) marked.removeAttribute(TIGHT);
+    if (tightFrame !== null && !tightMarked.includes(tightFrame)) tightFrame.setAttribute(TIGHT, '');
     const anchors = new Map<string, number>();
-    for (const mark of surface.querySelectorAll<HTMLElement>(`[${LIT}]`)) mark.removeAttribute(LIT);
-    const stale = new Set(surface.querySelectorAll<HTMLElement>(`[${ANCHOR}]`));
-    for (const thread of current.open) {
-      const marks = current.marksOf(surface, thread.id);
+    const marksById = new Map<string, readonly HTMLElement[]>();
+    for (const { thread, marks, top } of found) {
       const first = marks[0];
-      if (first === undefined) {
+      if (first === undefined || top === null) {
         if (thread.anchorless === true) anchors.set(thread.id, contentTop);
         continue;
       }
-      anchors.set(thread.id, Math.round(first.getBoundingClientRect().top + offset));
-      first.setAttribute(ANCHOR, thread.id);
+      anchors.set(thread.id, top);
+      marksById.set(thread.id, marks);
       stale.delete(first);
+      if (first.getAttribute(ANCHOR) !== thread.id) first.setAttribute(ANCHOR, thread.id);
       if (geometry.mode === 'sheet') {
-        first.tabIndex = 0;
-        first.setAttribute('role', 'button');
-        first.setAttribute('aria-label', thread.markLabel ?? current.markLabel);
+        const label = thread.markLabel ?? current.markLabel;
+        if (first.getAttribute('tabindex') !== '0') first.setAttribute('tabindex', '0');
+        if (first.getAttribute('role') !== 'button') first.setAttribute('role', 'button');
+        if (first.getAttribute('aria-label') !== label) first.setAttribute('aria-label', label);
       } else {
-        first.tabIndex = -1;
+        if (first.getAttribute('tabindex') !== '-1') first.setAttribute('tabindex', '-1');
         first.removeAttribute('role');
         first.removeAttribute('aria-label');
       }
-      if (thread.id === current.activeId || thread.id === current.litId) {
-        for (const mark of marks) mark.setAttribute(LIT, thread.id === current.activeId ? 'active' : 'near');
-      }
     }
     for (const mark of stale) releaseAnchor(mark);
-    const header =
-      current.selectors.header === undefined ? null : surface.querySelector<HTMLElement>(current.selectors.header);
-    const next: Measure = {
-      ready: true,
-      geometry,
-      contentTop,
-      viewHeight: scrollViewport.clientHeight,
-      toolsTop: Math.round((header?.getBoundingClientRect().top ?? contentRect.top) + offset),
-      padRight: current.list ? pixels(getComputedStyle(scrollViewport).paddingRight) : 0,
-      anchors,
-    };
+    painted.current = marksById;
+    relight();
+    const next: Measure = { ready: true, geometry, contentTop, viewHeight, toolsTop, padRight, anchors };
     setMeasure((previous) => (sameMeasure(previous, next) ? previous : next));
-  }, [scrollViewport]);
+  }, [scrollViewport, relight]);
+
+  // A rail that is taken away, or replaced, is let go before the next one is asked.
+  const askRail = rail.ask;
+  useLayoutEffect(() => () => askRail(false), [askRail, scrollViewport]);
 
   useLayoutEffect(() => {
     sync();
-  }, [sync, open, activeId, litId, list, listed, marksOf, rail, contentSelector, surfaceSelector, headerSelector]);
+  }, [sync, open, list, listed, marksOf, rail, contentSelector, surfaceSelector, headerSelector]);
+
+  useLayoutEffect(() => {
+    relight();
+  }, [relight, activeId, litId]);
 
   useEffect(() => {
     let frame = 0;
@@ -532,21 +587,24 @@ export const CommentsBeside = memo(function CommentsBeside({
     };
   }, [scrollViewport, sync, contentSelector]);
 
-  // Unmount (or another scroll element): every mark and the tight mark are released and the rail is let go.
+  // Unmount (or another scroll element): every mark and the tight mark are released.
   useEffect(
     () => () => {
       for (const mark of scrollViewport.querySelectorAll<HTMLElement>(`[${ANCHOR}], [${LIT}]`)) releaseAnchor(mark);
       for (const marked of scrollViewport.querySelectorAll<HTMLElement>(`[${TIGHT}]`)) marked.removeAttribute(TIGHT);
-      live.current.rail.ask(false);
+      painted.current = new Map();
+      litNow.current = new Map();
     },
     [scrollViewport],
   );
 
   const { geometry, anchors, contentTop } = measure;
   const mode = geometry.mode;
-  const sheet = !list && mode === 'sheet';
+  // Before the first measure the page's width is not known: neither the sheet nor own scroll may be assumed.
+  const ready = measure.ready;
+  const sheet = !list && ready && mode === 'sheet';
   const nothingListed = open.length === 0 && resolved.length === 0 && !goneArrival;
-  const placement = !list || !measure.ready || nothingListed ? null : mode === 'beside' ? 'margin' : 'top';
+  const placement = !list || !ready || nothingListed ? null : mode === 'beside' ? 'margin' : 'top';
   const [host, setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (placement === null) return;
@@ -561,37 +619,50 @@ export const CommentsBeside = memo(function CommentsBeside({
     };
   }, [scrollViewport, placement]);
 
-  // The gutter, written only by the beside arrangement. The host's own inline value is put back.
-  const applied = useRef('0:false');
+  // The gutter, written only by the beside arrangement. The host's own inline value is put back, unless the host
+  // wrote another one in the meantime: then the host's stays.
+  const gutter = list ? 0 : geometry.gutter;
   useLayoutEffect(() => {
-    if (list) {
-      applied.current = '0:false';
-      return;
-    }
+    if (gutter === 0) return;
     const before = scrollViewport.style.paddingRight;
-    if (geometry.gutter > 0) scrollViewport.style.paddingRight = `${geometry.gutter}px`;
-    const now = `${geometry.gutter}:${geometry.tight}`;
-    if (applied.current !== now) {
-      applied.current = now;
-      window.dispatchEvent(new Event('resize'));
-    }
+    const wrote = `${gutter}px`;
+    scrollViewport.style.paddingRight = wrote;
     return () => {
-      scrollViewport.style.paddingRight = before;
+      if (scrollViewport.style.paddingRight === wrote) scrollViewport.style.paddingRight = before;
     };
-  }, [scrollViewport, list, geometry.gutter, geometry.tight]);
+  }, [scrollViewport, gutter]);
 
-  const told = useRef('0:false');
+  // The host's measured parts follow the gutter and the tight mark: one `resize` when either is put on, changed
+  // or taken off, the last time when the layout leaves (after the padding above is back).
+  const shape = list ? '0:false' : `${geometry.gutter}:${geometry.tight}`;
+  const shaped = useRef('0:false');
   useLayoutEffect(() => {
-    const now = `${geometry.gutter}:${geometry.tight}`;
-    if (told.current === now) return;
-    told.current = now;
-    live.current.onRoomChange?.({ gutter: geometry.gutter, tight: geometry.tight });
-  }, [geometry.gutter, geometry.tight]);
+    if (shaped.current === shape) return;
+    shaped.current = shape;
+    window.dispatchEvent(new Event('resize'));
+  }, [shape, scrollViewport]);
+  useLayoutEffect(
+    () => () => {
+      if (shaped.current === '0:false') return;
+      shaped.current = '0:false';
+      window.dispatchEvent(new Event('resize'));
+    },
+    [scrollViewport],
+  );
+
+  // The room the list needs, for the host to keep: the list arrangement writes none.
+  const listGutter = placement === 'margin' ? geometry.gutter : 0;
+  const told = useRef(0);
+  useLayoutEffect(() => {
+    if (told.current === listGutter) return;
+    told.current = listGutter;
+    live.current.onRoomChange?.({ gutter: listGutter });
+  }, [listGutter]);
   useEffect(
     () => () => {
-      if (told.current === '0:false') return;
-      told.current = '0:false';
-      live.current.onRoomChange?.({ gutter: 0, tight: false });
+      if (told.current === 0) return;
+      told.current = 0;
+      live.current.onRoomChange?.({ gutter: 0 });
     },
     [],
   );
@@ -746,6 +817,9 @@ export const CommentsBeside = memo(function CommentsBeside({
     (id: string | null) => {
       if (id === null) return;
       requestAnimationFrame(() => {
+        // Focus is never taken from a field the reader is in.
+        const field = document.activeElement?.closest(EDITABLE) ?? null;
+        if (field !== null && layerRef.current?.contains(field) !== true) return;
         const target =
           layerRef.current?.querySelector<HTMLElement>(`[data-annotation-id="${escapeAttributeValue(id)}"]`) ??
           live.current.marksOf(scrollViewport, id)[0];
@@ -797,7 +871,7 @@ export const CommentsBeside = memo(function CommentsBeside({
       const held = document.activeElement;
       if (held instanceof HTMLElement) {
         if (target?.contains(held) === true) return;
-        if (!layer.contains(held) && held.closest("input, textarea, [contenteditable='true']") !== null) return;
+        if (!layer.contains(held) && held.closest(EDITABLE) !== null) return;
       }
       target?.focus({ preventScroll: true });
     });
@@ -841,20 +915,17 @@ export const CommentsBeside = memo(function CommentsBeside({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       const layer = layerRef.current;
-      // Escape inside a box of the card closes that box, and inside a dialog or menu elsewhere it is theirs.
-      if (
-        target !== null &&
-        layer?.contains(target) === true &&
-        target.closest('textarea, input, [contenteditable]') !== null
-      ) {
-        return;
-      }
-      if (
-        target !== null &&
-        (layer === null || !layer.contains(target)) &&
-        target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null
-      ) {
-        return;
+      if (target !== null) {
+        // Escape in a field is that field's, in the card (its box closes) or anywhere else on the page.
+        if (target.closest(EDITABLE) !== null) return;
+        const inLayer = layer?.contains(target) === true;
+        // Escape is the layout's only from its cards, from the page's text and marks, or with nothing focused.
+        const nowhere = target === document.body || target === document.documentElement;
+        if (!inLayer && !nowhere && !scrollViewport.contains(target)) return;
+        // Inside a dialog or menu that is not the layout's it is theirs.
+        if (!inLayer && target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null) {
+          return;
+        }
       }
       event.preventDefault();
       close();
@@ -864,6 +935,20 @@ export const CommentsBeside = memo(function CommentsBeside({
       if (target === null) return;
       if (layerRef.current?.contains(target) === true) return;
       if (target.closest(MARK_SELECTOR) !== null) return;
+      if (target === scrollViewport) {
+        // A press on the scroll element's own scrollbar is not a press on the page.
+        const box = scrollViewport.getBoundingClientRect();
+        const left = box.left + scrollViewport.clientLeft;
+        const top = box.top + scrollViewport.clientTop;
+        if (
+          event.clientX < left ||
+          event.clientX >= left + scrollViewport.clientWidth ||
+          event.clientY < top ||
+          event.clientY >= top + scrollViewport.clientHeight
+        ) {
+          return;
+        }
+      }
       onDeselect();
     };
     document.addEventListener('keydown', onKey);
@@ -894,7 +979,7 @@ export const CommentsBeside = memo(function CommentsBeside({
   const sheetRef = useCallback((element: HTMLElement | null) => {
     sheetElement.current = element;
   }, []);
-  const bottom = useRef<{ readonly before: string; readonly added: number } | null>(null);
+  const bottom = useRef<{ readonly before: string; readonly wrote: string; readonly added: number } | null>(null);
   const sheetRoom = useRef<(() => void) | null>(null);
   const hasSheet = renderSheet !== undefined;
   useEffect(() => {
@@ -915,8 +1000,9 @@ export const CommentsBeside = memo(function CommentsBeside({
       const sheetTop = window.innerHeight - drawn.offsetHeight;
       const room = Math.max(0, Math.min(view.bottom, sheetTop) - view.top);
       const added = Math.max(0, view.bottom - sheetTop);
-      bottom.current = { before: bottom.current?.before ?? scrollViewport.style.paddingBottom, added };
-      scrollViewport.style.paddingBottom = `${added}px`;
+      const wrote = `${added}px`;
+      bottom.current = { before: bottom.current?.before ?? scrollViewport.style.paddingBottom, wrote, added };
+      scrollViewport.style.paddingBottom = wrote;
       const wanted = view.top + room * SHEET_TEXT_SHARE;
       scrollViewport.scrollTop += mark.getBoundingClientRect().top - wanted;
     };
@@ -928,7 +1014,7 @@ export const CommentsBeside = memo(function CommentsBeside({
       const release = () => {
         const rest = scrollViewport.scrollHeight - kept.added - scrollViewport.clientHeight;
         if (scrollViewport.scrollTop > rest + 1) return;
-        scrollViewport.style.paddingBottom = kept.before;
+        if (scrollViewport.style.paddingBottom === kept.wrote) scrollViewport.style.paddingBottom = kept.before;
         bottom.current = null;
         scrollViewport.removeEventListener('scroll', release);
         sheetRoom.current = null;
@@ -945,7 +1031,9 @@ export const CommentsBeside = memo(function CommentsBeside({
     () => () => {
       sheetRoom.current?.();
       if (bottom.current === null) return;
-      scrollViewport.style.paddingBottom = bottom.current.before;
+      if (scrollViewport.style.paddingBottom === bottom.current.wrote) {
+        scrollViewport.style.paddingBottom = bottom.current.before;
+      }
       bottom.current = null;
     },
     [scrollViewport],
@@ -976,7 +1064,8 @@ export const CommentsBeside = memo(function CommentsBeside({
 
   // The layout brings a selected thread's words into view itself in the list, and above the sheet in sheet mode.
   const ownsScroll =
-    list || (mode === 'sheet' && !(open.length === 0 && typeof window !== 'undefined' && window.innerWidth >= PHONE_BELOW));
+    ready &&
+    (list || (mode === 'sheet' && !(open.length === 0 && typeof window !== 'undefined' && window.innerWidth >= PHONE_BELOW)));
   useLayoutEffect(() => {
     if (!ownsScroll) return;
     live.current.onOwnScrollChange?.(true);
@@ -990,6 +1079,8 @@ export const CommentsBeside = memo(function CommentsBeside({
       {notice}
     </p>
   );
+
+  if (!ready) return status;
 
   if (sheet) {
     return (
