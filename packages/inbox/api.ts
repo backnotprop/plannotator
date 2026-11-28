@@ -906,7 +906,7 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Plannotator-Load': pageLoad, ...(machine ? threadHeader(path) : {}), ...(zipped ? { 'Content-Encoding': 'gzip' } : {}) },
     body: zipped ?? text,
     ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}),
-  }));
+  }), sent);
   if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init);
   if (machine && response.status === 202) {
     const held = (await response.clone().json().catch(() => ({}))) as { outbox?: OutboxView; machine?: MachineView | null };

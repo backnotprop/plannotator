@@ -191,7 +191,7 @@ import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
-import { sameSettings, settingsReadAtLoad, takeSettingsAtLoad } from './settingsAtLoad';
+import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorToast } from './toastError';
 import { useBulkWrites } from './components/useCombines';
@@ -1140,9 +1140,9 @@ function Inbox() {
       // The name on the person's comments on the PR page and the review, as plan and code review read it; nothing posted
       // carries it. Only with Code review on: off, every comment reads as on main.
       if (next.display_name && next.code_review?.on) configStore.init({ displayName: next.display_name });
-      adoptVoiceSettings(next.voice);
+      if (!settingsHolds(next, 'voice')) adoptVoiceSettings(next.voice);
       noteLineAgain(next.reveal);
-      setSettings((current) => (current && sameSettings(current, next) ? current : next));
+      setSettings((current) => settingsTaken(current, next));
       setSettingsReadFailed(false);
     } catch (cause) {
       setSettingsError(cause instanceof Error ? cause.message : String(cause));

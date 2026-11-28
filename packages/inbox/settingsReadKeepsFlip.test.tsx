@@ -18,6 +18,9 @@ const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
+const { resetPageSessionForTests } = (hasDom ? await import('./api') : {}) as typeof import('./api');
+// Optional, so the file also runs (and fails) against a settingsTurn.ts without the wait's limit.
+const turn = (hasDom ? await import('./data/settingsTurn') : {}) as Partial<typeof import('./data/settingsTurn')>;
 
 const SESSION = 'srv_settings_read_keeps_flip';
 const SWITCHES = ['board', 'steps', 'decision_mode', 'code_review', 'chapter_diagrams', 'bro', 'float_drafts', 'grid'] as const;
@@ -49,7 +52,9 @@ function settingsModel(): SettingsModel {
   } as unknown as SettingsModel;
 }
 
-const list = { serverSession: SESSION, version: '0.29.0', cursor: 0, update: null, notice: null, projects: [], project: null, sections: [] };
+/** The run the stub Inbox is: another one after a restart, of the same data (its health `follows` the first). */
+let session = SESSION;
+const list = () => ({ serverSession: session, version: '0.29.0', cursor: 0, update: null, notice: null, projects: [], project: null, sections: [] });
 
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
@@ -60,6 +65,10 @@ let saves = 0;
 let holdNextRead = false;
 let heldReads: (() => void)[] = [];
 let failSaves = false;
+/** The next save's connection dies without a word: it never answers (released only after the test). */
+let hangNextSave = false;
+let hungSaves: (() => void)[] = [];
+let saveBodies: Record<string, unknown>[] = [];
 let root: ReturnType<typeof createRoot> | null = null;
 let host: HTMLElement | null = null;
 
@@ -82,6 +91,12 @@ beforeAll(() => {
       saves++;
       if (failSaves) return answer({ error: { code: 'save_failed', message: 'Not saved.' } }, 500);
       const body = JSON.parse(String(init.body)) as Record<string, { on?: boolean }>;
+      saveBodies.push(body);
+      if (hangNextSave) {
+        hangNextSave = false;
+        await new Promise<void>((release) => hungSaves.push(release));
+        return answer({});
+      }
       const saved: Record<string, { on: boolean }> = {};
       for (const key of SWITCHES) {
         if (typeof body[key]?.on !== 'boolean') continue;
@@ -90,7 +105,8 @@ beforeAll(() => {
       }
       return answer(saved);
     }
-    if (url === '/api/inbox/threads') return answer(list);
+    if (url === '/api/inbox/threads') return answer(list());
+    if (url === '/api/inbox/health') return answer({ serverSession: session, version: '0.29.0', follows: [SESSION] });
     return answer({ error: { code: 'not_found', message: 'Not here.' } }, 404);
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
@@ -118,6 +134,13 @@ afterEach(() => {
   for (const release of heldReads.splice(0)) release();
   holdNextRead = false;
   failSaves = false;
+  hangNextSave = false;
+  for (const release of hungSaves.splice(0)) release();
+  saveBodies = [];
+  session = SESSION;
+  turn.setSettingsWaitForTests?.(null);
+  resetPageSessionForTests();
+  delete (globalThis as { __plannotatorInboxEventLog?: unknown }).__plannotatorInboxEventLog;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -247,4 +270,36 @@ test.skipIf(!hasDom)('the read set aside still brings its newer value for anothe
   await release();
   expect(shows(STEPS)).toBe('false');
   await until(() => shows(BOARD) === 'true', 'the Board turned on by the other computer');
+}, 30_000);
+
+test.skipIf(!hasDom)('a save that never answers: the restart catch-up still takes the new session, and the switch keeps the person’s choice', async () => {
+  // The wait behind a save still out, shortened: the real one is SETTINGS_WAIT_MS.
+  turn.setSettingsWaitForTests?.(150);
+  await open();
+  // The person turns the Checklist off; the save's connection dies (a phone changing networks). The Inbox never took it.
+  hangNextSave = true;
+  await flip(STEPS, false);
+  expect(held.steps).toEqual({ on: true });
+  // The Inbox restarts (an update): the stream comes back from the new run of the same Inbox.
+  const log: { type?: string; state?: string }[] = [];
+  (globalThis as { __plannotatorInboxEventLog?: unknown }).__plannotatorInboxEventLog = log;
+  session = 'srv_settings_read_keeps_flip_restarted';
+  const reads = settingsReads;
+  const started = Date.now();
+  act(() => {
+    for (const listener of streams[0]!.get('hello') ?? []) listener(new MessageEvent('hello', { data: JSON.stringify({ serverSession: session, cursor: 0 }) }));
+  });
+  await until(() => log.some((entry) => entry.type === 'session'), 'the page deciding on the restarted session');
+  expect(log.find((entry) => entry.type === 'session')?.state).toBe('adopted');
+  expect(Date.now() - started).toBeLessThan(2_000);
+  // The catch-up's read, then the reconnect's (`inboxReconnected`), each taken after the wait.
+  await until(() => settingsReads >= reads + 2, 'the settings read again once reconnected');
+  await pause(400);
+  expect(shows(STEPS)).toBe('false');
+  // Writes go on with the new run's session.
+  const before = saveBodies.length;
+  await flip(BOARD, true);
+  expect(saveBodies.length).toBe(before + 1);
+  expect(saveBodies.at(-1)?.serverSession).toBe(session);
+  expect(shows(STEPS)).toBe('false');
 }, 30_000);
