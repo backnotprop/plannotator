@@ -177,7 +177,7 @@ test('a save answering after the write limit is answered as ever and frees no ot
 
 test('a held switch whose save then fails: the read the failure asks takes the Inbox’s answer whole', async () => {
   setSettingsWaitForTests(30);
-  const save = later<string>();
+  const save = later<Model>();
   const current: Model = { steps: { on: false }, board: { on: false } };
   const theInbox = async (): Promise<Model> => ({ steps: { on: true }, board: { on: false } });
   // As settingsSaver does: a save that fails reads the settings again from its catch.
