@@ -66,9 +66,12 @@ export function useHeldRow(file: string, listed: readonly Annotation[], now: () 
     for (const one of heldComments(file)) if (listed.some((annotation) => annotation.id === one.annotation.id)) settleHeldComment(file, one.key, true);
   }, [file, listed]);
   /** What a press sends: exactly what a held comment sent is that write again; anything else a new comment. */
+  const heldAs = (row: HeldRow) => heldComments(file).find((one) => sameRow(row, one.row));
   const write = (annotation: Annotation, row: HeldRow): { annotation: Annotation; save: RowSave } => {
-    const same = heldComments(file).find((one) => sameRow(row, one.row));
+    const same = heldAs(row);
     return same ? { annotation: same.annotation, save: { key: same.key, file, row: same.row } } : { annotation, save: { key: newKey(), file, row } };
   };
-  return { write, typed: (row: HeldRow) => boxHolds(file, row) };
+  /** Whether a press of `row` is a held comment's write again (it sends that comment as it was). */
+  const replays = (row: HeldRow) => heldAs(row) !== undefined;
+  return { write, replays, typed: (row: HeldRow) => boxHolds(file, row) };
 }

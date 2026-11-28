@@ -154,7 +154,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   textNow.current = text;
   const files = useCommentFiles({
     initial: start?.files,
-    late: start === waiting ? waiting?.late : undefined,
+    late: start && 'late' in start ? start.late : undefined,
     phone,
     inCard: fullComposer !== null,
     field: () => textRef.current,
@@ -287,8 +287,10 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       });
     }
     setPinned(time);
-    // A recording has no frame: its comment carries the moment only.
-    const blob = audio ? null : await captureVideoFrame(video as HTMLVideoElement | null);
+    // A recording has no frame: its comment carries the moment only. Nor has a film the seek has not brought back to
+    // the moment yet (served from another computer, it can take longer): another moment's frame never goes as this one's.
+    const there = video !== null && !video.seeking && videoTimeOf(video.currentTime) === time;
+    const blob = audio || !there ? null : await captureVideoFrame(video as HTMLVideoElement);
     const next = blob ? { blob, url: URL.createObjectURL(blob) } : null;
     replaceFrame(next);
     return next;
@@ -312,8 +314,12 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   markupNow.current = markup;
   const pinnedNow = useRef(pinned);
   pinnedNow.current = pinned;
-  // Landed while the row held it: files that did not go with it stay for the next comment.
-  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), (sent) => reset(sent.files.length === 0 && (files.ready > 0 || files.uploading)));
+  // Landed while the row held it: files that did not go with it (ready or still uploading) stay for the next comment.
+  const heldRow = useHeldRow(file, annotations, () => ({ text: textNow.current, markup: markupNow.current, time: pinnedNow.current, files: files.kept() }), (sent) => {
+    const keep = files.uploading || files.ready > sent.files.length;
+    reset(keep);
+    if (keep) files.forget(sent.files);
+  });
   useEffect(() => heldRow.typed({ text, markup, time: pinned, files: files.kept() }));
 
   const shownTime = pinned ?? current;
@@ -376,7 +382,9 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     const time = pinned ?? videoTimeOf(videoRef.current?.currentTime ?? current);
     let image: ImageAttachment | null = markup;
     // A moment brought back by a reload has no frame yet: grabbed there now, as a comment at that moment carries one.
-    const still = image ? null : (frame ?? (pinned !== null ? await pin() : null));
+    // A press again of a held comment sends it as it was, its frame too: none is grabbed or kept for it.
+    const replay = heldRow.replays({ text, markup, time, files: files.kept() });
+    const still = image || replay ? null : (frame ?? (pinned !== null ? await pin() : null));
     if (still) {
       try {
         const kept = await source.keepMarkup(still.blob);

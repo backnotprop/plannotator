@@ -118,8 +118,10 @@ type RowLeft = Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly In
  */
 export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
   if (!holds(row, sent)) return row;
-  const left = sent.files.length === 0 && ((row.files?.length ?? 0) > 0 || (row.late?.length ?? 0) > 0);
-  return left ? { ...row, text: '', markup: null, time: null, ...('frame' in row ? { frame: null } : {}) } : null;
+  // What it did not carry stays: its other files, and uploads still on their way.
+  const files = row.files?.filter((upload) => !sent.files.some((one) => one.upload_id === upload.upload_id));
+  const left = (files?.length ?? 0) > 0 || (row.late?.length ?? 0) > 0;
+  return left ? { ...row, text: '', markup: null, time: null, ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
 /** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment and files). */

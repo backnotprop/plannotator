@@ -242,7 +242,7 @@ export function ImageAttachmentView({
   textNow.current = text;
   const commentFiles = useCommentFiles({
     initial: start?.files,
-    late: start === waiting ? waiting?.late : undefined,
+    late: start && 'late' in start ? start.late : undefined,
     phone,
     inCard: composer !== null,
     field: () => textRef.current,
@@ -257,8 +257,8 @@ export function ImageAttachmentView({
     (sent) => {
       setText('');
       setMarkup(null);
-      // Files that did not go with it stay for the next comment.
-      if (sent.files.length > 0) commentFiles.clear();
+      // Files that did not go with it (ready or still uploading) stay for the next comment.
+      commentFiles.forget(sent.files);
     },
   );
   useEffect(() => heldRow.typed({ text, markup, files: commentFiles.kept() }));

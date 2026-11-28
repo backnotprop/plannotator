@@ -169,6 +169,10 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedXhr: typeof XMLHttpRequest;
 let uploads = 0;
+/** Frames kept (POST /markups). */
+let markupPosts = 0;
+/** Set: an upload waits here, unanswered, until the test lets it finish. */
+let parked: (() => void)[] | null = null;
 const restores: (() => void)[] = [];
 function stub(target: object, key: string, descriptor: PropertyDescriptor) {
   const previous = Object.getOwnPropertyDescriptor(target, key);
@@ -190,11 +194,13 @@ class FakeXhr {
   send(file: File) {
     uploads += 1;
     const upload = { upload_id: `upl_01KHELDDURABLE000000000${uploads}`, name: file?.name ?? 'notes.txt', size: 5, kind: 'text', sha256: String(uploads).repeat(64).slice(0, 64), created_at: '2026-11-20T10:40:00.000Z' };
-    setTimeout(() => {
+    const done = () => {
       this.status = 200;
       this.responseText = JSON.stringify({ upload });
       this.onload?.();
-    }, 0);
+    };
+    if (parked) parked.push(done);
+    else setTimeout(done, 0);
   }
 }
 
@@ -210,6 +216,8 @@ beforeEach(() => {
   posts = [];
   next = 'held';
   uploads = 0;
+  markupPosts = 0;
+  parked = null;
   openId = IMAGE.id;
   savedFetch = globalThis.fetch;
   savedXhr = globalThis.XMLHttpRequest;
@@ -255,7 +263,7 @@ beforeEach(() => {
       if (settled) return Response.json(settled.body, { status: settled.status, headers });
       return Response.json({ outbox: entry(key), machine: laptop() }, { status: 202, headers });
     }
-    if (init?.method === 'POST' && url.includes('/markups')) return Response.json({ path: FRAME, name: 'harbor-frame.jpg', url: '/api/inbox/markups/harbor-frame.jpg' });
+    if (init?.method === 'POST' && url.includes('/markups') && ++markupPosts) return Response.json({ path: FRAME, name: 'harbor-frame.jpg', url: '/api/inbox/markups/harbor-frame.jpg' });
     if (init?.method === 'POST') return Response.json({});
     if (url.includes(`/threads/${M1}`) && !url.includes('/attachments') && !url.includes('/sessions')) return Response.json({ serverSession: 's', thread, cursor: 1 });
     if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [IMAGE, FILM], annotations: [...laptopStore.values()] });
@@ -488,6 +496,37 @@ test.skipIf(!hasDom)('held, then a reload: the words and the file are back, noth
   expect(listed(WORDS)).toBe(true);
   expect(laptopComments()).toBe(1);
 });
+
+/** Words and file A held, then file B still uploading as it lands (the box open, or the file closed meanwhile). */
+for (const closed of [false, true]) {
+  test.skipIf(!hasDom)(`words and a file held, another still uploading as it lands${closed ? ' (the file closed)' : ''}: the words and the first file go, the other stays and finishes`, async () => {
+    await mount();
+    await typeInto(WORDS);
+    await attach('a.txt');
+    await press();
+    parked = [];
+    await attach('b.txt');
+    if (closed) await showFile(false);
+    await landAll();
+    expect(laptopComments()).toBe(1);
+    const finish = parked.splice(0);
+    parked = null;
+    await act(async () => finish.forEach((done) => done()));
+    if (closed) {
+      // The thread reads its files again (as on Laptop's event of it, or the window's focus).
+      await act(async () => window.dispatchEvent(new Event('focus')));
+      await settle();
+      await showFile(true);
+    }
+    await settle();
+    expect(box()!.value).toBe('');
+    expect(tiles()).toBe(1);
+    await typeInto(OTHER);
+    await press();
+    const images = (posts.at(-1)!.body.annotation as { images?: { path: string }[] }).images ?? [];
+    expect(images.map((image) => image.path.split('/')[0])).toEqual(['upl_01KHELDDURABLE0000000002']);
+  });
+}
 
 /** A page URL, so the picture's route parses (at about:blank happy-dom fails it, and Mark up is off). */
 function pageUrl() {
@@ -869,6 +908,59 @@ test.skipIf(!hasDom)('a film: held at 0:10, then a reload: a new comment at that
   const second = posts[1]!.body.annotation as { images?: { path: string }[]; inboxVideo?: { time: number } };
   expect(second.images?.map((image) => image.path)).toEqual([FRAME]);
   expect(second.inboxVideo?.time).toBe(10);
+});
+
+/**
+ * The film moved on after the reload, and Comment brings it back to 0:10 first. `arrives`: the seek lands (its
+ * `seeked`); else it is still on its way (the film read from Laptop) when the wait gives up, which runs at once here.
+ */
+for (const arrives of [true, false]) {
+  test.skipIf(!hasDom)(`a film: held at 0:10, a reload, the film moved on, a new comment: ${arrives ? 'brought back, it carries the frame of 0:10' : 'the seek not done, it goes without a frame (never another moment’s)'}`, async () => {
+    openId = FILM.id;
+    await mount();
+    await playTo(10);
+    await typeInto(FILM_WORDS);
+    await press();
+    await reload();
+    await playTo(30);
+    stub(HTMLMediaElement.prototype, 'seeking', { get: () => !arrives });
+    stub(HTMLMediaElement.prototype, 'currentTime', {
+      get(this: { _t?: number }) {
+        return this._t ?? 0;
+      },
+      set(this: HTMLMediaElement & { _t?: number }, value: number) {
+        if (!arrives) return;
+        this._t = value;
+        this.dispatchEvent(new Event('seeked'));
+      },
+    });
+    const wait = globalThis.setTimeout;
+    stub(globalThis, 'setTimeout', { value: (run: () => void, ms?: number) => wait(run, ms === 1000 ? 0 : ms), writable: true });
+    await typeInto(FILM_OTHER);
+    await press();
+    const second = posts[1]!.body.annotation as { images?: { path: string }[]; inboxVideo?: { time: number } };
+    expect(idOf(1)).not.toBe(idOf(0));
+    expect(second.inboxVideo?.time).toBe(10);
+    expect((second.images ?? []).map((image) => image.path)).toEqual(arrives ? [FRAME] : []);
+    expect(markupPosts).toBe(arrives ? 2 : 1);
+  });
+}
+
+test.skipIf(!hasDom)('a film: held, a press again (and again after a reload) is the same write and keeps no frame again', async () => {
+  openId = FILM.id;
+  await mount();
+  await playTo(10);
+  await typeInto(FILM_WORDS);
+  await press();
+  expect(markupPosts).toBe(1);
+  await press();
+  await reload();
+  await press();
+  expect(posts.length).toBe(3);
+  expect(keyOf(2)).toBe(keyOf(0));
+  expect(keyOf(1)).toBe(keyOf(0));
+  expect(markupPosts).toBe(1);
+  expect(said('The frame was not kept')).toBe(0);
 });
 
 test.skipIf(!hasDom)('a film: held at 0:10, then a reload: Mark up has the frame of that moment to draw on', async () => {
