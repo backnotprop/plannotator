@@ -21,7 +21,11 @@ import { closeToWall } from './wallReturn';
  * a new entry, so the browser's Back reopens what was just closed.
  */
 export function closeTo(route: Route): void {
-  if (!closeToWall(route) && !backOnClose(route, isPhone(), window.history)) writeRoute(route);
+  if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+export function closeByPerson(route: Route): void {
+  if (!closeToWall(route)) closeTo(route);
 }
 
 /**

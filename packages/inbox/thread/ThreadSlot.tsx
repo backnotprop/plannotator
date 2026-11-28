@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
-import { closeTo } from '../app/focus';
+import { closeByPerson } from '../app/focus';
+import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
@@ -270,6 +271,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             reportScreen();
           }}
           backLabel={backLabel}
+          fileBackLabel={openedFromWall() ? 'Artifacts' : undefined}
           cardChip={fromCard ? <CardChip card={host.cards?.cards.find((c) => c.id === fromCard) ?? null} onOpen={host.backToCard} /> : undefined}
           phone={phone}
           stacked={stack.thread || !!fromCard}
@@ -288,7 +290,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             // ‹ Inbox beside a file opened from full screen ends full screen too: the list comes back.
             host.setThreadFull(false);
             host.backFromFile.current = { thread: thread.thread_id, name: fileName, label: listTitle };
-            closeTo({ ...routeRef.current, file: null });
+            closeByPerson({ ...routeRef.current, file: null });
           }}
         />
       )}

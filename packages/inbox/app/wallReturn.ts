@@ -12,11 +12,15 @@ export interface WallPlace {
   key: string;
 }
 
+export function openedFromWall(): string | null {
+  const from = (window.history.state as { ibFrom?: unknown } | null)?.ibFrom;
+  return typeof from === 'string' && /^#artifacts(=pinned)?$/.test(from) ? from : null;
+}
+
 export function closeToWall(route: Route): boolean {
   const now = readRoute();
-  const leaves = !!now.thread && route.thread === now.thread && ((!!now.file && !route.file) || (!!now.guide && !route.guide));
-  const from = (window.history.state as { ibFrom?: unknown } | null)?.ibFrom;
-  return leaves && typeof from === 'string' && /^#artifacts(=pinned)?$/.test(from) && backTo(from);
+  const from = openedFromWall();
+  return !!now.thread && (!!now.file || !!now.guide) && !route.file && !route.guide && from !== null && backTo(from);
 }
 
 export function keepWallPlace(place: WallPlace): void {
@@ -26,10 +30,4 @@ export function keepWallPlace(place: WallPlace): void {
 export function wallPlace(): WallPlace | null {
   const place = (window.history.state as Record<string, unknown> | null)?.[PLACE] as WallPlace | undefined;
   return place && typeof place.key === 'string' && typeof place.top === 'number' && typeof place.shown === 'number' ? place : null;
-}
-
-export function dropWallPlace(): void {
-  const state = { ...(window.history.state as Record<string, unknown> | null) };
-  delete state[PLACE];
-  window.history.replaceState(state, '', window.location.href);
 }

@@ -14,7 +14,7 @@ import { Menu } from '@base-ui/react/menu';
 import { INBOX_ARTIFACTS_PAGE, INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow, type InboxArtifactsPage, type InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import { inboxApi } from '../api';
 import type { Route } from '../app/route';
-import { dropWallPlace, keepWallPlace, wallPlace } from '../app/wallReturn';
+import { keepWallPlace, wallPlace } from '../app/wallReturn';
 import { htmlArtifactName, originOf, type Artifact } from '../artifacts';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { useArtifactPins } from '../artifactPins';
@@ -193,9 +193,11 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     const place = back.current;
     if (!place || !page || !scroller.current) return;
     back.current = null;
-    dropWallPlace();
-    scroller.current.scrollTop = place.top;
-    scroller.current.querySelector<HTMLElement>(`[data-wall-artifact="${CSS.escape(place.key)}"] .ib-wall-tile`)?.focus({ preventScroll: true });
+    const wall = scroller.current;
+    wall.scrollTop = place.top;
+    const tile = wall.querySelector<HTMLElement>(`[data-wall-artifact="${CSS.escape(place.key)}"] .ib-wall-tile`);
+    tile?.scrollIntoView({ block: 'nearest' });
+    (tile ?? wall.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   }, [page]);
   const open = (row: InboxArtifactRow) => {
     keepWallPlace({ type, archived, shown: loaded.current, top: scroller.current?.scrollTop ?? 0, key: row.key });
