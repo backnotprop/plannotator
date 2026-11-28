@@ -879,6 +879,15 @@ test.skipIf(!hasDom)('a reply to a session with its Inbox turned off: the line s
   expect(posted.find((p) => p.path.endsWith(`/messages/${R1}/to`))?.body.to).toEqual({ host: 'pi', session: 'ses_other' });
 });
 
+test.skipIf(!hasDom)('a reply to a session with its Inbox off and no other session running: the move says it goes in once that session turns it back on', async () => {
+  const connection = { busy: false, idle_since: '2026-10-11T10:48:00.000Z', send_now: false, inbox_off: true };
+  sessions = { sessions: [live('ses_asker', 'claude-code', { inbox_off: true })], asker: { session: 'ses_asker', live: true, connection } };
+  const el = await render(threadOf(asking(), personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  act(() => (el.querySelector('[data-readdress-open]') as HTMLButtonElement).click());
+  await settle();
+  expect(el.querySelector('.ib-route .ib-why')?.textContent).toBe('No other session is running in ledger. It waits here and goes in when the Inbox is turned back on in that session.');
+});
+
 test.skipIf(!hasDom)('a session the reply already tags is not offered; with no other, neither is the move', async () => {
   sessions = { sessions: [live('ses_b', 'pi'), live('ses_c', 'pi')], asker: { session: 'ses_asker', live: false } };
   const tagged = () => personReply({ tags: [{ host: 'pi', session: 'ses_b', wakes: true, delivery: { host: 'pi', session: 'ses_b', state: 'delivered', at: '2026-10-11T10:51:00.000Z' } }] });
