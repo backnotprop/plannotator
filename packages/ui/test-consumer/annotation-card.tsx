@@ -8,7 +8,11 @@ import type { Annotation } from '@plannotator/ui/types';
 
 const NO_TEXT: AnnotationCardShownParts = { text: false };
 
-/** Compile-only proof that a host can lay one card out itself: slots, no words, a role, a measured height. */
+/**
+ * Compile-only proof that a host can lay one card out itself: slots, no words (a Global comment included), a role,
+ * a measured height. The role is one that may hold the card's buttons (the default "button" wraps them), and the
+ * card keeps a tabIndex: Enter and Space select it only while the card itself has focus.
+ */
 export function PublishedAnnotationCardConsumer({
   annotation,
   selected,
@@ -25,6 +29,7 @@ export function PublishedAnnotationCardConsumer({
   const header = useMemo(() => <button type="button">Edit</button>, []);
   const body = useMemo(() => <p>{annotation.text}</p>, [annotation.text]);
   const footer = useMemo(() => <button type="button">Reply</button>, []);
+  const rootAria = useMemo(() => ({ 'aria-label': `Comment by ${annotation.author ?? 'someone'}` }), [annotation.author]);
   useLayoutEffect(() => {
     if (ref.current) onHeight(annotation.id, ref.current.offsetHeight);
   });
@@ -36,8 +41,10 @@ export function PublishedAnnotationCardConsumer({
     body,
     footer,
     parts: NO_TEXT,
-    role: 'presentation',
-    tabIndex: null,
+    bodyOnGlobal: true,
+    role: 'group',
+    tabIndex: 0,
+    rootAria,
   };
   return (
     <li>

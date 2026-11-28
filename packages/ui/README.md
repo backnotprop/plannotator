@@ -600,8 +600,12 @@ slot and mentions on the edit box (0.45.0)".
   `footer` slots, `parts` (the panel's `cardParts`), `isSelected` and
   `onSelect` from the host, no `onEdit` means no edit pencil, a forwarded ref
   to its outer element, a host-set `role` / `tabIndex` / `rootAria`, and
-  `React.memo`. It never scrolls, fetches nothing and stores nothing. See
-  HANDOFF.md § "The comment card on its own".
+  `React.memo`. It never scrolls and fetches nothing. Without `onEdit` it
+  reads and writes no browser storage; with `onEdit`, opening the edit box
+  reads the shared settings store, which on an unconfigured page writes its
+  defaults (cookies, a generated name included). `bodyOnGlobal` draws the
+  host's `body` on a Global comment too. See HANDOFF.md § "The comment card
+  on its own".
 
 - **`compareAnnotations?: (a, b) => number`** (ui 0.53.0) — the order of the
   comment timeline and of each All-files group, for comments with an order of
