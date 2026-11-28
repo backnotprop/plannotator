@@ -1,7 +1,7 @@
 /**
  * Controls a person presses on a thread of a linked computer, when their write is held for it (`202`, "Sending to
  * Laptop: this applies once Laptop confirms."): the permission card's answers, a run line's Stop, Send to another
- * session, and a thread's PRs card. heldWriteStatus.test.tsx and threadFootHeld.test.tsx cover the other places.
+ * session, the saved line's Resume, and a thread's PRs card. heldWriteStatus.test.tsx and threadFootHeld.test.tsx cover the other places.
  *
  * Failures to catch, per control: the held sentence drawn as the control's red error (or `role="alert"`); its
  * follow-up (the permission reply with the revision the pick answered, the run read again, the reply moved, the
@@ -28,6 +28,7 @@ const hasDom = typeof document !== 'undefined';
 const { PermissionCard, ARM_MS } = (hasDom ? await import('./components/PermissionCard') : {}) as typeof import('./components/PermissionCard');
 const { RunLine } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
 const { SendToAnotherSession } = (hasDom ? await import('./compose/SendToAnotherSession') : {}) as typeof import('./compose/SendToAnotherSession');
+const { SavedLine } = (hasDom ? await import('./compose/ResumeSession') : {}) as typeof import('./compose/ResumeSession');
 const { PullsCard } = (hasDom ? await import('./threadPulls/ThreadPulls') : {}) as typeof import('./threadPulls/ThreadPulls');
 const { HeldScopeContext } = (hasDom ? await import('./components/heldWrite') : {}) as typeof import('./components/heldWrite');
 
@@ -688,4 +689,64 @@ test.skipIf(!hasDom)("the window's outbox once its publisher (the thread panes) 
   await act(async () => root!.render(<Reader />));
   await settle();
   expect(read()).toBe('none');
+});
+
+// ---- The saved line's Resume (compose/ResumeSession.tsx) -----------------------------------------------------------
+
+const SAVED_THREAD = { thread_id: THREAD, project: LIVE.project, subject: 'Rate limit headers', thread_name: null, resolved_at: null, messages: [] } as unknown as Parameters<typeof SavedLine>[0]['thread'];
+const SAVED_MESSAGE = { id: REPLY, thread_id: THREAD, project_id: 'prj_far', reply_to: THREAD, author: { kind: 'person' }, body: 'Yes.', created_at: '2026-11-20T10:40:00.000Z' } as unknown as InboxMessageWire;
+const RESUMES = { row: { session: 'resume:ses_a', host: 'opencode', label: 'OpenCode', short: 'OpenCode', state: 'live' }, to: { launch: { agent: 'opencode', project_id: 'prj_far', resume: 'ses_a' } } } as Parameters<typeof SavedLine>[0]['resume'];
+let resumedReads = 0;
+const savedLine = () =>
+  scoped(
+    outbox,
+    <SavedLine
+      card
+      message={SAVED_MESSAGE}
+      delivered={{ state: 'saved', text: "Saved for OpenCode. That session has ended; it gets this only if it's resumed.", ended: true } as Parameters<typeof SavedLine>[0]['delivered']}
+      name="OpenCode"
+      ended={{ host: 'opencode', session: 'ses_a' }}
+      taken={[]}
+      thread={SAVED_THREAD}
+      live={LIVE}
+      resume={RESUMES}
+      takeBack={null}
+      onReload={async () => {}}
+      onMoved={async () => void (resumedReads += 1)}
+    />,
+  );
+
+test.skipIf(!hasDom)("the saved line's Resume, held for Laptop: a status (not red), Resume busy so a second press sends nothing; once Laptop took it, the thread read again once", async () => {
+  heldRoutes.set('/resume', 'kr');
+  outbox = new Map();
+  resumedReads = 0;
+  await mount(savedLine);
+  await click('[data-resume-saved]');
+  expect(postsTo(`/messages/${REPLY}/resume`).length).toBe(1);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(disabled('[data-resume-saved]')).toBe(true);
+  await click('[data-resume-saved]');
+  expect(postsTo(`/messages/${REPLY}/resume`).length).toBe(1);
+  // Send to another session stays usable meanwhile.
+  expect(disabled('[data-readdress-open]')).toBe(false);
+  outbox = new Map([['kr', entry('kr', 'delivered', `messages/${REPLY}/resume`)]]);
+  await redraw();
+  expect(resumedReads).toBe(1);
+  expect(statusWith(SENDING)).toBe(0);
+  outbox = new Map(outbox);
+  await redraw();
+  expect(resumedReads).toBe(1);
+});
+
+test.skipIf(!hasDom)("the saved line's Resume refused on Laptop: said once in red, and Resume can be pressed again", async () => {
+  heldRoutes.set('/resume', 'kr');
+  outbox = new Map();
+  await mount(savedLine);
+  await click('[data-resume-saved]');
+  outbox = new Map([['kr', entry('kr', 'refused', `messages/${REPLY}/resume`)]]);
+  await redraw();
+  expect(having('[data-resume-error][role="alert"]', REFUSED).length).toBe(1);
+  expect(statusWith(SENDING)).toBe(0);
+  expect(disabled('[data-resume-saved]')).toBe(false);
 });

@@ -93,6 +93,8 @@ import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
 import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
+import { SavedLine } from '../compose/ResumeSession';
+import { ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
@@ -1136,7 +1138,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   );
   const anyOtherLive = asking !== null && othersLive(asking, live).length > 0;
   /** Another session can take an ended session's reply: a live one, a new one (the start row), or the same one resumed. */
-  const anotherTakes = anyOtherLive || replyStart !== null || replyResume !== null;
+  const anotherTakes = anyOtherLive || replyStart !== null;
   // Who gets the reply (approval "inbox-reply-recipient"): in a thread with more than one agent, or one whose only
   // agent ended while another can take it (it does the old route choice's job).
   const pillActive = !resolved && (multiAgent || (askerEnded && anotherTakes));
@@ -1147,8 +1149,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Sessions a Send was refused for as not live any more (the race): ended in the list from then on. */
   const [rcptGone, setRcptGone] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   const rcptAgents = useMemo(
-    (): RecipientRow[] => (pillActive ? replyRecipientList({ participants, thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, resume: replyResume, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent') }) : []),
-    [pillActive, participants, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, replyResume, agentNames, machine],
+    (): RecipientRow[] => (pillActive ? replyRecipientList({ participants, thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent') }) : []),
+    [pillActive, participants, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine],
   );
   /** Whether a session can be the first recipient (a typed tag's, not in the list, is live). */
   const rcptAlone = (id: string) => rcptAgents.find((r) => r.session === id)?.alone !== false;
@@ -3023,7 +3025,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // The message the chip's default answered at the press: an agent writing while the Send is on its way never moves the words.
     const pressWords = pillActive && !handingTo && first !== null && !aimed && !isStartRow(first) ? wordsMessage(thread) : undefined;
     const firstLive = first ? (live?.sessions.find((s) => s.session === first) ?? null) : null;
-    const aimedTo = firstLive ? { host: firstLive.host, session: firstLive.session } : isStartRow(first) ? (first === replyResume?.row.session ? replyResume.to : replyStart?.to) : undefined;
+    const aimedTo = firstLive ? { host: firstLive.host, session: firstLive.session } : isStartRow(first) ? replyStart?.to : undefined;
     const pillExtra = pillActive && !handingTo && rcptPicked ? rcptPicked.slice(1) : [];
     const to = chosen ? { host: chosen.host, session: chosen.session } : aimedTo;
     // live or not as this window last read it. One not live any more is the server's refusal (409), never another agent.
@@ -3584,19 +3586,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // No Send now because that session runs an older plugin than a restart loads (the "Steps" line,
   // owner approval "restart-warning"): only while the reply waits for a working session.
   const restart = delivered?.state === 'queued' && !last.deliver_now_at ? restartNote(recipientConnection) : null;
-  const restartName =
-    restart?.runtime === 'oh-my-pi'
-      ? 'Oh My Pi'
-      : lastTo
-        ? hostName(lastTo.host)
-        : repliedTo?.author.kind === 'agent' && repliedTo.author.host
-          ? hostName(repliedTo.author.host)
-          : asker;
-  const ownerLineName = lastTo
-    ? last.to
-      ? toName(last, last.to)
-      : hostName(lastTo.host)
-    : recipientName(repliedTo);
+  const restartName = restartNameOf(restart, lastTo, repliedTo, asker);
+  const ownerLineName = ownerLineNameOf(last, lastTo, repliedTo, toName, recipientName);
   const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: sendHeld } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections, footHeld.scope);
   const { takeBack, takeBackOf } = useThreadTakeBack({
     threadId: thread.thread_id,
@@ -3614,6 +3605,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
+  // A plain reply saved for a session that ended (or one its session will never deliver): Send to another session, and Resume where it can (compose/ResumeSession.tsx).
+  const savedFor = (delivered?.ended || delivered?.stuck) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) ? askedSession : null;
+  const savedCard = !!savedFor && !!delivered?.ended && replyResume !== null && !shownRun && !t3Wait && !delivered.wait && tagLines.length === 0;
   const takingBack = (takeBack.state?.id === last.id && takeBack.state.busy) || (sendNowState?.id === last.id && sendNowState.busy) || sendHeld.now.waiting, sendingNow = takingBack; // one write for the reply at a time: Take back and Send now both busy while either is on its way (held too)
 
   // Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask.
@@ -5194,7 +5188,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && (
+                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
                   // tabIndex -1: Send to another session puts focus here once it moved the message.
                   <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} tabIndex={-1}>
                     <span className="ib-dl-main">
@@ -5223,15 +5217,18 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {/* A plain reply saved for a session that ended, or that its session took and will never deliver, moves the same way (the server checks). */}
-                {message === last && (delivered?.ended || delivered?.stuck) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) && (
-                  <SendToAnotherSession
-                    messageId={last.id}
-                    stuck={delivered.stuck === true}
-                    ended={{ host: repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? '') : '', session: askedSession }}
+                {message === last && savedFor && delivered && (
+                  <SavedLine
+                    card={savedCard}
+                    message={last}
+                    delivered={delivered}
+                    name={ownerLineName}
+                    ended={{ host: repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? '') : '', session: savedFor }}
                     taken={lastTags.filter((tag) => tag.delivery && !tag.handed_away).map((tag) => tag.session)}
-                    project={thread.project.name}
+                    thread={thread}
                     live={live}
+                    resume={replyResume}
+                    takeBack={takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                     onReload={loadLive}
                     onMoved={onChanged}
                   />

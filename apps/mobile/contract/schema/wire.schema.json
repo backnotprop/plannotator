@@ -3695,6 +3695,9 @@
         "primary_agent": {
           "type": "string"
         },
+        "adopted_session": {
+          "type": "string"
+        },
         "error": {
           "anyOf": [
             {
