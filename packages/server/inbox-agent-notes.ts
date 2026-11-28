@@ -59,7 +59,7 @@ import {
   type InboxNoteAutoAdd,
 } from "@plannotator/core/inbox-types";
 import { loadConfig, loadConfigOrNull, saveConfig } from "@plannotator/shared/config";
-import { INBOX_REMINDER_MAX_CHARS, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText } from "@plannotator/shared/inbox/connection";
+import { INBOX_REMINDER_MAX_CHARS, inboxAgentWords, inboxNoteHoldsRules, inboxNoteRulesSection, inboxReminderRulesText } from "@plannotator/shared/inbox/connection";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { AGENT_FILE_MAX_BYTES, type AgentFileRead, describeFsError, readAgentFile, stripJsonComments, withBom, writeAgentFileAtomic } from "./agent-files";
@@ -283,10 +283,14 @@ export function inboxNoteRules(agent: InboxNoteAgentId, config: unknown): string
 /**
  * The config whose rules a note carries: config.json's once the person has turned the Inbox on here
  * (turned-on.ts), else none, so a note written before that (`plannotator inbox --notes`) is today's
- * block byte for byte and no rules reach an agent through it.
+ * block byte for byte and no rules reach an agent through it. None either while code review only
+ * (inboxAgentWords: no note and none of the person's text for agents then): a note written or refreshed
+ * meanwhile is today's block, and the rules come back with the note when the person goes back to the
+ * full Inbox (inbox-review-only-notes.ts puts it back).
  */
 export function noteRulesConfig(dataDir: string, config: unknown): unknown {
-  return isInboxTurnedOn(dataDir) ? config : {};
+  const words = inboxAgentWords(config && typeof config === "object" ? (config as { inboxReviewOnly?: unknown }) : null);
+  return isInboxTurnedOn(dataDir) && words.notes && words.personText ? config : {};
 }
 
 /** The rules for all agents (`prompts.inbox.rules`), trimmed, or null: the ones a file several agents read carries, and Cursor's copy. */
@@ -563,9 +567,26 @@ function findBlock(text: string): BlockFind {
   return { kind: "one", start, end, block: text.slice(start, end) };
 }
 
-/** The block in the file's dominant line ending. */
-function blockIn(block: string, nl: string): string {
-  return block.replace(/\n/g, nl);
+/** The block (Plannotator's, or a section the person edited being put back) in the file's dominant line ending. */
+function blockIn(nl: string, block: string = INBOX_NOTE_BLOCK): string {
+  return block.replace(/\r\n/g, "\n").replace(/\n/g, nl);
+}
+
+/**
+ * A section exactly as this or an earlier Plannotator wrote it (in any line ending): never the person's edit.
+ * `where` (the resolved file it is in, the data dir): also Plannotator's note with the person's rules in it,
+ * which no version list holds: the block a record naming that file owns (ownedBy), or with no record, the
+ * block this version writes now for one of the agents (as noteStatus reads it), so code review only takes
+ * it out as Plannotator's and puts the note back with the rules of the day, never as the person's edit.
+ */
+export function isOwnNoteBlock(block: string, where?: { file: string; dataDir: string; config?: unknown }): boolean {
+  const hashes = [sha256(block), sha256(block.replace(/\r\n/g, "\n"))];
+  if (hashes.some(isPlannotatorBlock)) return true;
+  if (!where) return false;
+  const records = Object.values(readInboxAgentNotes(where.dataDir).notes).filter((record): record is InboxAgentNoteRecord => !!record && record.path === where.file);
+  if (records.length > 0) return records.some((record) => hashes.some((hash) => ownedBy(record, hash)));
+  const config = where.config === undefined ? loadConfig() : where.config;
+  return INBOX_NOTE_AGENT_IDS.some((id) => id !== "cursor" && hashes.includes(sha256(blockFor([id], config))));
 }
 
 /**
@@ -581,10 +602,10 @@ function blockIn(block: string, nl: string): string {
  * break before the block (the start marker must begin a line) and none after
  * it, so the block is the file's last bytes there too.
  */
-function appendBlock(text: string, block: string, nl: string): string {
-  if (!text.trim()) return text && !/\r?\n$/.test(text) ? `${text}${nl}${blockIn(block, nl)}` : `${text}${blockIn(block, nl)}${nl}`;
-  if (/\r?\n$/.test(text)) return `${text}${nl}${blockIn(block, nl)}${nl}`;
-  return `${text}${nl}${nl}${blockIn(block, nl)}`;
+function appendBlock(text: string, nl: string, block?: string): string {
+  if (!text.trim()) return text && !/\r?\n$/.test(text) ? `${text}${nl}${blockIn(nl, block)}` : `${text}${blockIn(nl, block)}${nl}`;
+  if (/\r?\n$/.test(text)) return `${text}${nl}${blockIn(nl, block)}${nl}`;
+  return `${text}${nl}${nl}${blockIn(nl, block)}`;
 }
 
 /**
@@ -632,8 +653,8 @@ function placeAboveMemory(text: string, block: string, nl: string): string {
 }
 
 /** `text` with the block added: above a memory section when the file has one, else at the end (appendBlock). */
-function insertBlock(text: string, block: string, nl: string): string {
-  return memorySectionLine(text) === -1 ? appendBlock(text, block, nl) : placeAboveMemory(text, blockIn(block, nl), nl);
+function insertBlock(text: string, nl: string, block?: string): string {
+  return memorySectionLine(text) === -1 ? appendBlock(text, nl, block) : placeAboveMemory(text, blockIn(nl, block), nl);
 }
 
 /** The block at [start, end) moved above the memory section, as `block` (the note in the line ending given). */
@@ -730,7 +751,7 @@ export function noteStatus(agent: InboxNoteAgentId, dataDir: string, e: AgentEnv
 export type NoteChange =
   | { ok: true; agent: InboxNoteAgentId; action: "added" | "created" | "updated" | "unchanged" | "shared" | "removed" | "deleted" | "kept-edited" | "kept-shared"; path: string }
   /** `skipped` (only with `auto`): left alone on purpose, never to be tried again by itself (read-only, hard-linked, the note pasted without markers). */
-  | { ok: false; agent: InboxNoteAgentId; reason: string; path: string | null; skipped?: true };
+  | { ok: false; agent: InboxNoteAgentId; reason: string; path: string | null; skipped?: true; edited?: string; editedIn?: string; pasted?: true };
 
 /** How an add may write. */
 export interface AddNoteOptions {
@@ -740,6 +761,18 @@ export interface AddNoteOptions {
    * rename would split them), and when it already holds the note pasted by hand without markers.
    */
   auto?: boolean;
+  /**
+   * The person's own edited section, put back as they left it (code review only took it out,
+   * inbox-review-only-notes.ts) in place of Plannotator's note. A file that holds a section already keeps it; when
+   * that section is this very text (put back by another agent sharing the file), this agent's record follows it.
+   */
+  block?: string;
+  /**
+   * With `block`: the file the section came out of (resolved; one of `agentNoteFiles`), in place of the agent's target.
+   * One that is not the target is never made again when it is missing (the person deleted it); the target keeps its own
+   * rule.
+   */
+  path?: string;
   /** Tests: runs between the read and the write, to change the file under the add. */
   beforeWrite?: (target: string) => void;
   /** config.json's object, for the person's rules the note carries (default: loadConfig()). */
@@ -768,9 +801,32 @@ function recordNote(dataDir: string, agent: InboxNoteAgentId, record: InboxAgent
   writeInboxAgentNotes(dataDir, file);
 }
 
+/**
+ * Every file an agent's note can be in, resolved through links, its target first: where code review only takes a
+ * section out of, and puts one back into (inbox-review-only-notes.ts keys the person's edited text by these).
+ */
+export function agentNoteFiles(agent: InboxNoteAgentId, e: AgentEnvironment): string[] {
+  const files: string[] = [];
+  for (const file of [noteTarget(agent, e).path, ...candidatePaths(agent, e)]) {
+    if (file && !files.includes(resolved(file))) files.push(resolved(file));
+  }
+  return files;
+}
+
+/** Where an add writes: the agent's target, or with `block` and `path` the file the section came out of (null: not one of the agent's). */
+function putBackTarget(agent: InboxNoteAgentId, e: AgentEnvironment, options: AddNoteOptions): NoteTarget | null {
+  const target = noteTarget(agent, e);
+  if (options.path === undefined || options.block === undefined) return target;
+  const files = agentNoteFiles(agent, e);
+  if (!files.includes(options.path)) return null;
+  if (options.path === files[0]) return target;
+  return { path: options.path, create: false, reason: null };
+}
+
 /** Add (or bring up to date) the note for one agent. Never overwrites a block the person edited. */
 export function addInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentEnvironment, now = new Date(), options: AddNoteOptions = {}): NoteChange {
-  const target = noteTarget(agent, e);
+  const target = putBackTarget(agent, e, options);
+  if (!target) return { ok: false, agent, reason: "not one of this agent's instructions files", path: displayPath(options.path ?? null, e) };
   const shown = displayPath(target.path, e);
   if (!agentHomeAllowed(e)) return { ok: false, agent, reason: "not in a test's scratch home", path: shown };
   if (!target.path) return { ok: false, agent, reason: target.reason ?? "no file to add the note to", path: null };
@@ -786,8 +842,20 @@ export function addInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentE
   if (found.kind === "damaged") return { ok: false, agent, reason: `the Plannotator section in ${shown} is damaged; fix or delete it by hand`, path: shown };
   const real = resolved(target.path);
   const owner = notes[agent] ?? INBOX_NOTE_AGENT_IDS.map((id) => notes[id]).find((r) => r?.path === real);
-  // The block with the person's rules, the same for every agent whose record names this file.
-  const config = options.config === undefined ? loadConfigOrNull() : options.config;
+  // Putting the person's section back where a section is already: theirs or Plannotator's, it stays as it is
+  // (`kept-edited`: the text was not put back). When it is this very text (another agent sharing the file put it back
+  // first), this agent's record names it again.
+  if (found.kind === "one" && options.block !== undefined) {
+    if (found.block.replace(/\r\n/g, "\n") !== options.block.replace(/\r\n/g, "\n")) return { ok: true, agent, action: "kept-edited", path: shown! };
+    if (notes[agent]?.path === real) return { ok: true, agent, action: "unchanged", path: shown! };
+    const file = readInboxAgentNotes(dataDir);
+    file.notes[agent] = { path: real, created: owner?.created === true, version: INBOX_NOTE_VERSION, block_sha256: sha256(INBOX_NOTE_BLOCK), at: now.toISOString() };
+    writeInboxAgentNotes(dataDir, file);
+    return { ok: true, agent, action: "shared", path: shown! };
+  }
+  // The block with the person's rules, the same for every agent whose record names this file. The person's own
+  // section put back (`block`) goes in as they left it: no rules are read for it.
+  const config = options.block !== undefined ? {} : options.config === undefined ? loadConfigOrNull() : options.config;
   // config.json there but unreadable: its rules are unknown, and `{}` would write a note without them.
   if (config === null) return { ok: false, agent, reason: "config.json can't be read, so the note's rules are unknown; fix it and try again", path: shown };
   type Placed = { block: string; next: string; action: "added" | "created" | "updated" | "unchanged" | "shared"; before: string | null };
@@ -803,22 +871,23 @@ export function addInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentE
       if (owner ? ownedBy(owner, hash) : isPlannotatorBlock(hash)) {
         // An older note Plannotator wrote, or one with other rules (its record, or with the record lost, a
         // block exactly as an earlier version, or this one with no rules, wrote it).
-        const next = moves ? moveAboveMemory(original, found.start, found.end, blockIn(block, nl), nl) : original.slice(0, found.start) + blockIn(block, nl) + original.slice(found.end);
+        const next = moves ? moveAboveMemory(original, found.start, found.end, blockIn(nl, block), nl) : original.slice(0, found.start) + blockIn(nl, block) + original.slice(found.end);
         return { block, next, action: "updated", before: hash };
       }
       // The person's edit: theirs to keep.
       return { ok: true, agent, action: "kept-edited", path: shown! };
     }
     if (options.auto && UNMARKED_NOTE.test(original)) {
-      return { ok: false, agent, reason: `${shown} already has the note, pasted without markers`, path: shown, skipped: true };
+      return { ok: false, agent, reason: `${shown} already has the note, pasted without markers`, path: shown, skipped: true, pasted: true };
     }
-    return { block, next: insertBlock(original, block, nl), action: read.kind === "missing" ? "created" : "added", before: null };
+    return { block, next: insertBlock(original, nl, block), action: read.kind === "missing" ? "created" : "added", before: null };
   };
   const bom = read.kind === "file" && read.bom;
   // With the rules, else without them where they would take the file past what Plannotator reads (fitsAgentFile).
-  const withRules = blockFor([agent, ...sharersOf(agent, real, notes)], noteRulesConfig(dataDir, config));
+  // The person's own section put back is never swapped for Plannotator's note: past the limit it is refused.
+  const withRules = options.block ?? blockFor([agent, ...sharersOf(agent, real, notes)], noteRulesConfig(dataDir, config));
   let placed = place(withRules);
-  if (!("ok" in placed) && !fitsAgentFile(placed.next, bom) && withRules !== INBOX_NOTE_BLOCK) placed = place(INBOX_NOTE_BLOCK);
+  if (options.block === undefined && !("ok" in placed) && !fitsAgentFile(placed.next, bom) && withRules !== INBOX_NOTE_BLOCK) placed = place(INBOX_NOTE_BLOCK);
   if ("ok" in placed) return placed;
   if (!fitsAgentFile(placed.next, bom)) return { ok: false, agent, reason: `${shown} can't be edited: it is larger than ${Math.round(AGENT_FILE_MAX_BYTES / (1024 * 1024))} MiB`, path: shown };
   const { block, next, action, before } = placed;
@@ -842,7 +911,9 @@ export function addInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentE
   }
   const file = readInboxAgentNotes(dataDir);
   const at = resolved(read.target);
-  const current = sha256(block);
+  // The person's own section put back is recorded as Plannotator's note, so it still reads as their edit and no
+  // refresh ever writes over it.
+  const current = options.block !== undefined ? sha256(INBOX_NOTE_BLOCK) : sha256(block);
   file.notes[agent] = {
     // The resolved path, so switching off and uninstall find the very file this wrote (a linked folder on the way).
     path: at,
@@ -1062,8 +1133,8 @@ function refreshNoteFileWith(
   const next = patching
     ? read.text.slice(0, found.start) + patchedBlock! + read.text.slice(found.end)
     : moves
-      ? moveAboveMemory(read.text, found.start, found.end, blockIn(block, nl), nl)
-      : read.text.slice(0, found.start) + blockIn(block, nl) + read.text.slice(found.end);
+      ? moveAboveMemory(read.text, found.start, found.end, blockIn(nl, block), nl)
+      : read.text.slice(0, found.start) + blockIn(nl, block) + read.text.slice(found.end);
   // Never past what Plannotator reads: the swapped sentence is left as it was; a new block is tried without the rules.
   if (!fitsAgentFile(next, read.bom)) return patching ? "edited" : "too-big";
   options.beforeWrite?.(read.target);
@@ -1111,8 +1182,8 @@ function refreshNoteFileWith(
  * left. A file shared with another agent whose note is still on keeps the
  * block; only this agent's record goes.
  */
-export function removeInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentEnvironment, path?: string): NoteChange {
-  if (path) return removeNoteFrom(agent, dataDir, e, path);
+export function removeInboxNote(agent: InboxNoteAgentId, dataDir: string, e: AgentEnvironment, path?: string, options: RemoveNoteOptions = {}): NoteChange {
+  if (path) return removeNoteFrom(agent, dataDir, e, path, options);
   // Switching off removes the note from the file the record names AND from the file the agent reads
   // now, when they differ (Codex: the note went into AGENTS.md, then AGENTS.override.md appeared).
   const record = readInboxAgentNotes(dataDir).notes[agent];
@@ -1120,8 +1191,8 @@ export function removeInboxNote(agent: InboxNoteAgentId, dataDir: string, e: Age
   for (const file of [record?.path, noteTarget(agent, e).path, ...candidatePaths(agent, e)]) {
     if (file && !files.some((known) => resolved(known) === resolved(file))) files.push(file);
   }
-  if (files.length === 0) return removeNoteFrom(agent, dataDir, e, undefined);
-  const results = files.map((file) => removeNoteFrom(agent, dataDir, e, file));
+  if (files.length === 0) return removeNoteFrom(agent, dataDir, e, undefined, options);
+  const results = files.map((file) => removeNoteFrom(agent, dataDir, e, file, options));
   const failed = results.find((result) => !result.ok);
   if (failed) {
     // Keep the record while a copy is left, so Off (or uninstall) can try again.
@@ -1136,7 +1207,23 @@ export function removeInboxNote(agent: InboxNoteAgentId, dataDir: string, e: Age
   return results[0]!;
 }
 
-function removeNoteFrom(agent: InboxNoteAgentId, dataDir: string, e: AgentEnvironment, path: string | undefined): NoteChange {
+/** How a removal may write. */
+export interface RemoveNoteOptions {
+  /**
+   * Taken out by itself (code review only, inbox-review-only-notes.ts), with nobody's yes: the same guards as
+   * AddNoteOptions `auto` (a read-only or hard-linked file is skipped; a file changed since it was read is not written).
+   */
+  auto?: boolean;
+  /**
+   * Only a section this says may go (`file`: where it is, resolved through links) is taken out; any other fails with
+   * `edited` (its text) and `editedIn` (that file), so the caller can keep it first.
+   */
+  removable?: (block: string, file: string) => boolean;
+  /** Tests: runs between the read and the write, to change the file under the removal. */
+  beforeWrite?: (target: string) => void;
+}
+
+function removeNoteFrom(agent: InboxNoteAgentId, dataDir: string, e: AgentEnvironment, path: string | undefined, options: RemoveNoteOptions = {}): NoteChange {
   const notes = readInboxAgentNotes(dataDir).notes;
   const record = notes[agent];
   const file = path ?? record?.path ?? noteTarget(agent, e).path;
@@ -1160,8 +1247,22 @@ function removeNoteFrom(agent: InboxNoteAgentId, dataDir: string, e: AgentEnviro
     recordNote(dataDir, agent, null);
     return { ok: true, agent, action: "unchanged", path: shown! };
   }
+  if (options.removable && !options.removable(found.block, resolved(read.target))) {
+    return { ok: false, agent, reason: `the Plannotator section in ${shown} was edited`, path: shown, edited: found.block, editedIn: resolved(read.target) };
+  }
   const rest = stripBlock(read.text, found.start, found.end);
   const created = (record?.created && record.path === resolved(read.target)) || resolved(read.target) === resolved(claudeRulesFile(e));
+  if (options.auto) {
+    if ((read.mode & 0o200) === 0) return { ok: false, agent, reason: `${shown} is read-only`, path: shown, skipped: true };
+    try {
+      if (statSync(read.target).nlink > 1) return { ok: false, agent, reason: `${shown} has other hard links`, path: shown, skipped: true };
+    } catch (error) {
+      return { ok: false, agent, reason: `${shown} can't be read (${describeFsError(error)})`, path: shown };
+    }
+    // Compare and write, as the add does: a memory Gemini saved or an edit made since the read is never lost.
+    options.beforeWrite?.(read.target);
+    if (!unchangedSince(read)) return { ok: false, agent, reason: `${shown} changed while the note was being removed; try again`, path: shown };
+  }
   try {
     if (created && !rest.trim()) {
       rmSync(read.target, { force: true });
@@ -1456,7 +1557,7 @@ export async function markNotesAsked(ids: readonly InboxNoteAgentId[], options: 
  * PLANNOTATOR_INBOX_NOTES=0, or in a test whose home is not a scratch folder.
  * Returns the notes written (paths with `~`).
  */
-export async function autoAddInboxNotes(options: ConnectOptions): Promise<InboxNoteAutoAdd[]> {
+export async function autoAddInboxNotes(options: ConnectOptions, mayWrite: () => boolean = () => true): Promise<InboxNoteAutoAdd[]> {
   const e = options.environment;
   if (!agentHomeAllowed(e) || inboxNotesDisabled(e.env)) return [];
   const asked = new Set(await notesAsked(options));
@@ -1464,6 +1565,8 @@ export async function autoAddInboxNotes(options: ConnectOptions): Promise<InboxN
   const written: InboxNoteAgentId[] = [];
   const added: InboxNoteAutoAdd[] = [];
   for (const agent of candidates) {
+    // Read again right before each write (code review only may have begun while the candidates were found): no note then.
+    if (!mayWrite()) break;
     const change = addInboxNote(agent, options.dataDir, e, options.now?.(), { auto: true });
     // Left alone on purpose (read-only, hard-linked, pasted without markers): answered, never tried again by itself.
     if (!change.ok && change.skipped) written.push(agent);
