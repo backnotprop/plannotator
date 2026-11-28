@@ -484,6 +484,30 @@ describe("checked again where it could be stale", () => {
     expect(w.fake.calls).toEqual([`resume ${SESSION}`, `resume ${SESSION}`]);
   });
 
+  test("Stop pressed while a later reply's restart still reads the processes: nothing starts", async () => {
+    let clock = Date.now();
+    let reading: Promise<string> | null = null;
+    let waiting = 0;
+    let release!: () => void;
+    const w = setup({ adopts: true, now: () => clock, listing: async () => (reading ? (waiting++, reading) : "") });
+    const saved = w.reply("r1", "Go.");
+    await w.press(saved.id);
+    await until(() => w.store.message(saved.id)!.launch?.session_ref === SESSION);
+    expect(w.takeAll()).toEqual(["Go."]);
+    // It ended (past its start's grace, not live). The process list is slow to read this time.
+    clock += 61_000;
+    reading = new Promise<string>((done) => (release = () => done("")));
+    w.reply("r2", "One more thing.");
+    const id = w.store.message(saved.id)!.launch!.id;
+    // The restart's check is reading the processes when Stop is pressed.
+    await until(() => waiting > 0);
+    const stop = await w.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/stop`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), `/api/inbox/launch/${id}/stop`, "local");
+    expect(stop!.status).toBe(200);
+    release();
+    await Bun.sleep(40);
+    expect(w.fake.calls.filter((c) => c.startsWith("resume"))).toEqual([`resume ${SESSION}`]);
+  });
+
   test("resumed in Rex, its own tab still running it: Try again and a later reply never say it runs somewhere else, and nothing starts beside it", async () => {
     let clock = Date.now();
     let listing = "";

@@ -6508,10 +6508,19 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-saved-acts:has([data-readdress-choice]) > [data-resume-saved] { display: none; }
 .pn-inbox .ib-saved-acts:has([data-readdress-choice]) > .ib-readdress { flex: 1 1 100%; }
 .pn-inbox .ib-delivered[data-saved-ended] > .ib-error { margin: 0; }
+/* While Resume starts: the app's spinner in its icon's place, the same size, so nothing beside it moves. */
+.pn-inbox .ib-saved-acts [data-resume-saved] > .ib-spin { flex: none; box-sizing: border-box; width: 14px; height: 14px; }
+/* A phone: Resume and Send side by side at 390 px (the card's sides, the buttons' sides and the gap between them a
+   little narrower; text and touch height as they are). No icons; while Resume starts, the spinner takes its words'
+   place and the button keeps its width (as the reply box's Send), so Send never jumps to a row of its own. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-delivered.ib-undl .ib-dl-acts.ib-saved-acts { margin-left: 0; gap: 6px; }
-  .pn-inbox .ib-saved-acts .ib-btn.ib-sm { padding: 0 10px; }
+  .pn-inbox .ib-delivered.ib-undl[data-saved-ended] { padding-left: 8px; padding-right: 8px; }
+  .pn-inbox .ib-delivered.ib-undl .ib-dl-acts.ib-saved-acts { margin-left: 0; gap: 6px 4px; }
+  .pn-inbox .ib-saved-acts .ib-btn.ib-sm { padding: 0 8px; }
   .pn-inbox .ib-saved-acts .ib-btn.ib-sm > svg { display: none; }
+  .pn-inbox .ib-saved-acts [data-resume-saved] { position: relative; }
+  .pn-inbox .ib-saved-acts [data-resume-saved] > .ib-spin { position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; }
+  .pn-inbox .ib-saved-acts [data-resume-saved]:has(> .ib-spin) > .ib-resume-l { visibility: hidden; }
 }
 /* After it went into its turn by itself: the check in the delivered tick's colour. */
 .pn-inbox .ib-delivered[data-auto] .ib-dl-main > svg { color: var(--ib-tick-delivered); }

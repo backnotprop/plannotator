@@ -1267,11 +1267,14 @@ ${result.text}`);
     // (`adoptHeld`). Not in Rex: its own tab's process can't be told from another (the launch keeps only its pane),
     // and Rex's own check (`rexHeld`, before every restart there) already holds it while any process runs it.
     const inRex = inboxLaunchInRex(launch) && !!host.rexCommand;
+    // Stopped, deleted or the Inbox closed while that check read the processes: nothing starts.
+    const calledOff = () => closed || stopping.has(launch.id) || memo.stoppedAt !== null || deleting.has(launch.id) || !!store.message(root.id)?.launch?.deleted_at;
     void (launch.adopted_session && !inRex ? adoptHeld(launch, host) : Promise.resolve(null))
-      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
+      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : launch.adopted_session && !inRex && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
+        if (!result) return;
         startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         if (!result.failure) return;
         attempt.failed = result.failure.text;

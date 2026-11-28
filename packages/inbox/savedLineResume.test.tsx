@@ -275,6 +275,30 @@ test.skipIf(!hasDom)('one press: busy at once, a second press sends nothing, bus
   expect(back.textContent?.includes(SAVED_WORDS)).toBe(false);
 });
 
+// The fault this catches: for the seconds a start takes, three greyed buttons and no sign anything is happening.
+test.skipIf(!hasDom)('while Resume starts, the spinner turns in its icon\'s place with the words unchanged; refused, the icon is back', async () => {
+  launchBlock = ADOPTS;
+  let answer!: () => void;
+  const base = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/resume')) return base(input, init);
+    await new Promise<void>((done) => (answer = done));
+    return Response.json({ code: 'agent_unavailable', error: "opencode can't be started here. Nothing was sent." }, { status: 409 });
+  }) as typeof fetch;
+  const busy = (el: HTMLElement) => ({ spin: !!resumeButton(el)!.querySelector(':scope > .ib-spin'), icon: !!resumeButton(el)!.querySelector(':scope > svg'), ariaBusy: resumeButton(el)!.getAttribute('aria-busy'), words: words(resumeButton(el)) });
+  const el = await render(threadOf(asking(), personReply()), SAVED_AT);
+  expect(busy(el)).toEqual({ spin: false, icon: true, ariaBusy: null, words: 'Resume Claude Code' });
+  act(() => resumeButton(el)!.click());
+  expect(busy(el)).toEqual({ spin: true, icon: false, ariaBusy: 'true', words: 'Resume Claude Code' });
+  answer();
+  await settle();
+  await settle();
+  expect(busy(el)).toEqual({ spin: false, icon: true, ariaBusy: null, words: 'Resume Claude Code' });
+  // The read after a press that went through: the start under way turns it too.
+  const starting = await again(threadOf(asking(), personReply({ launch: resumeLaunch() })));
+  expect(busy(starting)).toEqual({ spin: true, icon: false, ariaBusy: 'true', words: 'Resume Claude Code' });
+});
+
 test.skipIf(!hasDom)('a start that failed: the run line\'s words for it under the buttons, the reply still saved, and both buttons work again', async () => {
   launchBlock = ADOPTS;
   const failed = personReply({ launch: resumeLaunch({ error: { code: 'failed', text: "opencode2 is not on the Inbox's PATH.", at: '2026-10-11T10:53:30.000Z' } }) });
