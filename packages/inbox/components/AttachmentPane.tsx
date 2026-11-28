@@ -61,7 +61,9 @@ import { OpenInControl, type OpenInSurface } from './OpenIn';
 import { AttachmentStepper, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
+import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import { rowWrote, type RowSave } from '../heldRowComment';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
 import { scrollerOf } from './fileScroller';
@@ -95,7 +97,7 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { ShortcutHint, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
+import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
 import { CopyFileButton } from './CopyFileButton';
@@ -348,14 +350,6 @@ interface FileMemory {
 
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-/** Focus that shows its ring (the keyboard's), not a finger's press. Where `:focus-visible` is unknown, counted as shown. */
-const focusVisible = (el: Element) => {
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return true;
-  }
-};
 
 const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
@@ -368,6 +362,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const { attachment, version } = props;
   const [view, setView] = useState<AttachmentView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(props.focusId);
@@ -1556,7 +1551,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [annotations]);
 
   const save = useCallback(
-    (annotation: Annotation): Promise<boolean> => {
+    (annotation: Annotation, row?: RowSave): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
@@ -1573,11 +1568,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       }
       const answer = (async () => {
         try {
-          const record = await source.saveAnnotation(attachment, annotationVersion, annotation);
+          const record = await source.saveAnnotation(attachment, annotationVersion, annotation, row?.key);
           props.onSaved(record);
           return true;
         } catch (cause) {
-          setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+          // A row's comment held for another computer is remembered (heldRowComment.ts), and listed once it lands.
+          held.say(cause, 'The annotation was not saved.', rowWrote(row, annotation, cause, props.onSaved));
           return false;
         }
       })();
@@ -1730,7 +1726,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       await source.removeAnnotation(id);
       props.onRemoved(id);
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not removed.');
+      held.say(cause, 'The annotation was not removed.');
     }
   };
 
@@ -2068,7 +2064,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const section = sectionRef.current;
     if (!section) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented) return;
       const area = event.composedPath()[0];
       if (!(area instanceof HTMLTextAreaElement) || area.value.trim() === '') return;
       const owner = area.closest('[data-annotation-id], [data-code-annotation-id]');
@@ -2509,11 +2505,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           data-file-swipe={((full && phone) || touch.tablet) && multi ? swipeMode : undefined}
           data-image-peek={swipeOn && isImage && multi ? '' : undefined}
         >
-          {error && (
-            <div className="ib-error ib-view-error" role="alert">
-              {error}
-            </div>
-          )}
+          {held.view(error, (text) => <div className="ib-error ib-view-error" role="alert">{text}</div>, 'ib-view-held')}
           {view && isHtml && view.html !== null && !tooLarge && (
             // Kept mounted under a linked page (inert, hidden), so Back finds it as it was left.
             <div
@@ -2591,7 +2583,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 }}
                 // Keyboard focus holds it shown; a finger's press does not (a tapped button may keep focus), and
                 // leaving lets it fade again only after keyboard focus held it (hold(false) wakes only then).
-                onFocus={(e) => (focusVisible(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
+                onFocus={(e) => (keyboardFocused(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
                 onBlur={() => sizeIcon.hold(false)}
                 aria-label={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
                 title={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
