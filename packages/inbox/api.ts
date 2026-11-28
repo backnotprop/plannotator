@@ -894,7 +894,7 @@ export { get as apiGet, post as apiPost };
  * `keepalive`: the request outlives the page (a save made as the page hides or goes). The answer is read as ever when
  * the page stays. The fetch starts before this function first waits, so a caller in a `pagehide` handler gets it out.
  */
-export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch' } = {}): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string } = {}): Promise<T> {
   refuseContested(path);
   const machine = forwardedTo(path);
   // A write to another machine is keyed end to end (rule 1): the window's own key, or one made for it here.
@@ -903,7 +903,7 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
   const zipped = init.gzip && !machine ? await gzipped(text) : null;
   const response = await settingsSave(path, () => fetchFor(init.within)(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Plannotator-Load': pageLoad, ...(machine ? threadHeader(path) : {}), ...(zipped ? { 'Content-Encoding': 'gzip' } : {}) },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Plannotator-Load': pageLoad, ...(machine ? threadHeader(path, init.about) : {}), ...(zipped ? { 'Content-Encoding': 'gzip' } : {}) },
     body: zipped ?? text,
     ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}),
   }), sent);
@@ -937,11 +937,11 @@ const threadOfMessage = new Map<string, string>();
  * The thread a forwarded write is about, named to this Inbox in `X-Plannotator-Thread` (kept on the outbox entry, never
  * sent on), so a held answer shows even where that thread cannot open.
  */
-function threadHeader(path: string): Record<string, string> {
+function threadHeader(path: string, about?: string): Record<string, string> { // `about`: the message a write on no thread route is about (a file's comment)
   const match = /^\/api\/inbox\/m\/ibx_[^/]+\/(messages|threads)\/([^/?]+)/.exec(path);
-  if (!match) return {};
-  const id = decodeURIComponent(match[2]!);
-  const thread = match[1] === 'threads' ? id : threadOfMessage.get(id);
+  if (!match && !about) return {};
+  const id = match ? decodeURIComponent(match[2]!) : about!;
+  const thread = match?.[1] === 'threads' ? id : threadOfMessage.get(id);
   return thread ? { 'X-Plannotator-Thread': thread } : {};
 }
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
@@ -1600,8 +1600,8 @@ export const inboxApi = {
   /** A page an attached HTML page links to (not attached itself), by a path relative to that page's folder: read-only. */
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
-  saveAnnotation: (attachmentId: string, version: string, annotation: object) =>
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machineOf(attachmentId)), { attachment_id: attachmentId, version, annotation }, WITHIN), { on: attachmentId, id: (annotation as { id?: unknown }).id }),
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, own: { key?: string; message?: string } = {}) => // `key`: a press again is the same write; `message`: its thread is named (threadHeader)
+    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machineOf(attachmentId)), { attachment_id: attachmentId, version, annotation, ...(own.key && machineOf(attachmentId) ? { idempotency_key: own.key } : {}) }, { ...WITHIN, about: own.message }), { on: attachmentId, id: (annotation as { id?: unknown }).id }),
   removeAnnotation: (id: string) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
   /** "Open in": the file as it is now, in a catalog app or the default app, by the attachment's id (on this computer only). */

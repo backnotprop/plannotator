@@ -62,7 +62,7 @@ import { AttachmentStepper, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
-import { FileName } from './FileName';
+import { FileName } from './FileName'; import { rowWrote, type RowSave } from '../heldRowComment';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
 import { scrollerOf } from './fileScroller';
@@ -1558,7 +1558,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [annotations]);
 
   const save = useCallback(
-    (annotation: Annotation): Promise<boolean> => {
+    (annotation: Annotation, row?: RowSave): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
@@ -1575,11 +1575,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       }
       const answer = (async () => {
         try {
-          const record = await source.saveAnnotation(attachment, annotationVersion, annotation);
-          props.onSaved(record);
+          const record = await source.saveAnnotation(attachment, annotationVersion, annotation, row?.key);
+          rowWrote(row, annotation, null, props.onSaved); props.onSaved(record);
           return true;
-        } catch (cause) {
-          held.say(cause, 'The annotation was not saved.');
+        } catch (cause) { // a row's comment held for another computer waits (heldRowComment.ts), listed once it lands
+          held.say(cause, 'The annotation was not saved.', rowWrote(row, annotation, cause, props.onSaved));
           return false;
         }
       })();
