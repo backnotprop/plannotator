@@ -20,6 +20,7 @@ import type { MachineView, OutboxView } from './api';
 import type { RecipientConnection } from './deliveryLine';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { threadOutbox } from './machines';
+import { lateTakenBack } from './takeBack';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -63,6 +64,8 @@ let toasts: { onUndo?: () => void }[] = [];
 let connection: RecipientConnection | undefined;
 /** The reply box's draft saves answered "cannot be reached" (its changes stay this window's). */
 let draftDown = false;
+/** What a read of the reply draft answers (the draft Laptop holds once it took the take-back), when set. */
+let farDraft: typeof DRAFT | null = null;
 const DRAFT = { v: 1, thread_id: ASKED, body: TAKEN, created_at: '2026-11-20T10:30:00.000Z', updated_at: '2026-11-20T10:30:00.000Z' };
 
 beforeEach(() => {
@@ -74,6 +77,7 @@ beforeEach(() => {
   failRoutes = new Map();
   replyAnswer = null;
   draftDown = false;
+  farDraft = null;
   toasts = [];
   connection = { busy: true, idle_since: null, send_now: true, waits: { [REPLY]: { since: new Date(Date.now() - 4 * 60_000).toISOString(), auto_since: null } } } as RecipientConnection;
   savedFetch = globalThis.fetch;
@@ -93,6 +97,7 @@ beforeEach(() => {
       const asked = new URL(path, 'http://inbox.test').searchParams.get('asker');
       return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], ...(asked ? { asker: { session: asked, live: true, ...(connection ? { connection } : {}) } } : {}) });
     }
+    if (farDraft && new URL(path, 'http://inbox.test').pathname.endsWith('/draft')) return Response.json({ draft: farDraft });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -204,6 +209,62 @@ test.skipIf(!hasDom)('a held Take back that lands after the person typed in the 
   expect(box()?.value).toBe(`${TAKEN}\n\nAlso the changelog.`);
 });
 
+test.skipIf(!hasDom)("a held Take back that lands after the box's save reached Laptop first: Laptop's draft already holds the words typed meanwhile, shown once", async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  await typeInBox('Also the README.');
+  // Laptop joined the taken-back words with the draft it held (inbox-take-back.ts), which had the words typed since.
+  farDraft = { ...DRAFT, body: `${TAKEN}\n\nAlso the README.`, updated_at: '2026-11-20T11:00:00.000Z' };
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: farDraft, compose: null })]]);
+  await redraw();
+  expect(box()?.value).toBe(`${TAKEN}\n\nAlso the README.`);
+});
+
+test.skipIf(!hasDom)('a held Take back that lands first, words in the box at the press that Laptop never got and nothing typed since: those words stay, after the taken-back ones', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await typeInBox('Draft words.');
+  await click('[data-take-back]');
+  expect(statusWith(SENDING)).toBe(1);
+  farDraft = { ...DRAFT, updated_at: '2026-11-20T11:00:00.000Z' };
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: farDraft, compose: null })]]);
+  await redraw();
+  expect(box()?.value).toBe(`${TAKEN}\n\nDraft words.`);
+});
+
+test('lateTakenBack: the taken-back words and the box\'s words once each, whichever reached Laptop first', () => {
+  const T = 'Yes: also bump the version.';
+  // Laptop held no draft: the taken-back words, then the box's.
+  expect(lateTakenBack(T, '', 'A')).toBe(`${T}\n\nA`);
+  expect(lateTakenBack(T, 'A', 'A')).toBe(`${T}\n\nA`);
+  // Laptop held the box's words of the press: they are not repeated, and what was typed since replaces them.
+  expect(lateTakenBack(`${T}\n\nA`, 'A', 'A')).toBe(`${T}\n\nA`);
+  expect(lateTakenBack(`${T}\n\nA`, 'A', 'A, B')).toBe(`${T}\n\nA, B`);
+  expect(lateTakenBack(`${T}\n\nAbc`, 'Abc', 'Xyz')).toBe(`${T}\n\nXyz`);
+  // Laptop held the words typed since (their save landed first), or the start of them (the person typed on).
+  expect(lateTakenBack(`${T}\n\nA`, '', 'A')).toBe(`${T}\n\nA`);
+  expect(lateTakenBack(`${T}\n\nA\n`, 'B', 'A\n')).toBe(`${T}\n\nA\n`);
+  expect(lateTakenBack(`${T}\n\nA`, '', 'A\n')).toBe(`${T}\n\nA\n`);
+  expect(lateTakenBack(`${T}\n\nA\n`, '', 'A')).toBe(`${T}\n\nA`);
+  expect(lateTakenBack(`${T}\n\nAlso`, '', 'Also the changelog.')).toBe(`${T}\n\nAlso the changelog.`);
+  expect(lateTakenBack(`P1\n\nP2\n\nA`, '', 'A')).toBe('P1\n\nP2\n\nA');
+  // Only the server's join counts: words that merely end the same are both kept.
+  expect(lateTakenBack('Ship BA', '', 'A')).toBe('Ship BA\n\nA');
+  expect(lateTakenBack('Ship BA', 'A', 'A')).toBe('Ship BA\n\nA');
+  expect(lateTakenBack('Ship BA', 'A', 'AC')).toBe('Ship BA\n\nAC');
+  expect(lateTakenBack('Ship BA', 'BA', 'Xyz')).toBe('Ship BA\n\nXyz');
+  // Nothing in the box: the draft as Laptop has it.
+  expect(lateTakenBack(T, '', '')).toBe(T);
+  expect(lateTakenBack(`${T}\n\nA`, 'A', '  ')).toBe(`${T}\n\nA`);
+  // No taken-back words of its own (Laptop's draft is the kept one alone).
+  expect(lateTakenBack('', '', 'A')).toBe('A');
+  expect(lateTakenBack('A', 'A', 'A, B')).toBe('A, B');
+  expect(lateTakenBack('A', '', 'A')).toBe('A');
+  // The box holds the whole draft Laptop has: once.
+  expect(lateTakenBack(`${T}\n\nA`, '', `${T}\n\nA`)).toBe(`${T}\n\nA`);
+});
+
 test.skipIf(!hasDom)('Take back refused on Laptop: said once (by the thread line for it), the reply stays, Take back usable again', async () => {
   heldRoutes.set('/take-back', 'kt');
   await mount();
@@ -302,6 +363,38 @@ test.skipIf(!hasDom)("another thread shown in the same frame as a held Take back
   expect(box()?.value ?? '').not.toContain(TAKEN);
   expect(!!document.querySelector('[data-take-back-note]')).toBe(false);
   expect(changed).toBe(before);
+});
+
+const disabled = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.disabled;
+
+test.skipIf(!hasDom)("a reply's Take back held: its Send now busy too (a press sends nothing), both usable again once Laptop took it", async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  expect(disabled('[data-send-now]')).toBe(false);
+  await click('[data-take-back]');
+  expect(statusWith(SENDING)).toBe(1);
+  expect(disabled('[data-send-now]')).toBe(true);
+  await click('[data-send-now]');
+  expect(postsTo('/send-now')).toBe(0);
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: DRAFT, compose: null })]]);
+  await redraw();
+  expect(disabled('[data-send-now]')).toBe(false);
+  expect(disabled('[data-take-back]')).toBe(false);
+});
+
+test.skipIf(!hasDom)("a reply's Send now held: its Take back busy too (a press sends nothing), both usable again once Laptop took it", async () => {
+  heldRoutes.set('/send-now', 'ks');
+  await mount();
+  await click('[data-send-now]');
+  expect(postsTo('/send-now')).toBe(1);
+  expect(disabled('[data-take-back]')).toBe(true);
+  expect(disabled('[data-send-now]')).toBe(true);
+  await click('[data-take-back]');
+  expect(postsTo('/take-back')).toBe(0);
+  outbox = new Map([['ks', entry('ks', 'delivered', `messages/${REPLY}/send-now`, {})]]);
+  await redraw();
+  expect(disabled('[data-take-back]')).toBe(false);
+  expect(disabled('[data-send-now]')).toBe(false);
 });
 
 // ---- A hand-off's Undo ---------------------------------------------------------------------------------------------

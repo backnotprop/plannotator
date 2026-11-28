@@ -2,7 +2,6 @@ import { useCallback, useState, type SetStateAction } from 'react';
 import type { InboxDraft, InboxMessageWire, InboxReplyDraft } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
-import { offeredWithTyped } from './thread/draftTakes';
 
 export const TAKE_BACK_LABEL = 'Take back';
 
@@ -35,15 +34,30 @@ export function takeBackOffered(message: InboxMessageWire, only: boolean, messag
   return message.id !== message.thread_id || only;
 }
 
+/** How the server joins the taken-back words and the reply draft it kept (inbox-take-back.ts `joined`). */
+const KEPT_AFTER = '\n\n';
+
 /**
- * A take-back that landed after the person typed in the reply box: the taken-back draft (`offered`, which holds the
- * box's words of the press, `from`, after its own) and what was typed since, nothing replaced (as Restore draft joins
- * them, offeredWithTyped).
+ * The taken-back words in `offered`, without a kept draft the server put after them that `fits` (the whole of
+ * `offered`, or what follows one blank line), or null when none fits. The longest such draft is taken first.
+ */
+const takenBefore = (offered: string, fits: (kept: string) => boolean): string | null => {
+  const starts = [0];
+  for (let at = offered.indexOf(KEPT_AFTER); at !== -1; at = offered.indexOf(KEPT_AFTER, at + 1)) starts.push(at + KEPT_AFTER.length);
+  const start = starts.find((at) => offered.slice(at).trim() !== '' && fits(offered.slice(at)));
+  return start === undefined ? null : start === 0 ? '' : offered.slice(0, start - KEPT_AFTER.length);
+};
+
+/**
+ * A take-back that landed after the box may have changed: the taken-back draft (`offered`) and the box's words now
+ * (`typed`; `from` was the box at the press). The far draft the server joined after the taken-back words may hold the
+ * box's words of the press, words typed since (their save landed first; the box may hold more by now), or nothing:
+ * the box ends with the taken-back words, then the person's words now, once each.
  */
 export function lateTakenBack(offered: string, from: string, typed: string): string {
-  if (typed === from) return offered;
-  if (from.trim() !== '' && offered.endsWith(from) && typed.startsWith(from)) return offered + typed.slice(from.length);
-  return offeredWithTyped(offered, '', typed).text;
+  if (!typed.trim()) return offered;
+  const taken = takenBefore(offered, (kept) => typed.startsWith(kept.trimEnd())) ?? takenBefore(offered, (kept) => kept === from) ?? offered;
+  return taken.trim() ? `${taken}${KEPT_AFTER}${typed}` : typed;
 }
 
 export function useTakeBack(host: {

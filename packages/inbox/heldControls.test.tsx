@@ -22,6 +22,7 @@ import type { InboxMessageWire, InboxQuestion, InboxRun } from '@plannotator/cor
 import { inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import type { LiveSessionsModel, MachineView, OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { outboxRead } from './machines';
 
 const hasDom = typeof document !== 'undefined';
 const { PermissionCard, ARM_MS } = (hasDom ? await import('./components/PermissionCard') : {}) as typeof import('./components/PermissionCard');
@@ -61,6 +62,9 @@ let posts: { path: string; body: Record<string, unknown> }[] = [];
 let heldRoutes = new Map<string, string>();
 /** Routes answered with a real error. */
 let failRoutes = new Map<string, { status: number; error: string }>();
+/** The reads (GET) asked, and what a read of the thread's PRs answers. */
+let reads: string[] = [];
+let pullsRead: unknown = {};
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -69,6 +73,8 @@ beforeEach(() => {
   posts = [];
   heldRoutes = new Map();
   failRoutes = new Map();
+  reads = [];
+  pullsRead = {};
   fullOffered = false;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -82,6 +88,8 @@ beforeEach(() => {
       if (path.endsWith('/pulls')) return Response.json({ pulls: [], groups: [], removed: [] });
       return Response.json({});
     }
+    reads.push(path);
+    if (new URL(path, 'http://inbox.test').pathname.endsWith('/pulls')) return Response.json(pullsRead);
     return Response.json({});
   }) as typeof fetch;
 });
@@ -312,6 +320,24 @@ test.skipIf(!hasDom)("permission card's own Stop, a real error: \"Stop did not w
   expect(having('p.ib-error[role="alert"]', 'Stop did not work; try again.').length).toBe(1);
   expect(statusWith('Stop did not work')).toBe(0);
   expect(disabled('[data-run-stop]')).toBe(false);
+});
+
+test.skipIf(!hasDom)("permission card's own Stop fails for real while an answer is held: Stop's words in red and the answer's status both stay, until Laptop took the answer", async () => {
+  heldRoutes.set('/picks', 'kp');
+  failRoutes.set('/stop', { status: 500, error: 'The session did not stop.' });
+  await mountCard();
+  await click('[data-perm="once"]');
+  expect(statusWith(SENDING)).toBe(1);
+  await click('[data-run-stop]');
+  expect(having('p.ib-error[role="alert"]', 'Stop did not work; try again.').length).toBe(1);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(disabled('[data-perm="once"]')).toBe(true);
+  outbox = new Map([['kp', entry('kp', 'delivered', `messages/${CARD}/picks`, { questions: [question(7)] })]]);
+  await redraw();
+  await settle();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(postsTo('/reply').length).toBe(1);
+  expect(having('p.ib-error[role="alert"]', 'Stop did not work; try again.').length).toBe(1);
 });
 
 // ---- A run line's Stop ---------------------------------------------------------------------------------------------
@@ -581,6 +607,32 @@ const addedPull = () => {
   const pull = inboxThreadPullWire({ id: `${THREAD}:${parsed.key}`, project_id: 'prj_far', thread_id: THREAD, pull: parsed.key, url: parsed.url, added_by: { kind: 'person' }, added_at: '2026-11-20T10:55:00.000Z', state: 'open', title: 'Retry in the harbor client', base: 'main', head: 'retry', read_at: null } as Parameters<typeof inboxThreadPullWire>[0]);
   return { pulls: [pull], groups: inboxThreadPullGroups([pull]), removed: [] };
 };
+
+test.skipIf(!hasDom)("a thread's PRs held, its landing seen only through a whole outbox read (no answer): the list shown is not emptied, it is read again once", async () => {
+  heldRoutes.set('/pulls', 'kr');
+  answers = [];
+  outbox = new Map();
+  pullsRead = addedPull();
+  const listed = () => scoped(outbox, <PullsCard threadId={THREAD} answer={addedPull()} onAnswer={(next) => void answers.push(next)} sheet={false} onClose={() => {}} />);
+  await mount(listed);
+  await typeRef('harbor/fern-api#13');
+  await click('[data-pr-add]');
+  expect(statusWith(SENDING)).toBe(1);
+  const pullReads = () => reads.filter((p) => new URL(p, 'http://inbox.test').pathname.endsWith('/pulls')).length;
+  expect(pullReads()).toBe(0);
+  // The window read the whole outbox after the Add, and it is gone from it: Laptop took it (no answer kept).
+  outbox = outboxRead(new Map(), performance.now() + 1000);
+  await redraw();
+  await settle();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(pullReads()).toBe(1);
+  expect(answers.map((next) => (next as { pulls: unknown[] }).pulls.length)).toEqual([1]);
+  outbox = outboxRead(new Map(), performance.now() + 2000);
+  await redraw();
+  expect(pullReads()).toBe(1);
+  expect(answers.length).toBe(1);
+});
+
 async function addToPost() {
   heldRoutes.set('/pulls', 'kr');
   answers = [];

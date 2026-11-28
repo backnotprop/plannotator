@@ -383,6 +383,8 @@ export function PermissionCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // an answer held for the thread's linked computer: a status until it confirms
+  // Stop's own failure: its own line, so it never takes the place of an answer's status while that is on its way.
+  const [stopError, setStopError] = useState<string | null>(null);
   const [mode, setMode] = useState<'answers' | 'reason' | 'confirmFull'>('answers');
   const [stopping, setStopping] = useState(false);
   const onceRef = useRef<HTMLButtonElement>(null);
@@ -439,6 +441,7 @@ export function PermissionCard({
     if (busy) return false;
     setBusy(true);
     setError(null);
+    setStopError(null);
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
     const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
     const reply = async (revision: number) => {
@@ -517,7 +520,7 @@ export function PermissionCard({
                   (cause: unknown) => {
                     // Held for the linked computer: a status, as the answers', and Stop busy until it confirms.
                     if (cause instanceof InboxHeldError) return void held.say(cause, '', { delivered: () => (setStopping(false), void onChanged()), lost: () => setStopping(false) });
-                    setError('Stop did not work; try again.');
+                    setStopError('Stop did not work; try again.');
                     setStopping(false);
                   },
                 );
@@ -632,6 +635,11 @@ export function PermissionCard({
             {text}
           </p>
         ))}
+        {stopError && (
+          <p className="ib-error" role="alert">
+            {stopError}
+          </p>
+        )}
       </footer>
     </section>
   );

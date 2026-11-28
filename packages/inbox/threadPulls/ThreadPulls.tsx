@@ -558,8 +558,9 @@ export function PullsCard({
     try {
       landed(await inboxApi.changeThreadPulls(threadId, body));
     } catch (cause) {
-      // Held for the linked computer: a status where the error goes; once it took it, its answer is the list.
-      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => landed(threadPullsOf(answer)) });
+      // Held for the linked computer: a status where the error goes; once it took it, its answer is the list (seen
+      // only through a whole outbox read, no answer: the list is read again, the one shown stays meanwhile).
+      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => void (answer == null ? inboxApi.threadPulls(threadId).then(landed, () => {}) : landed(threadPullsOf(answer))) });
       else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
     } finally {
       setBusy(false);
