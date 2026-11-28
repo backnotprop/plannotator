@@ -136,6 +136,76 @@ test('a save sent while a read waits on a hung one is held too', async () => {
   expect(settingsKept({ steps: { on: false }, board: { on: true } }, answer)).toEqual({ steps: { on: false }, board: { on: true } });
 });
 
+test('a save that never answers holds its switch only until the write limit; then a read takes the answer whole at once', async () => {
+  setSettingsWaitForTests(30, 120);
+  hungSave({ steps: { on: false } });
+  const current: Model = { steps: { on: false }, board: { on: false } };
+  let asks = 0;
+  const theInbox = async (): Promise<Model> => {
+    asks++;
+    return { steps: { on: true }, board: { on: true } };
+  };
+  // Within the limit (the real one is WRITE_IDLE_MS, 20 s): the person's flip is kept.
+  const within = await settingsRead(theInbox);
+  expect(settingsKept(current, within)).toEqual({ steps: { on: false }, board: { on: true } });
+  await new Promise((r) => setTimeout(r, 150));
+  // Past it, a read waits for nothing (a wait longer than the test's own time limit) and takes the Inbox's answer whole.
+  setSettingsWaitForTests(60_000);
+  asks = 0;
+  const started = Date.now();
+  const past = await settingsRead(theInbox);
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(asks).toBe(1);
+  expect(settingsHolds(past, 'steps')).toBe(false);
+  expect(settingsKept(current, past)).toEqual({ steps: { on: true }, board: { on: true } });
+});
+
+test('a save answering after the write limit is answered as ever and frees no other save', async () => {
+  setSettingsWaitForTests(30, 40);
+  const late = later<string>();
+  const saved = settingsSave('/api/inbox/settings', () => late.promise, { steps: { on: false } });
+  await new Promise((r) => setTimeout(r, 60));
+  setSettingsWaitForTests(30, 5_000);
+  hungSave({ board: { on: true } });
+  late.settle('saved late');
+  expect(await saved).toBe('saved late');
+  // The Board's save is still on its way: a read now still holds its switch, and only its.
+  const answer = await settingsRead(async (): Promise<Model> => ({ steps: { on: true }, board: { on: false } }));
+  expect(settingsHolds(answer, 'board')).toBe(true);
+  expect(settingsHolds(answer, 'steps')).toBe(false);
+});
+
+test('a held switch whose save then fails: the read the failure asks takes the Inbox’s answer whole', async () => {
+  setSettingsWaitForTests(30);
+  const save = later<string>();
+  const current: Model = { steps: { on: false }, board: { on: false } };
+  const theInbox = async (): Promise<Model> => ({ steps: { on: true }, board: { on: false } });
+  // As settingsSaver does: a save that fails reads the settings again from its catch.
+  const reread = settingsSave('/api/inbox/settings', () => save.promise, { steps: { on: false } }).catch(() => settingsRead(theInbox));
+  const held = await settingsRead(theInbox);
+  expect(settingsKept(current, held)).toEqual(current);
+  save.fail(new Error('offline'));
+  const after = await reread;
+  expect(settingsHolds(after, 'steps')).toBe(false);
+  expect(settingsKept(current, after)).toEqual({ steps: { on: true }, board: { on: false } });
+});
+
+test('a save whose body names a setting differently holds every key the settings answer carries it under', async () => {
+  setSettingsWaitForTests(20);
+  for (const sent of [
+    { body: { full_inbox: { on: true } }, keys: ['full_inbox', 'code_review'] },
+    { body: { diff_options: { diff_style: 'split' } }, keys: ['diff_options', 'diff_style'] },
+    { body: { update_check: { on: false } }, keys: ['updates'] },
+  ]) {
+    const save = later<string>();
+    void settingsSave('/api/inbox/settings', () => save.promise, sent.body);
+    const answer = await settingsRead(async () => ({ read: true }));
+    save.settle('saved');
+    await tick();
+    expect({ body: Object.keys(sent.body), held: sent.keys.filter((key) => settingsHolds(answer, key)) }).toEqual({ body: Object.keys(sent.body), held: sent.keys });
+  }
+});
+
 test('a frame during every read: the third answer is taken, with the frame’s switch as the window holds it', async () => {
   const current: Model = { steps: { on: true }, board: { on: false } };
   let asks = 0;

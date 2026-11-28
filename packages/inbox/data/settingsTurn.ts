@@ -19,6 +19,7 @@
  * keys the overlapping saves and frames touched marked held: `settingsKept` keeps the window's own value for those (the
  * person's flip, a frame's value), so a stale answer never puts a switch back, and every other key comes from the read.
  */
+import { WRITE_IDLE_MS } from '../apiWrite';
 import { inboxUrl } from '../inboxUrl';
 
 /**
@@ -31,9 +32,11 @@ export const SETTINGS_WAIT_MS = 3_000;
 export const MOST_READS = 3;
 
 let waitMs = SETTINGS_WAIT_MS;
-/** Tests only: a shorter wait; `null` puts the real one back. */
-export function setSettingsWaitForTests(ms: number | null): void {
+let outMs = WRITE_IDLE_MS;
+/** Tests only: a shorter wait (and a shorter time a save counts as on its way); `null` puts the real ones back. */
+export function setSettingsWaitForTests(ms: number | null, out: number | null = null): void {
   waitMs = ms ?? SETTINGS_WAIT_MS;
+  outMs = out ?? WRITE_IDLE_MS;
 }
 
 /** Settings saves sent and not answered yet, with the settings keys each writes. */
@@ -71,7 +74,11 @@ export function settingsHeard(keys: readonly string[]): void {
   touched(keys);
 }
 
-/** `post`'s request: counted while on its way when it is a settings save, as it is otherwise. */
+/**
+ * `post`'s request: counted while on its way when it is a settings save, as it is otherwise. A save out for the house
+ * write limit stops being counted (its fetch goes on, and a late answer is taken as ever), so a hung save does not hold
+ * its keys until a reload: reads take the Inbox's answer whole again, as before this wait.
+ */
 export function settingsSave<T>(path: string, send: () => Promise<T>, body: object = {}): Promise<T> {
   if (path.split('?')[0] !== inboxUrl('/settings')) return send();
   const keys = Object.keys(body).flatMap((key) => KEYS_OF[key] ?? [key]);
@@ -79,12 +86,13 @@ export function settingsSave<T>(path: string, send: () => Promise<T>, body: obje
   onTheWay.set(id, keys);
   touched(keys);
   const answered = () => {
-    onTheWay.delete(id);
-    if (onTheWay.size > 0) return;
+    clearTimeout(outFor);
+    if (!onTheWay.delete(id) || onTheWay.size > 0) return;
     const wake = waiting;
     waiting = [];
     for (const read of wake) read();
   };
+  const outFor = setTimeout(answered, outMs);
   let sent: Promise<T>;
   try {
     sent = send();
