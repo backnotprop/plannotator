@@ -21,7 +21,8 @@ import { createHeldPicks, heldPickLostWords } from '../heldPicks';
 import { ThreadSessions } from './ThreadSessions';
 import { snoozeBackAbove } from '../snoozeBack';
 import { HeldWrites } from './HeldWrites';
-import { FootLine, HeldLine, useFootHeld } from './FootLine';
+import { FootLine } from './FootLine';
+import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
 import { CommentPictures } from '../commentPictures';
@@ -90,6 +91,7 @@ import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered'
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
+import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
@@ -2340,7 +2342,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const [heldPicks] = useState(() => createHeldPicks(revisions.current));
   const outboxNow = useRef(outbox);
   outboxNow.current = outbox;
-  const footHeld = useFootHeld({ entries: outboxAll, shown: outbox, machine, thread: thread.thread_id, setLine: setError }); // a comment held for that machine: a status on the foot's line
+  const footHeld = useHeldWrite(setError, { entries: outboxAll, shown: outbox, machine, thread: thread.thread_id }); // a comment held for that machine: a status on the foot's line
   const machineNow = useRef(machine);
   machineNow.current = machine;
   const onToastNow = useRef(onToast);
@@ -3595,7 +3597,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       ? toName(last, last.to)
       : hostName(lastTo.host)
     : recipientName(repliedTo);
-  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections);
+  const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: sendHeld } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections, footHeld.scope);
   const { takeBack, takeBackOf } = useThreadTakeBack({
     threadId: thread.thread_id,
     messages: thread.messages,
@@ -3604,30 +3606,18 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     nameOf: (message) => (message.to ? toName(message, message.to) : recipientName(askedBy(message))),
     settle: () => (boxRef.current.open ? replyDraft.settle(boxRef.current.text, replyFiles.draftFiles(boxRef.current.text)) : replyDraft.settle(null)),
     reload: async () => (await replyDraft.reload(() => null))?.draft,
-    fill: (body, files) => {
+    fill: (body, files, late) => {
       setBox({ open: true, text: body });
-      takeDraftFiles([...files], body);
+      takeDraftFiles(late ? draftFilesWithMine(files) : [...files], body, late ? 'add' : 'replace');
     },
     compose: (draft) => onTakenBack?.(draft),
-    changed: onChanged,
+    changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
-  const takingBack = takeBack.state?.id === last.id && takeBack.state.busy;
+  const takingBack = (takeBack.state?.id === last.id && takeBack.state.busy) || (sendNowState?.id === last.id && sendNowState.busy) || sendHeld.now.waiting, sendingNow = takingBack; // one write for the reply at a time: Take back and Send now both busy while either is on its way (held too)
 
   // Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask.
-  const [handoffUndo, setHandoffUndo] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
-  const undoHandoff = async (id: string) => {
-    setHandoffUndo({ id, busy: true, error: null });
-    try {
-      await inboxApi.undoHandoff(id);
-      setHandoffUndo(null);
-      announce('Hand-off taken back: your reply goes as an Ask, and the thread stays where it was.');
-      await onChanged();
-    } catch (cause) {
-      setHandoffUndo({ id, busy: false, error: cause instanceof InboxApiError ? cause.message : 'The hand-off was not taken back. Try again.' });
-      await onChanged();
-    }
-  };
+  const { state: handoffUndo, undo: undoHandoff, held: handoffHeld } = useHandoffUndo(onChanged, announce, footHeld.scope);
   // The lines that say who the thread is with now (thread/threadMoves.ts): a hand-off not taken back and the sessions a
   // reply added, above that reply, and an agent the person removed. The given name, else the header's (a removed one's
   // title), else the tag's label or the agent.
@@ -3635,7 +3625,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const moveLine = (move: ThreadMove, message?: InboxMessageWire) => {
     const handoff = move.kind === 'handoff' && message ? message : null;
     const mine = !!handoff && handoffUndo?.id === handoff.id;
-    const undo = handoff ? { busy: mine && handoffUndo!.busy, error: mine ? handoffUndo!.error : null, onUndo: () => void undoHandoff(handoff.id) } : null;
+    const undo = handoff ? { busy: mine && (handoffUndo!.busy || handoffHeld.waiting), error: mine ? handoffUndo!.error : null, view: handoffHeld.view, onUndo: () => void undoHandoff(handoff.id) } : null;
     const key = move.kind === 'removed' ? `removed-${move.session}-${move.at}` : `move-${message?.id}`;
     return <ThreadMoveLine key={key} move={move} time={whenTime(move.at ?? message?.created_at ?? '')} quiet={sessions.length > 1} held={!!handoff && !handoff.handoff?.settled_at} undo={undo} />;
   };
@@ -4542,8 +4532,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   });
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}>
-    <>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}>
     <section
       ref={sectionRef}
       className={`ib-pane${fileOpen ? ' ib-withfile' : ''}`}
@@ -5161,7 +5150,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                       {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <span className="ib-dl-text">{delivered.text}</span>}
                       {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                       {delivered.sendNow && (
-                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendNowState?.id === last.id && sendNowState.busy} onClick={() => void sendNow()}>
+                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
                           Send now
                         </button>
                       )}
@@ -5186,18 +5175,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     ))}
                   </ul>
                 )}
-                {message === last && tagSendNow?.id === last.id && tagSendNow.error && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {tagSendNow.error}
-                  </p>
-                )}
+                {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
                   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
                   <UndeliveredBand
                     wait={delivered.wait}
                     name={ownerLineName}
                     onSendNow={delivered.sendNow ? () => void sendNow() : null}
-                    sending={sendNowState?.id === last.id && sendNowState.busy}
+                    sending={sendingNow}
                     onTakeBack={takeBackLast}
                     takingBack={takingBack}
                     restart={restart}
@@ -5226,7 +5211,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                           type="button"
                           className="ib-sendnow"
                           data-send-now=""
-                          disabled={sendNowState?.id === last.id && sendNowState.busy}
+                          disabled={sendingNow}
                           onClick={() => void sendNow()}
                         >
                           Send now
@@ -5236,12 +5221,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     {restart && <RestartLine note={restart} name={restartName} />}
                   </div>
                 )}
-                <TakeBackLine state={takeBack.state} id={message.id} />
-                {message === last && sendNowError && (
-                  <p className="ib-error" role="alert" data-send-now-error="">
-                    {sendNowError}
-                  </p>
-                )}
+                <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
+                {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {/* A plain reply saved for a session that ended, or that its session took and will never deliver, moves the same way (the server checks). */}
                 {message === last && (delivered?.ended || delivered?.stuck || delivered?.inboxOff) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) && (
                   <SendToAnotherSession
@@ -5282,7 +5263,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         <SendingReply sends={sendsDrawn} held={outbox} machine={machine} />
         {showNew && !phone && newPill}
         <div className="ib-sr" aria-live="polite" data-fold-live="">{announced}</div>
-        {footHeld.live(error)}
+        {footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
       </div>
@@ -5624,8 +5605,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     {!openAttachment && file === null && namedFile && (
       <ReferencedFilePane threadId={thread.thread_id} fileRef={namedFile} skillMessage={namedFile.skill ? thread.messages.find((m) => m.id === namedFile.messageId) : undefined} agent={asker} phone={phone} full={phone || fileStacked} onOpen={(ref) => onOpenNamedFile?.(ref)} onClose={() => onOpenNamedFile?.(null)} onAttached={openAttachedRef} />
     )}
-    </>
-    </ReuseContext.Provider>
+    </HeldScopeContext.Provider></ReuseContext.Provider>
     </CommentPictures>
   );
 }
