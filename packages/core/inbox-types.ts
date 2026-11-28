@@ -327,6 +327,14 @@ export type InboxAuthor =
       machine_name?: string;
     };
 
+/**
+ * A saved reply's Resume that has not taken yet (starting, or it failed): the reply is still only saved for the ended
+ * session, so it moves, is taken back and is drawn as the saved reply it was; a move or a take-back drops this launch.
+ */
+export function inboxSavedResume(launch: { adopted_session?: string; session_ref?: string | null } | null | undefined): boolean {
+  return !!launch?.adopted_session && !launch.session_ref;
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -337,14 +345,6 @@ export type InboxAuthor =
  * not the person's reply and not a look: the list's `sent`, `unseen`, the
  * look boundary and "came back" all read past them.
  */
-/**
- * A saved reply's Resume that has not taken yet (starting, or it failed): the reply is still only saved for the ended
- * session, so it moves, is taken back and is drawn as the saved reply it was; a move or a take-back drops this launch.
- */
-export function inboxSavedResume(launch: { adopted_session?: string; session_ref?: string | null } | null | undefined): boolean {
-  return !!launch?.adopted_session && !launch.session_ref;
-}
-
 export function isInboxNote(message: {
   author: { kind: string };
   set_aside?: readonly string[] | null;

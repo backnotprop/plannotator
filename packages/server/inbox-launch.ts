@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxId, inboxLaunchInRex, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { derivePersonThreadSubject } from "@plannotator/core/inbox-questions";
@@ -1054,7 +1054,7 @@ export function createInboxLaunch(options: {
       // The saved line's Resume, and the reply moved or taken back while it started: the move or take-back stands (it
       // dropped this launch); nothing is written, and a session started in the background for it only is stopped.
       if (adopted && !savedResumeStands(root.id, launch.id)) {
-        if (result.ok && viaRex === null) log(`Inbox launch ${launch.id}: its reply moved while it started; stopped ${result.ref} (${(await host.stop(result.ref)).exitCode})`);
+        if (result.ok && viaRex === null) log(`Inbox launch ${launch.id}: its reply was ${store.message(root.id)?.taken_back_at ? "taken back" : "moved"} while it started; stopped ${result.ref} (${(await host.stop(result.ref)).exitCode})`);
         return;
       }
       if (result.ok) store.settleLaunch(root.id, { to: { host: launch.agent, session: result.session }, session_ref: result.ref, ...(rex ? { rex } : {}) });
@@ -2182,7 +2182,7 @@ ${result.text}`);
     async resumeTarget(agent: string, project_id: string, session: string): Promise<InboxLaunchTarget | null> {
       if (!enabled()) return null;
       const host = Object.hasOwn(hosts, agent) ? hosts[agent]! : null;
-      if (!host) throw new InboxError("agent_unavailable", `${agent} can't be started here. Nothing was sent.`);
+      if (!host) throw new InboxError("agent_unavailable", `${inboxHostName(agent)} can't be started here. Nothing was sent.`);
       if (!host.adopts?.(session) || !(await listingHere())) throw new InboxError("validation_error", `${resumeRefusedText(host)} Nothing was sent.`);
       return { agent: host.agent, project_id, resume: session };
     },

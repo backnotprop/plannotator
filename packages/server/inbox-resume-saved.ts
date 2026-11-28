@@ -76,7 +76,7 @@ export function createInboxResumeSaved(options: {
     // else the thread's project. Never a project made from what the agent wrote.
     const own = asked!.from_project?.root ? store.projectByRoot(asked!.from_project.root) : null;
     const project = own && existsSync(own.root) ? own : null;
-    const target = await launch.resumeTarget(agent,project?.id ?? saved.project_id, session);
+    const target = await launch.resumeTarget(agent, project?.id ?? saved.project_id, session);
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
     const prepared = await launch.prepare(target, { name: null, body: saved.body, resolveProject: options.resolveProject, from: door?.from ?? null });
     // Checked again as it is written: a press at the same moment (another window), a move or a take-back meanwhile wins,
