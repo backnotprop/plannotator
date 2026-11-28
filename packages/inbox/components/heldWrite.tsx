@@ -29,7 +29,8 @@ export function HeldLine({ text, machine, at }: { text: string; machine: HeldMac
 /** What to do once a held write settled: it landed (`delivered`, with the other computer's answer when known), or not. */
 export type HeldThen = { delivered?: (answer: unknown) => void; lost?: () => void };
 
-type Held = { for: string; key: string; at: number; machine: HeldMachine; then: HeldThen };
+/** `thread`: the thread it was made in; its follow-up runs only while that thread is the one shown. */
+type Held = { for: string; key: string; at: number; machine: HeldMachine; then: HeldThen; thread: string | null };
 
 /**
  * A line that a write's failure sets (`setLine`), for a write that may be held for a linked computer. `say` sets it
@@ -65,6 +66,9 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
   }, [thread]);
   useEffect(() => {
     if (helds.length === 0 || !entries) return;
+    // Another thread came in the same frame as this settling: the effect above drops these, and their follow-ups
+    // (which may read or fill what the pane shows now) do not run for a thread no longer shown.
+    if (helds.some((one) => one.thread !== now.current.thread)) return;
     const asked = outboxReadAskedAt(entries) ?? -Infinity;
     const done = helds.filter((one) => {
       const entry = entries.get(one.key);
@@ -97,7 +101,7 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
     if (cause instanceof InboxHeldError) {
       // Answered after the pane moved to another thread: that thread's write, not this one's.
       if (now.current.thread !== thread) return true;
-      const next: Held = { for: cause.message, key: cause.outbox.key, at: performance.now(), machine: cause.machine, then };
+      const next: Held = { for: cause.message, key: cause.outbox.key, at: performance.now(), machine: cause.machine, then, thread };
       setHelds((list) => [...list.filter((one) => one.key !== next.key), next]);
     }
     setLine(cause instanceof InboxApiError ? cause.message : fallback);

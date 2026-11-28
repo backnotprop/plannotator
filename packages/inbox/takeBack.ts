@@ -49,7 +49,8 @@ export function lateTakenBack(offered: string, from: string, typed: string): str
 export function useTakeBack(host: {
   settle: () => Promise<boolean>;
   reload: () => Promise<InboxReplyDraft | null | undefined>;
-  fill: (draft: InboxReplyDraft) => void;
+  /** `late`: it landed after the box may have changed (files attached meanwhile stay, as Restore draft keeps them). */
+  fill: (draft: InboxReplyDraft, late: boolean) => void;
   compose: (draft: InboxDraft) => void;
   changed: () => Promise<void>;
   /** The thread's held writes (its pane's): a take-back held for its linked computer is a status until it confirms. */
@@ -68,7 +69,7 @@ export function useTakeBack(host: {
       return;
     }
     const draft = (await host.reload()) ?? answer.draft;
-    if (draft) host.fill(from === null ? draft : { ...draft, body: lateTakenBack(draft.body, from, host.typed?.() ?? '') });
+    if (draft) host.fill(from === null ? draft : { ...draft, body: lateTakenBack(draft.body, from, host.typed?.() ?? '') }, from !== null);
     setState({ id, busy: false, line: null, note: `Taken back. ${name} never got it. Send it again when it's ready.` });
     await host.changed();
   };

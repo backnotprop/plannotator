@@ -3606,9 +3606,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     nameOf: (message) => (message.to ? toName(message, message.to) : recipientName(askedBy(message))),
     settle: () => (boxRef.current.open ? replyDraft.settle(boxRef.current.text, replyFiles.draftFiles(boxRef.current.text)) : replyDraft.settle(null)),
     reload: async () => (await replyDraft.reload(() => null))?.draft,
-    fill: (body, files) => {
+    fill: (body, files, late) => {
       setBox({ open: true, text: body });
-      takeDraftFiles([...files], body);
+      takeDraftFiles(late ? draftFilesWithMine(files) : [...files], body, late ? 'add' : 'replace');
     },
     compose: (draft) => onTakenBack?.(draft),
     changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),

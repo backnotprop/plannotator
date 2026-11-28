@@ -5,7 +5,8 @@
  *
  * Failures to catch: the held sentence drawn red; Take back or Undo pressable again while it is on its way (a second
  * write); once Laptop took it, the reply not taken back (or the hand-off not undone), or done twice; a Take back that
- * lands late replacing words the person typed in the reply box meanwhile; a refusal there not said, or the button
+ * lands late replacing words the person typed in the reply box meanwhile, or files they attached there; one landing
+ * in the same frame as another thread is shown filling that thread's box; a refusal there not said, or the button
  * left busy after it.
  *
  * Driven through ThreadPane (the thread on Laptop, with the window's outbox); fetch is stubbed, no Inbox server.
@@ -22,7 +23,7 @@ import { threadOutbox } from './machines';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
+const { replyDraftUnsaved, resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 
 const LAPTOP_ID = `ibx_01K${'0'.repeat(22)}Q`;
 const PROJECT: InboxProject = { id: 'prj_far', key: 'fern-api-abcdef', name: 'fern-api', root: '/work/fern-api', created_at: '2026-11-20T09:00:00.000Z' };
@@ -60,6 +61,8 @@ let failRoutes = new Map<string, string>();
 let replyAnswer: InboxMessageWire | null = null;
 let toasts: { onUndo?: () => void }[] = [];
 let connection: RecipientConnection | undefined;
+/** The reply box's draft saves answered "cannot be reached" (its changes stay this window's). */
+let draftDown = false;
 const DRAFT = { v: 1, thread_id: ASKED, body: TAKEN, created_at: '2026-11-20T10:30:00.000Z', updated_at: '2026-11-20T10:30:00.000Z' };
 
 beforeEach(() => {
@@ -70,6 +73,7 @@ beforeEach(() => {
   heldRoutes = new Map();
   failRoutes = new Map();
   replyAnswer = null;
+  draftDown = false;
   toasts = [];
   connection = { busy: true, idle_since: null, send_now: true, waits: { [REPLY]: { since: new Date(Date.now() - 4 * 60_000).toISOString(), auto_since: null } } } as RecipientConnection;
   savedFetch = globalThis.fetch;
@@ -77,6 +81,7 @@ beforeEach(() => {
     const path = String(input);
     if (init?.method === 'POST') {
       posts.push(path);
+      if (draftDown && path.endsWith('/draft')) return Response.json({ error: 'Laptop cannot be reached now.', code: 'machine_offline' }, { status: 503 });
       for (const [end, words] of failRoutes) if (path.endsWith(end)) return Response.json({ error: words, code: 'conflict' }, { status: 409 });
       if (replyAnswer && path.endsWith('/reply')) return Response.json({ reply: replyAnswer });
       for (const [end, key] of heldRoutes) if (path.endsWith(end)) return Response.json({ outbox: entry(key, 'queued', end.replace(/^\//, '')), machine: LAPTOP }, { status: 202 });
@@ -99,6 +104,8 @@ afterEach(async () => {
   root = null;
   host = null;
   for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  // A box whose saves never landed (draftDown) leaves its changes in the page's draft store: not the next test's.
+  if (draftDown) resetReplyDraftPageForTests();
   document.body.replaceChildren();
   globalThis.fetch = savedFetch;
   resetMachineRoutes();
@@ -227,6 +234,74 @@ test.skipIf(!hasDom)('Take back, Laptop never answers: the status stays and the 
   await act(async () => root!.render(<div className="pn-inbox" />));
   await settle();
   expect(postsTo('/take-back')).toBe(1);
+});
+
+/** An upload as XHR sends it (api.ts uploadFile): answered at once with the file as an upload. */
+class FakeXhr {
+  status = 0;
+  responseText = '';
+  upload: { onprogress?: (event: ProgressEvent) => void } = {};
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  open() {}
+  setRequestHeader() {}
+  abort() {}
+  send(file: File) {
+    setTimeout(() => {
+      this.status = 200;
+      this.responseText = JSON.stringify({ upload: { upload_id: 'upl_chart', name: file.name, size: file.size, kind: 'image', sha256: 'c'.repeat(64), created_at: '2026-11-20T10:40:00.000Z', media_type: 'image/png' } });
+      this.onload?.();
+    }, 5);
+  }
+}
+const tiles = () => [...document.querySelectorAll<HTMLElement>('.ib-rbox [data-reply-files] [data-compose-file]')].map((t) => t.getAttribute('data-compose-file-name'));
+
+test.skipIf(!hasDom)('a held Take back that lands after the person attached a file to the reply box: the file stays, beside the taken-back words', async () => {
+  const savedXhr = (globalThis as Record<string, unknown>).XMLHttpRequest;
+  (globalThis as Record<string, unknown>).XMLHttpRequest = FakeXhr;
+  try {
+    heldRoutes.set('/take-back', 'kt');
+    await mount();
+    await click('[data-take-back]');
+    expect(statusWith(SENDING)).toBe(1);
+    // The box's own saves do not land meanwhile (its change is still this window's, as on a computer that sleeps).
+    draftDown = true;
+    await typeInBox('');
+    const input = document.querySelector<HTMLInputElement>('.ib-rbox input[type="file"][data-reply-attach]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([Uint8Array.from([137, 80, 78, 71])], 'chart.png', { type: 'image/png' })] });
+    await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
+    await settle(80);
+    await settle();
+    expect(tiles()).toEqual(['chart.png']);
+    // The taken-back reply carried a file of its own: both are in the box, once each.
+    const notes = { upload_id: 'upl_notes', name: 'notes.txt', size: 4, kind: 'text', sha256: 'd'.repeat(64), created_at: '2026-11-20T10:20:00.000Z' };
+    outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: { ...DRAFT, files: [notes] }, compose: null })]]);
+    await redraw();
+    expect(box()?.value).toBe(TAKEN);
+    expect(tiles().sort()).toEqual(['chart.png', 'notes.txt']);
+  } finally {
+    (globalThis as Record<string, unknown>).XMLHttpRequest = savedXhr;
+  }
+});
+
+test.skipIf(!hasDom)("another thread shown in the same frame as a held Take back lands: the last thread's draft is not put in this thread's reply box", async () => {
+  const OTHER = 'msg_01KHELDTAKEBACK0000000B1';
+  const other: InboxThread = { ...threadOf(), thread_id: OTHER, messages: threadOf().messages.map((m, at) => ({ ...m, id: `${m.id.slice(0, -2)}B${at}`, thread_id: OTHER, reply_to: m.reply_to ? OTHER : null })) };
+  rememberMachine([OTHER, ...other.messages.map((m) => m.id)], LAPTOP_ID);
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  expect(statusWith(SENDING)).toBe(1);
+  // One render: the pane shows the other thread, and the window's outbox says Laptop took the take-back.
+  const before = changed;
+  thread = other;
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: DRAFT, compose: null })]]);
+  await redraw();
+  await settle(60);
+  expect(box()?.value ?? '').not.toContain(TAKEN);
+  expect(!!document.querySelector('[data-take-back-note]')).toBe(false);
+  expect(changed).toBe(before);
 });
 
 // ---- A hand-off's Undo ---------------------------------------------------------------------------------------------

@@ -12,7 +12,8 @@ export interface ThreadTakeBackHost {
   nameOf: (message: InboxMessageWire) => string;
   settle: () => Promise<boolean>;
   reload: () => Promise<InboxReplyDraft | null | undefined>;
-  fill: (body: string, files: readonly InboxDraftFile[]) => void;
+  /** `late`: a held take-back that landed later (the box keeps files attached meanwhile). */
+  fill: (body: string, files: readonly InboxDraftFile[], late: boolean) => void;
   compose: (draft: InboxDraft) => void;
   changed: () => Promise<void>;
   scope?: HeldScope;
@@ -21,7 +22,7 @@ export interface ThreadTakeBackHost {
 }
 
 export function useThreadTakeBack(host: ThreadTakeBackHost) {
-  const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft) => host.fill(draft.body, draft.files ?? []), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
+  const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft, late) => host.fill(draft.body, draft.files ?? [], late), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
   useEffect(() => takeBack.clear(), [host.threadId]);
   const takeBackOf = (message: InboxMessageWire) =>
     host.allowed && message.author.kind === 'person' && takeBackOffered(message, host.messages.length === 1, host.messages) && !host.lastBlocked(message) ? () => void takeBack.take(message.id, host.nameOf(message)) : null;
