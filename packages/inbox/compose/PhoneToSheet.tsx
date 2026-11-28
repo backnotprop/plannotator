@@ -209,7 +209,10 @@ export function PhoneToSheet({
                 type="button"
                 className="ib-swarm-add"
                 data-compose-add-agent={target.session}
+                // Its name, then the row's (which agent it adds): "Add an agent" alone on every row told them apart by nothing.
+                id={i >= 0 ? `${optionId(i)}-add` : undefined}
                 aria-label="Add an agent"
+                aria-labelledby={i >= 0 ? `${optionId(i)}-add ${optionId(i)}` : undefined}
                 onClick={(event) => {
                   event.stopPropagation();
                   onAdd(target, item.machine.machine);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { FILE_MIN_WIDTH, THREAD_BESIDE_FILE_WIDTH, mainWidthOf, paneGutters } from '../stack';
 import { useSwarmSwitch } from './swarmOn';
@@ -8,6 +8,8 @@ import { GhostPane } from './GhostPane';
 import { SwarmSummary } from './SwarmSummary';
 import type { SwarmRemoveHost } from './swarmRemove';
 import type { ReplyBoxRecipients } from '../components/reply/replyBoxSeams';
+import type { TaggableModel } from '../api';
+import type { RecipientPerson } from '../replyRecipients';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),
@@ -92,4 +94,36 @@ export function useThreadSwarm(input: {
 export function useSwarmReply(thread: { swarm?: InboxThreadSwarm }, lead: string | null, box: ReplyBoxRecipients | undefined): ReplyBoxRecipients | undefined {
   const on = useSwarmSwitch();
   return box && on && thread.swarm ? { ...box, swarm: { lead } } : box;
+}
+
+/** The swarm's members a reply can go to besides the thread's own agents (`useSwarmParticipants`). */
+export interface SwarmAlso {
+  /** Swarm is on and the swarm has a member the thread's messages do not name: read who can be tagged with the box closed too. */
+  team: boolean;
+  /** Those members the Inbox can deliver a reply to and wake: a live, taggable session of the `@` list (`taggable`). */
+  of: (taggable: TaggableModel | null) => RecipientPerson[];
+}
+
+/**
+ * The thread's agents (`participants`, from its messages) and, in a swarm thread while Swarm is on, the members a reply
+ * can also go to (`swarmAlso`). A swarm one agent grew (`swarm join --for`) has members no message names: without them
+ * the reply box would offer no list. A member counts once the Inbox can reach it as it reaches a tag: its session is
+ * live and taggable in the `@` list. One with no session of its own there (an agent's in-process sub-agent that never
+ * connected, one that ended, one on an older Plannotator, one that only reads the Inbox) is left out.
+ */
+export function useSwarmParticipants<P extends RecipientPerson>(thread: { swarm?: InboxThreadSwarm }, participants: P[]): { participants: P[]; swarmAlso: SwarmAlso } {
+  const on = useSwarmSwitch();
+  const members = on ? (thread.swarm?.members ?? null) : null;
+  const swarmAlso = useMemo((): SwarmAlso => {
+    const others = (members ?? []).filter((m) => !participants.some((p) => p.session === m.session));
+    return {
+      team: others.length > 0,
+      of: (taggable) =>
+        others.flatMap((m) => {
+          const found = taggable?.sessions.find((s) => s.session === m.session && s.kind === 'live' && s.taggable);
+          return found ? [{ host: found.host ?? m.host, session: m.session, name: found.name }] : [];
+        }),
+    };
+  }, [members, participants]);
+  return { participants, swarmAlso };
 }

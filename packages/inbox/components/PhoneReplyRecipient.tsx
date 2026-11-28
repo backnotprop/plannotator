@@ -138,6 +138,8 @@ export function PhoneReplyRecipient({
             }
             const title = titleOf(row);
             const named = names.get(row.session) ?? { name: title ?? row.label, detail: undefined };
+            // A swarm thread: a row that can be ticked ticks; an ended one, or one on an older Plannotator, is main's.
+            const tick = many?.ticks(row) ? many : undefined;
             const sheetRow = (
               <SheetRow
                 key={row.session}
@@ -146,12 +148,12 @@ export function PhoneReplyRecipient({
                 title={named.name}
                 detail={named.detail}
                 selected={on}
-                disabled={many ? !many.can(row) : row.alone === false}
+                disabled={tick ? !tick.can(row) : row.alone === false}
                 attrs={{ 'data-recipient-row': row.session }}
                 // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
-                onClick={() => (many ? many.onRow(row) : onOnly(row))}
+                onClick={() => (tick ? tick.onRow(row) : onOnly(row))}
                 end={
-                  !onToggle || many ? (
+                  !onToggle || tick ? (
                     <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
                       <Icon name="check" size={13} />
                     </span>

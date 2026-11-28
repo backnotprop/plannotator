@@ -25,6 +25,14 @@
 @media (max-width: 391px) { .ib-cp-foot:has(.ib-vmic) .ib-swto[data-marks="2"] .ib-swto-w { display: none; } }
 @media (max-width: 406px) { .ib-cp-foot:has(.ib-vmic) .ib-swto[data-marks="3"] .ib-swto-w { display: none; } }
 @media (max-width: 352px) { .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-swto):has(.ib-vmic) > [data-compose-skills] { display: none; } }
+/* The same button in a swarm thread's reply row on a phone (components/PhoneReplyRecipient.tsx), which has no saved
+   line or spacer: room for it is the width less 170 px (the pane's 8 px sides, the box's 1 px border, the row's 10 px
+   padding, Send 36 and the paperclip and Skills 36 each, with their 8 px gaps), less 44 more with the mic. So without
+   the mic the word fits from 305 px with two marks and 320 with three (the rules above drop it sooner); with the mic
+   from 349 and 364, so there it gives way under 356 and 371. Its words shrink before anything is pushed off. */
+.pn-inbox .ib-rrow[data-phone] .ib-rlayer > .ib-apill.ib-swto { flex: 0 1 auto; min-width: 0; max-width: none; }
+@media (max-width: 355px) { .ib-rrow[data-phone]:has(.ib-vmic) .ib-swto[data-marks="2"] .ib-swto-w { display: none; } }
+@media (max-width: 370px) { .ib-rrow[data-phone]:has(.ib-vmic) .ib-swto[data-marks="3"] .ib-swto-w { display: none; } }
 /* The badge at To's list's head, at its right end, level with the title. */
 .ib-sheet-aside { position: absolute; top: 17px; right: 16px; z-index: 1; display: flex; align-items: center; }
 /* A finger's height: the 26 px badge answers a press 9 px above and below it. */

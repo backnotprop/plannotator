@@ -6,6 +6,9 @@
  * - a row's tap closing the list, or picking that agent alone, in a swarm thread; Select all missing, not ticking every
  *   agent it can, or not going back to the one agent; the last agent unticked;
  * - the ticked agents lost when the box is drawn again from its draft;
+ * - a swarm one agent grew (`swarm join --for`) with no list, or one listing a member the Inbox cannot reach;
+ * - an ended agent's row behaving as a checkbox that unticks the others in an open list, or Select all keeping an ended
+ *   default ticked;
  * - any of it reaching a thread that is not a swarm, or a swarm thread while Swarm is off (main's list there);
  * - a phone's reply to several agents in a swarm thread not drawn as New message's several-agents button.
  *
@@ -140,6 +143,14 @@ async function settle(ms = 0) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
+}
+
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await settle(10);
+  }
+  throw new Error(`timed out waiting for ${what}`);
 }
 
 async function render(shown: InboxThread, phone = false) {
@@ -302,7 +313,8 @@ test.skipIf(!hasDom)('the draft keeps the agents ticked: drawn again from it, th
   await tap(pick('ses_codex'));
   await tap(pick('ses_pi'));
   await tap(pick('ses_claude'));
-  await settle(1100);
+  // The draft's save (debounced) names them.
+  await until(() => String(drafts().at(-1)?.body.recipients) === 'ses_codex,ses_pi', 'the draft saved with its recipients');
   expect(drafts().at(-1)!.body).toMatchObject({ body: 'Codex and Pi, check the docs build.', recipients: ['ses_codex', 'ses_pi'] });
   // A reload: the box is drawn again from the draft the server keeps.
   savedDraft = { v: 1, thread_id: ROOT_ID, body: 'Codex and Pi, check the docs build.', created_at: '2026-11-28T10:07:00.000Z', updated_at: '2026-11-28T10:07:00.000Z', recipients: ['ses_codex', 'ses_pi'] };
@@ -317,27 +329,128 @@ test.skipIf(!hasDom)('the draft keeps the agents ticked: drawn again from it, th
   expect(tagSessions(replies()[0]!)).toEqual(['ses_pi']);
 });
 
-test.skipIf(!hasDom)('an ended agent of the swarm: listed ended, left out of Select all, and its tap makes it the one, as its name does today', async () => {
+/** Charlie Dunn's thread with Pi's own message in it, Pi written `at`. */
+function piWrote(at: string): InboxThread {
+  const shown = thread();
+  const pi: InboxMessageWire = { ...shown.messages[1]!, id: 'msg_01M9SWRMRPLY0000000000000C', author: { kind: 'agent', host: 'pi', session: 'ses_pi', name: null }, created_at: at };
+  return { ...shown, messages: [...shown.messages, pi].sort((a, b) => a.created_at.localeCompare(b.created_at)) };
+}
+
+test.skipIf(!hasDom)('an ended agent of the swarm: main\'s row, not a checkbox, left out of Select all; its tap makes it the one and closes the list, as on main', async () => {
   taggable = taggable.filter((t) => t.session !== 'ses_pi');
   act(() => adoptSwarmOn(true));
-  const shown = thread();
   // Pi wrote here before it ended, so a reply can still reach it.
-  const piWrote: InboxMessageWire = { ...shown.messages[1]!, id: 'msg_01M9SWRMRPLY0000000000000C', author: { kind: 'agent', host: 'pi', session: 'ses_pi', name: null }, created_at: '2026-11-28T10:03:00.000Z' };
-  const el = await render({ ...shown, messages: [shown.messages[0]!, piWrote, shown.messages[1]!] });
+  const el = await render(piWrote('2026-11-28T10:03:00.000Z'));
   await write(el, 'Are you still there?');
   await openList(el);
-  expect(document.querySelector('[data-recipient-row="ses_pi"] .ib-rpick-q')?.textContent).toBe('ended');
+  const piName = document.querySelector('[data-recipient-row="ses_pi"] .ib-rpick-name') as HTMLButtonElement;
+  expect(piName.querySelector('.ib-rpick-q')?.textContent).toBe('ended');
+  // Main's row: a plain button with main's circle ("Also send to Pi", off), never a checkbox among the checkboxes.
+  expect(piName.getAttribute('role')).toBeNull();
+  expect(piName.hasAttribute('aria-checked')).toBe(false);
+  const piTick = document.querySelector('[data-recipient-tick="ses_pi"]') as HTMLButtonElement;
+  expect(piTick.getAttribute('aria-label')).toBe('Also send to Pi');
+  expect(piTick.disabled).toBe(true);
   await tap(selectAll()!);
   expect(ticks()).toEqual([
     ['ses_claude', 'true'],
     ['ses_codex', 'true'],
-    ['ses_pi', 'false'],
   ]);
   expect(selectAll()!.getAttribute('aria-checked')).toBe('true');
-  await tap(pick('ses_pi'));
-  expect(list()).not.toBeNull();
-  expect(ticks().map((t) => t[1])).toEqual(['false', 'false', 'true']);
+  // Its name: Pi alone, and the list closes, so the ticks it replaced are not unticked out of sight in an open list.
+  await tap(piName);
+  expect(list()).toBeNull();
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_pi');
   expect(control(el).hasAttribute('data-ended')).toBe(true);
+});
+
+test.skipIf(!hasDom)('the default agent ended: Select all ticks the live ones only, and pressed again goes to the first that can take the reply', async () => {
+  taggable = taggable.filter((t) => t.session !== 'ses_pi');
+  act(() => adoptSwarmOn(true));
+  // Pi wrote last, then ended: the reply goes to it by itself.
+  const el = await render(piWrote('2026-11-28T10:06:00.000Z'));
+  await write(el, 'Who is still here?');
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_pi');
+  await openList(el);
+  await tap(selectAll()!);
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_claude ses_codex');
+  expect(document.querySelector('[data-recipient-row="ses_pi"]')!.hasAttribute('data-on')).toBe(false);
+  expect(selectAll()!.getAttribute('aria-checked')).toBe('true');
+  await tap(selectAll()!);
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_claude');
+  await tap(selectAll()!);
+  await send(el);
+  expect(replies().length).toBe(1);
+  expect(replies()[0]!.path).toBe(`/api/inbox/messages/${PLAN_ID}/reply`);
+  expect(tagSessions(replies()[0]!)).toEqual(['ses_codex']);
+});
+
+/**
+ * A swarm Claude Code grew alone: the person wrote to it only, and it brought in Codex and Pi (`swarm join --for`), who
+ * talk in the ghost thread. A fourth member, its own sub-agent with no session the Inbox can reach, joined too.
+ */
+const GROWN: InboxThreadSwarm = {
+  ...SWARM,
+  members: [
+    SWARM.members[0]!,
+    { session: 'ses_codex', host: 'codex', name: 'Codex', for: 'Claude Code', joined: true, state: 'working', doing: null },
+    { session: 'ses_pi', host: 'pi', name: 'Pi', for: 'Claude Code', joined: true, state: 'idle', doing: null },
+    { session: 'ses_inner', host: 'claude-code', name: 'Bob Tully', for: 'Claude Code', joined: true, state: null, doing: null },
+  ],
+};
+function grown(swarm: InboxThreadSwarm | null = GROWN): InboxThread {
+  const shown = thread(swarm);
+  const root = { ...shown.messages[0]!, tags: undefined } as InboxMessageWire;
+  return { ...shown, messages: [root, shown.messages[1]!] };
+}
+
+test.skipIf(!hasDom)('a swarm one agent grew: the list offers every member the Inbox can reach, starting on that agent', async () => {
+  act(() => adoptSwarmOn(true));
+  const el = await render(grown());
+  await write(el, 'How is the split going?');
+  expect(chipName(el)).toBe('Claude Code');
+  await openList(el);
+  // Claude Code, and the two members with a live session; never the sub-agent with none of its own.
+  expect(ticks()).toEqual([
+    ['ses_claude', 'true'],
+    ['ses_codex', 'false'],
+    ['ses_pi', 'false'],
+  ]);
+  expect(document.querySelector('[data-recipient-row="ses_inner"]')).toBeNull();
+  await tap(pick('ses_codex'));
+  await send(el);
+  expect(replies().length).toBe(1);
+  expect(replies()[0]!.path).toBe(`/api/inbox/messages/${PLAN_ID}/reply`);
+  expect(tagSessions(replies()[0]!)).toEqual(['ses_codex']);
+});
+
+test.skipIf(!hasDom)('a swarm one agent grew: Select all is every member it can reach, and Send reaches each once', async () => {
+  act(() => adoptSwarmOn(true));
+  const el = await render(grown());
+  await write(el, 'Everyone: report in.');
+  await openList(el);
+  await tap(selectAll()!);
+  expect(ticks().map((t) => t[1])).toEqual(['true', 'true', 'true']);
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_claude ses_codex ses_pi');
+  await send(el);
+  expect(replies().length).toBe(1);
+  expect(tagSessions(replies()[0]!).sort()).toEqual(['ses_codex', 'ses_pi']);
+});
+
+test.skipIf(!hasDom)('a swarm one agent grew, its members out of reach or Swarm off: the reply box is main\'s, with no list', async () => {
+  taggable = [live('ses_claude', 'claude-code')];
+  act(() => adoptSwarmOn(true));
+  const el = await render(grown());
+  await write(el, 'Just you.');
+  expect(control(el)).toBeNull();
+  remove();
+  taggable = [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')];
+  act(() => adoptSwarmOn(false));
+  const off = await render(grown());
+  await write(off, 'Just you.');
+  expect(control(off)).toBeNull();
+  await send(off);
+  expect(tagSessions(replies()[0]!)).toEqual([]);
 });
 
 test.skipIf(!hasDom)('a thread that is not a swarm, with Swarm on: main\'s list, a name picks that agent alone and closes it', async () => {
@@ -392,4 +505,23 @@ test.skipIf(!hasDom)('a phone: rows tick in and out with the sheet open (a key t
   await send(el);
   expect(replies().length).toBe(1);
   expect(tagSessions(replies()[0]!).sort()).toEqual(['ses_codex', 'ses_pi']);
+});
+
+test.skipIf(!hasDom)('a phone: a swarm one agent grew has the sheet, and an ended agent\'s row is main\'s, its tap Pi alone and the sheet closed', async () => {
+  taggable = taggable.filter((t) => t.session !== 'ses_pi');
+  act(() => adoptSwarmOn(true));
+  const shown = grown();
+  const pi: InboxMessageWire = { ...shown.messages[1]!, id: 'msg_01M9SWRMRPLY0000000000000C', author: { kind: 'agent', host: 'pi', session: 'ses_pi', name: null }, created_at: '2026-11-28T10:03:00.000Z' };
+  const el = await render({ ...shown, messages: [shown.messages[0]!, pi, shown.messages[1]!] }, true);
+  await write(el, 'Pi?');
+  await openList(el);
+  const sheetRow = (session: string) => document.querySelector(`[data-recipient-row="${session}"]`) as HTMLElement;
+  expect(sheetRow('ses_codex')).not.toBeNull();
+  await tap(sheetRow('ses_codex'));
+  expect(list()).not.toBeNull();
+  // Pi's row keeps main's circle, its own "Also send to Pi" (off: it ended), not the swarm rows' silent one.
+  expect(sheetRow('ses_pi').querySelector('[data-recipient-tick]')?.getAttribute('aria-label')).toBe('Also send to Pi');
+  await tap(sheetRow('ses_pi'));
+  await until(() => !list(), 'the sheet closed');
+  expect(control(el).getAttribute('data-recipient-chosen')).toBe('ses_pi');
 });

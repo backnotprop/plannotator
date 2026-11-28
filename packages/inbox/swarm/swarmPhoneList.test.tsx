@@ -4,7 +4,8 @@
  * - a tap on another agent that adds it instead of changing To, with one agent in To and Swarm off: a phone could then
  *   never send to one running agent alone once To held a new session, and changing the agent took four taps;
  * - a swap that plays the Swarm badge's Gather (or claims its first-time note) as if a second agent had joined;
- * - the `+` at a row's end not adding beside To, or a tap closing the list while several agents are being chosen;
+ * - the `+` at a row's end not adding beside To, or a tap closing the list while several agents are being chosen, or
+ *   every row's `+` named alike;
  * - "Start new" rows on the most recent project instead of the one the person is in, and To's own start not checked;
  * - a spoken name for several agents that cannot tell two sessions of one agent apart;
  * - and, with the setting off, any of it reaching the phone at all.
@@ -99,9 +100,18 @@ async function until(check: () => boolean, what: string) {
   }
   throw new Error(`timed out waiting for ${what}`);
 }
-const wait = (ms: number) =>
+/** Reduced motion: the first-time note's timer, when one is set, is 0 ms (swarmBadgeMotion.ts `swarmTipAfterMs`). */
+function reduceMotion(): () => void {
+  const saved = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = saved;
+  };
+}
+/** One turn of the timers: a 0 ms timer set before it has run, and what it sent. */
+const timersRun = () =>
   act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
+    await new Promise((r) => setTimeout(r, 0));
   });
 
 /** A tap, counted: the tests say how many a person needs. */
@@ -140,22 +150,28 @@ async function send() {
 
 test.skipIf(!hasDom)('one agent, Swarm off: a tap on another agent changes To in two taps and closes the list, with no Gather and no Swarm note', async () => {
   adoptSwarmOn(true);
-  await open();
-  await openTo();
-  tap(row('ses_codex'));
-  await until(() => !shown(), 'the list closed');
-  expect(taps).toBe(2);
-  expect(toButton().getAttribute('data-compose-to')).toBe('ses_codex');
-  expect(foot().querySelector('[data-swarm-to]')).toBeNull();
-  // Opened again: the badge rests (no Gather was owed) and its first-time note is never claimed.
-  await openTo();
-  expect(badge()?.closest('[data-state]')?.getAttribute('data-state')).toBe('off');
-  await wait(1_900);
-  expect(tipClaims()).toEqual([]);
-  expect(document.querySelector('[data-swarm-tip]')).toBeNull();
-  const body = await send();
-  expect(body.to).toMatchObject({ session: 'ses_codex' });
-  expect('tags' in body).toBe(false);
+  const restore = reduceMotion();
+  try {
+    await open();
+    await openTo();
+    tap(row('ses_codex'));
+    await until(() => !shown(), 'the list closed');
+    expect(taps).toBe(2);
+    expect(toButton().getAttribute('data-compose-to')).toBe('ses_codex');
+    expect(foot().querySelector('[data-swarm-to]')).toBeNull();
+    // Opened again: the badge rests (no Gather was owed) and its first-time note is never claimed (its timer, had one
+    // been set, is 0 ms here and runs before this turn's).
+    await openTo();
+    expect(badge()?.closest('[data-state]')?.getAttribute('data-state')).toBe('off');
+    await timersRun();
+    expect(tipClaims()).toEqual([]);
+    expect(document.querySelector('[data-swarm-tip]')).toBeNull();
+    const body = await send();
+    expect(body.to).toMatchObject({ session: 'ses_codex' });
+    expect('tags' in body).toBe(false);
+  } finally {
+    restore();
+  }
 });
 
 test.skipIf(!hasDom)('To set to a new session: a tap on a running agent makes it To alone, and Send goes to it with no new session', async () => {
@@ -183,20 +199,23 @@ test.skipIf(!hasDom)('one agent: the + at a row\'s end adds it beside To and kee
   // To's own row has no +; every other running agent has one.
   expect(plus('ses_claude')).toBeNull();
   expect(plus('ses_pi')).not.toBeNull();
+  // Each + is named "Add an agent" and then by its row, which says the agent: no two read the same.
+  const named = (session: string) => plus(session)!.getAttribute('aria-labelledby')!.split(' ').map((id) => document.getElementById(id)?.getAttribute('aria-label'));
+  expect(named('ses_pi')).toEqual(['Add an agent', row('ses_pi')!.getAttribute('aria-label')]);
+  expect(named('ses_pi')[1]).toStartWith('Pi');
+  expect(named('ses_codex')[1]).toStartWith('Codex');
   tap(plus('ses_codex'));
-  await wait(50);
+  await until(() => foot().querySelector('[data-swarm-to-count]')?.textContent === '2 agents', 'two agents');
   expect(shown()).toBe(true);
   expect(row('ses_codex')?.getAttribute('aria-selected')).toBe('true');
-  expect(foot().querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
   // Two chosen: no + any more; a tap adds and the list stays.
   expect(plus('ses_pi')).toBeNull();
   tap(row('ses_pi'));
-  await wait(50);
+  await until(() => foot().querySelector('[data-swarm-to-count]')?.textContent === '3 agents', 'three agents');
   expect(shown()).toBe(true);
-  expect(foot().querySelector('[data-swarm-to-count]')?.textContent).toBe('3 agents');
   tap(row('ses_pi'));
   tap(row('ses_codex'));
-  await wait(50);
+  await until(() => foot().querySelector('[data-swarm-to]') === null, 'To alone');
   expect(shown()).toBe(true);
   expect(toButton().getAttribute('data-compose-to')).toBe('ses_claude');
   expect(foot().querySelector('[data-swarm-to]')).toBeNull();
@@ -215,11 +234,10 @@ test.skipIf(!hasDom)('Swarm turned on in the list with one agent: a tap on anoth
   tap(badge());
   expect(badge()?.getAttribute('aria-pressed')).toBe('true');
   tap(row('ses_codex'));
-  await wait(50);
+  await until(() => foot().querySelector('[data-swarm-to-count]')?.textContent === '2 agents', 'two agents');
   expect(shown()).toBe(true);
   expect(toButton().getAttribute('data-compose-to')).not.toBe('ses_codex');
   expect(row('ses_codex')?.getAttribute('aria-selected')).toBe('true');
-  expect(foot().querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
   expect(taps).toBe(3);
 });
 

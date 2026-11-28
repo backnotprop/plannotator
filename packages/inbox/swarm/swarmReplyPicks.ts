@@ -7,9 +7,9 @@
  * answers its own message and the rest ride as tags, as main's multi-recipient reply does (Thread's Send, unchanged).
  *
  * Today's rules stay: at least one stays ticked (`toggleRecipient` does nothing for the last), the first is one that can
- * take the reply alone, an ended agent or one on an older Plannotator is never a second one (so a tap on an ended row
- * that wrote here makes it the one, as a tap on its name does outside a swarm), a start row takes the reply alone and
- * closes the list. Swarm off, or a thread that is not a swarm: none of this, the list is main's.
+ * take the reply alone. Only a row that can be ticked is a checkbox (`ticks`): a start row, an ended agent and one on an
+ * older Plannotator keep main's row, its own words and its tap (that agent alone, and the list closes), so a tap there
+ * never unticks the others in a list that stays open. Swarm off, or a thread that is not a swarm: the list is main's.
  */
 import { aimable, canAddRecipient, type RecipientRow } from '../replyRecipients';
 
@@ -18,15 +18,18 @@ export interface SwarmReplyPicks {
   /** The Select all row: whether every agent it ticks is ticked. Null: no such row (fewer than two to tick). */
   all: boolean | null;
   onAll: () => void;
-  /** A tap on an agent's row (never a start row): tick or untick it. */
+  /** Whether a row is a checkbox: not a start row, not ended, not on an older Plannotator. Otherwise main's row. */
+  ticks: (row: RecipientRow) => boolean;
+  /** A tap on a row that `ticks`: tick or untick it. */
   onRow: (row: RecipientRow) => void;
-  /** Whether a tap on a row does anything (a row that can be neither ticked nor take the reply alone is off). */
+  /** Whether a tap on a row that `ticks` does anything (ticked, or room for one more). */
   can: (row: RecipientRow) => boolean;
 }
 
-/** The agents Select all ticks: every row but a start row, an ended one and one on an older Plannotator. */
-export const swarmAllIds = (rows: readonly RecipientRow[]): string[] =>
-  rows.filter((row) => !row.start && row.state !== 'ended' && row.state !== 'old').map((row) => row.session);
+const tickable = (row: RecipientRow) => !row.start && row.state !== 'ended' && row.state !== 'old';
+
+/** The agents Select all ticks: every row that can be ticked (not a start row, not ended, not on an older Plannotator). */
+export const swarmAllIds = (rows: readonly RecipientRow[]): string[] => rows.filter(tickable).map((row) => row.session);
 
 export function swarmReplyPicks(input: {
   rows: readonly RecipientRow[];
@@ -53,19 +56,20 @@ export function swarmReplyPicks(input: {
     all: all.length > 1 ? allOn : null,
     onAll: () => {
       if (allOn) {
-        const back = input.lead !== null && rows.some((row) => row.session === input.lead && !row.start && row.alone !== false) ? input.lead : chosen[0];
+        // Back to the one agent: the default when it can be ticked and take the reply alone, else the first that can.
+        const back = input.lead !== null && all.includes(input.lead) && input.alone(input.lead) ? input.lead : all.find(input.alone);
         if (back !== undefined) change([back]);
         return;
       }
-      const kept = chosen.filter((id) => rows.some((row) => row.session === id && !row.start));
+      // Exactly the agents that can be ticked: an ended default (or one on an older Plannotator) is not kept.
+      const kept = chosen.filter((id) => all.includes(id));
       const next = [...kept, ...all.filter((id) => !kept.includes(id))].slice(0, max);
       change(aimable(next, input.alone) ?? next);
     },
+    ticks: tickable,
     onRow: (row) => {
-      if (row.start) return;
-      if (chosen.includes(row.session) || addable(row)) return change(input.toggle(row));
-      if (row.alone !== false) change([row.session]);
+      if (tickable(row) && (chosen.includes(row.session) || addable(row))) change(input.toggle(row));
     },
-    can: (row) => chosen.includes(row.session) || addable(row) || row.alone !== false,
+    can: (row) => chosen.includes(row.session) || addable(row),
   };
 }

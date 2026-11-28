@@ -501,17 +501,19 @@ export function ReplyRecipient({
             </div>
           );
         }
+        // A swarm thread: a row that can be ticked is a checkbox; an ended one, or one on an older Plannotator, is main's.
+        const tick = many?.ticks(row) ? many : undefined;
         return (
           <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined}>
             <button
               type="button"
               className="ib-rpick-name"
               // A swarm thread: the row ticks its agent in or out, a checkbox named by the row's words.
-              role={many ? 'checkbox' : undefined}
-              aria-checked={many ? on : undefined}
-              data-recipient-pick={many ? row.session : undefined}
-              disabled={many ? !many.can(row) : row.alone === false}
-              onClick={() => (many ? many.onRow(row) : onOnly(row))}
+              role={tick ? 'checkbox' : undefined}
+              aria-checked={tick ? on : undefined}
+              data-recipient-pick={tick ? row.session : undefined}
+              disabled={tick ? !tick.can(row) : row.alone === false}
+              onClick={() => (tick ? tick.onRow(row) : onOnly(row))}
             >
               <span className="ib-atile">
                 <HostMark host={row.host} agent={row.session} />
@@ -537,14 +539,14 @@ export function ReplyRecipient({
               type="button"
               role="checkbox"
               aria-checked={on}
-              aria-label={many ? undefined : `Also send to ${nameOf(row)}`}
+              aria-label={tick ? undefined : `Also send to ${nameOf(row)}`}
               // A swarm thread: the circle only shows the row's tick (the row is the checkbox), and taps as the row does.
-              aria-hidden={many ? 'true' : undefined}
-              tabIndex={many ? -1 : undefined}
+              aria-hidden={tick ? 'true' : undefined}
+              tabIndex={tick ? -1 : undefined}
               className="ib-rpick-tick"
               data-recipient-tick={row.session}
-              disabled={many ? !many.can(row) : !canAddRecipient(row, chosenIds, rows, max)}
-              onClick={() => (many ? many.onRow(row) : onToggle!(row))}
+              disabled={tick ? !tick.can(row) : !canAddRecipient(row, chosenIds, rows, max)}
+              onClick={() => (tick ? tick.onRow(row) : onToggle!(row))}
             >
               <span>
                 <Icon name="check" size={12} />
