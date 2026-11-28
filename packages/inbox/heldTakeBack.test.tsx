@@ -1,0 +1,263 @@
+/**
+ * Take back and a hand-off's Undo on a linked computer's thread, held for it (`202`, "Sending to Laptop: this applies
+ * once Laptop confirms."). Before, a held Take back said "It was not taken back. Try again." for a write that had not
+ * failed.
+ *
+ * Failures to catch: the held sentence drawn red; Take back or Undo pressable again while it is on its way (a second
+ * write); once Laptop took it, the reply not taken back (or the hand-off not undone), or done twice; a Take back that
+ * lands late replacing words the person typed in the reply box meanwhile; a refusal there not said, or the button
+ * left busy after it.
+ *
+ * Driven through ThreadPane (the thread on Laptop, with the window's outbox); fetch is stubbed, no Inbox server.
+ * DOM-gated (DOM_TESTS=1), listed in tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { MachineView, OutboxView } from './api';
+import type { RecipientConnection } from './deliveryLine';
+import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { threadOutbox } from './machines';
+
+const hasDom = typeof document !== 'undefined';
+const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
+
+const LAPTOP_ID = `ibx_01K${'0'.repeat(22)}Q`;
+const PROJECT: InboxProject = { id: 'prj_far', key: 'fern-api-abcdef', name: 'fern-api', root: '/work/fern-api', created_at: '2026-11-20T09:00:00.000Z' };
+const ASKED = 'msg_01KHELDTAKEBACK000000001';
+const REPLY = 'msg_01KHELDTAKEBACK000000002';
+const SENDING = 'Sending to Laptop: this applies once Laptop confirms.';
+const REFUSED = 'Not delivered: That is gone on Laptop.';
+const TAKEN = 'Yes: also bump the version.';
+const LAPTOP = { id: LAPTOP_ID, name: 'Laptop', self: false, state: 'online', since: '2026-11-20T10:00:00.000Z', reason: null, version: '0.29.7', address: null, both_ways: true, waiting: 0, message_deletions: true, marks: ['take-back'] } as unknown as MachineView;
+
+function threadOf(reply: Partial<InboxMessageWire> = {}): InboxThread {
+  const asked: InboxMessageWire = { id: ASKED, project_id: PROJECT.id, thread_id: ASKED, reply_to: null, author: { kind: 'agent', host: 'claude-code', name: 'Claude Code', session: 'ses_a' }, subject: 'Harbor client', body: 'Moved the retry into the harbor client. Anything else?', created_at: '2026-11-20T10:15:00.000Z', resolved_at: null, idempotency_key: null, wakes: true };
+  const answer: InboxMessageWire = { id: REPLY, project_id: PROJECT.id, thread_id: ASKED, reply_to: ASKED, author: { kind: 'person' }, subject: null, body: TAKEN, created_at: '2026-11-20T10:20:00.000Z', resolved_at: null, idempotency_key: 'k0', ...reply };
+  return { thread_id: ASKED, project: PROJECT, subject: asked.subject, thread_name: null, resolved_at: null, messages: [asked, answer] };
+}
+
+const entry = (key: string, state: OutboxView['state'], route: string, answer: unknown = {}): OutboxView => ({
+  key, machine: LAPTOP_ID, route, thread: ASKED, state,
+  queued_at: '2026-11-20T10:50:00.000Z',
+  settled_at: state === 'queued' ? null : '2026-11-20T11:00:00.000Z',
+  status: state === 'refused' ? 409 : state === 'delivered' ? 200 : null,
+  answer: state === 'refused' ? { error: 'That is gone on Laptop.' } : state === 'delivered' ? answer : null,
+  notice: state === 'refused' ? { kind: 'refused', at: '2026-11-20T11:00:00.000Z' } : null,
+  dismissed: false,
+});
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+let posts: string[] = [];
+let heldRoutes = new Map<string, string>();
+let connection: RecipientConnection | undefined;
+const DRAFT = { v: 1, thread_id: ASKED, body: TAKEN, created_at: '2026-11-20T10:30:00.000Z', updated_at: '2026-11-20T10:30:00.000Z' };
+
+beforeEach(() => {
+  if (!hasDom) return;
+  resetMachineRoutes();
+  rememberMachine([ASKED, REPLY], LAPTOP_ID);
+  posts = [];
+  heldRoutes = new Map();
+  connection = { busy: true, idle_since: null, send_now: true, waits: { [REPLY]: { since: new Date(Date.now() - 4 * 60_000).toISOString(), auto_since: null } } } as RecipientConnection;
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === 'POST') {
+      posts.push(path);
+      for (const [end, key] of heldRoutes) if (path.endsWith(end)) return Response.json({ outbox: entry(key, 'queued', end.replace(/^\//, '')), machine: LAPTOP }, { status: 202 });
+      if (path.endsWith('/draft')) return Response.json({ draft: { ...DRAFT, body: String(JSON.parse(String(init.body)).body ?? ''), updated_at: new Date().toISOString() } });
+      return Response.json({ message: {} });
+    }
+    if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
+    if (path.includes('/sessions')) {
+      const asked = new URL(path, 'http://inbox.test').searchParams.get('asker');
+      return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], ...(asked ? { asker: { session: asked, live: true, ...(connection ? { connection } : {}) } } : {}) });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+});
+
+afterEach(async () => {
+  if (!hasDom) return;
+  if (root) await act(async () => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  document.body.replaceChildren();
+  globalThis.fetch = savedFetch;
+  resetMachineRoutes();
+});
+
+const settle = (ms = 20) =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+
+let thread = threadOf();
+let outbox: ReadonlyMap<string, OutboxView> = new Map();
+let changed = 0;
+const draw = () => (
+  <div className="pn-inbox">
+    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+  </div>
+);
+async function mount(value = threadOf()) {
+  thread = value;
+  outbox = new Map();
+  changed = 0;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(draw());
+  });
+  await settle();
+  await settle();
+}
+const redraw = async () => {
+  await act(async () => root!.render(draw()));
+  await settle();
+  await settle();
+};
+const click = async (selector: string) => {
+  await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+  await settle();
+  await settle();
+};
+const having = (selector: string, words: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.textContent?.includes(words));
+const errorWith = (words: string) => having('.ib-error, [role="alert"]', words).length;
+const statusWith = (words: string) => having('.ib-delivered[data-outbox-line]', words).filter((el) => !el.closest('.ib-error, [role="alert"]')).length;
+const postsTo = (end: string) => posts.filter((p) => p.endsWith(end)).length;
+const box = () => document.querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])');
+async function typeInBox(words: string) {
+  if (!box()) {
+    const open = [...document.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => /^(Reply|Edit draft)$/.test(b.textContent?.trim() ?? ''))!;
+    await act(async () => open.click());
+    await settle();
+  }
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box()!, words);
+    box()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+}
+
+// ---- Take back -----------------------------------------------------------------------------------------------------
+
+test.skipIf(!hasDom)('Take back, held: a status (not "It was not taken back"), Take back busy so a second press sends nothing; once Laptop took it, taken back once', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  expect(postsTo('/take-back')).toBe(1);
+  expect(!!document.querySelector('[data-take-back-line]')).toBe(false);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(errorWith('It was not taken back')).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-take-back]')!.click());
+  await settle();
+  expect(postsTo('/take-back')).toBe(1);
+
+  const before = changed;
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: DRAFT, compose: null })]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(box()?.value).toBe(TAKEN);
+  expect(document.querySelector('[data-take-back-note]')?.textContent).toContain('Taken back.');
+  expect(changed).toBe(before + 1);
+  outbox = new Map(outbox);
+  await redraw();
+  expect(changed).toBe(before + 1);
+});
+
+test.skipIf(!hasDom)('a held Take back that lands after the person typed in the reply box: their words stay, after the taken-back ones', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  expect(statusWith(SENDING)).toBe(1);
+  await typeInBox('Also the changelog.');
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: DRAFT, compose: null })]]);
+  await redraw();
+  expect(box()?.value).toBe(`${TAKEN}\n\nAlso the changelog.`);
+});
+
+test.skipIf(!hasDom)('Take back refused on Laptop: said once (by the thread line for it), the reply stays, Take back usable again', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  outbox = new Map([['kt', entry('kt', 'refused', `messages/${REPLY}/take-back`)]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(errorWith('It was not taken back')).toBe(0);
+  // Said once, by the thread's own "Not delivered … · Dismiss" line for that write (as Send now's refusal is).
+  expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
+  expect(document.querySelector('[data-outbox="kt"][data-outbox-state="refused"]')?.textContent).toContain(REFUSED);
+  expect(!!document.querySelector('[data-take-back-note]')).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)('Take back, Laptop never answers: the status stays and the reply box still opens for words; the pane gone before the answer acts on nothing', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  outbox = new Map([['kt', entry('kt', 'queued', `messages/${REPLY}/take-back`)]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(1);
+  await typeInBox('Still here.');
+  expect(box()?.value).toBe('Still here.');
+  await act(async () => root!.render(<div className="pn-inbox" />));
+  outbox = new Map([['kt', entry('kt', 'delivered', `messages/${REPLY}/take-back`, { message: {}, draft: DRAFT, compose: null })]]);
+  await act(async () => root!.render(<div className="pn-inbox" />));
+  await settle();
+  expect(postsTo('/take-back')).toBe(1);
+});
+
+// ---- A hand-off's Undo ---------------------------------------------------------------------------------------------
+
+const handedOff = () => threadOf({ to: { host: 'claude-code', session: 'ses_b' }, handoff: { from: { host: 'claude-code', session: 'ses_a' }, label: 'Harbor worker', at: '2026-11-20T10:20:00.000Z', settled_at: null } } as Partial<InboxMessageWire>);
+
+test.skipIf(!hasDom)("a hand-off's Undo, held: a status in its line (not red), Undo busy so a second press sends nothing; once Laptop took it, undone once", async () => {
+  heldRoutes.set('/handoff/undo', 'ku');
+  connection = undefined;
+  await mount(handedOff());
+  expect(!!document.querySelector('[data-handoff-undo]')).toBe(true);
+  await click('[data-handoff-undo]');
+  expect(postsTo('/handoff/undo')).toBe(1);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.click());
+  await settle();
+  expect(postsTo('/handoff/undo')).toBe(1);
+
+  const before = changed;
+  outbox = new Map([['ku', entry('ku', 'delivered', `messages/${REPLY}/handoff/undo`, { message: {} })]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(changed).toBe(before + 1);
+  expect(document.querySelector('[role="status"]:not([data-held-live])')?.textContent ?? '').not.toContain(SENDING);
+  outbox = new Map(outbox);
+  await redraw();
+  expect(changed).toBe(before + 1);
+});
+
+test.skipIf(!hasDom)("a hand-off's Undo refused on Laptop: said once (by the thread line for it), Undo usable again", async () => {
+  heldRoutes.set('/handoff/undo', 'ku');
+  connection = undefined;
+  await mount(handedOff());
+  await click('[data-handoff-undo]');
+  outbox = new Map([['ku', entry('ku', 'refused', `messages/${REPLY}/handoff/undo`)]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
+  expect(document.querySelector('[data-outbox="ku"][data-outbox-state="refused"]')?.textContent).toContain(REFUSED);
+  expect(document.querySelector<HTMLButtonElement>('[data-handoff-undo]')!.disabled).toBe(false);
+});

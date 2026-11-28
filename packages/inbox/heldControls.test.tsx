@@ -237,7 +237,7 @@ test.skipIf(!hasDom)('Stop, held: a status where its error goes, Stop kept busy 
   await mount(runLine);
   await click('[data-run-stop]');
   expect(postsTo('/stop').length).toBe(1);
-  expect(document.querySelector('[data-run-error]')).toBeNull();
+  expect(!!document.querySelector('[data-run-error]')).toBe(false);
   expect(errorWith(SENDING)).toBe(0);
   expect(statusWith(SENDING)).toBe(1);
   expect(changed).toBe(0);
@@ -316,7 +316,7 @@ test.skipIf(!hasDom)('Send to another session, held: a status (not red), Send bu
   outbox = new Map([['km', entry('km', 'delivered', `messages/${REPLY}/to`)]]);
   await redraw();
   expect(moved).toBe(1);
-  expect(document.querySelector('[data-readdress-choice]')).toBeNull();
+  expect(!!document.querySelector('[data-readdress-choice]')).toBe(false);
   outbox = new Map(outbox);
   await redraw();
   expect(moved).toBe(1);

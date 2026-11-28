@@ -3611,7 +3611,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       takeDraftFiles([...files], body);
     },
     compose: (draft) => onTakenBack?.(draft),
-    changed: onChanged, scope: footHeld.scope,
+    changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
   const takingBack = takeBack.state?.id === last.id && takeBack.state.busy;

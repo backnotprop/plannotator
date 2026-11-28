@@ -16,10 +16,12 @@ export interface ThreadTakeBackHost {
   compose: (draft: InboxDraft) => void;
   changed: () => Promise<void>;
   scope?: HeldScope;
+  /** The reply box's words now (none when it is shut). */
+  typed?: () => string;
 }
 
 export function useThreadTakeBack(host: ThreadTakeBackHost) {
-  const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft) => host.fill(draft.body, draft.files ?? []), compose: host.compose, changed: host.changed, scope: host.scope });
+  const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft) => host.fill(draft.body, draft.files ?? []), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
   useEffect(() => takeBack.clear(), [host.threadId]);
   const takeBackOf = (message: InboxMessageWire) =>
     host.allowed && message.author.kind === 'person' && takeBackOffered(message, host.messages.length === 1, host.messages) && !host.lastBlocked(message) ? () => void takeBack.take(message.id, host.nameOf(message)) : null;

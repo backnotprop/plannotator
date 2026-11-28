@@ -2,6 +2,7 @@ import { useCallback, useState, type SetStateAction } from 'react';
 import type { InboxDraft, InboxMessageWire, InboxReplyDraft } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
+import { offeredWithTyped } from './thread/draftTakes';
 
 export const TAKE_BACK_LABEL = 'Take back';
 
@@ -34,6 +35,17 @@ export function takeBackOffered(message: InboxMessageWire, only: boolean, messag
   return message.id !== message.thread_id || only;
 }
 
+/**
+ * A take-back that landed after the person typed in the reply box: the taken-back draft (`offered`, which holds the
+ * box's words of the press, `from`, after its own) and what was typed since, nothing replaced (as Restore draft joins
+ * them, offeredWithTyped).
+ */
+export function lateTakenBack(offered: string, from: string, typed: string): string {
+  if (typed === from) return offered;
+  if (from.trim() !== '' && offered.endsWith(from) && typed.startsWith(from)) return offered + typed.slice(from.length);
+  return offeredWithTyped(offered, '', typed).text;
+}
+
 export function useTakeBack(host: {
   settle: () => Promise<boolean>;
   reload: () => Promise<InboxReplyDraft | null | undefined>;
@@ -42,18 +54,21 @@ export function useTakeBack(host: {
   changed: () => Promise<void>;
   /** The thread's held writes (its pane's): a take-back held for its linked computer is a status until it confirms. */
   scope?: HeldScope;
+  /** The reply box's words now (none when it is shut): a take-back that lands late keeps what was typed meanwhile. */
+  typed?: () => string;
 }) {
   const [state, setState] = useState<TakeBackState | null>(null);
   const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, line: typeof next === 'function' ? next(s.line) : next } : s)), []);
   const held = useHeldWrite(setLine, host.scope);
-  const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>) => {
+  /** `from`: the box's words when Take back was pressed, for one that landed late (the box may hold more by now). */
+  const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>, from: string | null = null) => {
     if (answer.compose) {
       setState(null);
       host.compose(answer.compose);
       return;
     }
     const draft = (await host.reload()) ?? answer.draft;
-    if (draft) host.fill(draft);
+    if (draft) host.fill(from === null ? draft : { ...draft, body: lateTakenBack(draft.body, from, host.typed?.() ?? '') });
     setState({ id, busy: false, line: null, note: `Taken back. ${name} never got it. Send it again when it's ready.` });
     await host.changed();
   };
@@ -63,13 +78,19 @@ export function useTakeBack(host: {
       setState({ id, busy: false, line: 'Your reply is still saving. Try again in a moment.', note: null });
       return;
     }
+    const from = host.typed?.() ?? '';
     try {
       await took(id, name, await inboxApi.takeBack(id));
     } catch (error) {
-      setState({ id, busy: false, line: null, note: null });
-      // Held for the thread's linked computer: nothing failed; once it confirms, taken back as above.
-      if (error instanceof InboxHeldError) held.say(error, '', { delivered: (answer) => void took(id, name, (answer ?? {}) as Awaited<ReturnType<typeof inboxApi.takeBack>>) });
-      else setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
+      // Held for the thread's linked computer: nothing failed, and Take back stays busy (a second press would send it
+      // again); once it confirms, taken back as above. Refused there: its words, and Take back again.
+      if (error instanceof InboxHeldError) {
+        setState({ id, busy: true, line: null, note: null });
+        held.say(error, '', {
+          delivered: (answer) => void took(id, name, (answer ?? {}) as Awaited<ReturnType<typeof inboxApi.takeBack>>, from),
+          lost: () => setState((s) => (s?.id === id ? { ...s, busy: false } : s)),
+        });
+      } else setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
     }
   };
   return { state, take, held, clear: () => setState(null) };
