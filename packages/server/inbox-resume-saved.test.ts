@@ -15,6 +15,9 @@ import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { replacesEndedAsker, thereInThread } from "./inbox-sessions";
+import { doorRouteOf } from "./inbox-devices";
+import { startsAgentThere } from "./inbox-machines";
+import { DOOR_WRITES } from "./inbox-outbox";
 const restore: (() => void)[] = [];
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();
@@ -188,6 +191,16 @@ describe("the saved line's Resume", () => {
     await expect(w.press(again.id, { window: false, from: null })).rejects.toMatchObject({ code: "window_only" });
     expect(w.store.message(again.id)!.launch).toBeUndefined();
     expect(w.fake.calls).toEqual([]);
+  });
+});
+
+describe("who can reach it", () => {
+  test("the device door: a linked machine's window only, never a phone; a linked machine's press is a start there", () => {
+    expect(doorRouteOf("POST", "messages/msg_01ABC/resume", true)?.windowPath).toBe("/api/inbox/messages/msg_01ABC/resume");
+    expect(doorRouteOf("POST", "messages/msg_01ABC/resume", false)).toBeNull();
+    expect(doorRouteOf("GET", "messages/msg_01ABC/resume", true)).toBeNull();
+    expect(startsAgentThere("messages/msg_01ABC/resume", {})).toBe(true);
+    expect(DOOR_WRITES["POST messages/:id/resume"]).toBe("set");
   });
 });
 
