@@ -725,6 +725,8 @@ export function createInboxLaunch(options: {
     const launch = root.launch!;
     const host = hostOf(launch);
     if (launch.deleted_at || !host) return null;
+    // The saved line's Resume, not taken yet (starting, or it failed): that line says so, with its buttons (inbox-resume-saved.ts).
+    if (launch.adopted_session && !launch.session_ref && !root.to) return null;
     const state = stateOf(host);
     const memo = memoOf(launch);
     const live = liveOf(host, root, memo);
@@ -2359,6 +2361,20 @@ ${result.text}`);
       if (!launch.scratch) return;
       if (scratchIntact(launch.folder, launch.scratch_inode)) rmSync(launch.folder, { recursive: true, force: true });
       if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+    },
+
+    /**
+     * The saved line's Resume pressed again (inbox-resume-saved.ts): after a start that failed, start once more; while one
+     * is under way, nothing (a second press never starts a second process). True when a start is under way now.
+     */
+    resumeAgain(root: InboxMessage): boolean {
+      const launch = root.launch!;
+      const host = hostOf(launch);
+      if (!host || launch.session_ref) return false;
+      if (starting.has(launch.id)) return true;
+      if (!launch.error) return false;
+      void run(store.settleLaunch(root.id, { error: null }), host, true);
+      return true;
     },
 
     /** The thread is written: start the agent in the background. */

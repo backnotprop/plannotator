@@ -8247,6 +8247,19 @@ export class InboxStore {
     return next;
   }
 
+  /**
+   * The saved line's Resume (packages/server/inbox-resume-saved.ts): a person's reply saved for a session that ended
+   * takes the launch that resumes that session as itself (`adopted_session`). Its `to` stays as it was (none), so it is
+   * still that session's to deliver, once, whenever it polls; the start settles it as any launch's (`settleLaunch`).
+   */
+  resumeSavedLaunch(messageId: string, launch: InboxLaunchRecord): InboxMessage {
+    const message = this.messages.get(messageId);
+    if (!message || message.author.kind !== "person" || message.launch || message.to) throw new InboxError("message_not_found", `No saved reply ${messageId}.`);
+    const next: InboxMessage = { ...message, launch };
+    this.appendMessage(next, this.stamp());
+    return next;
+  }
+
   /** The launched messages, in log order (any project, archived included): threads' roots, and replies that started a new session. */
   launchedRoots(): InboxMessage[] {
     return [...this.launchedRootIds].flatMap((id) => {

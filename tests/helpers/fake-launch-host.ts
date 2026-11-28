@@ -16,9 +16,12 @@ export const FAKE = "fake-agent" as InboxLaunchAgent;
 export function fakeLaunchHost(options: { adopts?: boolean } = {}) {
   const calls: string[] = [];
   /** What the test makes go wrong. `trusted`: the folders it does not trust are the ones `trusted` says no to. */
-  const faults: { resumeThrows: boolean; gate: Promise<void> | null; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
+  // `resumeGate`: a resume waits on it (a start under way); `resumeFails`: a resume answers that failure's words.
+  const faults: { resumeThrows: boolean; gate: Promise<void> | null; resumeGate: Promise<void> | null; resumeFails: string | null; untrusted: boolean; resumeUntrusted: boolean; offer: LaunchTrustOffer | null; trusted: (folder: string) => boolean } = {
     resumeThrows: false,
     gate: null,
+    resumeGate: null,
+    resumeFails: null,
     untrusted: false,
     resumeUntrusted: false,
     offer: null,
@@ -58,6 +61,8 @@ export function fakeLaunchHost(options: { adopts?: boolean } = {}) {
       calls.push(`resume ${launch.session_ref}`);
       if (faults.resumeThrows) throw new Error("the host broke");
       if (faults.resumeUntrusted) return { exitCode: 1, text: "", failure: { code: "untrusted", text: "The folder isn't trusted yet." } };
+      await faults.resumeGate;
+      if (faults.resumeFails) return { exitCode: 1, text: "", failure: { code: "failed", text: faults.resumeFails } };
       // A session it never started (adopted): known from now on, by its own id.
       if (!byRef(launch.session_ref!)) sessions.set(launch.session_ref!, { ref: launch.session_ref!, live: null, state: "running" });
       byRef(launch.session_ref!)!.state = "running";
