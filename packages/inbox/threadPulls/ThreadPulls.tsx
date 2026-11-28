@@ -539,33 +539,37 @@ export function PullsCard({
   useEffect(() => {
     if (adding) input.current?.focus({ preventScroll: true });
   }, [adding]);
-  const change = async (body: { add?: string[]; remove?: string[] }): Promise<InboxThreadPullsAnswer | null> => {
+  // While a change is on its way to the linked computer the buttons stay busy: a second press would send it again.
+  const locked = busy || held.waiting;
+  /** One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it). */
+  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}) => {
+    if (locked) return;
     setBusy(true);
     setError(null);
-    try {
-      const next = await inboxApi.changeThreadPulls(threadId, body);
+    const landed = (next: InboxThreadPullsAnswer) => {
       onAnswer(next);
-      return next;
+      then(next);
+    };
+    try {
+      landed(await inboxApi.changeThreadPulls(threadId, body));
     } catch (cause) {
       // Held for the linked computer: a status where the error goes; once it took it, its answer is the list.
-      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => onAnswer(threadPullsOf(answer)) });
+      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => landed(threadPullsOf(answer)) });
       else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
-      return null;
     } finally {
       setBusy(false);
     }
   };
   // By the row's URL, which keeps its host: its short text (`group/project!45`) can name another row of the thread.
-  const remove = async (pull: InboxThreadPullWire) => {
-    if (await change({ remove: [pull.url] })) setRemoved(pull);
-  };
+  const remove = (pull: InboxThreadPullWire) => change({ remove: [pull.url] }, () => setRemoved(pull));
   const add = async () => {
+    const typed = text;
     const refs = text.split(/[\s,]+/).filter(Boolean);
     if (refs.length === 0) return;
     const before = new Set((answer?.pulls ?? []).map((pull) => pull.pull));
-    const next = await change({ add: refs });
-    if (next) {
-      setText('');
+    await change({ add: refs }, (next) => {
+      // Words typed since (a change that landed late) stay.
+      setText((now) => (now === typed ? '' : now));
       setRemoved(null);
       // Added to post on it: the post goes on the first PR that is new here (or the one named, already on the thread).
       const target = next.pulls.find((pull) => !before.has(pull.pull)) ?? next.pulls.find((pull) => refs.includes(pull.ref));
@@ -573,7 +577,7 @@ export function PullsCard({
         onPost(target.ref);
         onClose();
       }
-    }
+    });
   };
   const pulls = answer?.pulls ?? [];
   return (
@@ -611,12 +615,8 @@ export function PullsCard({
             <button
               type="button"
               className="ib-prpop-tbtn"
-              disabled={busy}
-              onClick={() =>
-                void change({ add: [removed.url] }).then((ok) => {
-                  if (ok) setRemoved(null);
-                })
-              }
+              disabled={locked}
+              onClick={() => void change({ add: [removed.url] }, () => setRemoved(null))}
               data-pr-undo=""
             >
               Undo
@@ -636,17 +636,17 @@ export function PullsCard({
             value={text}
             onChange={(e) => {
               setText(e.target.value);
-              setError(null);
+              setError((line) => (held.isHeld(line) ? line : null));
             }}
             placeholder="Add a PR: owner/repo#123 or its link"
             aria-label="Add a pull request to this thread"
-            aria-invalid={error ? true : undefined}
+            aria-invalid={error && !held.isHeld(error) ? true : undefined}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
             data-pr-add-input=""
           />
-          <button type="submit" className="ib-prpop-tbtn" disabled={busy || text.trim() === ''} data-pr-add="">
+          <button type="submit" className="ib-prpop-tbtn" disabled={locked || text.trim() === ''} data-pr-add="">
             Add
           </button>
         </form>
@@ -656,7 +656,7 @@ export function PullsCard({
           </div>
         ))}
         {pulls.length === 1 && (
-          <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={busy} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
+          <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={locked} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
             Remove {shortOf(pulls[0]!)} from this thread
           </button>
         )}

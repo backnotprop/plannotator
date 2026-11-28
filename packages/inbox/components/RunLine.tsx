@@ -69,6 +69,8 @@ export function RunLine({
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // Stop, Retry or Trust held for the thread's linked computer: a status until it confirms
+  // While one is on its way the buttons stay busy: a second press would send it again.
+  const locked = busy !== null || held.waiting;
   /** Try again on an agent in Rex that may still run: why nothing started, as a plain note (it is not an error). */
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -123,13 +125,13 @@ export function RunLine({
 
   const stop = (
     <Tip content={STOP_TIP}>
-      <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('stop')} data-run-stop="">
+      <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-stop="">
         Stop
       </button>
     </Tip>
   );
   const openTerminal = (
-    <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('open')} data-run-open="">
+    <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('open')} data-run-open="">
       <Icon name="terminal" size={14} />
       Open in Terminal
     </button>
@@ -147,7 +149,7 @@ export function RunLine({
   let text: React.ReactNode;
   let actions: React.ReactNode = null;
   const retry = (words: string) => (
-    <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
+    <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
       {words}
     </button>
   );
@@ -190,7 +192,7 @@ export function RunLine({
       );
       bar = clone?.pct ?? null;
       actions = (
-        <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('stop')} data-run-clone-cancel="">
+        <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-clone-cancel="">
           Cancel
         </button>
       );
@@ -270,7 +272,7 @@ export function RunLine({
       icon = 'stop';
       text = `You cancelled the clone. Nothing was kept on ${where}. Your reply starts it again.`;
       actions = (
-        <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
+        <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
           Clone again
         </button>
       );
@@ -370,7 +372,7 @@ export function RunLine({
         );
         actions = (
           <>
-            <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('trust')} data-run-trust="">
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('trust')} data-run-trust="">
               Trust and start
             </button>
             {run.trust.warning && (
@@ -412,12 +414,12 @@ export function RunLine({
       actions = (
         <>
           {run.trust && (
-            <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('trust')} data-run-trust="">
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('trust')} data-run-trust="">
               Trust folder
             </button>
           )}
           {canOpen && !inRex && openTerminal}
-          <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
+          <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
             Try again
           </button>
         </>

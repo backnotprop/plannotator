@@ -93,12 +93,14 @@ export function SendToAnotherSession({
 
   const close = () => {
     setOpen(false);
-    setError(null);
+    // A move still on its way keeps its status for the next open (Send stays busy there until it lands).
+    setError((line) => (held.isHeld(line) ? line : null));
     requestAnimationFrame(() => openRef.current?.focus());
   };
 
   const move = async () => {
-    if (!chosen) return;
+    // Enter on a session's radio presses it too: never a second move while one is busy or on its way.
+    if (!chosen || busy || held.waiting) return;
     setBusy(true);
     setError(null);
     try {
