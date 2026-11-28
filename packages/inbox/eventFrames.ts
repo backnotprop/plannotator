@@ -9,6 +9,7 @@ import { readRunStateFrame, runEvents } from './data/runEvents';
 import { shipEvents } from './data/shipEvents';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
+import { settingsHeard } from './data/settingsTurn';
 
 
 export interface MachineRecordFrame {
@@ -175,6 +176,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       }
       return;
     case 'sound':
+      // A frame carrying a setting's new value: a settings read asked before it is read again (data/settingsTurn.ts).
+      settingsHeard();
       try {
         const data = JSON.parse(frame.data) as { sound?: unknown; rev?: unknown };
         handlers.onSound?.(data.sound, typeof data.rev === 'number' ? data.rev : undefined);
@@ -208,6 +211,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       }
       return;
     case 'capabilities':
+      settingsHeard();
       try {
         const data = JSON.parse(frame.data) as { board?: { on?: unknown }; decision_mode?: { on?: unknown }; steps?: { on?: unknown }; bro?: { on?: unknown }; float_drafts?: { on?: unknown }; mark_read_warning?: { on?: unknown }; split_view?: { on?: unknown }; code_review?: { on?: unknown }; full_inbox?: { on?: unknown; chosen?: unknown }; system?: { on?: unknown }; chapter_diagrams?: { on?: unknown }; scheduled_threads?: { on?: unknown }; plans?: { on?: unknown }; experimental?: unknown };
         const experimental = experimentalOfFrame(data.experimental);
@@ -232,6 +236,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       }
       return;
     case 'tailscale':
+      settingsHeard();
       try {
         const data = JSON.parse(frame.data) as { tailscale?: unknown };
         const tailscale = data.tailscale as TailscaleSettings | null | undefined;
