@@ -23857,6 +23857,20 @@
       }
     },
     {
+      "id": "undecided-setting-full-inbox",
+      "title": "setting:full_inbox",
+      "surface": [
+        "setting:full_inbox"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-enum-inboxdeliveryreason-inbox-off",
       "title": "enum:InboxDeliveryReason.inbox_off",
       "surface": [
