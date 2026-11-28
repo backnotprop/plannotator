@@ -85,7 +85,7 @@ const docBlocks = parseMarkdownToBlocks(DOC);
 const [q1] = indexQuestionBlocks(docBlocks);
 const ANSWER = questionAnswerToAnnotation(q1.blockId, { v: 1, key: q1.question.key, kind: 'single', prompt: q1.question.prompt, selected: ['Local only'] }, T);
 
-const MENTIONS: MentionSource = { people: [{ id: 'u1', kind: 'user', label: 'Charlie Dunn', detail: null }] };
+const MENTIONS: MentionSource = { people: [{ id: 'u1', kind: 'user', label: 'Charlie Dunn', detail: null, canOpen: true }] };
 
 const base = {
   isOpen: true,
