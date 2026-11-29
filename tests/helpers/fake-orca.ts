@@ -165,7 +165,7 @@ if (!hanging) refuse("invalid_argument", "Unknown command " + command);
 `;
 
 /** Writes the stand-in as `<binDir>/<name>` (`orca`, or Linux's `orca-ide`) and its state in `dir`. */
-export function makeFakeOrca(root: string, state: FakeOrcaState, name = "orca") {
+export function makeFakeOrca(root: string, state: FakeOrcaState, name = process.platform === "linux" ? "orca-ide" : "orca") {
   const binDir = join(root, "orca-bin");
   const dir = join(root, "orca-state");
   for (const d of [binDir, dir]) mkdirSync(d, { recursive: true });

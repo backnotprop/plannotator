@@ -59,8 +59,9 @@ const LOOK_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 30_000;
 /** Orca's word that a chat is open stands this long for a send (a burst of writes asks once). */
 export const LOOK_FRESH_MS = 60_000;
-/** Its word that it is not (or no answer): not asked again for a send this long; a new quiet spell asks at once. */
-export const LOOK_BACKOFF_MS = 5 * 60_000;
+/** Its word that it is not (or no answer): not asked again for a send this long, so a burst of writes asks once and a
+ *  reply written just before Orca opens goes in with the next write; a new quiet spell asks at once. */
+export const LOOK_BACKOFF_MS = 10_000;
 const CHATS_FILE = "orca-chats.json";
 /** The most sessions the file keeps (the newest). */
 const CHATS_MAX = 500;
