@@ -1429,7 +1429,8 @@ export function register(on: On) {
   // Claude reads our words for it (HELD_AT_RUN_TEXT), not the guard's advice
   // to serve at tool.run.
   try {
-    on(RUN_EVENT, RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
+    // The name is a literal here: the engine reads the source and takes nothing else in on().
+    on('tool.run', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
       // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
       if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
       if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
