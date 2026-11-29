@@ -2201,6 +2201,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/resume",
+      "method": "POST",
+      "path": "messages/{message}/resume",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageResume",
+      "window": "/api/inbox/messages/{message}/resume",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST rex/show",
       "method": "POST",
       "path": "rex/show",

@@ -24095,6 +24095,48 @@
       }
     },
     {
+      "id": "undecided-door-post-messages-id-resume",
+      "title": "door:POST messages/:id/resume",
+      "surface": [
+        "door:POST messages/:id/resume"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-messages-id-resume",
+      "title": "window:/api/inbox/messages/:id/resume",
+      "surface": [
+        "window:/api/inbox/messages/:id/resume"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-adopted-session",
+      "title": "field:InboxLaunchRecord.adopted_session",
+      "surface": [
+        "field:InboxLaunchRecord.adopted_session"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-door-post-messages-id-reopen",
       "title": "door:POST messages/:id/reopen",
       "surface": [
@@ -24103,7 +24145,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24117,7 +24159,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24131,7 +24173,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24145,7 +24187,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24159,7 +24201,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24173,7 +24215,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24187,7 +24229,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24201,7 +24243,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24215,7 +24257,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24229,7 +24271,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24243,7 +24285,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24257,7 +24299,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
@@ -24271,7 +24313,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-11-29",
       "ios": {
         "state": "not-started"
       }
