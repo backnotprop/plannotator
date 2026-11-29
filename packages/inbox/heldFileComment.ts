@@ -19,6 +19,7 @@ import type { ViewerHandle } from '@plannotator/ui/components/Viewer';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxHeldError } from './api';
 import type { HeldThen } from './components/heldWrite';
+import type { Reopening } from './components/reopenWatch';
 import type { CommentDraft, FileCommentDraft } from './fileCommentDrafts';
 import { draftIs, fileCommentOn, heldComments, onHeldCommentLanded, settleHeldComment, type HeldComment } from './heldComments';
 import { newKey, rowWrote, type RowSave } from './heldRowComment';
@@ -34,12 +35,14 @@ type Pane = {
   capturing: MutableRefObject<FileCommentDraft[] | null>;
   /** Whether a comment popover's box is this pane's. */
   ownsBox: (area: HTMLTextAreaElement) => boolean;
+  /** Take a comment popover's box as this pane's (as its focus or a press in it does: `claimBox`). */
+  claim: (area: HTMLTextAreaElement) => void;
   /** Put kept comments and edits back in their boxes (`true`: the file is on screen). */
   putBack: (drafts: FileCommentDraft[], onScreen: boolean) => void;
   /** What the pane holds back from its boxes (`putBack`): not on screen yet, or put back and not seen yet. */
   waiting: MutableRefObject<FileCommentDraft[]>;
   reopenNext: MutableRefObject<CommentDraft | null>;
-  reopening: MutableRefObject<{ draft: FileCommentDraft; seen: () => boolean }[]>;
+  reopening: Reopening;
 };
 /**
  * A press as it is sent: the comment, and the write's key and what it holds (none: a page's comment, as before).
@@ -120,13 +123,34 @@ export function useHeldFileComments(pane: Pane) {
     leftBoxes.set(p.file, (leftBoxes.get(p.file) ?? []).filter((one) => one.on !== thing));
     own.current.set(area, { id, on: thing, file: p.file });
   };
+  /**
+   * A box open with the words of a held comment the pane is putting back is the pane's and that comment's own from
+   * the moment it shows, focused or not (a touch screen opens it without focus): taken as the reopen watch looks
+   * each frame, and again before a press or a landing (`landed`: no longer held) is matched.
+   */
+  const opened = (landed?: HeldComment) => {
+    const p = live.current;
+    const held = [...fileOnes(p.file), ...(landed ? [landed] : [])].filter((one) => !isEdit(one));
+    const words = p.reopening.current.flatMap(({ draft }) =>
+      draft.kind === 'comment' && !bound.current.has(draft) && held.some((kept) => draftIs(draft, kept.row)) ? [(draft.annotation.text ?? '').trim()] : [],
+    );
+    if (words.length === 0) return;
+    for (const area of document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')) {
+      if (p.ownsBox(area) || area.value.trim() === '' || !words.includes(area.value.trim())) continue;
+      p.claim(area);
+      take(area);
+    }
+  };
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
       if (event.target instanceof HTMLTextAreaElement) take(event.target);
     };
     document.addEventListener('focusin', onFocus);
+    const reopening = live.current.reopening;
+    reopening.look = opened;
     return () => {
       document.removeEventListener('focusin', onFocus);
+      if (reopening.look === opened) reopening.look = undefined;
       closed(true);
     };
   }, []);
@@ -138,6 +162,7 @@ export function useHeldFileComments(pane: Pane) {
       onHeldCommentLanded((file, landed) => {
         const p = live.current;
         if (file !== p.file || landed.row.on === undefined) return;
+        opened(landed);
         // Held back from a box (a second held comment as the file opened): it is listed now, so it never opens again.
         const spent = (draft: FileCommentDraft) => draft.kind !== 'row' && draftIs(draft, landed.row);
         p.waiting.current = p.waiting.current.filter((draft) => !spent(draft));
@@ -181,6 +206,7 @@ export function useHeldFileComments(pane: Pane) {
       const held = fileOnes(p.file).filter((one) => one.row.on === on);
       const same = held.filter((one) => one.row.text.trim() === text.trim() && (pictures(annotation) === '' || pictures(annotation) === pictures(one.annotation))).pop();
       closed();
+      opened();
       // A box of the pane's on this thing that never took focus (a touch screen opens one without it) is matched now.
       for (const area of document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')) if (area.value.trim() === text.trim()) take(area, on);
       // The press came from a held comment's own box: the pane's one on the page that holds exactly the pressed words.

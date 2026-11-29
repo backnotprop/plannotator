@@ -1948,7 +1948,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Still on the file: its viewer is drawn. A file just opened waits for its text (the effect on `view` below).
     if (rowOnScreen && reopenNext.current) reopenInViewer();
   };
-  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, putBack, waiting, reopenNext, reopening });
+  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, claim: (area) => ownBoxes.current.add(area), putBack, waiting, reopenNext, reopening });
   /** The waiting comment, into the viewer once it is drawn and the pane is still (a phone page's card takes the words when the page hands it the pin). */
   const reopenInViewer = () => {
     if (!reopenNext.current) return;

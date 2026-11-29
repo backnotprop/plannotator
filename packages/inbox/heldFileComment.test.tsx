@@ -1084,6 +1084,33 @@ test.skipIf(!hasDom)('on a touch screen: a held comment\'s own box on selected w
   expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
 });
 
+// The box the pane puts back after a held press is the held comment's own as it opens, focused or not: once the
+// comment lands it closes and the comment is listed once; tapped again unchanged before then, it is the same write.
+for (const before of ['nothing', 'its Save tapped again unchanged'] as const) {
+  test.skipIf(!hasDom)(`on a touch screen: a file-level comment held, its box put back never focused (${before}); it lands: the box closes and it is listed once`, async () => {
+    await mount();
+    await withoutFocus(async () => {
+      await openGlobal();
+      await type(popoverBox()!, WORDS);
+      await tapSave();
+      await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+      expect(document.activeElement === popoverBox()).toBe(false);
+      expect(posts.length).toBe(1);
+      if (before === 'its Save tapped again unchanged') {
+        await tapSave();
+        await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+        expect(posts.length).toBe(2);
+        expect(keyOf(1)).toBe(keyOf(0));
+      }
+      await landAll();
+      await waitFor(() => expect(popoverBox() === null).toBe(true));
+    });
+    expect(queued.size).toBe(1);
+    expect(laptopWords()).toEqual(['Five is fine.', WORDS].sort());
+    await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  });
+}
+
 // Whether another box took focus meanwhile (before or after the landing) is not seen, so it changes nothing.
 for (const between of ['no other box', 'another box focused before it lands', 'another box focused after it lands'] as const) {
   test.skipIf(!hasDom)(`file-level comment held, its box closed, it lands (${between}): Global comment shows its words, and pressed unchanged it is that comment written again with the same words, one comment`, async () => {
