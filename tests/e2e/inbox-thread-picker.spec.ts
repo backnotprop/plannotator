@@ -125,6 +125,14 @@ test('`[[` and letters list the matching threads, this project first; an arrowed
   await expect(page.locator(`.ib-rbox [data-skill-ref-token="ib-mention:${threads.rate}"]`)).toHaveCount(1);
   await expect(field).toHaveValue('Same limit as Rate limit for the public API ');
   await shot(page, '03-picked-light.png');
+  // A pick is one edit: one undo takes it back to the typed `[[query`, and redo brings the mention back.
+  const chip = page.locator(`.ib-rbox [data-skill-ref-token="ib-mention:${threads.rate}"]`);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(field).toHaveValue('Same limit as [[rate');
+  await expect(chip).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(field).toHaveValue('Same limit as Rate limit for the public API ');
+  await expect(chip).toHaveCount(1);
 });
 
 test('an archived thread is offered after the open ones and picks as a grey mention; Escape closes the list; dark look', async () => {
