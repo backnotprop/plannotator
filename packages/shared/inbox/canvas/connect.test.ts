@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyOps } from "./apply";
-import { lineOf, thingsOf } from "./reading";
+import { lineOf, thingsBox, thingsOf } from "./reading";
 import { boxOf, emptyScene, type Box, type CanvasElement, type CanvasScene } from "./scene";
 
 // What `plannotator inbox canvas --do '[… {"connect": …}]'` makes, checked as the editor (Excalidraw 0.18) reads it:
@@ -322,5 +322,102 @@ describe("an agent's connection, as the editor draws it", () => {
     expect(made.ok).toBe(true);
     const arrow = made.scene.elements.find((e) => e.type === "arrow")!;
     expect(arrow.startBinding?.elementId).toBe("shapeA01");
+  });
+});
+
+/** Two close boxes joined with words beside the arrow: the board, its arrow and the text beside it. */
+function closePair() {
+  const scene = applyOps(emptyScene(), [
+    { add: "box", text: "Checkout", at: [0, 0] },
+    { add: "box", text: "Payments API", rightOf: "Checkout" },
+    { connect: "Checkout", to: "Payments API", label: "charges card" },
+  ], agent).scene;
+  const { arrow, label, beside } = checkConnection(scene, "Checkout", "Payments API", "charges card");
+  expect(beside).toBe(true);
+  return { scene, arrow, label: label! };
+}
+
+const copy = (scene: CanvasScene): CanvasScene => JSON.parse(JSON.stringify(scene));
+const liveLabels = (scene: CanvasScene, arrowId: string) => scene.elements.filter((e) => !e.isDeleted && e.type === "text" && (e.containerId === arrowId || e.customData?.labelOf === arrowId));
+
+describe("words beside an arrow, after the person's own edits", () => {
+  test("the person gives the arrow a label of its own: it reads with theirs; the agent's new words then leave one label, read as the agent's", () => {
+    for (const change of ["set", "move"] as const) {
+      const { scene: start, arrow } = closePair();
+      const scene = copy(start);
+      // A double-click on the arrow: the editor adds a text it holds, in the arrow's groups, and the arrow lists it.
+      const theArrow = scene.elements.find((e) => e.id === arrow.id)!;
+      scene.elements.push({ id: "personLbl", type: "text", x: theArrow.x, y: theArrow.y - 12, width: 90, height: 25, text: "bills once", originalText: "bills once", containerId: arrow.id, groupIds: [...(theArrow.groupIds ?? [])], version: 1, versionNonce: 1 });
+      theArrow.boundElements = [...(theArrow.boundElements ?? []), { id: "personLbl", type: "text" }];
+      expect(thingsOf(scene).find((t) => t.kind === "arrow")?.words).toBe("bills once");
+      const op = change === "set" ? { set: arrow.id.slice(0, 8), text: "charges the card once" } : { move: "Payments API", rightOf: "Checkout" };
+      const made = applyOps(scene, [op], agent);
+      expect(made.ok).toBe(true);
+      const words = change === "set" ? "charges the card once" : "bills once";
+      expect([change, liveLabels(made.scene, arrow.id).length]).toEqual([change, 1]);
+      checkConnection(made.scene, "Checkout", "Payments API", words);
+    }
+  });
+
+  test("a pasted copy of the arrow and its words is not the original's label: not folded into it, moved or removed with it", () => {
+    const { scene: start, arrow, label } = closePair();
+    // The editor's paste: new ids and new group ids, `customData` kept (so the copy still names the first arrow).
+    const paste = (scene: CanvasScene) => {
+      const out = copy(scene);
+      const a = out.elements.find((e) => e.id === arrow.id)!;
+      const t = out.elements.find((e) => e.id === label.id)!;
+      out.elements.push(
+        { ...a, id: "pastedArw", y: a.y + 500, groupIds: ["gPasted1"], startBinding: null, endBinding: null, boundElements: null },
+        { ...t, id: "pastedTxt", y: t.y + 500, groupIds: ["gPasted1"] },
+      );
+      return out;
+    };
+    const pasted = paste(start);
+    expect(thingsOf(pasted).filter((t) => t.words === "charges card").map((t) => t.kind).sort()).toEqual(["arrow", "text"]);
+    // The person deletes the original's words: the copy does not become the original's label.
+    const bare = copy(pasted);
+    bare.elements.find((e) => e.id === label.id)!.isDeleted = true;
+    expect(thingsOf(bare).find((t) => t.elementIds[0] === arrow.id)?.words).toBe("");
+    // The agent's change to the original: the copy stays where the person pasted it, and is not removed with it.
+    const pastedText = pasted.elements.find((e) => e.id === "pastedTxt")!;
+    for (const op of [{ move: "Payments API", at: [0, 600] }, { set: arrow.id.slice(0, 8), text: "pays" }, { remove: arrow.id.slice(0, 8) }]) {
+      const made = applyOps(bare, [op], agent);
+      expect(made.ok).toBe(true);
+      const now = made.scene.elements.find((e) => e.id === "pastedTxt")!;
+      expect([JSON.stringify(op), !!now.isDeleted, now.x, now.y, now.originalText]).toEqual([JSON.stringify(op), false, pastedText.x, pastedText.y, "charges card"]);
+    }
+    const removed = applyOps(pasted, [{ remove: arrow.id.slice(0, 8) }], agent);
+    expect(removed.scene.elements.find((e) => e.id === label.id)?.isDeleted).toBe(true);
+    expect(removed.scene.elements.find((e) => e.id === "pastedTxt")?.isDeleted).toBeFalsy();
+  });
+
+  test("a picture of the arrow, or of the whole board, holds the words beside it", () => {
+    const { scene, arrow, label } = closePair();
+    const things = thingsOf(scene);
+    const lb = boxOf(label);
+    const holds = (b: Box) => b.x <= lb.x && b.y <= lb.y && b.x + b.w >= lb.x + lb.w && b.y + b.h >= lb.y + lb.h;
+    expect(holds(thingsBox(scene, things.filter((t) => t.elementIds[0] === arrow.id)))).toBe(true);
+    // The words above two boxes side by side lie past the top of both: the whole board's box reaches them too.
+    expect(lb.y).toBeLessThan(Math.min(...things.filter((t) => t.kind === "box").map((t) => t.box.y)));
+    expect(holds(thingsBox(scene, things))).toBe(true);
+  });
+});
+
+describe("a connection on a crowded board", () => {
+  test("the search for room for its words stops in time: a labelled arrow on a board of 900 boxes is made within half a second", () => {
+    let scene = applyOps(emptyScene(), [
+      { add: "box", text: "Gateway", at: [0, 0] },
+      { add: "box", text: "Ledger", at: [2000, 0] },
+    ], agent).scene;
+    // A wall between the two that every bow around the middle runs into, so no spot is ever found, and 900 boxes
+    // elsewhere on the board that every piece of every bow is checked against.
+    const crowd: CanvasElement[] = [{ id: "wall0001", type: "rectangle", x: 1060, y: -1500, width: 20, height: 3000, version: 1, versionNonce: 1 }];
+    for (let i = 0; i < 30; i++) for (let j = 0; j < 30; j++) crowd.push({ id: `crowd${String(i * 30 + j).padStart(4, "0")}`, type: "rectangle", x: 6000 + i * 110, y: j * 75, width: 24, height: 18, version: 1, versionNonce: 1 });
+    scene = { ...scene, elements: [...scene.elements, ...crowd] };
+    const started = performance.now();
+    const made = applyOps(scene, [{ connect: "Gateway", to: "Ledger", label: "settles every night" }], agent);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(made.ok).toBe(true);
+    expect(thingsOf(made.scene).find((t) => t.kind === "arrow")?.words).toBe("settles every night");
   });
 });

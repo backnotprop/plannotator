@@ -230,6 +230,11 @@ interface DoorRoute {
    * it `draft` (inbox-outbox.ts; inbox-draft-routes.test.ts holds the two tables together).
    */
   carries?: "draft";
+  /**
+   * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status and
+   * its `rev`; the window reads the canvas again for the rest.
+   */
+  logs?: "rev";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
 }
@@ -298,8 +303,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^threads\/([^/]+)\/canvas$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas`, machineOnly: true },
   { method: "GET", route: /^threads\/([^/]+)\/canvas\/files\/([^/]+)$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/files/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^canvases$/, window: () => "/api/inbox/canvases", machineOnly: true },
-  { method: "POST", route: /^threads\/([^/]+)\/canvas$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas`, machineOnly: true },
-  { method: "POST", route: /^threads\/([^/]+)\/canvas\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/undo`, machineOnly: true },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas`, machineOnly: true, logs: "rev" },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/undo`, machineOnly: true, logs: "rev" },
   { method: "POST", route: /^threads\/([^/]+)\/canvas\/files$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/files`, machineOnly: true, raw: { max: 64 * 1024 * 1024, code: "canvas_files_too_large", what: "A canvas's pictures" } },
   { method: "POST", route: /^threads\/([^/]+)\/canvas\/picture$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/picture`, machineOnly: true, raw: { max: 32 * 1024 * 1024, code: "canvas_picture_too_large", what: "A canvas's picture" } },
   { method: "POST", route: /^canvas\/jobs\/([^/]+)$/, window: (m) => `/api/inbox/canvas/jobs/${m[1]}`, machineOnly: true, raw: { max: 32 * 1024 * 1024, code: "canvas_picture_too_large", what: "A canvas's picture" } },
@@ -1255,7 +1260,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const missing = rawCommandKeyRefusal(url.searchParams);
       if (missing) return finish(missing);
       const key = url.searchParams.get("idempotency_key")!;
-      return claim(req, device, doorPath, key, entry.carries, finish, async () => {
+      return claim(req, device, doorPath, key, entry, finish, async () => {
         const response = await toWindow(req, device, windowPath, url.search, metered?.stream ?? null, req.signal, true);
         const answer = await response.text();
         // Past the bound: the door's own refusal (nothing kept, nothing recorded), whatever the window made of the cut stream.
@@ -1290,7 +1295,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const { [entry.note]: _note, ...rest } = fields;
       text = JSON.stringify(rest);
     }
-    return claim(req, device, doorPath, key, entry.carries, async (response) => response, async () => {
+    return claim(req, device, doorPath, key, entry, async (response) => response, async () => {
       const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal);
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
@@ -1306,14 +1311,15 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * (`finish` settles a raw body first); otherwise `apply` runs once, and an
    * answer under 500 is recorded. Replays match on method and door path, never
    * on the query or the body. A route that carries draft text (`carries`) is
-   * never recorded, on disk or in memory, whatever it answered.
+   * never recorded, on disk or in memory, whatever it answered; one whose
+   * answer can hold a canvas (`logs: "rev"`) is recorded with only its rev.
    */
   const claim = async (
     req: Request,
     device: InboxDevice,
     doorPath: string,
     key: string,
-    carries: DoorRoute["carries"],
+    { carries, logs }: Pick<DoorRoute, "carries" | "logs">,
     finish: (response: Response) => Promise<Response>,
     apply: () => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
   ): Promise<Response> => {
@@ -1340,6 +1346,10 @@ export function createInboxDevices(context: InboxDevicesContext) {
           parsed = JSON.parse(result.answer ?? "");
         } catch {
           parsed = result.answer ?? null;
+        }
+        if (logs === "rev") {
+          const rev = parsed && typeof parsed === "object" ? (parsed as { rev?: unknown }).rev : undefined;
+          parsed = Number.isInteger(rev) ? { rev } : {};
         }
         const line: CommandLine = { v: 1, at: now().toISOString(), device_id: device.id, key, method: req.method, path: doorPath, status: result.status, body: parsed };
         commandLog.append(line);

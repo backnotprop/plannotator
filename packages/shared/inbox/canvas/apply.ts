@@ -670,6 +670,15 @@ function legShown(on: Partial<CanvasElement>, at: [number, number], size: { w: n
   return Math.min(lead(path), lead([...path].reverse()));
 }
 
+/**
+ * The most box tests the search for a bowed route may make for one connection. Each spot it tries tests the label
+ * against every thing and each of the ~128 pieces of the bow against every other thing, so on a crowded board (a large
+ * mermaid import) a search that finds no spot made billions and held the Inbox for seconds per arrow. Past this it
+ * stops, and the arrow keeps straight with its words beside it: what it gets when no spot is found. A board of 20
+ * things spends about 3,000 a spot at most, so the nearest several hundred spots are still tried.
+ */
+const ROUTE_BUDGET = 2_000_000;
+
 interface Routed {
   on: Partial<CanvasElement>;
   /** Its words go beside it, in a text of their own: the arrow is too short for the editor to draw them on it. */
@@ -690,10 +699,12 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   if (!words) return { on: straight, beside: false };
   const own = labelOfArrow(work, arrow);
   const taken = obstacles(work, new Set([arrow.id, ...(own ? [own.id] : [])]));
+  // Box tests made so far by the search below (`ROUTE_BUDGET`).
+  let spent = 0;
   // Does the label, as large as it will be on this route, lie clear of every thing when centred here?
   const free = (c: [number, number], on: Partial<CanvasElement>) => {
     const size = labelSize({ ...arrow, ...on } as CanvasElement, words);
-    return !taken.some((o) => boxesOverlap(o, { x: c[0] - size.w / 2, y: c[1] - size.h / 2, w: size.w, h: size.h }, 8));
+    return !taken.some((o) => (spent++, boxesOverlap(o, { x: c[0] - size.w / 2, y: c[1] - size.h / 2, w: size.w, h: size.h }, 8)));
   };
   const shows = (c: [number, number], on: Partial<CanvasElement>) => legShown({ ...arrow, ...on }, c, labelReach({ ...arrow, ...on } as CanvasElement, words)) >= LEG_SHOWN;
   const mid = midOf({ ...arrow, ...straight } as CanvasElement);
@@ -715,6 +726,7 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   for (let dy = -600; dy <= 600; dy += 20) for (let dx = -600; dx <= 600; dx += 20) if (dx !== 0 || dy !== 0) spots.push([dx, dy]);
   spots.sort((a, b) => beside(a) - beside(b) || Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
   for (const [dx, dy] of spots) {
+    if (spent > ROUTE_BUDGET) break;
     const via: [number, number] = [mid[0] + dx, mid[1] + dy];
     const bowed = route(arrow, from, to, via);
     if (!free(via, bowed) || !shows(via, bowed)) continue;
@@ -723,17 +735,23 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
     let clear = true;
     for (let i = 1; i < path.length && clear; i++) {
       const piece: Segment = [path[i - 1]![0], path[i - 1]![1], path[i]![0], path[i]![1]];
-      clear = !others.some((o) => crosses(piece, o, 4)) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
+      clear = !others.some((o) => (spent++, crosses(piece, o, 4))) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
     }
     if (clear) return { on: bowed, beside: false };
   }
   return { on: straight, beside: true };
 }
 
-/** The text that is an arrow's label: the one it holds, or the one beside it. */
+/** Whether a text is the words beside this arrow (`besideOf`). */
+const isBeside = (e: CanvasElement, arrow: CanvasElement) => besideOf(e, (id) => (id === arrow.id ? arrow : undefined)) === arrow.id;
+
+/**
+ * The text that is an arrow's label: the one it holds, or the one beside it. When it has both (the person gave an
+ * arrow with words beside it a label of its own), the one it holds: the editor shows those, and so does a read.
+ */
 function labelOfArrow(work: Work, arrow: CanvasElement): CanvasElement | undefined {
   const texts = work.scene.elements.filter((e) => !e.isDeleted && e.type === 'text');
-  return texts.find((e) => e.containerId === arrow.id) ?? texts.find((e) => besideOf(e) === arrow.id);
+  return texts.find((e) => e.containerId === arrow.id) ?? texts.find((e) => isBeside(e, arrow));
 }
 
 /** Room between words beside an arrow and its line, and between them and any thing. */
@@ -782,11 +800,14 @@ function besideSpot(work: Work, on: Partial<CanvasElement>, size: { w: number; h
 /**
  * Gives an arrow its words: held by it on its middle (the editor's label), or, on an arrow too short for that, as a
  * text of their own beside its middle that names the arrow (`besideOf`) and shares a group with it, so the two are
- * picked and moved as one. A label already there is changed from one form to the other in place, never doubled.
+ * picked and moved as one. A label already there is changed from one form to the other in place, never doubled: any
+ * other words beside the arrow go, so it has one label.
  */
 function putLabel(work: Work, arrow: CanvasElement, words: string, beside: boolean): CanvasElement {
   const old = labelOfArrow(work, arrow);
-  const oldGroup = old && besideOf(old) ? old.groupIds?.[0] : undefined;
+  const extra = work.scene.elements.filter((e) => !e.isDeleted && e !== old && isBeside(e, arrow));
+  const oldGroup = (old && isBeside(old, arrow) ? old.groupIds?.[0] : undefined) ?? extra[0]?.groupIds?.[0];
+  for (const e of extra) touch(work, e, { isDeleted: true });
   const { labelOf: _, ...data } = (old?.customData ?? { by: work.ctx.by }) as Record<string, unknown>;
   const others = (arrow.groupIds ?? []).filter((g) => g !== oldGroup);
   const holds = (arrow.boundElements ?? []).filter((b) => b.id !== old?.id);
@@ -855,7 +876,8 @@ function reroute(work: Work, moved: Set<string>): void {
 function remove(work: Work, els: CanvasElement[]): void {
   const gone = new Set(els.map((e) => e.id));
   // An arrow's label goes with it, whether the arrow holds it or it stands beside it.
-  const ownerOf = (el: CanvasElement) => (el.type === 'text' ? el.containerId || besideOf(el) : null);
+  const byId = new Map(work.scene.elements.map((e) => [e.id, e]));
+  const ownerOf = (el: CanvasElement) => (el.type === 'text' ? el.containerId || besideOf(el, (id) => byId.get(id)) : null);
   for (const el of work.scene.elements) {
     if (el.isDeleted) continue;
     const owner = ownerOf(el);
@@ -1073,7 +1095,7 @@ function set(work: Work, op: CanvasOp): string {
       const byId = new Map(work.scene.elements.map((e) => [e.id, e]));
       const a = main.startBinding?.elementId ? byId.get(main.startBinding.elementId) : undefined;
       const b = main.endBinding?.elementId ? byId.get(main.endBinding.elementId) : undefined;
-      let beside = !!old && !!besideOf(old);
+      let beside = !!old && isBeside(old, main);
       if (a && b && !a.isDeleted && !b.isDeleted) {
         const routed = routeLabelled(work, main, boxOf(a), boxOf(b), words);
         touch(work, main, routed.on);

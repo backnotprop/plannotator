@@ -29,8 +29,8 @@ import { inboxAgentName, type InboxReplySketch } from "@plannotator/core/inbox-t
 import { applyOps, mermaidTexts, RefError, resolveThing } from "@plannotator/shared/inbox/canvas/apply";
 import { canvasReadCommand } from "@plannotator/shared/inbox/canvas/command";
 import { mergeSave, sameAuthor, sinceLines, undoneLine, type CanvasAuthor, type CanvasLogEntry, type CanvasUndone } from "@plannotator/shared/inbox/canvas/changes";
-import { countWords, lineOf, readThings, thingsOf, type Thing } from "@plannotator/shared/inbox/canvas/reading";
-import { asScene, besideOf, lookOf, pictureTiles, unionBox, type Box, type CanvasElement, type CanvasScene } from "@plannotator/shared/inbox/canvas/scene";
+import { countWords, lineOf, readThings, thingsBox, thingsOf, type Thing } from "@plannotator/shared/inbox/canvas/reading";
+import { asScene, besideOf, lookOf, pictureTiles, type Box, type CanvasElement, type CanvasScene } from "@plannotator/shared/inbox/canvas/scene";
 import {
   canvasThreads,
   commitCanvas,
@@ -296,7 +296,7 @@ export function createInboxCanvas(options: {
       named = chosen.map((t) => t.id);
       // A frame's picture shows what it holds.
       const shown = things.filter((t) => only!.has(t.id) || (t.frame && only!.has(t.frame)));
-      const around = unionBox(shown.map((t) => t.box));
+      const around = thingsBox(scene, shown);
       box = { x: around.x - 24, y: around.y - 24, w: around.w + 48, h: around.h + 48 };
       for (const t of shown) only.add(t.id);
     }
@@ -304,7 +304,7 @@ export function createInboxCanvas(options: {
     // A strip many times longer than it is wide (a tall screenshot) is drawn in pieces along its length, each at a
     // size that can be read; as one picture it would be a sliver.
     const near = things.filter((t) => !t.far);
-    const whole = box ?? ((b: Box) => ({ x: b.x - 24, y: b.y - 24, w: b.w + 48, h: b.h + 48 }))(unionBox((near.length > 0 ? near : things).map((t) => t.box)));
+    const whole = box ?? ((b: Box) => ({ x: b.x - 24, y: b.y - 24, w: b.w + 48, h: b.h + 48 }))(thingsBox(scene, near.length > 0 ? near : things));
     const tiles = pictureTiles(whole);
     if (tiles.length > 1) {
       const paths: string[] = [];
@@ -694,15 +694,16 @@ export function createInboxCanvas(options: {
         // A thing the person moved keeps its place and still loses the agent's colour; one they rewrote keeps their
         // words; one they deleted stays deleted. What the agent added goes only if nobody touched it.
         const left = new Map(undo.left.map((e) => [e.id, e]));
-        const FIELDS = ["x", "y", "width", "height", "text", "originalText", "strokeColor", "backgroundColor", "frameId", "containerId", "name", "points", "isDeleted", "startBinding", "endBinding", "boundElements"] as const;
-        // What only follows along (who is tied to whom) is not something a person "kept".
-        const QUIET = new Set<string>(["boundElements", "startBinding", "endBinding"]);
+        const FIELDS = ["x", "y", "width", "height", "text", "originalText", "strokeColor", "backgroundColor", "frameId", "containerId", "name", "points", "isDeleted", "startBinding", "endBinding", "boundElements", "customData", "groupIds", "textAlign", "verticalAlign", "autoResize"] as const;
+        // What only follows along (who is tied to whom, and how words beside an arrow are tied to it and aligned by
+        // it) is not something a person "kept".
+        const QUIET = new Set<string>(["boundElements", "startBinding", "endBinding", "customData", "groupIds", "textAlign", "verticalAlign", "autoResize"]);
         const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
         const byStored = new Map(stored.elements.map((e) => [e.id, e]));
         // A shape and its label are one thing: what the agent added goes only when neither was touched since.
         // So are an arrow and the words beside it.
         const unitOf = (e: CanvasElement) => {
-          const owner = e.type === "text" ? e.containerId || besideOf(e) : null;
+          const owner = e.type === "text" ? e.containerId || besideOf(e, (id) => byStored.get(id)) : null;
           return owner && added.has(owner) && !byStored.get(owner)?.isDeleted ? owner : e.id;
         };
         const touchedUnits = new Set<string>();
@@ -718,10 +719,12 @@ export function createInboxCanvas(options: {
             }
             // A label's place and size are the editor's (it wraps the words to the shape and centres them): they
             // follow the shape and are never put back on their own. Its words are judged as written (`originalText`).
-            const label = e.type === "text" && !!e.containerId;
+            // Words the change moved onto an arrow from beside it go back beside it, to where they were.
+            const held = e.type === "text" && !!e.containerId;
+            const label = held && !!before.containerId;
             const made = FIELDS.filter((f) => !same(before[f], after[f]) && !(label && (f === "x" || f === "y")));
             const words = (el: CanvasElement) => el.originalText ?? el.text;
-            const still = (f: string) => (label && (f === "text" || f === "width" || f === "height") ? same(words(e), words(after)) : same(e[f], after[f]));
+            const still = (f: string) => (held && (f === "text" || f === "width" || f === "height" || f === "x" || f === "y") ? same(words(e), words(after)) : same(e[f], after[f]));
             const back = made.filter(still);
             const loud = made.filter((f) => !QUIET.has(f) && !(label && (f === "width" || f === "height")));
             const loudBack = loud.filter((f) => back.includes(f));

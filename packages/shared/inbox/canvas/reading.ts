@@ -106,8 +106,8 @@ export function thingsOf(scene: CanvasScene): Thing[] {
   // So is one beside its short arrow, unless the arrow holds a label of its own: then the other is a text by itself.
   const beside = new Set<string>();
   for (const e of els) {
-    const of = besideOf(e);
-    if (of && byId.get(of)?.type === 'arrow' && !labelOf.has(of)) {
+    const of = besideOf(e, (id) => byId.get(id));
+    if (of && !labelOf.has(of)) {
       labelOf.set(of, e);
       beside.add(e.id);
     }
@@ -265,6 +265,15 @@ export function thingsOf(scene: CanvasScene): Thing[] {
 
 const round = (n: number) => String(Math.round(n));
 const place = (b: Box) => `at ${round(b.x)},${round(b.y)} ${round(b.w)}x${round(b.h)}`;
+/**
+ * The box a picture of these things must hold: each one's every element, so an arrow's words beside it are in the
+ * picture with it (a thing's own `box` is its shape or line alone).
+ */
+export function thingsBox(scene: CanvasScene, things: readonly Thing[]): Box {
+  const byId = new Map(scene.elements.map((e) => [e.id, e]));
+  return unionBox(things.flatMap((t) => [t.box, ...t.elementIds.flatMap((id) => (byId.has(id) ? [boxOf(byId.get(id)!)] : []))]));
+}
+
 /** How many characters of a thing's words a line of the reading holds; a read of named things (`things`) holds them all. */
 export const WORDS_SHOWN = 90;
 const WORDS_ALL = 4000;

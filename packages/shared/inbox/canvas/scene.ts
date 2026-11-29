@@ -170,12 +170,17 @@ export function live(scene: CanvasScene): CanvasElement[] {
 /**
  * The arrow a text is the label of without the editor holding it: words beside a short arrow (the editor hides an
  * arrow under a label it holds, so on a short one nothing would show). The text names its arrow in `customData` and
- * shares a group with it. Null for any other text.
+ * shares a group with it (its first, the pair's own). Null for any other text, and for one whose arrow (`arrowOf`) is
+ * not there or shares no such group with it: the editor's copy and paste keeps `customData` but gives the copies new
+ * group ids, so a pasted text still names the arrow it was copied from and is not its label.
  */
-export function besideOf(el: CanvasElement): string | null {
+export function besideOf(el: CanvasElement, arrowOf: (id: string) => CanvasElement | undefined): string | null {
   if (el.type !== 'text' || el.containerId) return null;
   const of = el.customData?.labelOf;
-  return typeof of === 'string' && of !== '' ? of : null;
+  if (typeof of !== 'string' || of === '') return null;
+  const arrow = arrowOf(of);
+  const pair = el.groupIds?.[0];
+  return arrow?.type === 'arrow' && !!pair && (arrow.groupIds ?? []).includes(pair) ? of : null;
 }
 
 /**

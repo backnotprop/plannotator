@@ -322,6 +322,40 @@ describe("undo of an agent's change", () => {
     expect(existsSync(join(t.dir, "canvas", THREAD, "undo", `${second.rev}.json`))).toBe(false);
   });
 
+  test("an Undo of a move that put the words beside an arrow back on it, or on it back beside it, brings arrow and words back exactly", async () => {
+    const t = setup();
+    const made = await t.canvas.apply(THREAD, agent("a"), 0, [
+      { add: "box", text: "Client", at: [0, 0] },
+      { add: "box", text: "Payments", at: [0, 220] },
+      { connect: "Client", to: "Payments", label: "sends key" },
+    ]);
+    expect(made.ok).toBe(true);
+    const tie = (e: CanvasElement) => ({ ...e, version: 0, versionNonce: 0, updated: 0 });
+    const pair = () => {
+      const els = readCanvasScene(t.dir, THREAD).elements;
+      const arrow = els.find((e) => e.type === "arrow")!;
+      return [arrow, els.find((e) => e.type === "text" && e.originalText === "sends key")!].map(tie);
+    };
+    let rev = made.rev;
+    // Close: the words beside the arrow. Far: on it. Close again: beside it.
+    for (const at of [[0, 900], [0, 220]]) {
+      const before = pair();
+      const moved = await t.canvas.apply(THREAD, agent("a"), rev, [{ move: "Payments", at }]);
+      expect(moved.ok).toBe(true);
+      expect(!!pair()[1]!.containerId).not.toBe(!!before[1]!.containerId);
+      const undone = (await (await t.canvas.route(new Request(`http://localhost/api/inbox/threads/${THREAD}/canvas/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rev: moved.rev }) }), `/api/inbox/threads/${THREAD}/canvas/undo`))!.json()) as { rev: number };
+      expect(pair()).toEqual(before);
+      const scene = readCanvasScene(t.dir, THREAD);
+      expect(thingsOf(scene).find((x) => x.kind === "arrow")?.words).toBe("sends key");
+      expect(thingsOf(scene).filter((x) => x.kind === "text")).toEqual([]);
+      // Again, the other way: move it there for real, having read the board as the Undo left it.
+      expect(t.revOf(t.canvas.read(THREAD, agent("a")))).toBe(undone.rev);
+      const again = await t.canvas.apply(THREAD, agent("a"), undone.rev, [{ move: "Payments", at }]);
+      expect(again.ok).toBe(true);
+      rev = again.rev;
+    }
+  });
+
   test("a compressed save that unpacks past the cap is refused, not held in memory", async () => {
     const t = setup();
     const bomb = gzipSync(Buffer.alloc(80 * 1024 * 1024, 32));
