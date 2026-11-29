@@ -799,7 +799,11 @@ export function createInboxCodexWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = `${store.deliveryIdOf(item, session)}.${session}`;
         pendingKeys.add(key);
-        if (dead.has(session) || claimed.has(key) || options.hold?.(session)) continue;
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
+        if (dead.has(session) || claimed.has(key)) continue;
         work.push({ item, session });
       }
     }

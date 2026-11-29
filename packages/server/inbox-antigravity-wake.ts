@@ -568,7 +568,11 @@ export function createInboxAntigravityWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
         pendingKeys.add(key);
-        if (claimed.has(key) || options.hold?.(session)) continue;
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
+        if (claimed.has(key)) continue;
         work.push({ item, session });
       }
     }

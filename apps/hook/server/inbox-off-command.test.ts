@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE } from "@plannotator/shared/inbox/connection";
@@ -67,6 +67,13 @@ describe("plannotator inbox off | on", () => {
     expect(readInboxSessionsOff(mod.dataDir)).toEqual({});
     expect(mod.asked).toEqual([]);
 
+    for (const named of ["pi:ses_pi1", "opencode:ses_oc1", "dsh:ses_dsh1"]) {
+      const flagged = harness({});
+      expect(await flagged.run("off", ["--session", named])).toBe(1);
+      expect(flagged.err()).toBe(`${inboxOffOwnSwitchLine("off")}\n`);
+      expect(readInboxSessionsOff(flagged.dataDir)).toEqual({});
+    }
+
     const polled = harness({ CODEX_THREAD_ID: CODEX }, { off: false, polls: true });
     expect(await polled.run("off")).toBe(1);
     expect(polled.err()).toBe(`${inboxOffOwnSwitchLine("off")}\n`);
@@ -94,5 +101,20 @@ describe("plannotator inbox off | on", () => {
       expect(await call(action, json)).toEqual({ code: 1, err: `inbox_off: ${INBOX_OFF_TOOL_TEXT}\n` });
     }
     expect((await call("read_thread", '{"thread_id":"msg_a"}')).err).toStartWith("inbox_not_running:");
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder it cannot write fails at once with one line, never hangs", async () => {
+    const h = harness({ CODEX_THREAD_ID: CODEX });
+    mkdirSync(join(h.dataDir, "inbox"), { recursive: true });
+    chmodSync(join(h.dataDir, "inbox"), 0o500);
+    try {
+      const started = Date.now();
+      expect(await h.run("off")).toBe(1);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(h.err()).toStartWith("inbox_off_not_saved: ");
+      expect(h.err().trim().split("\n")).toHaveLength(1);
+    } finally {
+      chmodSync(join(h.dataDir, "inbox"), 0o700);
+    }
   });
 });

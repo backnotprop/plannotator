@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const INBOX_SESSION_OFF_UNSEEN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -9,6 +9,10 @@ export interface InboxSessionOffEntry {
   host: string;
   at: number;
   seen: number;
+}
+
+export function inboxSessionOffLapsesAt(entry: InboxSessionOffEntry): number {
+  return entry.seen + INBOX_SESSION_OFF_UNSEEN_MS;
 }
 
 export function inboxSessionsOffPath(dataDir: string): string {
@@ -29,8 +33,9 @@ export function readInboxSessionsOff(dataDir: string, now: number | null = Date.
     const entry = value as Partial<InboxSessionOffEntry> | null;
     if (!entry || typeof entry.host !== "string" || typeof entry.at !== "number") continue;
     const seen = typeof entry.seen === "number" ? entry.seen : entry.at;
-    if (now !== null && now - seen >= INBOX_SESSION_OFF_UNSEEN_MS) continue;
-    out[session] = { host: entry.host, at: entry.at, seen };
+    const kept = { host: entry.host, at: entry.at, seen };
+    if (now !== null && now >= inboxSessionOffLapsesAt(kept)) continue;
+    out[session] = kept;
   }
   return out;
 }
@@ -50,26 +55,39 @@ export function isInboxSessionOffOnFile(dataDir: string, session: string, now = 
   return true;
 }
 
+function pause(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const until = Date.now() + ms;
+    while (Date.now() < until);
+  }
+}
+
+function acquire(lock: string): boolean {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") return false;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return false;
+    }
+    if (Date.now() >= deadline) return false;
+    pause(10);
+  }
+}
+
 function locked(dataDir: string, change: (sessions: Record<string, InboxSessionOffEntry>) => boolean, now: number): void {
   mkdirSync(join(dataDir, "inbox"), { recursive: true, mode: 0o700 });
   const path = inboxSessionsOffPath(dataDir);
   const lock = `${path}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  let held = false;
-  while (!held) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      held = true;
-    } catch {
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
-      } catch {
-        continue;
-      }
-      if (Date.now() > deadline) break;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
+  const held = acquire(lock);
   try {
     const sessions = readInboxSessionsOff(dataDir, now);
     if (!change(sessions)) return;
@@ -78,7 +96,7 @@ function locked(dataDir: string, change: (sessions: Record<string, InboxSessionO
     chmodSync(temp, 0o600);
     renameSync(temp, path);
   } finally {
-    if (held) unlinkSync(lock);
+    if (held) rmSync(lock, { force: true });
   }
 }
 
