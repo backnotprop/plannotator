@@ -25,7 +25,10 @@ import { handleCliCommand } from "./cli-bridge";
 const envKeys = ["PLANNOTATOR_BIN", "PLANNOTATOR_DATA_DIR"] as const;
 const environment = createTestEnvironment(envKeys, "plannotator-oc1-intercept-");
 
-afterEach(() => environment.restore());
+afterEach(() => {
+  clearInboxSessionsOff();
+  environment.restore();
+});
 
 const COMMANDS = ["plannotator-review", "plannotator-annotate", "plannotator-last", "plannotator-inbox"] as const;
 

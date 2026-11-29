@@ -19,13 +19,14 @@ import { applyPlannotator } from "./plugin";
 import { dshDecision } from "./reviews";
 import { commandRequest, DSH_COMMANDS, DSH_INBOX_COMMAND, type DshCommandDefinition } from "./tool";
 import { INBOX_OFF_NOTICE } from "../../packages/shared/inbox/connection";
-import { isInboxSessionOff } from "../../packages/shared/inbox/session-off";
+import { clearInboxSessionsOff, isInboxSessionOff } from "../../packages/shared/inbox/session-off";
 
 const FAKE_CLI = join(import.meta.dir, "fixtures", "fake-cli.ts");
 const roots: string[] = [];
 const unloads: (() => void)[] = [];
 
 afterEach(() => {
+  clearInboxSessionsOff();
   for (const unload of unloads.splice(0)) unload();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });

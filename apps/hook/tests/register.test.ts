@@ -5,6 +5,7 @@
 import { describe, expect, mock, test, tier } from 'claude-code/testing'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, inboxReminderText } from '../hooks/mod/inbox-contract'
 import { CLAUDE_CODE_VERSION } from './engine-under-test'
+import { inboxOffState } from '../hooks/mod/inbox-off-state'
 
 tier('user')
 
@@ -46,6 +47,10 @@ function world(
 ) {
   const files = options.files ?? new Map<string, string>()
   if (!options.noMark && !files.has(TURNED_ON)) files.set(TURNED_ON, '{"on":true,"by":"command"}')
+  const offState = inboxOffState()
+  offState.off = false
+  offState.owed = null
+  offState.told.clear()
   const runs: string[][] = []
   const submits: string[] = []
   const logs: string[] = []
@@ -844,6 +849,23 @@ describe('register', () => {
     await $.prompt.submit({ text: 'Back to it.' })
     await $.prompt.submit({ text: 'Go on.' })
     expect(w.contexts).toEqual([[REMINDER], [INBOX_OFF_AGENT_TEXT], null, [REMINDER], null])
+  })
+
+  test('off typed while a turn runs, then /clear: the new conversation gets the off sentence once', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []), sessionId: () => sessionId })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.turn.start({ text: 'Refactor the handler.', turnId: 'turn-1' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-1', ...firstTurn })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.prompt.submit({ text: 'And more.' })
+    expect(w.contexts.slice(1)).toEqual([[INBOX_OFF_AGENT_TEXT], null])
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
   })
 
   test('the reminder switched off: the off sentence after /clear and an owed on sentence still go in', async ($: any, on: any) => {

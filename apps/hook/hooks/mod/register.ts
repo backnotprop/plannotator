@@ -1606,6 +1606,7 @@ export function register(on: On) {
     if (offTexts.length > 0 && result && typeof result.text === 'string') {
       if (owedSent && offNow.owed === owedSent) offNow.owed = null
       if (toldId) offNow.told.add(toldId)
+      if (owedSent === INBOX_OFF_AGENT_TEXT && offId) offNow.told.add(offId)
     }
     if (reminderFor && result && typeof result.text === 'string') {
       reminderFor.delivered = true
