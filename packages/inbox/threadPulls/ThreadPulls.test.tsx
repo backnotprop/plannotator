@@ -835,6 +835,50 @@ describe.skipIf(!hasDom)("a linked computer's thread: the button's state", () =>
     expect(button().getAttribute('aria-label')).not.toContain('merged');
   });
 
+  /** Open read here first; then, the thread still open and the owner still saying unknown, past the card cache, `next`. */
+  const openThen = async (next: 'merged' | null) => {
+    await onLaptop();
+    let says: 'open' | 'merged' | null = 'open';
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(async (href) => {
+      cardReads += 1;
+      if (!says) return { ok: false, error: 'unavailable', fetchedAt: Date.now() };
+      return {
+        ok: true,
+        fetchedAt: Date.now(),
+        data: { platform: 'github', kind: 'pull', repo: 'harbor/fern-api', number: 7, url: href, title: 'Fern from the forge', state: says, author: null, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', closedAt: null, labels: [], assignees: [], comments: 0, body: '', bodyCut: false, lastComment: null, linked: [] },
+      };
+    });
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow.call(Date) + skew;
+    try {
+      answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+      render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+      await settle();
+      expect([cardReads, button().getAttribute('data-pr-button')]).toEqual([1, 'open']);
+      // A new answer inside the cache's 30 s asks the forge nothing.
+      await act(async () => threadPullsBus.emit(THREAD));
+      await settle();
+      expect(cardReads).toBe(1);
+      says = next;
+      skew += 31_000;
+      await act(async () => threadPullsBus.emit(THREAD));
+      await settle();
+      return [cardReads, button().getAttribute('data-pr-button')];
+    } finally {
+      Date.now = realNow;
+    }
+  };
+
+  test('the thread stays open and the PR merges: a new answer past the card cache reads the card again, and merged shows', async () => {
+    expect(await openThen('merged')).toEqual([2, 'merged']);
+  });
+
+  test('a later read of the card that fails: the state read before is not kept, the plain glyph shows', async () => {
+    expect(await openThen(null)).toEqual([2, 'unknown']);
+  });
+
   test("a state the owning computer knows wins, and is not read again here; this computer's own thread is unchanged", async () => {
     await onLaptop();
     await cardSays('merged');
