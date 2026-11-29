@@ -47,7 +47,8 @@ import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures"
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
 import { INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_PEEK_META_KEY, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
@@ -55,6 +56,7 @@ import type { InboxQuestionToCheck } from "@plannotator/core/inbox-questions";
 import { questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { hasHelpFlag, INBOX_CALL_ACTIONS, INBOX_CALL_USAGE, INBOX_PAIRED_CALL_USAGE } from "./cli";
 import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
+import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
@@ -159,6 +161,9 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
   return { ok: true, caller: named[0] ?? null };
 }
 
+/** On this computer, `fetch_file` too: it saves a linked machine's file here (inbox-call-far-fetch.ts). Not listed in the usage. */
+const INBOX_LOCAL_CALL_ACTIONS: readonly string[] = [...INBOX_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE];
+
 export type ParsedCallCommand =
   | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null }
   | { ok: false; code: string; error: string };
@@ -182,7 +187,7 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   // switch is the Inbox's, not known here), so an agent with them off reads no word of it.
   if (!actions.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
-    const named = actions === INBOX_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine") : actions;
+    const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;
     return { ok: false, code: "unknown_action", error: `${action} is not an Inbox action. Actions: ${named.join(", ")}.` };
   }
   if (more.length > 0) return { ok: false, code: "usage", error: "inbox call takes one JSON argument (quote it), or - to read it from stdin." };
@@ -195,12 +200,12 @@ function argumentsOf(text: string, cwd: string): { args: Record<string, unknown>
   try {
     value = JSON.parse(text.replace(/^﻿/, ""));
   } catch (error) {
-    return { code: "invalid_json", error: `The arguments are not JSON: ${error instanceof Error ? error.message : String(error)}` };
+    return { code: "invalid_json", error: `The arguments are not JSON, so nothing was sent: ${error instanceof Error ? error.message : String(error)}` };
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return { code: "invalid_json", error: "The arguments must be one JSON object." };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { code: "invalid_json", error: "The arguments are not one JSON object, so nothing was sent." };
   const args = value as Record<string, unknown>;
   const identity = IDENTITY_FIELDS.find((field) => field in args);
-  if (identity) return { code: "invalid_arguments", error: `${identity}: not taken here. --session and this shell say who is calling.` };
+  if (identity) return { code: "invalid_arguments", error: `${identity}: not taken here, so nothing was sent. --session and this shell say who is calling.` };
   // The Inbox resolves a path in its own folder: a relative one means this one, as on the agent tool.
   if (typeof args.project_path === "string") args.project_path = resolve(cwd, args.project_path);
   return { args };
@@ -212,6 +217,7 @@ export interface CallCommandDeps {
   ensureRunning: () => Promise<InboxRegistryEntry>;
   /** Inside an agent Plannotator's Ask AI started (`isAskAiChild`): the Inbox is off there, as in the shim. */
   askAiChild?: boolean;
+  dataDir?: string;
   /** Default: this process's stdin. */
   stdin?: () => Promise<string>;
   /** Default: stdout, waited for, so a long result reaches a pipe whole before the process exits. */
@@ -239,7 +245,7 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
     await out(`${usage}\n`);
     return 0;
   }
-  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_CALL_ACTIONS);
+  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_LOCAL_CALL_ACTIONS);
   if (!parsed.ok) {
     err(`${parsed.code}: ${parsed.error}\n${usage}\n`);
     return 2;
@@ -248,9 +254,22 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
   if (deps.env.PLANNOTATOR_PAIRING) return runPairedCall(parsed, deps, out, err, refused);
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
+  if (caller.caller && deps.dataDir && inboxOffRefuses({ action: parsed.action }) && isInboxSessionOffOnFile(deps.dataDir, caller.caller.session)) return refused("inbox_off", INBOX_OFF_TOOL_TEXT);
   const text = parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}");
   const input = argumentsOf(text, deps.cwd);
   if ("error" in input) return refused(input.code, input.error, 2);
+  if (parsed.action === INBOX_AGENT_FETCH_FILE) {
+    let running: InboxRegistryEntry;
+    try {
+      running = await deps.ensureRunning();
+    } catch (error) {
+      return refused("inbox_not_running", inboxEnsureFailedWords(error));
+    }
+    const fetched = await fetchFarFile(input.args, deps.cwd, running);
+    if (!fetched.ok) return refused(fetched.code, fetched.message);
+    await out(`${JSON.stringify(fetched.saved)}\n`);
+    return 0;
+  }
 
   // With no project_path, the session's own project (its host's PLANNOTATOR_SESSION_PROJECT), wherever the shell has cd'd to.
   const call = fillInboxToolArguments({ method: "tools/call", params: { name: parsed.action, arguments: input.args } }, deps.cwd, null, caller.caller, null, inboxSessionProjectFromEnv(deps.env));
@@ -407,10 +426,10 @@ async function runPairedCall(
   let args: Record<string, unknown>;
   try {
     const value = JSON.parse((parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}")).replace(/^\uFEFF/, "")) as unknown;
-    if (!value || typeof value !== "object" || Array.isArray(value)) return refused("invalid_json", "The arguments must be one JSON object.", 2);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return refused("invalid_json", "The arguments are not one JSON object, so nothing was sent.", 2);
     args = value as Record<string, unknown>;
   } catch (error) {
-    return refused("invalid_json", `The arguments are not JSON: ${error instanceof Error ? error.message : String(error)}`, 2);
+    return refused("invalid_json", `The arguments are not JSON, so nothing was sent: ${error instanceof Error ? error.message : String(error)}`, 2);
   }
   const { relayed, transport, resultOf, call: pieceCall } = link;
   if (parsed.action === INBOX_AGENT_FETCH_FILE) {

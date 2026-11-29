@@ -510,10 +510,12 @@ jobs:
   # against mocks in the test file, so it needs no login, API key or model call.
   # It runs for a minute or less, so it stays on ubuntu-24.04 like guides-show.
   # On a PR it runs when apps/hook/hooks/, apps/hook/tests/ or its script change.
-  # Three engines: the oldest the mod supports (2.1.287, hooks modules), the
-  # pinned one, and one with tool.run and the guard's early-run rule (2.1.326+),
-  # since the mod hooks tool.run through `tool.*` so that older engines still
-  # load it (hooks/mod/early-run.ts).
+  # Four engines. The mod hooks tool.run by name, which Claude Code raises for
+  # no glob from 2.1.329 (#3915), so it needs 2.1.326 or later: 2.1.327
+  # (tool.run and the guard's early-run rule, hooks/mod/early-run.ts) and
+  # 2.1.330 run the full suite. 2.1.287 (the first with hooks modules) and
+  # 2.1.325 have no tool.run and refuse the module: there the script checks
+  # that the run fails with that refusal and no module is refused for another reason.
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan
@@ -523,7 +525,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude-code: ['2.1.287', '2.1.325', '2.1.327']
+        claude-code: ['2.1.287', '2.1.325', '2.1.327', '2.1.330']
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

@@ -15,6 +15,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FileTree } from './FileTree';
+import { newTreeMemory } from './treeMemory';
 import { markFirstCodePainted } from '../utils/firstCodePaint';
 import { useReviewFileFilter } from '../hooks/useReviewFileFilter';
 import { compileReviewFileFilter } from '@plannotator/shared/review-file-filter';
@@ -258,6 +259,48 @@ describe.skipIf(!hasDom)('FileTree: Changes | All files', () => {
     expect(el.querySelector('[data-repo-file-tree]')).not.toBeNull();
   });
 
+  test('reopening All files restores manually opened and closed folders with its scroll position', async () => {
+    const offsets = new WeakMap<Element, number>();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get() { return offsets.get(this) ?? 0; },
+      set(value: number) { offsets.set(this, value); },
+    });
+    const many = Array.from({ length: 200 }, (_, i) => `zlong/f${String(i).padStart(3, '0')}.ts`);
+    const repoFiles = repo(ready({ paths: [...LISTING, ...many].sort() }));
+    try {
+      const memory = newTreeMemory();
+      const el = await mount(<Tree repoMemory={memory} repoFiles={repoFiles} />);
+      await settle();
+      await act(async () => repoRow(el, 'packages/').click());
+      await settle();
+      await act(async () => repoRow(el, 'apps/').click());
+      await settle();
+      await act(async () => repoRow(el, 'zlong/').click());
+      await settle();
+      expect(visibleRows(el)).toContain('dir:apps/hook');
+      expect(visibleRows(el)).not.toContain('dir:packages/review-editor');
+      const scroller = () => repoShadow(el).querySelector<HTMLElement>('[data-file-tree-virtualized-scroll]')!;
+      scroller().scrollTop = 120;
+      scroller().dispatchEvent(new Event('scroll'));
+      await act(async () => root?.render(null));
+      await act(async () => root?.render(<Tree repoMemory={memory} repoFiles={repoFiles} />));
+      await settle();
+      expect(visibleRows(el)).toContain('dir:apps/hook');
+      expect(visibleRows(el)).not.toContain('dir:packages/review-editor');
+      expect(scroller().scrollTop).toBe(120);
+
+      await act(async () => root?.render(null));
+      await act(async () => root?.render(<Tree repoMemory={newTreeMemory()} repoFiles={repoFiles} />));
+      await settle();
+      expect(visibleRows(el)).not.toContain('dir:apps/hook');
+      expect(visibleRows(el)).toContain('dir:packages/review-editor');
+    } finally {
+      Object.defineProperty(Element.prototype, 'scrollTop', original);
+    }
+  });
+
   test('All files opens on the paths that lead to changes; changed rows keep their controls', async () => {
     const el = await mount(<Tree />);
     await settle();
@@ -278,6 +321,42 @@ describe.skipIf(!hasDom)('FileTree: Changes | All files', () => {
     ]);
     expect(repoRow(el, 'packages/review-editor/utils/fileKindTree.ts').textContent).toContain('+2');
     expect(repoRow(el, 'packages/').querySelector('[data-item-section="trail"]')?.textContent).toBe('+14');
+  });
+
+  test('a staged changed file carries the Staged mark in All files too (#3683)', async () => {
+    const staged = 'packages/review-editor/utils/fileKindTree.ts';
+    const el = await mount(<Tree stagedFiles={new Set([staged])} />);
+    await settle();
+    expect(repoRow(el, staged).querySelector('[data-item-section="trail"] [title="Staged"]')).not.toBeNull();
+    expect(repoRow(el, 'packages/review-editor/utils/explorerTree.ts').querySelector('[title="Staged"]')).toBeNull();
+  });
+
+  test('grouped by git status, All files still shows the Staged mark: it has no Staged group to say it (#3683)', async () => {
+    const staged = 'packages/review-editor/utils/fileKindTree.ts';
+    const sections = {
+      base: 'origin/main',
+      mergeBase: 'abc',
+      files: {
+        [staged]: { group: 'changes' as const, staged: true },
+        'packages/review-editor/utils/explorerTree.ts': { group: 'untracked' as const, staged: false },
+      },
+    };
+    // One viewed set, annotations array and listing across the rerender, so the
+    // rows must redraw for the staged set alone.
+    const viewedFiles = new Set<string>();
+    const annotations: NonNullable<TreeProps['annotations']> = [];
+    const repoFiles = repo(ready());
+    const tree = (extra: TreeProps = {}) => (
+      <Tree viewedFiles={viewedFiles} annotations={annotations} repoFiles={repoFiles} stagedFiles={new Set([staged])} sinceBaseSections={sections} groupBy="status" onSelectGroupBy={() => {}} statusGroupingAvailable {...extra} />
+    );
+    const hasMark = (el: HTMLElement) => repoRow(el, staged).querySelector('[data-item-section="trail"] [title="Staged"]') !== null;
+    const el = await mount(tree());
+    await settle();
+    expect(hasMark(el)).toBe(true);
+    // Still off with the header's Git add button.
+    await act(async () => root?.render(tree({ showStageControls: false })));
+    await settle();
+    expect(hasMark(el)).toBe(false);
   });
 
   test('folders open and close; a changed row selects its diff, an unchanged one opens the file', async () => {

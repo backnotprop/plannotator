@@ -85,6 +85,7 @@ export class SimAgent {
     supersedes?: string[];
     /** Its own action items (`:::action`) of the thread it saw done: `<message id>/<key>` or `<message id>`. */
     done?: string[];
+    answered_in_reply?: { question: string; reply?: string; quote?: string }[];
     /** Pull requests the thread is responsible for: `owner/repo#123`, `group/project!45` or a URL. */
     pulls?: string[];
   }, options: { wakes?: boolean } = {}): Promise<Structured> {
@@ -93,14 +94,19 @@ export class SimAgent {
     return this.call('send_message', { ...input, agent_name: this.name, agent_host: this.host }, options.wakes ? { [INBOX_WAKES_META_KEY]: true } : undefined);
   }
 
-  /** resolve_message: the agent archives the thread. */
-  resolve(messageId: string): Promise<Structured> {
-    return this.call('resolve_message', { message_id: messageId });
+  /** resolve_message: the agent archives the thread; `movedTo`, the thread its questions were asked again in. */
+  resolve(messageId: string, movedTo?: string): Promise<Structured> {
+    return this.call('resolve_message', { message_id: messageId, ...(movedTo ? { moved_to: movedTo } : {}) });
   }
 
   /** The Board's `card` tool (create, move, say, link, ship, drop, list); a refusal throws with the Inbox's words. */
   card(input: { op: string; project_path?: string; [field: string]: unknown }): Promise<Structured> {
     return this.call('card', { ...input, agent_name: this.name, agent_host: this.host });
+  }
+
+  /** The tools this session was listed at its start (`tools/list`). */
+  async listTools(): Promise<{ name: string }[]> {
+    return (await this.client.listTools()).tools;
   }
 
   /** get_guide_brief: the method, the guide's shape, the diff steps, the rules and a worked example call. */
