@@ -4719,7 +4719,7 @@ export interface InboxIconSet {
   credits?: boolean;
   licence?: string;
   /** A fetchable set's download: none yet, under way, done, or stopped short (`have` of `count` kept). */
-  get?: { state: "none" | "getting" | "done" | "failed"; have: number };
+  get?: { state: "none" | "getting" | "done" | "failed"; have: number; /** Failed because the link was down (not an icon or the set missing, or the size cap). */ unreachable?: true };
 }
 
 /** One icon of a set: its id (the face's `set:<set>/<id>`), its number in the grid, its name and extra search words. */

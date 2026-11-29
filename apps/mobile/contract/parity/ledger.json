@@ -17781,6 +17781,7 @@
         "window:/api/inbox/control/machines/link",
         "window:/api/inbox/control/machines/offer",
         "window:/api/inbox/control/machines/unlink",
+        "window:/api/inbox/control/session-off",
         "window:/api/inbox/control/stop"
       ],
       "flows": [],
@@ -20082,6 +20083,7 @@
       "title": "Settings keys for managing the computer or not in the phone yet",
       "surface": [
         "setting:auto_update",
+        "setting:auto_reload",
         "setting:update_check",
         "setting:inbox_tool",
         "setting:tailscale",
@@ -24351,6 +24353,20 @@
       "title": "field:InboxComposeSession.inbox_off",
       "surface": [
         "field:InboxComposeSession.inbox_off"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdeliveryreason-link",
+      "title": "enum:InboxDeliveryReason.link",
+      "surface": [
+        "enum:InboxDeliveryReason.link"
       ],
       "flows": [],
       "mobile": "undecided",

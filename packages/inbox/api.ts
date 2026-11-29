@@ -212,8 +212,8 @@ function heldReply(cause: unknown): ReplyResult {
 export interface UpdateSwitches {
   update_check: { on: boolean; env: boolean | null };
   auto_update: { on: boolean; env: boolean | null };
+  auto_reload?: { on: boolean }; // config.json `autoReload` only: each session reads PLANNOTATOR_AUTO_RELOAD from its own env
 }
-
 
 /** GET /api/inbox/update: what the update dialogs and Settings → About read (packages/server/inbox-updates.ts). */
 export interface UpdateDetails {
@@ -1525,7 +1525,7 @@ export const inboxApi = {
   whatsNew: (version: string, retry = false) =>
     get<WhatsNewModel>(inboxUrl(`/whats-new?version=${encodeURIComponent(version)}${retry ? '&retry=1' : ''}`)),
   whatsNewReleases: () => get<WhatsNewReleasesModel>(inboxUrl('/whats-new/releases')),
-  saveUpdateSwitches: (change: { update_check?: boolean; auto_update?: boolean }) =>
+  saveUpdateSwitches: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) =>
     post<{ updates: UpdateSwitches }>(inboxUrl('/settings'), change),
   saveInboxTool: (hosts: Partial<Record<AgentToolHost, boolean>>) =>
     post<{ inbox_tool: SettingsModel['inbox_tool'] }>(inboxUrl('/settings'), { inbox_tool: hosts }),
@@ -1589,10 +1589,10 @@ export const inboxApi = {
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
   /**
-   * `row`: a picture's or a film's own comment row (heldRowComment.ts). Its key makes a press again the same write, and
-   * its message names the thread the write is about (forwardThread.ts).
+   * `row`: a comment that may be held (heldRowComment.ts, heldFileComment.ts). Its key makes a press again the same
+   * write, and its message (a row's) names the thread the write is about (forwardThread.ts).
    */
-  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message: string }) => {
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string }) => {
     const machine = machineOf(attachmentId);
     const body = { attachment_id: attachmentId, version, annotation, ...(row && machine ? { idempotency_key: row.key } : {}) };
     const saved = post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machine), body, { ...WITHIN, about: row?.message });

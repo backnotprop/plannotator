@@ -53,7 +53,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { isAskAiChild } from "@plannotator/shared/child-env";
 import { isNewerStableVersion } from "@plannotator/shared/update-check";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { INBOX_OFF_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, inboxOffArgument } from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn, markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import {
   acquireInboxStartLock,
@@ -89,6 +89,7 @@ import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
@@ -778,6 +779,16 @@ export interface InboxCommandAssets {
   json?: boolean;
 }
 
+const OPEN_FLAGS = new Set(["--background", "--no-open", "--tailscale", "--notes"]);
+
+export function inboxOpenTarget(words: readonly string[]): { off: "off" | "on" } | { thread: string } | null {
+  const first = words.join(" ").trim().split(/\s+/)[0] ?? "";
+  const off = inboxOffArgument(first);
+  if (off) return { off };
+  const thread = first ? inboxThreadRef(first) : null;
+  return thread?.startsWith("msg_") ? { thread } : null;
+}
+
 export async function runInboxCommand(args: readonly string[], assets: InboxCommandAssets = {}): Promise<never> {
   const dataDir = getPlannotatorDataDir();
   // A launched Claude Code session's PermissionRequest hook (inbox-permission-hook.ts): never starts or connects anything.
@@ -811,6 +822,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      agyPrint: () => agyPrintRunAbove(process.ppid),
     });
     process.exit(0);
   }
@@ -915,12 +927,16 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--no-open") noOpen = true;
     else if (arg === "--open") {
       open = true;
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        thread = inboxThreadRef(next);
-        if (!thread) usageError(`--open takes a thread id, a message id or a #thread= link, not ${next}`);
-        i++;
+      const words: string[] = [];
+      if (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) {
+        while (args[i + 1] !== undefined && !OPEN_FLAGS.has(args[i + 1]!)) words.push(args[++i]!);
       }
+      const target = inboxOpenTarget(words);
+      if (target && "off" in target) {
+        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+        process.exit(await runInboxOffCommand(target.off, [], inboxOffDeps()));
+      }
+      if (target) thread = target.thread;
     }
     else if (arg === "--tailscale") tailscale = true;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");

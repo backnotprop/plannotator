@@ -563,9 +563,13 @@ export function rankLocations(
 export function extractChangedFiles(patch: string | null): string[] {
   if (!patch) return [];
   const set = new Set<string>();
-  const re = /^diff --git a\/(.+?) b\/(.+)$/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(patch)) !== null) {
+  // A header is a `\n` line that starts with `diff --git `, never text after a
+  // lone `\r`, U+2028 or U+2029 inside a changed line (`m` alone would match
+  // there). `m` stays so a CRLF header's path ends before its `\r`, as before.
+  for (const line of patch.split("\n")) {
+    if (!line.startsWith("diff --git ")) continue;
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
+    if (!m || m.index !== 0) continue;
     set.add(m[1]);
     set.add(m[2]);
   }

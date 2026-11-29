@@ -1125,15 +1125,15 @@ describe("plannotator inbox --open <thread> (issue #2506)", () => {
     expect(held.length).toBe(1);
   }, 60_000);
 
-  test("refuses an argument that is not a thread, starting nothing", async () => {
+  test("words that are not a thread (what /plannotator-inbox passes on) open the Inbox as bare --open does", async () => {
     const box = sandbox();
-    const result = await cli(box, ["inbox", "--open", "not-a/thread"]);
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("--open");
-    expect(readInboxRegistry(box.dataDir)).toBeNull();
-    expect(existsSync(box.browserMarker)).toBe(false);
-  }, 30_000);
+    const result = await cli(box, ["inbox", "--open", "offline", "then", "tidy"]);
+    track(box);
+    expect(result.code).toBe(0);
+    const registry = readInboxRegistry(box.dataDir)!;
+    expect(result.stdout).toBe(`${registry.url}\n`);
+    expect(await browserOpened(box)).toBe(registry.url);
+  }, 60_000);
 });
 
 describe("uninstall --purge and the Inbox", () => {

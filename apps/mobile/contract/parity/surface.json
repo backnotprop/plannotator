@@ -239,6 +239,7 @@
       "/api/inbox/control/machines/link",
       "/api/inbox/control/machines/offer",
       "/api/inbox/control/machines/unlink",
+      "/api/inbox/control/session-off",
       "/api/inbox/control/show",
       "/api/inbox/control/stop",
       "/api/inbox/control/tailscale",
@@ -600,6 +601,7 @@
       "InboxDeliveryReason.handed",
       "InboxDeliveryReason.idle",
       "InboxDeliveryReason.inbox_off",
+      "InboxDeliveryReason.link",
       "InboxDeliveryReason.next_turn",
       "InboxDeliveryReason.reads",
       "InboxDeliveryReason.sending_now",
@@ -1848,6 +1850,7 @@
     ],
     "setting": [
       "agent_status",
+      "auto_reload",
       "auto_update",
       "board",
       "bro",

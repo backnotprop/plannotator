@@ -2828,6 +2828,7 @@
         "handed",
         "idle",
         "inbox_off",
+        "link",
         "next_turn",
         "reads",
         "sending_now",

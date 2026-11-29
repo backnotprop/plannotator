@@ -4202,6 +4202,7 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
   case handed
   case idle
   case inboxOff
+  case link
   case nextTurn
   case reads
   case sendingNow
@@ -4212,7 +4213,7 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxDeliveryReason] = [.ackPending, .away, .delivered, .ended, .handed, .idle, .inboxOff, .nextTurn, .reads, .sendingNow, .stopped, .stuck, .undelivered, .working]
+  public static let known: [InboxDeliveryReason] = [.ackPending, .away, .delivered, .ended, .handed, .idle, .inboxOff, .link, .nextTurn, .reads, .sendingNow, .stopped, .stuck, .undelivered, .working]
 
   public init(rawValue: String) {
     switch rawValue {
@@ -4223,6 +4224,7 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
     case "handed": self = .handed
     case "idle": self = .idle
     case "inbox_off": self = .inboxOff
+    case "link": self = .link
     case "next_turn": self = .nextTurn
     case "reads": self = .reads
     case "sending_now": self = .sendingNow
@@ -4243,6 +4245,7 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
     case .handed: return "handed"
     case .idle: return "idle"
     case .inboxOff: return "inbox_off"
+    case .link: return "link"
     case .nextTurn: return "next_turn"
     case .reads: return "reads"
     case .sendingNow: return "sending_now"
