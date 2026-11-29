@@ -42,7 +42,7 @@ async function list(server: InboxServer) {
 const rowOf = async (server: InboxServer, threadId: string) => (await list(server)).sections.flatMap((s) => s.threads).find((r) => r.thread_id === threadId)!;
 const agentOf = async (server: InboxServer, session: string) => (await list(server)).agents.flatMap((g) => g.agents).find((a) => a.session === session);
 
-async function askAndReply(server: InboxServer, client: Client, project: string, session: string, key: string) {
+async function askAndReply(server: InboxServer, client: Client, project: string, session: string, key: string, afterSend: () => Promise<unknown> = async () => {}) {
   const sent = (
     await client.callTool({
       name: "send_message",
@@ -50,6 +50,7 @@ async function askAndReply(server: InboxServer, client: Client, project: string,
       _meta: { [INBOX_WAKES_META_KEY]: true },
     })
   ).structuredContent as { message_id: string; thread_id: string };
+  await afterSend();
   const replied = (await (
     await fetch(`${base(server)}/api/inbox/messages/${sent.message_id}/reply`, {
       method: "POST",
@@ -110,8 +111,7 @@ describe("a session with its Inbox turned off", () => {
     const { server, client, project } = await setup();
     const poll = async () =>
       (await (await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-off", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: true })).json()) as { commands: { id: string }[] };
-    await poll();
-    const asked = await askAndReply(server, client, project, "ses-off", "k-3");
+    const asked = await askAndReply(server, client, project, "ses-off", "k-3", poll);
     expect((await rowOf(server, asked.thread_id)).delivery).toMatchObject({ reason: "inbox_off" });
     const taken = await fetch(`${base(server)}/api/inbox/messages/${asked.replyId}/take-back`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession }) });
     expect(taken.status).toBe(200);

@@ -419,6 +419,7 @@ export function createInboxLiveSessions(options: {
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
   farConnection?: (session: string) => { busy: boolean | null; send_now: boolean; inbox_off?: true } | null;
   pollsItself?: (session: string) => boolean;
+  sessionOff?: (session: string) => boolean;
   /** The items of a session the Inbox wakes itself that may not have reached it (a `codex queue` that ran out of time). */
   uncertainItemsOf?: (session: string) => string[];
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
@@ -806,8 +807,16 @@ export function createInboxLiveSessions(options: {
     entry.lastSeen = at;
     if (root !== null) entry.root = root;
     if (typeof projectPath === "string" && projectPath) entry.cwd = projectPath;
+    if (options.sessionOff) setInboxOff(entry, options.sessionOff(session));
     sessions.set(session, entry);
   };
+
+  const markOff = (session: string, off: boolean): void => {
+    const entry = sessions.get(session);
+    if (entry?.wakeOnly !== undefined) setInboxOff(entry, off);
+    else deliveryChanges += 1;
+  };
+  const wakeOnlyOff = (session: string) => (options.sessionOff?.(session) ? { inbox_off: true as const } : {});
 
   const pinCloud = (session: string, root: string | null, name: string, host = "cloud"): void => {
     if (root === null) {
@@ -1190,7 +1199,7 @@ export function createInboxLiveSessions(options: {
     const stand = standInOf(asked);
     const polls = options.pollsItself?.(asked) ? { polls: true as const } : {};
     if (!stand) {
-      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...polls };
+      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
       // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
       const far = options.farConnection?.(asked) ?? null;
       return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
@@ -1235,7 +1244,7 @@ export function createInboxLiveSessions(options: {
     const entry = standInOf(session)?.entry;
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
     if (!entry) {
-      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...polls };
+      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...wakeOnlyOff(session), ...polls };
       return options.farConnection?.(session) ?? null;
     }
     return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...(entry.inboxOff === true ? { inbox_off: true as const } : {}), ...polls };
@@ -1588,7 +1597,13 @@ export function createInboxLiveSessions(options: {
     stuck,
     inboxOff: (session: string): boolean => {
       const entry = standInOf(session)?.entry;
-      return !!entry && isLive(entry) && entry.inboxOff === true;
+      if (entry) return isLive(entry) && entry.inboxOff === true;
+      return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
+    },
+    markOff,
+    keepsOwnOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);
     },
     replyTarget,
     seenOverMcp,
