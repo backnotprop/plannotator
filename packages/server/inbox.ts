@@ -127,14 +127,10 @@ import {
   inboxDecisionModeOn,
   loadConfig,
   saveCookieHost,
-  parseAutoUpdateEnv,
   parseExperimentalEnv,
   resolveExperimental,
   savedExperimental,
   parseInboxToolEnv,
-  parseUpdateCheckEnv,
-  resolveAutoUpdate,
-  resolveUpdateCheck,
   resolveInboxPhones,
   resolveInboxTool,
   saveConfig,
@@ -174,6 +170,7 @@ import { createInboxListVersions } from "./inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
+import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { inboxRulesFitError } from "./inbox-rules";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -3491,31 +3488,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return saveConfig({ inboxSnoozeIntro: { ...loadConfig().inboxSnoozeIntro, shownAt: at }, inboxReveals: revealStamp(loadConfig().inboxReveals, at, { spaced: true, load }) });
   };
 
-  /** The two update switches (PLANNOTATOR_UPDATE_CHECK, PLANNOTATOR_AUTO_UPDATE): the effective value and whether the env decides. */
-  const updatesState = () => {
-    const config = loadConfig();
-    return {
-      update_check: { on: resolveUpdateCheck(config), env: parseUpdateCheckEnv() ?? null },
-      auto_update: { on: resolveAutoUpdate(config), env: parseAutoUpdateEnv() ?? null },
-    };
-  };
-
-  /** Save `update_check` / `auto_update` (booleans) into config.json. `validateOnly`: check and write nothing. */
-  const saveUpdateSwitches = (body: Record<string, unknown>, validateOnly = false) => {
-    const toSave: { updateCheck?: boolean; autoUpdate?: boolean } = {};
-    for (const [field, key] of [["update_check", "updateCheck"], ["auto_update", "autoUpdate"]] as const) {
-      if (body[field] === undefined) continue;
-      if (typeof body[field] !== "boolean") throw new InboxError("validation_error", `${field}: must be a boolean.`, { field });
-      toSave[key] = body[field] as boolean;
-    }
-    if (validateOnly || Object.keys(toSave).length === 0) return updatesState();
-    saveConfig(toSave);
-    const saved = loadConfig();
-    if ((toSave.updateCheck !== undefined && saved.updateCheck !== toSave.updateCheck) || (toSave.autoUpdate !== undefined && saved.autoUpdate !== toSave.autoUpdate)) {
-      throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-    }
-    return updatesState();
-  };
+  /** Settings → About's switches: update checks, auto-update, and sessions' auto reload (inbox-update-switches.ts). */
+  const updatesState = updateSwitchesState;
 
   /**
    * "Open Plannotator at plannotator.localhost" (#2184): config.json `urlHost:
@@ -7756,7 +7730,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const updateSwitches = body.update_check !== undefined || body.auto_update !== undefined;
+        const updateSwitches = body.update_check !== undefined || body.auto_update !== undefined || body.auto_reload !== undefined;
         if (
           body.inbox_tool === undefined &&
           body.notifications === undefined &&
@@ -7795,7 +7769,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, voice, update_check, auto_update, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
