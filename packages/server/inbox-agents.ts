@@ -128,8 +128,10 @@ export interface AgentEnvironment {
    * stdin, which is then closed (without it, stdin is ignored). `outputCap`: what is kept of each stream, in UTF-16 code units (default 64 Ki, about 64 KiB for ASCII).
    * `stdoutFile`: stdout goes to this file (made new, 0600; a pipe when it can't be made), read once the CLI exited
    * and then removed: a CLI that writes a long answer and exits at once can lose its end through a pipe, never a file.
+   * `termFirstMs` (POSIX, with its group): on the limit or `signal`, SIGTERM first, and SIGKILL only if it is still
+   * running this long after; the run answers once it ended. This process exiting still kills at once.
    */
-  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean; stdoutFile?: string }): Promise<AgentRunResult>;
+  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean; stdoutFile?: string; termFirstMs?: number }): Promise<AgentRunResult>;
 }
 
 /** The real boundary: this process's home, environment and PATH. */
@@ -155,7 +157,7 @@ export function createAgentEnvironmentFor(input: {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
       const shim = windowsShimOf(argv, platform, which);
       if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile);
+      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
     },
   };
 }
@@ -250,6 +252,8 @@ function spawnRun(
   stdin?: string,
   outputCap = 64 * 1024,
   stdoutFile?: string,
+  /** POSIX group runs: a stop sends SIGTERM, then SIGKILL after this long if it still runs (`AgentEnvironment.run`). */
+  termFirstMs?: number,
 ): Promise<AgentRunResult> {
   return new Promise((resolveRun) => {
     if (signal?.aborted) {
@@ -327,14 +331,31 @@ function spawnRun(
         }
       }
     };
+    const stopped: AgentRunResult = { exitCode: 124, timedOut: true, stdout: "", stderr: "" };
+    /** `termFirstMs`: SIGTERM sent to the group; this timer kills what is left. */
+    let ending: ReturnType<typeof setTimeout> | undefined;
     const stopRun = () => {
+      if (settled || ending !== undefined) return;
+      if (termFirstMs !== undefined && killGroup && process.platform !== "win32" && child.pid && !exited) {
+        try {
+          process.kill(-child.pid, "SIGTERM");
+          ending = setTimeout(() => {
+            kill();
+            finish(stopped);
+          }, termFirstMs);
+          return;
+        } catch {
+          // Its group is gone: killed as without `termFirstMs`.
+        }
+      }
       kill();
-      finish({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
+      finish(stopped);
     };
     const finish = (result: AgentRunResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(ending);
       signal?.removeEventListener("abort", stopRun);
       liveRuns.delete(kill);
       child.stdout?.destroy();
@@ -364,6 +385,18 @@ function spawnRun(
     child.on("exit", (code, exitSignal) => {
       exited = true;
       liveRuns.delete(kill);
+      if (ending !== undefined) {
+        // It ended on the SIGTERM: what else of its group ignored it is killed now (a group id names no other
+        // process while one of its members lives; with none left, the kill finds nothing).
+        clearTimeout(ending);
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // Nothing left.
+        }
+        setTimeout(() => finish(stopped), 50);
+        return;
+      }
       setTimeout(() => finish({ exitCode: code ?? (exitSignal ? 128 : 1), timedOut: false, stdout, stderr }), 50);
     });
   });
