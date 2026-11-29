@@ -63,7 +63,9 @@ import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, ty
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
-import { rowWrote, type RowSave } from '../heldRowComment';
+import type { RowSave } from '../heldRowComment';
+import { useHeldFileComments } from '../heldFileComment';
+import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
 import { scrollerOf } from './fileScroller';
@@ -1566,14 +1568,16 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         waiting.current = waiting.current.filter((d) => !spent(d));
         reopening.current = reopening.current.filter((entry) => !spent(entry.draft));
       }
+      // A row's press comes with its write; a text, markdown or code file's is made here (heldFileComment.ts).
+      const sent = row || isHtml ? { annotation, save: row } : fileHeld.write(annotation);
       const answer = (async () => {
         try {
-          const record = await source.saveAnnotation(attachment, annotationVersion, annotation, row?.key);
+          const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, sent.save?.key, sent.save?.row.on === undefined);
           props.onSaved(record);
           return true;
         } catch (cause) {
-          // A row's comment held for another computer is remembered (heldRowComment.ts), and listed once it lands.
-          held.say(cause, 'The annotation was not saved.', rowWrote(row, annotation, cause, props.onSaved));
+          // A comment held for another computer is remembered, back in its box (a file's), and listed once it lands.
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved));
           return false;
         }
       })();
@@ -1824,31 +1828,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
     return read;
   };
-  /**
-   * Drafts put back whose box has not been seen open yet (a comment the page or the code view is still placing, an
-   * edit whose card has not drawn its box): a close or Back before then keeps them as they were.
-   */
-  const reopening = useRef<{ draft: FileCommentDraft; seen: () => boolean }[]>([]);
-  const reopeningWatch = useRef<number | null>(null);
-  /** Track a draft put back until its box shows (or the pane forgets it), checking once a frame for a few seconds. */
-  const trackReopen = (draft: FileCommentDraft, seen: () => boolean) => {
-    reopening.current = [...reopening.current, { draft, seen }];
-    if (reopeningWatch.current !== null) return;
-    let frames = 0;
-    const tick = () => {
-      reopening.current = reopening.current.filter((entry) => !entry.seen());
-      if (reopening.current.length === 0 || ++frames > 300) {
-        reopeningWatch.current = null;
-        return;
-      }
-      reopeningWatch.current = requestAnimationFrame(tick);
-    };
-    reopeningWatch.current = requestAnimationFrame(tick);
-  };
-  const stopReopenWatch = () => {
-    if (reopeningWatch.current !== null) cancelAnimationFrame(reopeningWatch.current);
-    reopeningWatch.current = null;
-  };
+  // Drafts put back whose box has not been seen open yet: a close or Back before then keeps them as they were.
+  const { reopening, trackReopen, stopReopenWatch } = useReopenWatch();
   /**
    * Whether a put-back comment's box shows: a popover box with words that is the pane's own (it takes focus as it
    * opens, which reaches the section through React's tree: `claimBox`). Never another surface's popover.
@@ -1967,6 +1948,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Still on the file: its viewer is drawn. A file just opened waits for its text (the effect on `view` below).
     if (rowOnScreen && reopenNext.current) reopenInViewer();
   };
+  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, putBack });
   /** The waiting comment, into the viewer once it is drawn and the pane is still (a phone page's card takes the words when the page hands it the pin). */
   const reopenInViewer = () => {
     if (!reopenNext.current) return;
@@ -2103,7 +2085,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setCodeReopen(null);
     setCodeReopenEdit(null);
     setPanelReopenEdit(null);
-    if (!readOnlyRef.current) putBack(takeFileDrafts(draftKey), false);
+    if (!readOnlyRef.current) putBack(fileHeld.withHeld(draftKey, takeFileDrafts(draftKey)), false);
     return () => {
       // Another file came in without `leave` (the route moved): what still waited is kept for this one.
       if (!kept.current && waiting.current.length > 0) keepFileDrafts(draftKey, [...peekFileDrafts(draftKey), ...waiting.current]);

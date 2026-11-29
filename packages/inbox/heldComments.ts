@@ -3,16 +3,20 @@
  * (a `202` held write). Each is remembered by what was sent (its words, drawing, moment and files), with its
  * annotation id and its write's idempotency key, until that write (by its key) lands or is refused. A press whose
  * row holds exactly what one of them sent is that write again; any other press is a new comment (heldRowComment.ts).
+ * A comment made in a text, markdown or code file is kept here the same way, by what it is on (heldFileComment.ts).
  *
  * Kept in this window's memory and in sessionStorage (a reload in this tab keeps them, as the Ask box's unsent words:
  * ask/askWords.ts), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
  */
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import type { InboxUpload } from '@plannotator/core/inbox-types';
-import { keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
+import { anchorKeyOf, keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
 
-/** What the row held as it was pressed: its words, a drawing, a film's moment, the files added to it. */
-export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; files: readonly InboxUpload[] };
+/**
+ * What the row held as it was pressed: its words, a drawing, a film's moment, the files added to it. `on`: a comment
+ * made in a text, markdown or code file instead (heldFileComment.ts), what it is on; a row's never has one.
+ */
+export type HeldRow = { text: string; markup: ImageAttachment | null; time?: number | null; files: readonly InboxUpload[]; on?: string };
 
 /** `at`: when it was first pressed. `boxed`: the box still holds it (a reload puts it back; emptied by hand, not). */
 export type HeldComment = { annotation: Annotation; key: string; row: HeldRow; at: number; boxed: boolean };
@@ -36,10 +40,11 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 function isHeldComment(one: unknown): one is HeldComment {
   if (!isObject(one) || typeof one.key !== 'string' || !isObject(one.annotation) || typeof one.annotation.id !== 'string') return false;
   if (typeof one.at !== 'number' || typeof one.boxed !== 'boolean' || !isObject(one.row)) return false;
-  const { text, markup, time, files } = one.row;
+  const { text, markup, time, files, on } = one.row;
   const markupOk = markup === null || (isObject(markup) && typeof markup.path === 'string');
   const timeOk = time === undefined || time === null || typeof time === 'number';
-  return typeof text === 'string' && markupOk && timeOk && Array.isArray(files) && files.every((upload) => isObject(upload) && typeof upload.upload_id === 'string');
+  const onOk = on === undefined || typeof on === 'string';
+  return typeof text === 'string' && markupOk && timeOk && onOk && Array.isArray(files) && files.every((upload) => isObject(upload) && typeof upload.upload_id === 'string');
 }
 
 /** The file's row comments still on their way (or not heard of since: refused while no pane followed them). */
@@ -75,8 +80,8 @@ export function keepHeldComment(file: string, comment: HeldComment): void {
 }
 
 /**
- * The write under `key` settled: it waits no more. Landed: the file's kept row draft that is still exactly it goes
- * too (the box was closed), and a row on screen that holds exactly it empties (`onHeldCommentLanded`).
+ * The write under `key` settled: it waits no more. Landed: the file's kept row draft (or comment, or edit) that is
+ * still exactly it goes too (the box was closed), and a box on screen that holds exactly it empties (`onHeldCommentLanded`).
  */
 export function settleHeldComment(file: string, key: string, landed: boolean): void {
   const list = heldComments(file);
@@ -86,12 +91,19 @@ export function settleHeldComment(file: string, key: string, landed: boolean): v
   if (!landed) return;
   const waiting = peekFileDrafts(file);
   const rest = waiting.flatMap((draft): FileCommentDraft[] => {
-    const left = draft.kind === 'row' ? rowAfter(draft, done.row) : draft;
+    const left = draft.kind === 'row' ? rowAfter(draft, done.row) : draftIs(draft, done.row) ? null : draft;
     return left ? [left] : [];
   });
   if (rest.length !== waiting.length || rest.some((draft, n) => draft !== waiting[n])) keepFileDrafts(file, rest);
   for (const listener of [...listeners]) listener(file, done);
 }
+
+type BoxDraft = Exclude<FileCommentDraft, { kind: 'row' }>;
+/** What a text, markdown or code file's comment is on (HeldRow.on): an edit, the comment it edits; a new one, its anchor. */
+export const fileCommentOn = (draft: BoxDraft): string => (draft.kind === 'edit' ? `edit:${draft.id}` : anchorKeyOf(draft.annotation));
+/** Whether a kept comment or edit is exactly the file comment `sent` (on the same thing, the same words). */
+export const draftIs = (draft: BoxDraft, sent: HeldRow): boolean =>
+  sent.on !== undefined && fileCommentOn(draft) === sent.on && (draft.kind === 'edit' ? draft.text : (draft.annotation.text ?? '')).trim() === sent.text.trim();
 
 /** The box holds `row` now: each comment is put back by a reload only while the box holds it. */
 export function boxHolds(file: string, row: HeldRow): void {
@@ -124,11 +136,12 @@ export function rowAfter<D extends RowLeft>(row: D, sent: HeldRow): D | null {
   return left ? { ...row, text: '', markup: null, time: null, ...(files ? { files } : {}), ...('frame' in row ? { frame: null } : {}) } : null;
 }
 
-/** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment and files). */
-export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
+/** Whether the row holds exactly what was pressed (same words as sent, trimmed; drawing, moment, files, what it is on). */
+export function sameRow(a: Pick<HeldRow, 'text' | 'markup' | 'time' | 'on'> & { files?: readonly InboxUpload[] }, b: HeldRow): boolean {
   const ids = (files: readonly InboxUpload[] | undefined) => (files ?? []).map((file) => file.upload_id).join('\u0000');
   const sameMarkup = (a.markup?.path ?? null) === (b.markup?.path ?? null);
-  return a.text.trim() === b.text.trim() && sameMarkup && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
+  const sameOn = (a.on ?? null) === (b.on ?? null);
+  return a.text.trim() === b.text.trim() && sameMarkup && sameOn && (a.time ?? null) === (b.time ?? null) && ids(a.files) === ids(b.files);
 }
 
 export function onHeldCommentLanded(listener: (file: string, landed: HeldComment) => void): () => void {

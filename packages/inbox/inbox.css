@@ -2496,6 +2496,12 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view-error, .ib-view-held { position: absolute; top: 12px; left: 16px; right: 16px; z-index: 5; margin: 0; }
 /* A comment held for the thread's linked computer, where the file's error line goes: the thread's held look. */
 .ib-view-held > .ib-delivered { margin: 0; }
+/* Over a text file the line sits under its toolstrip (and under full screen's Contents button there), never over
+   them: on a card of its own, as the toolstrip is, so it reads over the file scrolled under it. */
+.ib-docarea:has(> .ib-toolstrip) > :is(.ib-view-error, .ib-view-held) { top: 56px; right: auto; width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 6px 10px; border-radius: 9px; background: var(--card); box-shadow: var(--card-shadow); }
+.ib-view.ib-fullview:not(.ib-phone) .ib-docarea:has(> .ib-toolstrip):has(.ib-contents-open) > :is(.ib-view-error, .ib-view-held) { top: 100px; }
+.ib-view.ib-fullview:has([data-full-view-changed]) .ib-docarea:has(> .ib-toolstrip) > :is(.ib-view-error, .ib-view-held) { top: 98px; }
+.ib-view.ib-fullview:not(.ib-phone):has([data-full-view-changed]) .ib-docarea:has(> .ib-toolstrip):has(.ib-contents-open) > :is(.ib-view-error, .ib-view-held) { top: 142px; }
 /* The bar under the open file (stepping design record, v2): a row of the pane's
    grid, never over the file. The stepper at its left; in full screen the
    reply strip at its right. Its height matches the thread's own foot. */
@@ -4008,6 +4014,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
      document scrolls clear of it, so its last lines and a drawing's foot can be read and pressed. */
   .ib-view.ib-fullview.ib-phone .ib-docscroll { padding-bottom: calc(92px + max(var(--ib-fvfoot, 0px), env(safe-area-inset-bottom))); }
   .ib-toolstrip { top: 10px; left: 10px; }
+  /* A text file's held status or error under the toolstrip, clear of the Contents button at the top right. */
+  .ib-docarea:has(> .ib-toolstrip) > :is(.ib-view-error, .ib-view-held) { top: 52px; left: 10px; max-width: calc(100% - 74px); }
   /* the viewer's Global comment and Copy float right on a desktop; on a phone they sit on their own line, so the file keeps the width */
   .ib-phone [data-sticky-actions] { float: none; justify-content: flex-end; margin: 0 -4px 6px 0; }
   .ib-imgstage { padding: 12px; }
