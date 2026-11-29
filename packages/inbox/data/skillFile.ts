@@ -12,8 +12,7 @@
 import { inboxSentFromOf } from '@plannotator/core/inbox-types';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { INBOX_BUILTIN_SKILL_ROOT } from '@plannotator/core/inbox-review';
-import { inboxBuiltinSkillContent } from '@plannotator/core/inbox-skills-compose';
-import { CANVAS_SKILL } from '@plannotator/core/canvas-skill';
+import { CANVAS_SKILL, inboxBuiltinSkillContent } from '@plannotator/core/inbox-skills-compose';
 import type { SkillCatalogEntry } from '@plannotator/core/skill-references-render';
 import { normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import { get } from '../api';

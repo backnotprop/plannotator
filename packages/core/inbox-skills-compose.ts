@@ -6,6 +6,10 @@ import { pictureItSkill } from './picture-it-skill';
 import { inboxSkillNoteSection, type SkillBlockAudience } from './skill-reference-block';
 import { renderSkillReferencesBlock, type SkillCatalogEntry, type SkillExportContent } from './skill-references-render';
 
+// `/canvas` (canvas-skill.ts), through this subpath: core 0.25.37 is published, and a new subpath would need a core
+// release (packages/ui smoke:package).
+export { CANVAS_SKILL, canvasSkill, canvasSkillBody } from './canvas-skill';
+
 /** The most SKILL.md text one message pastes, over all its human-only skills. */
 export const INBOX_SKILL_INSTRUCTIONS_BUDGET = 40_000;
 

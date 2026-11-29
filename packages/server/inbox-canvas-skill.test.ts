@@ -8,7 +8,7 @@
  * with no thread id reaching the person or an agent.
  */
 import { expect, test } from "bun:test";
-import { CANVAS_SKILL, canvasSkill } from "@plannotator/core/canvas-skill";
+import { CANVAS_SKILL, canvasSkill } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
 import { inboxSkillCatalog, inboxSkillEntries } from "./inbox-skills";
 import { inboxSkillFile } from "./inbox-skill-file";

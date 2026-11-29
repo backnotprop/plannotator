@@ -24398,20 +24398,6 @@
       "ios": {
         "state": "not-started"
       }
-    },
-    {
-      "id": "undecided-window-api-inbox-control-session-off",
-      "title": "window:/api/inbox/control/session-off",
-      "surface": [
-        "window:/api/inbox/control/session-off"
-      ],
-      "flows": [],
-      "mobile": "undecided",
-      "why": "",
-      "since": "2026-11-29",
-      "ios": {
-        "state": "not-started"
-      }
     }
   ]
 }

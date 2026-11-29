@@ -30,7 +30,7 @@
  * instead ("read SKILL.md in …"), the export's fallback wording.
  */
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, type SkillBlockAudience } from '@plannotator/core/skill-reference-block';
-import { composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
+import { CANVAS_SKILL, composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { fetchSkillCatalog, normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import {
@@ -39,7 +39,6 @@ import {
   type SkillExportContent,
 } from '@plannotator/ui/utils/skillReferences';
 import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from '@plannotator/core/inbox-review';
-import { CANVAS_SKILL } from '@plannotator/core/canvas-skill';
 import { inboxApi } from './api';
 import { annotationOf } from './attachments';
 

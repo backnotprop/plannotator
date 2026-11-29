@@ -15,7 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
-import { CANVAS_SKILL } from '@plannotator/core/canvas-skill';
+import { CANVAS_SKILL } from '@plannotator/core/inbox-skills-compose';
 import { PICTURE_IT_SKILL } from '@plannotator/core/picture-it-skill';
 
 const hasDom = typeof document !== 'undefined';
