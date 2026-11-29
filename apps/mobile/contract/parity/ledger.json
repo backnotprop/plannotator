@@ -20083,6 +20083,7 @@
       "title": "Settings keys for managing the computer or not in the phone yet",
       "surface": [
         "setting:auto_update",
+        "setting:auto_reload",
         "setting:update_check",
         "setting:inbox_tool",
         "setting:tailscale",
