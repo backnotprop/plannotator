@@ -28,7 +28,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
-import { selectionOnPhrase, useInboxFileSource } from '../fileSource';
+import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -61,7 +61,9 @@ import { OpenInControl, type OpenInSurface } from './OpenIn';
 import { AttachmentStepper, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
+import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import { rowWrote, type RowSave } from '../heldRowComment';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
 import { scrollerOf } from './fileScroller';
@@ -89,14 +91,13 @@ import { ImageSwipePeek, isImageStep } from './ImageSwipePeek';
 import { OptionCaption } from './OptionCaption';
 import { FIRST_OPTION_NOTE, LAST_OPTION_NOTE, optionAnnouncement, type OptionSet } from '../optionSets';
 import { createPortal } from 'react-dom';
-import type { Notice } from './Markup';
-import { fileCardBody } from './Markup';
+import { fileCardBody, type Notice } from './Markup';
 import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
 import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { ShortcutHint, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
+import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
 import { CopyFileButton } from './CopyFileButton';
@@ -108,6 +109,7 @@ import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
 import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
 import { versionLineWords } from './versionLineWords';
+import { useUnanchoredSet } from '../unanchoredSet';
 export { unsavedComposer, unsavedComposers };
 
 /**
@@ -183,10 +185,10 @@ export interface AttachmentPaneProps {
    * its header.
    */
   full: boolean;
-  /** Full screen is the only way the window can show the file (a phone, a narrow window: stack.ts): the toolbar leads with Back to the thread instead of Side by side. */
+  /** Full screen is the only way the window can show the file (a phone, a narrow window: stack.ts): the toolbar leads with Back instead of Side by side. */
   fullLocked?: boolean;
   /**
-   * × and Escape's last rung close the file, back to the thread (fullScreenOrigin.ts): a full screen opened from
+   * × and Escape's last rung close the file (fullScreenOrigin.ts): a full screen opened from
    * the thread alone, and wherever the file can only be full screen. False: they put the file back beside the
    * thread, where it was before full screen. Absent: only where it can only be full screen.
    */
@@ -257,7 +259,7 @@ export interface AttachmentPaneProps {
   stepAt?: number | null;
   /**
    * A phone (phone.ts): always full screen; the toolbar sits bottom right
-   * with 44 px targets and leads with Back to the thread, its `4/9 ⌄` pill
+   * with 44 px targets and leads with Back, its `4/9 ⌄` pill
    * opens every file of the thread, a sideways swipe on the file steps
    * (fileSwipe.ts; an image too: approval "inbox-image-swipe"), and the comments open as a
    * bottom sheet instead of a drawer.
@@ -348,14 +350,6 @@ interface FileMemory {
 
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-/** Focus that shows its ring (the keyboard's), not a finger's press. Where `:focus-visible` is unknown, counted as shown. */
-const focusVisible = (el: Element) => {
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return true;
-  }
-};
 
 const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
@@ -368,10 +362,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const { attachment, version } = props;
   const [view, setView] = useState<AttachmentView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(props.focusId);
-  const [unanchored, setUnanchored] = useState<ReadonlySet<string>>(new Set());
+  const [unanchored, setUnanchored, reportUnanchored] = useUnanchoredSet();
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
   const [mode, setMode] = useState<EditorMode>('selection');
   // The pen. It starts off (a click does what the page says) unless the person turned it on in this thread.
@@ -1556,7 +1551,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [annotations]);
 
   const save = useCallback(
-    (annotation: Annotation): Promise<boolean> => {
+    (annotation: Annotation, row?: RowSave): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
@@ -1573,11 +1568,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       }
       const answer = (async () => {
         try {
-          const record = await source.saveAnnotation(attachment, annotationVersion, annotation);
+          const record = await source.saveAnnotation(attachment, annotationVersion, annotation, row?.key);
           props.onSaved(record);
           return true;
         } catch (cause) {
-          setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+          // A row's comment held for another computer is remembered (heldRowComment.ts), and listed once it lands.
+          held.say(cause, 'The annotation was not saved.', rowWrote(row, annotation, cause, props.onSaved));
           return false;
         }
       })();
@@ -1730,7 +1726,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       await source.removeAnnotation(id);
       props.onRemoved(id);
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not removed.');
+      held.say(cause, 'The annotation was not removed.');
     }
   };
 
@@ -2068,7 +2064,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const section = sectionRef.current;
     if (!section) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented) return;
       const area = event.composedPath()[0];
       if (!(area instanceof HTMLTextAreaElement) || area.value.trim() === '') return;
       const owner = area.closest('[data-annotation-id], [data-code-annotation-id]');
@@ -2509,12 +2505,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           data-file-swipe={((full && phone) || touch.tablet) && multi ? swipeMode : undefined}
           data-image-peek={swipeOn && isImage && multi ? '' : undefined}
         >
-          {error && (
-            <div className="ib-error ib-view-error" role="alert">
-              {error}
-            </div>
-          )}
-          {view && isHtml && view.html !== null && (
+          {held.view(error, (text) => <div className="ib-error ib-view-error" role="alert">{text}</div>, 'ib-view-held')}
+          {view && isHtml && view.html !== null && !tooLarge && (
             // Kept mounted under a linked page (inert, hidden), so Back finds it as it was left.
             <div
               ref={setFitBox}
@@ -2537,7 +2529,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onPageTap={phoneHtml ? onPageTap : undefined}
               rawHtml={view.html}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
-              frameUrl={source.pageFrameUrl}
+              frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}
               annotations={annotations}
               onAddAnnotation={(annotation) => void save(annotation)}
@@ -2591,7 +2583,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 }}
                 // Keyboard focus holds it shown; a finger's press does not (a tapped button may keep focus), and
                 // leaving lets it fade again only after keyboard focus held it (hold(false) wakes only then).
-                onFocus={(e) => (focusVisible(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
+                onFocus={(e) => (keyboardFocused(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
                 onBlur={() => sizeIcon.hold(false)}
                 aria-label={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
                 title={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
@@ -2831,7 +2823,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 sideButton={sideButton}
                 refRepo={refRepo}
                 readOnly={props.readOnly}
-                onRestoreReport={(report) => setUnanchored(new Set(report.unanchored))}
+                onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
               />
               </ImageResolverContext.Provider>

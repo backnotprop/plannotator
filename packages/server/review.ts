@@ -2489,7 +2489,8 @@ export async function startReviewServer(
           }
 
           if (savedGuideDeleteMatch && req.method === "PATCH") {
-            const savedId = decodeURIComponent(savedGuideDeleteMatch[1]);
+            const savedId = decodePathSegment(savedGuideDeleteMatch[1]);
+            if (savedId === null) return Response.json({ error: MALFORMED_PATH_ERROR }, { status: 400 });
             let body: { title?: unknown };
             try {
               body = (await req.json()) as { title?: unknown };
@@ -4484,7 +4485,7 @@ export async function startReviewServer(
                 );
               }
 
-              console.error(`[pr-action] ${action} with ${body.fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl}, headSha=${targetHeadSha}`);
+              console.error(`[pr-action] ${action} with ${body.fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl} headSha=${targetHeadSha}`);
 
               const submission = await submitPlatformReview(
                 targetRef,

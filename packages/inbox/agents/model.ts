@@ -3,8 +3,10 @@
  * Pure: what each machine's group holds, each agent's name, the thread its row opens and the facts its hover card
  * says, from data the window already has (the list's `agents`, its rows and the linked machines). No read of its own.
  */
+import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
 import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
 import { awayLine, isAway, type MachinesModel } from '../machines';
 
@@ -244,7 +246,12 @@ export function modelName(id: string): string {
 
 export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
   const { agent } = entry;
-  const sub = [agentHostName(agent.host, agent.runtime), agent.project?.name, machine?.name].filter(Boolean).join(' · ');
+  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
+  const inner = launchInnerWords(agent.launch?.inner);
+  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
+  const hostName = agentHostName(agent.host, agent.runtime);
+  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : hostName} (${inner})` : hostName;
+  const sub = [host, agent.project?.name, machine?.name].filter(Boolean).join(' · ');
   const away = machine && isAway(machine) ? awayLine(machine, now) : null;
   const state =
     away ??
@@ -269,7 +276,7 @@ export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: 
   // Where it lives (a Rex pane, as Rex named it at the last read): a row of its own.
   if (agent.place?.line) rows.push(['Where', agent.place.line]);
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  return { title: entry.name, sub, state, rows };
+  return { title: entry.name, sub, state: agent.live && agent.inbox_off ? `${state} · ${INBOX_OFF_LABEL}` : state, rows };
 }
 
 /** What a session's line says it is doing: nothing for a live agent whose host reports no turns (never "idle"). */

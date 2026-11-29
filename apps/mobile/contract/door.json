@@ -1077,6 +1077,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/reopen",
+      "method": "POST",
+      "path": "messages/{message}/reopen",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageReopen",
+      "window": "/api/inbox/messages/{message}/reopen",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/handoff/undo",
       "method": "POST",
       "path": "messages/{message}/handoff/undo",
@@ -1308,6 +1326,22 @@
       "write": null,
       "key": null,
       "answer": "bytes",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET decisions",
+      "method": "GET",
+      "path": "decisions",
+      "params": [],
+      "call": "getDecisions",
+      "window": "/api/inbox/decisions",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
       "range": false,
       "relay": true
     },
@@ -2157,6 +2191,24 @@
       ],
       "call": "postLaunchDelete",
       "window": "/api/inbox/launch/{launch}/delete",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST messages/:id/resume",
+      "method": "POST",
+      "path": "messages/{message}/resume",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageResume",
+      "window": "/api/inbox/messages/{message}/resume",
       "grant": "machine",
       "auth": "token",
       "kind": "hold",

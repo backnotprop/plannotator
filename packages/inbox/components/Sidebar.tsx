@@ -101,10 +101,14 @@ export interface SidebarProps {
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
   onAgentFilter?: (agentId: string | null) => void;
   onMessageAgent?: (session: string, opener: HTMLElement) => void;
+  /** An agent's menu offers New message… (AgentsSection `newMessage`). Absent: not offered. */
+  agentNewMessage?: { linked: boolean };
   onAddAgent?: (opener: HTMLElement) => void;
   onAddMachine?: () => void;
   /** Rows waiting on the person, all projects. */
   inboxCount: number;
+  /** The Inbox for code review only (reviewOnly.ts): only what review needs is drawn; the Inbox row while `inboxCount` says something waits. */
+  reviewOnly?: boolean;
   projects: readonly ProjectFolder[];
   /**
    * The window's name for each project (`windowProjectNames`, App.tsx), shared with the rows so a project reads
@@ -437,6 +441,8 @@ export function Sidebar(props: SidebarProps) {
     agents: agentsDrawn,
     tags: props.tags?.shown === true,
     phone,
+    reviewOnly: props.reviewOnly === true,
+    inboxWaits: props.inboxCount > 0,
   });
   const shows = (item: InboxSidebarItem) => drawn.has(item) && inboxSidebarShown(layout, item);
   // Hidden in Customize sidebar (the owner, 2026-11-09): the whole section goes, heading and all. Agents keep running.
@@ -796,6 +802,7 @@ export function Sidebar(props: SidebarProps) {
             onMachineUpdate={props.onMachineUpdate}
             onAgentFilter={(agentId) => props.onAgentFilter?.(agentId)}
             onMessageAgent={(session, opener) => props.onMessageAgent?.(session, opener)}
+            newMessage={props.onMessageAgent ? props.agentNewMessage : undefined}
             onAddAgent={(opener) => (props.onAddAgent ?? props.onCompose)?.(opener)}
             onAddMachine={props.onAddMachine}
             pick={pick}

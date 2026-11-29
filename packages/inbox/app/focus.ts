@@ -11,6 +11,7 @@ import { focusLost } from '../backFocus';
 import { focusFirst } from '../focusLanding';
 import { readRoute, type Route } from './route';
 import { hashOf, writeRoute } from './writeRoute';
+import { closeToWall } from './wallReturn';
 
 /**
  * Leave the screen on top for the one under it (a thread for the list, a
@@ -21,6 +22,10 @@ import { hashOf, writeRoute } from './writeRoute';
  */
 export function closeTo(route: Route): void {
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
+}
+
+export function closeByPerson(route: Route): void {
+  if (!closeToWall(route)) closeTo(route);
 }
 
 /**

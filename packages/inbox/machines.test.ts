@@ -175,6 +175,17 @@ describe('held answers', () => {
     expect(outboxLine({ ...refused, dismissed: true }, online)).toBeNull();
   });
 
+  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const raw = 'Question q-harbor1 changed since you read it (revision 1).';
+    const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
+    expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
+  });
+
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {
     const entries = new Map<string, OutboxView>(
       [
