@@ -141,4 +141,26 @@ describe.skipIf(!hasDom)("a decision card lists its own message's files, each on
     // The question still draws its Shows: file in place.
     expect(host!.querySelector('[data-decision-question]')!.textContent).toContain('The drawer');
   });
+
+  test('a message with many files shows the first few and "Show N more", which shows the rest', async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => file(`att_${i + 10}`, `${ROOT}/pages/step-${i + 1}.html`));
+    await mount(decisionWith(twelve));
+    expect(chips()).toEqual({ names: ['step-1.html', 'step-2.html', 'step-3.html', 'step-4.html'], last: 'Open the thread' });
+    const more = host!.querySelector<HTMLButtonElement>('[data-decision-files-more]')!;
+    expect(more.textContent).toBe('Show 8 more');
+    await act(async () => {
+      more.click();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(chips().names).toEqual(twelve.map((f) => f.name));
+    expect(host!.querySelector('[data-decision-files-more]')).toBeNull();
+    // The focus is on the first file it showed, not lost with the button.
+    expect(document.activeElement?.textContent?.trim()).toBe('step-5.html');
+  });
+
+  test('a few files are all shown, with no "Show N more"', async () => {
+    await mount(decisionWith(Array.from({ length: 6 }, (_, i) => file(`att_${i + 30}`, `${ROOT}/pages/step-${i + 1}.html`))));
+    expect(chips().names).toHaveLength(6);
+    expect(host!.querySelector('[data-decision-files-more]')).toBeNull();
+  });
 });

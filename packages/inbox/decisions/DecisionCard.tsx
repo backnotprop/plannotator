@@ -24,7 +24,7 @@ import { useRefRepo } from '../links';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
-import { decisionCardFiles } from './cardFiles';
+import { cardFilesShown, decisionCardFiles } from './cardFiles';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -123,6 +123,9 @@ export function DecisionCard(props: DecisionCardProps) {
   const locked = props.sent === true || props.sending === true;
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
+  /** The card whose files were all shown ("Show N more"); another card starts folded again. */
+  const [filesOpenFor, setFilesOpenFor] = useState<string | null>(null);
+  const refsRef = useRef<HTMLDivElement>(null);
 
   // Escape is one layer at a time: focus in a field lets go of it first (the words stay, saved as the draft).
   props.fieldOpenRef.current = () => {
@@ -162,6 +165,9 @@ export function DecisionCard(props: DecisionCardProps) {
   const images = own.filter((f) => f.kind === 'image');
   const files = own.filter((f) => f.kind !== 'image');
   const pictures: CardPicture[] = images.map((f) => ({ name: f.name, src: attachmentPictureUrl(f.attachment_id) }));
+  // Many files: the first few, the rest behind "Show N more" (cardFiles.ts), open again only on this card.
+  const chipCount = images.length + files.length;
+  const shownChips = filesOpenFor === decision.id ? chipCount : cardFilesShown(chipCount);
 
   return (
     <article
@@ -257,19 +263,34 @@ export function DecisionCard(props: DecisionCardProps) {
             />
           </>
         )}
-        <div className="ib-dm-refs">
-          {images.map((file, i) => (
+        <div className="ib-dm-refs" ref={refsRef}>
+          {images.slice(0, shownChips).map((file, i) => (
             <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-picture={file.attachment_id} onClick={() => props.onImage(pictures, i)}>
               <Icon name="photo" size={15} />
               <span>{file.name}</span>
             </button>
           ))}
-          {files.map((file) => (
+          {files.slice(0, Math.max(0, shownChips - images.length)).map((file) => (
             <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-file={file.attachment_id} onClick={() => props.onOpenThread(file.attachment_id)}>
               <Icon name="doc" size={15} />
               <span>{file.name}</span>
             </button>
           ))}
+          {shownChips < chipCount && (
+            <button
+              type="button"
+              className="ib-dm-open"
+              data-decision-files-more=""
+              onClick={() => {
+                const first = shownChips;
+                setFilesOpenFor(decision.id);
+                // The button goes: the focus moves to the first file it showed (as Combine's "Show N more").
+                requestAnimationFrame(() => refsRef.current?.querySelectorAll<HTMLElement>('.ib-dm-file')[first]?.focus());
+              }}
+            >
+              Show {formatCount(chipCount - shownChips)} more
+            </button>
+          )}
           <button type="button" className="ib-dm-open" data-decision-open-thread="" onClick={() => props.onOpenThread()}>
             <Icon name="comment" size={15} />
             Open the thread

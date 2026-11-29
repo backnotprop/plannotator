@@ -6,7 +6,8 @@
  * `openDecisions`). Each file once: the same file on disk attached twice is one chip, as the thread's artifacts count
  * it (artifacts.ts `threadArtifacts`, by path). What the question already draws in place is not listed again: its
  * `Shows:` file, a picture choice, a `Prototype:` page (the block's or a choice's), matched the way the card's own
- * links match an attachment (links.ts `attachmentForLink`).
+ * links match an attachment (links.ts `attachmentForLink`). A message with many files shows the first few, the rest
+ * behind "Show N more" (the words of Combine's list, CombineDialog.tsx).
  *
  * Pure: no DOM, no fetch.
  */
@@ -14,6 +15,15 @@ import type { InboxAttachment, InboxDecision } from '@plannotator/core/inbox-typ
 import { attachmentForLink } from '../links';
 
 export type DecisionCardFile = InboxDecision['pictures']['attachments'][number];
+
+/** Up to this many files a card shows them all; past it, the first `CARD_FILES_FIRST` and "Show N more". */
+export const CARD_FILES_ALL_UP_TO = 6;
+export const CARD_FILES_FIRST = 4;
+
+/** How many of a card's `count` files show before "Show N more" (all of a few; never "Show 1 more"). */
+export function cardFilesShown(count: number): number {
+  return count <= CARD_FILES_ALL_UP_TO ? count : CARD_FILES_FIRST;
+}
 
 /** Where the question's relative srcs start: the project root and the folder the agent sent from (links.ts). */
 export interface DecisionCardPlace {
