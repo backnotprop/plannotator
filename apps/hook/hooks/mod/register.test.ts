@@ -3,6 +3,7 @@ import { PromptDropped, submitOrThrow } from './host'
 import { COMMANDS, INBOX_COMMAND } from './launch'
 import { PLAN_TOOL } from './plan'
 import { register } from './register'
+import { register as registerRun } from './run'
 
 /** Every `on(...)` the module makes, as written: the event, then the matcher when there is one. */
 function registrations(): { event: string; matcher: unknown }[] {
@@ -65,9 +66,12 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // No glob at all: the tool.run hook (early-run.ts) is registered by name, matched on Bash and the mod's own tool.
+    // No glob at all: the tool.run hook (early-run.ts) is registered by name in run.ts, the second module, matched
+    // on Bash and the mod's own tool.
     expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual([])
-    expect(hooks.filter((hook) => hook.event === 'tool.run').map((hook) => Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool))).toEqual([true])
+    const run: { event: string; matcher: unknown }[] = []
+    registerRun((event: string, ...args: unknown[]) => void run.push({ event, matcher: args.length > 1 ? args[0] : undefined }))
+    expect(run.map((hook) => [hook.event, Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool)])).toEqual([['tool.run', true]])
   })
 })
 

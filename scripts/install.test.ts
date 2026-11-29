@@ -3886,7 +3886,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node") || !Bun.which
       const { code, out } = runInstallSh(sandbox, SANDBOX_INSTALL_ARGS);
       expect(code).toBe(0);
       expect(readFileSync(hooks, "utf-8")).toBe(REPO_HOOKS_JSON);
-      expect(JSON.parse(readFileSync(hooks, "utf-8")).modules).toEqual(["./mod/register.ts"]);
+      expect(JSON.parse(readFileSync(hooks, "utf-8")).modules).toEqual(["./mod/register.ts", "./mod/run.ts"]);
       expect(cloneStatus(sandbox.home, clone)).toBe("");
       expect(out).not.toContain("Restored ");
     });

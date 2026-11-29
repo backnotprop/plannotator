@@ -2,7 +2,8 @@
 
 Where Claude Code runs hooks modules ("Claude Mods": function hooks, CLI only,
 2.1.287+), the plugin's `hooks/hooks.json` also loads `apps/hook/hooks/mod/register.ts`
-(`"modules": ["./mod/register.ts"]`). No Plannotator session then holds a tool
+and `run.ts`, which holds only the `tool.run` hook (`"modules": ["./mod/register.ts",
+"./mod/run.ts"]`; why two: "Behind Claude Code's guard"). No Plannotator session then holds a tool
 call open: the mod starts the CLI detached, returns at once, and delivers the
 reviewer's decision later as a plugin turn (`$.prompt.submit`, read by Claude
 as a message from the `plannotator` plugin). The UX spec is an
@@ -295,7 +296,7 @@ cases in `apps/hook/tests/register.test.ts`.
 runs only from hooks the mod has anyway, and never changes an answer: no
 wildcard hook and no hook on another tool's permission (the engine refuses a
 second matcherless `tool.*` hook, and the guard test in `register.test.ts`
-allows no glob; the run hook is `tool.run`, matched on Bash and the mod's tool). A
+allows no glob; the run hook is `tool.run`, in `run.ts`, matched on Bash and the mod's tool). A
 question: the `tool.call` hook sees an `AskUserQuestion` call (its dialog is
 inside the call) until the call settles, on every engine. A permission: Bash
 only, where the Bash-matched `tool.check` hook reads a verdict of `ask`, until
@@ -985,16 +986,30 @@ takes over a Bash command by the same rule as `tool.call`. It never answers
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
 
-It is registered by name, `on(RUN_EVENT, RUN_MATCHER, ...)` (`RUN_EVENT` is
-`tool.run`), inside a `try`. `RUN_MATCHER` is `Bash` and
-`mcp__<server>__plannotator`. Until #3915 it was `on('tool.*', RUN_MATCHER,
-...)`, acting only when `next.event` was `tool.run`; from Claude Code 2.1.329
-the engine no longer raises `tool.run` for a `tool.*` hook (it still raises
-`tool.call` and `tool.check` there), so every call passed on reached the plugin
-tools' "no hook answered this call" and nothing opened. An engine before 2.1.326
-has no `tool.run` and refuses the name ("registered "tool.run", which is not an
-event"); the `try` keeps the rest of the module loading there, where no call is
-ever passed on to `tool.run` (no guard refuses a start). The glob also had a
+It is registered by name, `on('tool.run', RUN_MATCHER, ...)`, in the plugin's
+second hooks module, `hooks/mod/run.ts`, which holds nothing else; the hook's
+work stays in register.ts, which hands it over with `setRunHook` (`early-run.ts`:
+a `globalThis` slot, as `inbox-off-state.ts` keeps its state, so after the
+engine reloads register.ts alone run.ts calls the new one). `RUN_MATCHER` is
+`Bash` and `mcp__<server>__plannotator`. Until #3915 it was `on('tool.*',
+RUN_MATCHER, ...)` in register.ts, acting only when `next.event` was `tool.run`;
+from Claude Code 2.1.329 the engine no longer raises `tool.run` for a `tool.*`
+hook (it still raises `tool.call` and `tool.check` there), so every call passed
+on reached the plugin tools' "no hook answered this call" and nothing opened.
+Why a second module: an engine before 2.1.326 has no `tool.run`, and it reads a
+module's source (and every file it imports) before loading it; a module with
+`on("tool.run", ...)` anywhere does not load at all ("hooks module did not load:
+... "tool.run" is not an event"), whatever `try` is around the call, and the
+event name must be a string literal ("the event name passed to on() is not a
+string literal"), so no constant can hide it. In register.ts that took every
+Plannotator feature away from Claude Code 2.1.287-2.1.325. There the engine
+refuses run.ts alone and loads register.ts, where no call is ever passed on to
+`tool.run` (no guard refuses a start); by Claude Code 2.1.322's own plugin
+reference, a module that did not load is a line in the debug log, and a dim
+transcript line only in a session that hot-reloads the plugin folder. From 2.1.326 both load, and only run.ts hooks `tool.run`, so no call
+is answered twice (2.1.326-2.1.328 also raised it to a glob; there is none). No
+module other than run.ts may name `tool.run` in an `on()` call
+(`early-run.test.ts` reads the sources). The glob also had a
 cost the name does not: the engine picks a module's hooks for an event by
 pattern, so it put the mod in the chain of every `tool.*` event, and where the
 guard sends `tool.describe` or `tool.offer` past the user tier (an
@@ -1026,9 +1041,11 @@ version under test into `tests/engine-under-test.ts`, so 2.1.326+ must raise
 permission check and the plugins' `tool.run` hooks; there a stand-in guard that
 holds each call from `tool.call` to `tool.run` sees the tool and a taken-over
 Bash command each refused once and then opened once, at `tool.run`. On older
-engines the case only checks that the module loads. The bun test raises
-`tool.run` only to a hook registered by that name, as 2.1.329+ does, and loads
-the module through an `on` that refuses the name, as before 2.1.326.
+engines the case only checks that register.ts loads with run.ts refused, without
+the stand-in (the kit loads a test's plugin as a folder, so it would be refused
+for naming `tool.run` too). The bun test raises `tool.run` only to a hook
+registered by that name, as 2.1.329+ does, and for an engine before 2.1.326
+loads register.ts alone through an `on` that refuses the name.
 
 **Plan review.** The `tool.call` hook on the main loop's ExitPlanMode resolves
 the plan (the plan file when it is an absolute `.md` regular file within the

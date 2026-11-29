@@ -511,7 +511,7 @@ jobs:
   # It runs for a minute or less, so it stays on ubuntu-24.04 like guides-show.
   # On a PR it runs when apps/hook/hooks/, apps/hook/tests/ or its script change.
   # Four engines: the oldest the mod supports (2.1.287, hooks modules), the
-  # old pin (2.1.325, no tool.run: the module must load though it names it),
+  # old pin (2.1.325, no tool.run: register.ts must load though run.ts is refused),
   # 2.1.327 (tool.run and the guard's early-run rule, 2.1.326+) and 2.1.330
   # (tool.run raised only for a hook registered by that name, 2.1.329+, #3915;
   # hooks/mod/early-run.ts).

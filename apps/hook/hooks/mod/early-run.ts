@@ -79,3 +79,26 @@ export const RUN_MATCHER = { tool: [SHELL_TOOL, MOD_TOOL] }
 export function isServedAtRun(tool: unknown): boolean {
   return typeof tool === 'string' && (tool === SHELL_TOOL || MOD_TOOL.test(tool))
 }
+
+/** A hook as the engine calls it: `($, e, next)`. */
+export type RunHook = ($: any, e: any, next: any) => unknown
+
+/**
+ * Where register.ts leaves its `tool.run` hook for run.ts, the module that
+ * registers it (an engine before 2.1.326 refuses a module that names
+ * `tool.run`, so register.ts cannot). On `globalThis`, as inbox-off-state.ts
+ * keeps its state: the engine reloads only a module that changed, and the
+ * hook must always be the one closing over the loaded register.ts's state.
+ */
+const RUN_HOOK = Symbol.for('plannotator.mod.runHook')
+
+/** register.ts hands over its `tool.run` hook (each time it registers). */
+export function setRunHook(hook: RunHook): void {
+  ;(globalThis as Record<symbol, unknown>)[RUN_HOOK] = hook
+}
+
+/** The `tool.run` hook register.ts handed over, or one that passes the call on when it has not. */
+export function runHook(): RunHook {
+  const hook = (globalThis as Record<symbol, unknown>)[RUN_HOOK]
+  return typeof hook === 'function' ? (hook as RunHook) : (_$, e, next) => next(e)
+}

@@ -164,7 +164,7 @@ import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
 import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal'
-import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER } from './early-run'
+import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, setRunHook } from './early-run'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
@@ -1420,32 +1420,28 @@ export function register(on: On) {
   // launch (early-run.ts); the guard has forgotten the call by now. It asks
   // nothing of `tool.call` or `tool.check` having run: every call of the mod's
   // own tool that reaches here is answered (nothing else serves it), and a
-  // Bash command is taken over by the same rule as at `tool.call`. Registered
-  // by name: from 2.1.329 the engine no longer raises `tool.run` for a
-  // `tool.*` hook (#3915). An engine before 2.1.326 has no `tool.run` and
-  // refuses the name ("registered "tool.run", which is not an event"); there
-  // no call ever runs at `tool.run`, so the module loads without this hook. A
-  // refusal here is the guard holding another call with the same words:
-  // Claude reads our words for it (HELD_AT_RUN_TEXT), not the guard's advice
-  // to serve at tool.run.
-  try {
-    // The name is a literal here: the engine reads the source and takes nothing else in on().
-    on('tool.run', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
-      // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
-      if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
-      if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-      if (allowed?.reviews && e.tool === SHELL_TOOL) {
-        const input = shellTakeOver(e.command, !!e.agentId)
-        if (!input) return next(e)
-        const instance = await currentMod($)
-        if (!instance) return next(e)
-        return answerAtRun(await answerShellCall(instance, input))
-      }
-      return next(e)
-    })
-  } catch {
-    // An engine before 2.1.326: no tool.run, and nothing there passes a call on to it (no guard refuses a start).
-  }
+  // Bash command is taken over by the same rule as at `tool.call`. It must be
+  // registered by name (from 2.1.329 the engine no longer raises `tool.run`
+  // for a `tool.*` hook, #3915), and an engine before 2.1.326 refuses to load
+  // a module whose source names `tool.run`, so run.ts, the mod's second
+  // module, registers it (matched on RUN_MATCHER) and calls this. Where that
+  // engine refuses run.ts, no call ever runs at `tool.run`. A refusal here is
+  // the guard holding another call with the same words: Claude reads our
+  // words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
+  // tool.run.
+  setRunHook(async ($: Engine, e: any, next: Next) => {
+    // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
+    if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
+    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const input = shellTakeOver(e.command, !!e.agentId)
+      if (!input) return next(e)
+      const instance = await currentMod($)
+      if (!instance) return next(e)
+      return answerAtRun(await answerShellCall(instance, input))
+    }
+    return next(e)
+  })
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends
   // classic.PermissionRequest past this mod (cc-plugin-sec-default) makes the

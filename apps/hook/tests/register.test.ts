@@ -1682,9 +1682,10 @@ describe('register', () => {
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
 // tool.run, through a hook registered by that name (from 2.1.329 a `tool.*` hook is not raised for tool.run, #3915).
-// An engine before 2.1.326 refuses the name, and the mod registers it inside a try. This suite runs on the oldest
-// engine the mod supports, the old pin, the last engine whose `tool.*` heard tool.run and a current one (test.yml's
-// matrix): every test here loading at all on the first two proves the module still loads there.
+// An engine before 2.1.326 refuses to load a module whose source names it, so the hook is the second module's
+// (hooks/mod/run.ts). This suite runs on the oldest engine the mod supports, the old pin, the last engine whose
+// `tool.*` heard tool.run and a current one (test.yml's matrix): every test here loading at all on the first two
+// proves register.ts still loads there with run.ts refused.
 describe("Claude Code's guard from 2.1.326 (early run)", () => {
   /** Whether `version` (x.y.z) is `floor` or later. */
   const atLeast = (version: string, floor: string) => {
@@ -1704,8 +1705,8 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
   // The guard's rule as its source has it: a call is held from its tool.call until its tool.run; while held, a
   // process run whose argv ends in a held Bash command, or hands a shell an item equal to one of a held call's
-  // texts, is refused. Each event hooked by name, tool.run inside a try (an engine before 2.1.326 refuses the name);
-  // self-contained, as the kit requires.
+  // texts, is refused. Each event hooked by name; self-contained, as the kit requires. The kit loads it as a plugin
+  // folder, so an engine before 2.1.326 would refuse it for naming tool.run: there it is left out (guardFor).
   const EARLY_RUN_GUARD = {
     name: 'early-run-standin',
     tier: 'prepend' as const,
@@ -1718,14 +1719,10 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
         await $.ui.log(`early-run: held ${e.tool}`)
         return next(e)
       })
-      try {
-        on('tool.run', async ($: any, e: any, next: any) => {
-          if (held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
-          return next(e)
-        })
-      } catch {
-        // No tool.run before 2.1.326: the test only checks that the mod loads there.
-      }
+      on('tool.run', async ($: any, e: any, next: any) => {
+        if (held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
+        return next(e)
+      })
       on('process.run', async ($: any, e: any, next: any) => {
         const argv: string[] = [...e.argv]
         const repeats = [...held.values()].some((call) => (call.command !== undefined && argv.join(' ').endsWith(call.command)) || call.texts.some((text) => argv.slice(1).includes(text)))
@@ -1741,7 +1738,10 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
   // tool.call hook, which stands for the tool itself. The stand-in holds the call from its tool.call to its tool.run
   // and refuses any start that repeats it meanwhile, so one refused start and then one launch prove that the mod
   // passed the call on at tool.call and opened it at tool.run.
-  test('held by the guard: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: [EARLY_RUN_GUARD] }, async ($: any, on: any) => {
+  /** The stand-in where the engine has tool.run; none on an engine known to predate it (the test only loads the mod there). */
+  const guardFor = CLAUDE_CODE_VERSION && !atLeast(CLAUDE_CODE_VERSION, '2.1.326') ? [] : [EARLY_RUN_GUARD]
+
+  test('held by the guard: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: guardFor }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
     if (!raisesToolRun($)) {
