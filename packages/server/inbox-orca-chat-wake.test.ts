@@ -48,8 +48,8 @@ function world(orca: Partial<FakeOrcaState> = {}) {
   const clock = { ahead: 0 };
   const logs: string[] = [];
   const wakes: InboxOrcaWake[] = [];
-  const start = () => {
-    const wake = createInboxOrcaWake({ store, environment, commandOf, polls: () => state.polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line) });
+  const start = (polls: (session: string) => boolean = () => state.polls) => {
+    const wake = createInboxOrcaWake({ store, environment, commandOf, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line) });
     wakes.push(wake);
     cleanup.push(() => wake.stop());
     return wake;
@@ -242,6 +242,35 @@ describe("what asks Orca: only a reply newly waiting for a sleeping chat, once p
       expect(w.sends()).toHaveLength(open ? 5 : 0);
     });
   }
+});
+
+// A start that settles on a chat links the first of these: the chat's live Claude, never an older session of it.
+test("several sessions named one chat: the one that polls now comes first, else the latest to name it", async () => {
+  const w = world();
+  const live = new Set<string>();
+  const wake = w.start((session) => live.has(session));
+  wake.noteChat(SESSION, CHAT);
+  await Bun.sleep(5);
+  wake.noteChat(OTHER_SESSION, CHAT);
+  expect(wake.sessionsOf(CHAT)).toEqual([OTHER_SESSION, SESSION]);
+  live.add(SESSION);
+  expect(wake.sessionsOf(CHAT)).toEqual([SESSION, OTHER_SESSION]);
+  live.clear();
+  // The first one polls again (it names the same chat): it is the latest now.
+  await Bun.sleep(5);
+  wake.noteChat(SESSION, CHAT);
+  expect(wake.sessionsOf(CHAT)).toEqual([SESSION, OTHER_SESSION]);
+  expect(wake.sessionsOf(OTHER_CHAT)).toEqual([]);
+});
+
+test("a sweep with nothing to do leaves the wake working: a reply written after it still goes in", async () => {
+  const w = world();
+  const wake = w.start();
+  await wake.sweep();
+  wake.noteChat(SESSION, CHAT);
+  const sent = w.reply();
+  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+  expect(w.sends()).toHaveLength(1);
 });
 
 test("a restarted Inbox still knows the chat, and the reply that waited goes in", async () => {

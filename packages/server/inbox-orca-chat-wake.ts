@@ -82,7 +82,10 @@ export interface InboxOrcaWake {
   noteChat(session: string, chat: string | null): void;
   /** The Orca chat a Claude Code session is, as its polls said; null when none did. */
   chatOf(session: string): string | null;
-  /** The Claude Code sessions whose polls said they are this Orca chat (a start that settles on it links them). */
+  /**
+   * The Claude Code sessions whose polls said they are this Orca chat (a start that settles on it links the first):
+   * the live one first (one that polls now, else the latest to say so; a chat's Claude can get a new session id).
+   */
   sessionsOf(chat: string): string[];
   /** `alive` while the session no longer polls and Orca, last asked, has its chat open; null otherwise (as before). */
   status(session: string): "alive" | null;
@@ -113,6 +116,8 @@ export function createInboxOrcaWake(options: {
   // ── Which chat each session is, kept across restarts ──
   const file = join(store.dir, CHATS_FILE);
   const chats = new Map<string, string>();
+  /** When each session's poll last named its chat (this run only; the file's order stands in after a restart). */
+  const seen = new Map<string, number>();
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as { chats?: Record<string, unknown> };
     for (const [session, chat] of Object.entries(saved?.chats ?? {})) {
@@ -248,6 +253,8 @@ export function createInboxOrcaWake(options: {
   let sweeping: Promise<void> | null = null;
   const drain = (): Promise<void> => {
     if (stopped) return Promise.resolve();
+    // Nothing queued: the loop below would end before `??=` stores it, and `sweeping` would then hold a done sweep for good.
+    if (queue.size === 0) return sweeping ?? Promise.resolve();
     sweeping ??= (async () => {
       try {
         while (queue.size > 0 && !stopped) {
@@ -305,16 +312,22 @@ export function createInboxOrcaWake(options: {
     noteChat(session, chat) {
       quiet.delete(session);
       if (chat === null) {
+        seen.delete(session);
         if (chats.delete(session)) save();
         return;
       }
+      seen.set(session, now());
       if (chats.get(session) === chat) return;
       chats.delete(session);
       chats.set(session, chat);
       save();
     },
     chatOf: (session) => chats.get(session) ?? null,
-    sessionsOf: (chat) => [...chats].flatMap(([session, its]) => (its === chat ? [session] : [])),
+    sessionsOf: (chat) =>
+      [...chats]
+        .flatMap(([session, its]) => (its === chat ? [session] : []))
+        .reverse()
+        .sort((a, b) => Number(options.polls(b)) - Number(options.polls(a)) || (seen.get(b) ?? -1) - (seen.get(a) ?? -1)),
     status(session) {
       const chat = chats.get(session);
       if (!chat || stopped) return null;
