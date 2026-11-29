@@ -168,7 +168,7 @@ test("1. From Studio's window: MacBook's open thread is offered, named with MacB
   await openReply(studio, studioThread);
   await page.keyboard.type('Same as [[refund');
   await expect(titles(page)).toHaveText(['Refund webhook on the MacBook.']);
-  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['MacBook']);
+  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['billing-svc · MacBook']);
   await shot(page, '01-studio-lists-macbook');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
@@ -180,7 +180,7 @@ test("2. The other way: from MacBook's window, Studio's thread is offered, named
   await openReply(macbook, macbookThread);
   await page.keyboard.type('Compare [[cache');
   await expect(titles(page)).toHaveText(['Cache warmup plan on the Studio.']);
-  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['Studio']);
+  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['billing-svc · Studio']);
   await shot(page, '02-macbook-lists-studio');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Tab');
@@ -192,7 +192,7 @@ test("3. MacBook's archived thread is offered from Studio, named with MacBook an
   await box(page).fill('');
   await page.keyboard.type('Unlike [[retry');
   await expect(titles(page)).toHaveText(['Retry budget from last week.']);
-  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['MacBook · Archived']);
+  await expect(list(page).locator('[data-thread-pick-part="where"]')).toHaveText(['billing-svc · MacBook · Archived']);
   await shot(page, '03-studio-lists-macbook-archived');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
