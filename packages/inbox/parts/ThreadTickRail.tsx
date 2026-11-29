@@ -231,9 +231,10 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
     requestAnimationFrame(() => { if (held.current?.el === el && el.isConnected && !navRef.current?.contains(document.activeElement)) held.current = null; });
   };
   return (
-    // Pinned to the scroller's top over its top padding (the margin takes the height back), so the rail's middle is
-    // the view's middle at every scroll; it draws nothing itself and takes no pointer.
-    <div className="ib-ticks-pin" data-thread-ticks-pin="" style={{ height: box.padTop, marginTop: -box.padTop }}>
+    // Pinned to the scroller's top over its top padding (the margin takes the height back; a sticky box sticks at the
+    // padding's inner edge, so `top` reaches back over it), so the rail's middle is the view's middle at every scroll;
+    // it draws nothing itself and takes no pointer.
+    <div className="ib-ticks-pin" data-thread-ticks-pin="" style={{ top: -box.padTop, height: box.padTop, marginTop: -box.padTop }}>
       <div
         ref={navRef}
         role="toolbar"

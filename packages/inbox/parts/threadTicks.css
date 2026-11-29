@@ -1,7 +1,8 @@
 /* The thread's tick rail and its one card (parts/ThreadTickRail.tsx). The pin is the scroller's first child, stuck
    to its top (so the wheel over a tick scrolls the thread); the rail hangs from it into the right padding band, at
    the text's edge. The component sets where (top, left, width) and each tick's length. Only the ticks take the pointer. */
-.ib-ticks-pin { position: sticky; top: 0; z-index: 5; pointer-events: none; }
+/* Above a message's own layers (the shared viewer sits at z 50 inside the scroller), under its popovers (100+). */
+.ib-ticks-pin { position: sticky; z-index: 60; pointer-events: none; }
 .ib-ticks { position: absolute; translate: 0 -50%; display: flex; flex-direction: column; pointer-events: auto; }
 .ib-ticks > button { display: flex; justify-content: flex-end; align-items: center; width: 100%; padding: 0; border: 0; border-radius: 3px; background: transparent; cursor: pointer; outline: none; }
 /* Keyboard focus: the window's focus ring round the focused tick (the resting look is unchanged). */
