@@ -1432,7 +1432,7 @@ export function register(on: On) {
   // outermost. The first registration to hear a call owns it; the others pass
   // it on, so an engine where several hear it still opens it once.
   const runHeardBy = new Map<string, string>()
-  const runAt = (pattern: string) => async ($: Engine, e: any, next: Next) => {
+  const runAt = async (pattern: string, $: Engine, e: any, next: Next) => {
     if (next?.event !== RUN_EVENT) return next(e)
     const callId = typeof e.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
     if (callId) {
@@ -1454,9 +1454,10 @@ export function register(on: On) {
     }
     return next(e)
   }
-  on('*', RUN_MATCHER, runAt('*'))
-  on('!engine.create', RUN_MATCHER, runAt('!engine.create'))
-  on('tool.*', RUN_MATCHER, runAt('tool.*'))
+  // Function literals: the engine reads the source and takes nothing else as a hook.
+  on('*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('*', $, e, next))
+  on('!engine.create', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('!engine.create', $, e, next))
+  on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('tool.*', $, e, next))
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends
   // classic.PermissionRequest past this mod (cc-plugin-sec-default) makes the
