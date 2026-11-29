@@ -34,8 +34,11 @@
  *   the device door see it. Checks and the review verdict are kept here only;
  *   a change to them tells the windows (`onLiveChange`, `event: thread-pulls`).
  * - No gh or glab, no Bitbucket token, signed out, a failure or a timeout: nothing is written, the
- *   PR keeps its last state (`unknown` until a first answer), the failure is
- *   kept for 1 min, and nothing nags. Why it failed is kept as a problem
+ *   PR keeps its last state (`unknown` until a first answer) and its checks and
+ *   review as last answered, the failure is kept for 1 min, and nothing nags.
+ * - A PR on several threads: a coupling made after its read, or while reads
+ *   failed, takes the state another thread holds; merged there is merged
+ *   here with no read. Why it failed is kept as a problem
  *   (inbox-thread-pull-problem.ts: one of six tool states in the one table's
  *   words) that the window's card shows under what is known; a new or
  *   cleared problem tells the windows like checks do. The person's Try again
@@ -150,6 +153,8 @@ export interface ThreadPullStates {
 interface Cached {
   read: ThreadPullRead | null;
   at: number;
+  /** The last read that answered, kept through the failures after it: its checks and review stay what is known. */
+  known?: ThreadPullRead;
   /** Why the last read failed (read null), when known. */
   failure?: ThreadPullFailure;
   /** What the log last said of this PR (`threadPullLogState`): a line is written only when it changes. */
@@ -242,13 +247,15 @@ export function createThreadPullStates(options: {
   /** One answer kept, and written on every live coupling of that PR. A failure keeps why (`failure`), when known. */
   const land = (key: string, read: ThreadPullRead | null, failure?: ThreadPullFailure, note: LandNote = {}) => {
     const prev = cache.get(key);
-    const before = prev?.read;
+    const before = prev?.read ?? prev?.known;
     const problemBefore = prev?.failure?.problem.code ?? null;
     const loggedBefore = prev?.logged ?? null;
     const silent = read || failure ? null : (note.silent ?? null);
     const holdMs = read ? null : (note.holdMs ?? null);
     const logged = note.quiet ? loggedBefore : threadPullLogState(read ? null : failure?.problem, silent, holdMs);
-    cache.set(key, { read, at: now(), ...(failure ? { failure } : {}), logged });
+    // A failed read never erases what the last answer said: it is kept beside the failure.
+    const known = read ?? prev?.known;
+    cache.set(key, { read, at: now(), ...(known ? { known } : {}), ...(failure ? { failure } : {}), logged });
     // Why it is not read appeared, changed or cleared: one line in the Inbox's own log, never one per read.
     const line = options.log ? threadPullLogLine({ key, before: loggedBefore, now: logged, problem: read ? null : failure?.problem, silent, holdMs, diag: failure?.diag }) : null;
     if (line) {
@@ -356,7 +363,9 @@ export function createThreadPullStates(options: {
     live(key) {
       const hit = cache.get(key);
       if (hit?.read) return { checks: hit.read.checks, review: hit.read.review };
-      return hit?.failure ? { checks: null, review: null, problem: hit.failure.problem } : undefined;
+      // A failed read: the last answer's checks and review, with why this read failed.
+      if (!hit?.failure && !hit?.known) return undefined;
+      return { checks: hit.known?.checks ?? null, review: hit.known?.review ?? null, ...(hit.failure ? { problem: hit.failure.problem } : {}) };
     },
     diag(key) {
       return cache.get(key)?.failure?.diag;
@@ -368,7 +377,12 @@ export function createThreadPullStates(options: {
       const fixture = options.fixture?.() ?? null;
       // The person's Try again (after signing in or installing): what the CLIs say about their hosts is read again now.
       if (retry) hostsOf.clear();
-      for (const pull of pulls) {
+      const knownOf = pulls.some((pull) => pull.state !== "merged") ? knownElsewhere(store) : null;
+      for (const original of pulls) {
+        // What another thread knows of this PR: a coupling made after its read, or while reads failed, starts from its
+        // own last state ("unknown"). Merged there is merged here, with no read; any other state is a start.
+        const known = knownOf?.get(original.pull);
+        const pull = known && (known.state === "merged" || original.state === "unknown") ? (copyKnown(store, original, known) ?? original) : original;
         // Merged is final: never read again. Closed can be reopened: one closed in the last week is read again, at most
         // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark).
         if (pull.state === "merged") continue;
@@ -399,6 +413,27 @@ export function createThreadPullStates(options: {
       await Promise.all(jobs.map((job) => job.catch(() => undefined)));
     },
   };
+}
+
+/** Each PR's best stored state over every thread that holds it: merged first, else the latest read. */
+function knownElsewhere(store: InboxStore): Map<string, InboxThreadPull> {
+  const best = new Map<string, InboxThreadPull>();
+  for (const pull of store.allThreadPulls()) {
+    if (pull.state === "unknown") continue;
+    const had = best.get(pull.pull);
+    if (!had || (had.state !== "merged" && (pull.state === "merged" || (pull.read_at ?? "") > (had.read_at ?? "")))) best.set(pull.pull, pull);
+  }
+  return best;
+}
+
+/** Another thread's state of the PR written on this coupling, with when it was read there; the record now, or null. */
+function copyKnown(store: InboxStore, pull: InboxThreadPull, known: InboxThreadPull): InboxThreadPull | null {
+  if (known.thread_id === pull.thread_id || known.state === pull.state) return null;
+  try {
+    return store.setThreadPullState(pull.thread_id, pull.pull, known);
+  } catch {
+    return null;
+  }
 }
 
 /** The longest a rate-limit answer holds a host for the thread-pulls reader (60 s at first, doubling while they come in a row). */
