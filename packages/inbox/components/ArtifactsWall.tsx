@@ -15,6 +15,7 @@ import { INBOX_ARTIFACTS_PAGE, INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow, 
 import { inboxApi } from '../api';
 import type { Route } from '../app/route';
 import { keepWallPlace, wallPlace } from '../app/wallReturn';
+import { holdWallScroll } from '../app/wallScroll';
 import { htmlArtifactName, originOf, type Artifact } from '../artifacts';
 import { openHtmlArtifact } from '../htmlArtifactOpen';
 import { useArtifactPins } from '../artifactPins';
@@ -191,14 +192,15 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     load(back.current?.shown ?? INBOX_ARTIFACTS_PAGE);
   }, [load]);
   const scroller = useRef<HTMLElement>(null);
+  const stopHold = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopHold.current?.(), []);
   useLayoutEffect(() => {
     const place = back.current;
     if (!place || !page || !scroller.current) return;
     back.current = null;
     const wall = scroller.current;
-    wall.scrollTop = place.top;
     const tile = wall.querySelector<HTMLElement>(`[data-wall-artifact="${CSS.escape(place.key)}"] .ib-wall-tile`);
-    tile?.scrollIntoView({ block: 'nearest' });
+    stopHold.current = holdWallScroll(wall, place.top, tile);
     (tile ?? wall.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   }, [page]);
   const open = (row: InboxArtifactRow) => {
