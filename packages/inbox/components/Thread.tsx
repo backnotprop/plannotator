@@ -86,6 +86,7 @@ import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useL
 import { debugNote } from '../debugLog';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { RestartLine } from './RestartNote';
+import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
@@ -159,6 +160,7 @@ import {
   handoffName,
   messageTags,
   namesList,
+  readsConnection,
   sendTagsByTarget,
   tagDeliveryLine,
   tagName,
@@ -3508,7 +3510,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
   // is not the last message then: the 👍 is offered only before it): its line reads the same connection.
   const ackSession = ackTarget?.author.kind === 'agent' && ackTarget.author.session ? ackTarget.author.session : null;
-  const ackWaiting = ackSession && ackTarget?.ack?.note_id && !ackTarget.ack.delivered_at && ackTarget.wakes === true ? ackTarget : null;
+  const ackWaiting = ackSession && ackTarget?.ack?.note_id && !ackTarget.ack.delivered_at && readsConnection(ackTarget.wakes, ackTarget.author.kind === 'agent' ? ackTarget.author.host : null) ? ackTarget : null;
   const recipientSession = replySession ?? (ackWaiting ? ackSession : null);
   const waitingOnWake = replyWaiting || (!replySession && ackWaiting !== null);
   // How that session is connected now ("Queued", "Sending", Send now), and, for compose, whether it
@@ -3526,7 +3528,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
-  const waitingTags = lastTags.filter((t) => t.wakes && !t.delivery).map((t) => t.session);
+  const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
   const tagLines = lastTags.map((tag) => {
     const name = tagName(tag, ownerHost, replySession);
@@ -5141,18 +5143,15 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
                     <li data-tag-line={replySession ?? ''} data-delivery={delivered.state} data-owner="">
                       <HostMark host={ownerHost} agent={replySession} />
-                      {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <span className="ib-dl-text">{delivered.text}</span>}
-                      {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                      {delivered.sendNow && (
-                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
-                          Send now
-                        </button>
-                      )}
+                      <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={ownerLineName} />}>
+                        {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+                        {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}
+                      </DeliveryLineText>
                     </li>
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
                         <HostMark host={tag.host} agent={tag.session} />
-                        {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <span className="ib-dl-text">{line.text}</span>}
+                        {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
                         {line.sendNow && (
                           <button
                             type="button"
@@ -5190,28 +5189,17 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 )}
                 {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
                   // tabIndex -1: Send to another session puts focus here once it moved the message.
-                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} tabIndex={-1}>
-                    <span className="ib-dl-main">
-                      <Icon
-                        name={delivered.state === 'undelivered' ? 'warn' : delivered.ended || delivered.state === 'queued' ? 'clock' : delivered.state === 'sending' ? 'send' : 'check'}
-                        size={14}
-                      />
-                      <span className="ib-dl-text">{delivered.text}</span>
-                    </span>
-                    {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                    {delivered.sendNow && (
-                      <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
-                        <button
-                          type="button"
-                          className="ib-sendnow"
-                          data-send-now=""
-                          disabled={sendingNow}
-                          onClick={() => void sendNow()}
-                        >
-                          Send now
-                        </button>
-                      </Tip>
-                    )}
+                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
+                    <DeliveryLineText line={delivered} icon>
+                      {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+                      {delivered.sendNow && (
+                        <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
+                          <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
+                            Send now
+                          </button>
+                        </Tip>
+                      )}
+                    </DeliveryLineText>
                     {restart && <RestartLine note={restart} name={restartName} />}
                   </div>
                 )}

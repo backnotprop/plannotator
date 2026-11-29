@@ -618,6 +618,7 @@
       "InboxDeliveryReason.handed",
       "InboxDeliveryReason.idle",
       "InboxDeliveryReason.inbox_off",
+      "InboxDeliveryReason.link",
       "InboxDeliveryReason.next_turn",
       "InboxDeliveryReason.reads",
       "InboxDeliveryReason.sending_now",

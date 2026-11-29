@@ -167,6 +167,12 @@ export interface InboxRecipientConnection {
    * away or an Inbox restart starts the clock again. Additive.
    */
   waits: Record<string, { since: string; auto_since: string | null }>;
+  /**
+   * An agy CLI conversation that has not handed its agent API over: the
+   * command its agent runs once (`plannotator inbox antigravity`). The line
+   * says so, with Copy (reason `link`). Absent otherwise. Additive.
+   */
+  link_command?: string;
 }
 
 /** The server's clock for one item waiting on a busy session (ms). */
@@ -422,6 +428,8 @@ export function createInboxLiveSessions(options: {
   sessionOff?: (session: string) => boolean;
   /** The items of a session the Inbox wakes itself that may not have reached it (a `codex queue` that ran out of time). */
   uncertainItemsOf?: (session: string) => string[];
+  /** An agy CLI conversation nothing wakes until its agent hands over: the command it runs once; null otherwise. */
+  linkCommandOf?: (session: string) => string | null;
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
   onLabel?: (session: string, label: string | null, title: string | null) => void;
@@ -1200,6 +1208,9 @@ export function createInboxLiveSessions(options: {
     const polls = options.pollsItself?.(asked) ? { polls: true as const } : {};
     if (!stand) {
       if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
+      // An agy CLI conversation that has not handed over: its line says what links it (the rule reads only that).
+      const link = options.linkCommandOf?.(asked) ?? null;
+      if (link) return { ...wakeOnlyConnection(), link_command: link };
       // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
       const far = options.farConnection?.(asked) ?? null;
       return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
@@ -1240,11 +1251,14 @@ export function createInboxLiveSessions(options: {
   };
 
   /** The fields a list row's delivery reads (`InboxStore.setDeliveryPresence`): `connectionOf` without its plugin checks. */
-  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true } | null => {
+  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true; link_command?: string } | null => {
     const entry = standInOf(session)?.entry;
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
     if (!entry) {
       if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...wakeOnlyOff(session), ...polls };
+      // As `connectionOf`: the row's tooltip is then the thread's link line word for word.
+      const link = options.linkCommandOf?.(session) ?? null;
+      if (link) return { busy: null, send_now: false, link_command: link };
       return options.farConnection?.(session) ?? null;
     }
     return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...(entry.inboxOff === true ? { inbox_off: true as const } : {}), ...polls };
