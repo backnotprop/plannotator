@@ -419,6 +419,13 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "off" || args[1] === "on")) {
+    const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+    process.exit(await runInboxOffCommand(args[1], args.slice(2), inboxOffDeps()));
+  }
+}
 // `plannotator inbox antigravity`: an Antigravity CLI conversation hands its agent API to the Inbox (inbox-antigravity-command.ts).
 {
   const args = rawArgs;

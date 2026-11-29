@@ -53,7 +53,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { isAskAiChild } from "@plannotator/shared/child-env";
 import { isNewerStableVersion } from "@plannotator/shared/update-check";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { INBOX_OFF_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, inboxOffArgument } from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn, markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import {
   acquireInboxStartLock,
@@ -916,7 +916,13 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--open") {
       open = true;
       const next = args[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
+      const word = inboxOffArgument(next);
+      if (word && args.length === 2) {
+        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+        process.exit(await runInboxOffCommand(word, [], inboxOffDeps()));
+      }
+      if (next === "") i++;
+      else if (next !== undefined && !next.startsWith("--")) {
         thread = inboxThreadRef(next);
         if (!thread) usageError(`--open takes a thread id, a message id or a #thread= link, not ${next}`);
         i++;

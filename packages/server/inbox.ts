@@ -255,6 +255,7 @@ import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { createInboxSessionsOff } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -1944,6 +1945,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await antigravityWake.wakes(host, session, meta)),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
+    sessionOff: (session) => live.inboxOff(session) || sessionsOff.isOff(session),
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
@@ -5183,6 +5185,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const piPinned = createPiPinReader(agentEnvironment);
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
   const openCodeSpec = createOpenCodeSpecReader(agentEnvironment);
+  const sessionsOff = createInboxSessionsOff({
+    dataDir,
+    statusOf: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session),
+    apply: (session, off) => live.markOff(session, off),
+  });
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     // A session tagged in from another computer (inbox-far-tags.ts).
@@ -5213,6 +5220,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? cloudWake.status(session),
     pollsItself: (session) => cloudPollsItself(session),
+    sessionOff: (session) => sessionsOff.isOff(session),
     uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session)],
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -5256,7 +5264,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     deliver: (session, text) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item) => withdrawnTidy(item),
+    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
     // A Codex thread T3 Code runs: its items go into the T3 thread with T3's own `t3` command (inbox-t3-local.ts).
     t3: t3Local,
     route: noteT3Route,
@@ -5273,7 +5281,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item) => withdrawnTidy(item),
+    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
     ...options.qwenWake,
   });
 
@@ -5283,7 +5291,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
-    skip: (item) => withdrawnTidy(item),
+    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
     ...options.antigravityWake,
   });
 
@@ -5314,7 +5322,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item, session) => withdrawnTidy(item) || t3ModDelivers(item, session),
+    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session) || t3ModDelivers(item, session),
     local: t3Local,
     route: noteT3Route,
     ...options.t3Wake,
@@ -6603,6 +6611,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const target = windows.lastUsed();
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
+      }
+      if (path === "/api/inbox/control/session-off") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = (await req.json().catch(() => null)) as { session?: unknown } | null;
+        if (typeof body?.session !== "string" || !body.session) return json({ error: "Name the session." }, 400);
+        const off = sessionsOff.refresh(body.session);
+        if (!off) for (const wake of [codexWake, qwenWake, t3Wake, antigravityWake]) void wake.sweep();
+        return json({ off });
       }
       // `plannotator inbox link`: offer, link, unlink and list linked machines (inbox-machines.ts).
       if (path.startsWith("/api/inbox/control/machines")) {
@@ -9344,6 +9360,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     combine.close();
     codexWake.stop();
     qwenWake.stop();
+    sessionsOff.stop();
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();

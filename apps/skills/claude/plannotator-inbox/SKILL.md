@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 ## Inbox address
 
-!`plannotator inbox --open`
+!`plannotator inbox --open $ARGUMENTS`
 
 ## Using the Inbox
 
@@ -26,6 +26,8 @@ The Plannotator Inbox is one window on this computer where you leave the person 
 - The `plannotator` skill, where you have it, has more.
 
 ## Your task
+
+If the output says the Plannotator Inbox is off or back on for this session, tell the person its first line and follow its second instead of the steps here.
 
 The output above is the Plannotator Inbox's address; it opened in the person's browser unless the output says why not. Tell them the address in one sentence, with that reason when there is one. If the output is an error, tell them what it says; `Unknown inbox option: --open` means their Plannotator is older than this command (update with `plannotator update`, or run `plannotator inbox` in a terminal).
 
