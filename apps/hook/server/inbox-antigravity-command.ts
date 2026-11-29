@@ -76,6 +76,15 @@ function ancestorsArgv(startPid: number, maxDepth = 12): AgyAncestor[] {
   return out;
 }
 
+/**
+ * Whether an agy print run (`agy -p`) is above process `pid`, as this command refuses one: the stdio shim asks it
+ * (its MCP client is that agy) so a print run is never told to hand over. Never on Windows (no `ps`).
+ */
+export function agyPrintRunAbove(pid: number, ancestors: (start: number) => AgyAncestor[] = ancestorsArgv): boolean {
+  if (process.platform === "win32") return false;
+  return ancestors(pid).some((one) => agyArgsPrint(one.args));
+}
+
 export async function runInboxAntigravityCommand(
   args: readonly string[],
   options: {

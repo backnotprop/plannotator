@@ -14,10 +14,12 @@ import {
   INBOX_ANTIGRAVITY_OUTSIDE_TEXT,
   INBOX_ANTIGRAVITY_PRINT_TEXT,
   agyArgsPrint,
+  agyPrintRunAbove,
   runInboxAntigravityCommand,
   type AgyAncestor,
 } from "./inbox-antigravity-command";
-import { fillInboxToolArguments } from "./inbox-mcp-shim";
+import { antigravityPrintRun } from "@plannotator/core/inbox-types";
+import { fillInboxToolArguments, markAgyPrintRun } from "./inbox-mcp-shim";
 
 const CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
 const TOKEN = "7b46aaaa-bbbb-cccc-dddd-eeeeffff0000";
@@ -128,4 +130,27 @@ test("the shim files an Antigravity call as its conversation", () => {
   expect(call(meta)).toMatchObject({ agent_host: "antigravity", agent_session: CONVERSATION, agent_name: "Antigravity" });
   // A subagent's call is not its root conversation's: the shim's own session.
   expect(call({ ...meta, "antigravity.google/root_conversation_id": "6640fa39-c263-49df-b314-312ed85b242f" })).toMatchObject({ agent_session: "ses_OWN" });
+});
+
+test("the shim marks a CLI call from an agy print run, asking about the processes only for such a call", () => {
+  const cli = {
+    "antigravity.google/artifacts_dir": `/home/x/.gemini/antigravity-cli/brain/${CONVERSATION}`,
+    "antigravity.google/conversation_id": CONVERSATION,
+    "antigravity.google/root_conversation_id": CONVERSATION,
+  };
+  const app = { ...cli, "antigravity.google/artifacts_dir": `/home/x/.gemini/antigravity/brain/${CONVERSATION}` };
+  let asked = 0;
+  const marked = (meta: unknown, print: boolean) =>
+    antigravityPrintRun(
+      markAgyPrintRun({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_thread", arguments: {}, _meta: meta as Record<string, unknown> } }, () => (asked++, print)).params!._meta,
+    );
+  expect(marked(cli, true)).toBe(true);
+  expect(marked(cli, false)).toBe(false);
+  expect(asked).toBe(2);
+  expect(marked(app, true)).toBe(false);
+  expect(marked({}, true)).toBe(false);
+  expect(asked).toBe(2);
+  // Read from the processes above, as the hand-over command reads them.
+  expect(agyPrintRunAbove(1, () => [{ pid: 2, args: ["plannotator", "inbox", "mcp"] }, { pid: 3, args: ["/u/.local/bin/agy", "-p", "fix it"] }])).toBe(process.platform !== "win32");
+  expect(agyPrintRunAbove(1, () => AGY)).toBe(false);
 });

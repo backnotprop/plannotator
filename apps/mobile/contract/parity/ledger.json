@@ -18462,6 +18462,7 @@
         "enum:InboxDeliveryReason.ended",
         "enum:InboxDeliveryReason.handed",
         "enum:InboxDeliveryReason.idle",
+        "enum:InboxDeliveryReason.link",
         "enum:InboxDeliveryReason.next_turn",
         "enum:InboxDeliveryReason.reads",
         "enum:InboxDeliveryReason.sending_now",

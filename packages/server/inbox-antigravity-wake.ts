@@ -57,6 +57,7 @@ import {
   INBOX_ANTIGRAVITY_LINKS_FOLDER,
   antigravityConversationOfCall,
   antigravityLoopbackAddress,
+  antigravityPrintRun,
   isAntigravityConversationId,
   isAntigravityToken,
   type InboxAntigravityLink,
@@ -178,6 +179,11 @@ export interface InboxAntigravityWake {
   /** A send whose outcome is not known and not found in the transcript: saved for the agent's next read. */
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
+  /**
+   * Whether a reply waits only on this conversation's hand-over: its calls say it is an agy CLI conversation, not a
+   * print run (`agy -p`), with no hand-over file and no server found for it. False again once it hands over.
+   */
+  linkNeeded(session: string): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
   sweep(): Promise<void>;
@@ -644,9 +650,14 @@ export function createInboxAntigravityWake(options: {
   });
   void sweep();
 
+  /** Conversations whose last call came from an agy print run: it ends after its turn, so no hand-over links it. */
+  const printRuns = new Set<string>();
   const remember = (session: string, meta: unknown) => {
     const call = antigravityConversationOfCall(meta);
-    if (call && call.conversation === session && call.product) products.set(session, call.product);
+    if (!call || call.conversation !== session) return;
+    if (call.product) products.set(session, call.product);
+    if (antigravityPrintRun(meta)) printRuns.add(session);
+    else printRuns.delete(session);
   };
 
   return {
@@ -684,6 +695,8 @@ export function createInboxAntigravityWake(options: {
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
+    linkNeeded: (session) =>
+      products.get(session) === "cli" && !printRuns.has(session) && !found.has(session) && !dead.has(session) && !existsSync(linkPath(session)),
     canWake: () => clientFor(null) !== null,
     sweep,
     stop: () => {

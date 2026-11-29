@@ -84,8 +84,8 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords 
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { debugNote } from '../debugLog';
-import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { RestartLine } from './RestartNote';
+import { deliveryLine, handedItem, INBOX_LINK_COMMAND_COPY, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
+import { CopyCommand, RestartLine } from './RestartNote';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
@@ -5191,15 +5191,15 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 )}
                 {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
                   // tabIndex -1: Send to another session puts focus here once it moved the message.
-                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} tabIndex={-1}>
+                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
                     <span className="ib-dl-main">
                       <Icon
                         name={delivered.state === 'undelivered' ? 'warn' : delivered.ended || delivered.state === 'queued' ? 'clock' : delivered.state === 'sending' ? 'send' : 'check'}
                         size={14}
                       />
-                      <span className="ib-dl-text">{delivered.text}</span>
+                      <span className="ib-dl-text">{delivered.text}{delivered.command && <> <code className="ib-rl-wrap">{delivered.command}</code></>}</span>
                     </span>
-                    {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+                    {delivered.command && <CopyCommand text={delivered.command} label={INBOX_LINK_COMMAND_COPY.label} announcement={INBOX_LINK_COMMAND_COPY.announcement} />}{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                     {delivered.sendNow && (
                       <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
                         <button
