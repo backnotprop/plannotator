@@ -7,12 +7,13 @@ Decided by the owner, 2026-11-29, over several rounds of a throwaway prototype (
 - Small ticks at rest that grow inward on hover: "The tick needs to be smaller when I'm not hovering over it. Hovering over it … the ticks … grow inward a bit bigger."
 - Every strip between and around the Inbox panes from 8 px to 4 px (option "B · Every strip").
 - The rail centred in the white band between the thread's text and the pane's edge, without narrowing the thread: "the content rail now deserves a little bit more padding, it should be centered between the thread gap and the edge gap … This doesn't mean reduce the width of the thread. I'm not asking for that".
-- On a 200-entry thread drawn with 94 ticks the pane's full height: "That's way too long." The rule asked for: never more than 24 ticks, 12 px apart, placed as on a short thread; past 24 entries neighbours merge evenly; a merged card shows the first entry and "First of N messages here", its jump goes to that entry, and the accent tick is the merged tick holding the current entry.
+- On a 200-entry thread drawn with 94 ticks the pane's full height: "That's way too long." (The cap that answers it is under "Built" below: the owner was told "about 24 ticks" and has not yet said yes to the number.)
 - The owner has seen the resting and hover pictures (light and dark) of the built rail.
 
 ## Built, words awaiting the owner's yes
 - The entry rule: each message the person sent and each agent message with a question or an action item, only where the thread draws it as a message (no routine runs, no hidden permission answers, nothing Reviews leaves out).
 - The card's words: the person's first typed line (else the pick, else the files' names, else "Your message"); "You picked: …", "Your pick for “…”" (with ": <pick>" after it when words lead), "Open", "Done", "Can't do it", "Skipped", "Set aside", "Closed", "Replaced", "Answered in your reply"; "First of N messages here"; on the person's card the start of the agent's next reply (at most 180 characters) and that reply's files on the last line.
+- The cap: never more than 24 ticks, 12 px apart, placed as on a short thread; past 24 entries neighbours merge evenly; a merged card shows the first entry and "First of N messages here", its jump goes to that entry, and the accent tick is the merged tick holding the current entry.
 - The 80 px reading line for "you are here".
 - The exact sizes: 6 px at rest; 16, 12, 9, 7 px grown; 2 px from the text; a 30 px strip at the text's edge (also in full screen); 120 ms ease-out; 12 px between ticks, down to 8 px only when the view is too short for 24.
 - The keys: plain Up and Down between ticks while one has focus, Escape hides the card; a focus ring on the focused tick.

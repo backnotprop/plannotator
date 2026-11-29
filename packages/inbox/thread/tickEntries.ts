@@ -138,7 +138,7 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
         return;
       }
       const next = nextAgent[index];
-      const reply = next ? firstWords(next.body, REPLY_CHARS) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
+      const reply = next ? firstWords(next.body, REPLY_CHARS, REPLY_CHARS * 2) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
       entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', sub: reply || null, carried: carriedBy(next) });
       return;
     }
