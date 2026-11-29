@@ -65,7 +65,7 @@
 .ib-grid-w [data-bad] { color: var(--ib-ref-closed); }
 
 /* Hide: the list rows' hover action (`.ib-ract`), over the line's right end, on pointing or keyboard focus. */
-.pn-inbox .ib-grid-ln > .ib-grid-hide { right: 8px; height: 26px; z-index: 3; }
+.pn-inbox .ib-grid-ln > .ib-grid-hide { top: 1px; transform: none; right: 8px; height: 26px; z-index: 3; }
 .ib-grid-ln:has(:focus-visible) > .ib-grid-hide { display: inline-flex; }
 @media (hover: hover) {
   .ib-grid-ln:hover > .ib-grid-hide { display: inline-flex; }
