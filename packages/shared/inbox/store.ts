@@ -8341,7 +8341,7 @@ export class InboxStore {
   settleLaunch(
     messageId: string,
     outcome:
-      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }
+      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
       | { clone: InboxLaunchClone; made_inode?: string | null },
@@ -8369,7 +8369,7 @@ export class InboxStore {
    * while it started was addressed to the placeholder: it moves too (one snapshot each), so the T3 wake sends it like
    * any later reply. Other starts leave such a reply where it is, as before (their session takes its placeholder's).
    */
-  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }): InboxMessage {
+  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }): InboxMessage {
     const placeholder = message.to?.session ?? null;
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
@@ -8384,10 +8384,14 @@ export class InboxStore {
     };
     this.appendMessage(next, at);
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
-    if (outcome.delivered === true && placeholder?.startsWith("launch:") && placeholder !== outcome.to.session) {
+    // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
+    // or to the chat's Orca id goes to that session too, but what another connection holds now.
+    const from = outcome.rebind === true ? new Set([placeholder, `launch:${message.launch!.id}`].filter((s): s is string => !!s && s !== outcome.to.session)) : outcome.delivered === true && placeholder?.startsWith("launch:") && placeholder !== outcome.to.session ? new Set([placeholder]) : null;
+    if (from) {
       for (const later of this.threadMessages(message.thread_id)) {
         if (later.id === message.id || later.author.kind !== "person" || later.delivery || later.launch) continue;
-        if (later.to?.session !== placeholder) continue;
+        if (!later.to || !from.has(later.to.session)) continue;
+        if (outcome.rebind === true && this.handover.handedTo(later.to.session).includes(later.id)) continue;
         const { t3_wait: _wait, ...rest } = later;
         this.appendMessage({ ...rest, to }, this.stamp());
       }

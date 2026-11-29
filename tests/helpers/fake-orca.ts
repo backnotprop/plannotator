@@ -33,8 +33,19 @@ export interface FakeOrcaState {
   repos: { id: string; displayName: string; path: string }[];
   /** `agent launch` answers with this refusal code instead. */
   refuseLaunch?: string;
-  /** The chats and terminal agents Orca knows, by their Orca session id; `open`: open in a workspace now. */
-  chats?: Record<string, { kind: "chat" | "terminal"; open: boolean }>;
+  /** The chats and terminal agents Orca knows, by their Orca session id; `open`: open in a workspace now; `state`: its place's (AgentStatusState, src/shared/agent-status/contracts/agent-status-types.ts), "done" when absent. */
+  chats?: Record<string, { kind: "chat" | "terminal"; open: boolean; state?: "working" | "blocked" | "waiting" | "done" }>;
+  /** The chats `agent launch` made, by its `--retry-launch` id (kept by the stand-in). */
+  made?: Record<string, string>;
+  /** Launches made with no `--retry-launch` (each a new chat). */
+  unkeyed?: number;
+  /** The next this many `agent launch` calls make the chat, then lose the reply (`loseAs`: Orca's "outcome unknown" error, "hang": no answer, "garbage": no JSON). */
+  loseReply?: number;
+  loseAs?: "unknown" | "hang" | "garbage";
+  /** `orca status` answers after this many ms. */
+  statusDelayMs?: number;
+  /** `result.prompt.outcome` of a launch (agent-launch-intent.ts); "journaled" when absent. */
+  promptOutcome?: "not-delivered" | "unconfirmed";
   /** `orchestration send` answers with this refusal code instead. */
   refuseSend?: string;
 }
@@ -63,10 +74,13 @@ const argv = process.argv.slice(2);
 appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ argv, env: Object.keys(process.env).sort(), cwd: process.cwd() }) + "\n");
 const state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
 const out = (body, code = 0) => { console.log(JSON.stringify(body, null, 2)); process.exit(code); };
+let hanging = false;
 const refuse = (code, message) => out({ id: "x", ok: false, error: { code, message } }, 1);
 const flag = (name) => { const at = argv.indexOf("--" + name); return at >= 0 ? argv[at + 1] : undefined; };
 const command = argv.filter((a) => !a.startsWith("--")).slice(0, 2).join(" ");
 if (command === "status") {
+  // A slow Orca: the answer comes after this long (a wait, not a busy loop).
+  if (state.statusDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.statusDelayMs);
   out({ id: "x", ok: true, result: { app: { running: state.running, pid: state.running ? 1 : null }, runtime: { state: state.running ? "ready" : "not_running", reachable: state.running, runtimeId: state.running ? "r1" : null }, graph: { state: state.running ? "ready" : "not_running" } }, _meta: { runtimeId: "r1" } });
 }
 if (!state.running) refuse("runtime_unavailable", "Orca isn't running right now.");
@@ -84,14 +98,38 @@ if (argv[0] === "agent" && argv[1] === "launch") {
   const worktree = flag("worktree") ?? "";
   if (!worktree.startsWith("path:") || !state.repos.some((r) => r.path === worktree.slice(5))) refuse("selector_not_found", "No workspace matches " + worktree);
   if (state.refuseLaunch) refuse(state.refuseLaunch, "Orca said no.");
-  out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId: "${FAKE_ORCA_SESSION}", handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: { delivery: "submit", outcome: "journaled", messageId: "m1" }, operationId: "op-1" }, _meta: { runtimeId: "r1" } });
+  // --retry-launch: the id's form (agent-launch-request.ts, parseAgentSessionOperationTimestamp), and each id runs at
+  // most once: a later call gets the recorded answer (agent-launch-replay.ts). Without one, every call makes a chat.
+  const op = flag("retry-launch");
+  if (op !== undefined && !/^\d{13}-[0-9a-f]{32}$/.test(op)) refuse("invalid_argument", "Malformed --retry-launch operation ID");
+  state.made = state.made || {};
+  let sessionId = op !== undefined ? state.made[op] : undefined;
+  if (sessionId === undefined) {
+    const count = Object.keys(state.made).length + (state.unkeyed || 0);
+    sessionId = count === 0 ? "${FAKE_ORCA_SESSION}" : "${FAKE_ORCA_SESSION}-" + (count + 1);
+    if (op !== undefined) state.made[op] = sessionId;
+    else state.unkeyed = (state.unkeyed || 0) + 1;
+    state.chats = { ...(state.chats || {}), [sessionId]: { kind: "chat", open: true } };
+    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+  }
+  // The chat is made; the reply then is lost (agent-launch-recovery.ts's wrapped error), or never comes.
+  const lose = state.loseReply || 0;
+  if (lose > 0) {
+    state.loseReply = lose - 1;
+    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+    if (state.loseAs === "garbage") { console.log("Error: socket hang up"); process.exit(1); }
+    if (state.loseAs !== "hang") out({ id: "x", ok: false, error: { code: "agent_session_operation_unknown", message: "Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted.", data: { launchOutcome: "unknown", retrySafe: true, operationId: op } } }, 1);
+    // "hang": no answer at all (the Inbox's time limit ends it).
+    hanging = true;
+    setTimeout(() => process.exit(0), 60000);
+  } else out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId, handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: state.promptOutcome === "not-delivered" || state.promptOutcome === "unconfirmed" ? { delivery: "submit", outcome: state.promptOutcome } : { delivery: "submit", outcome: "journaled", messageId: "m1" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
 }
 const chatOf = (address) => (address && address.startsWith("orca_session_id:") ? (state.chats || {})[address.slice(16)] : undefined);
 if (argv[0] === "agent" && argv[1] === "show") {
   const address = argv.slice(2).find((a) => !a.startsWith("--"));
   const chat = chatOf(address);
   if (!chat) refuse("agent_not_found", "No agent " + address);
-  out({ id: "x", ok: true, result: { orcaSessionId: address.slice(16), kind: chat.kind, places: chat.open ? [{ orcaSessionId: address.slice(16), kind: chat.kind, agent: "claude", state: "done", worktreeId: "wt-1", workspace: "shop", paneKey: "p1", title: null, lastAssistantMessage: null, updatedAt: 1 }] : [] }, _meta: { runtimeId: "r1" } });
+  out({ id: "x", ok: true, result: { orcaSessionId: address.slice(16), kind: chat.kind, places: chat.open ? [{ orcaSessionId: address.slice(16), kind: chat.kind, agent: "claude", state: chat.state || "done", worktreeId: "wt-1", workspace: "shop", paneKey: "p1", title: null, lastAssistantMessage: null, updatedAt: 1 }] : [] }, _meta: { runtimeId: "r1" } });
 }
 if (argv[0] === "orchestration" && argv[1] === "send") {
   const allowed = new Set(${JSON.stringify(["to", "chat", "item", "file", "on", "on-client", "run", "from", "subject", "body", "body-file", "type", "priority", "thread-id", "payload", "task-id", "dispatch-id", "dispatch-capability", "retry-request", "outcome", "files-modified", "report-path", "phase", "json", "full", "environment"])});
@@ -106,7 +144,7 @@ if (argv[0] === "orchestration" && argv[1] === "send") {
   appendFileSync(join(dir, "mail.jsonl"), JSON.stringify({ to: flag("to"), from: flag("from"), subject: flag("subject"), body }) + "\n");
   out({ id: "x", ok: true, result: { messageId: "msg_" + Date.now() }, _meta: { runtimeId: "r1" } });
 }
-refuse("invalid_argument", "Unknown command " + command);
+if (!hanging) refuse("invalid_argument", "Unknown command " + command);
 `;
 
 /** Writes the stand-in as `<binDir>/<name>` (`orca`, or Linux's `orca-ide`) and its state in `dir`. */

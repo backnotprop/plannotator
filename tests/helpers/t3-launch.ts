@@ -121,6 +121,8 @@ export interface T3LaunchOptions {
   /** The threads T3 already has in the project, newest first. */
   used?: FakeT3UsedThread[];
   startTimeoutMs?: number;
+  /** How long `orca agent launch` may take (the engine's `orcaStartTimeoutMs`). */
+  orcaStartTimeoutMs?: number;
   /** T3's MCP server answers `orchestrator_capabilities` with this (none: T3 lists nothing). */
   capabilities?: unknown;
   /** The token T3 issues (default: one the MCP stand-in takes). */
@@ -205,6 +207,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
       hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background), backgroundHost("pi", "Pi", background)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
+      ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
       ...(options.rex
         ? {
             rex: {

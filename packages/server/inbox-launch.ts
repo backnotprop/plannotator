@@ -233,6 +233,8 @@ interface Memo {
   endedAsking?: boolean;
   /** A T3 start the Inbox closed during, whose agent wrote since: its thread was looked for (`settleWritten`). */
   t3Settling?: boolean;
+  /** An Orca start the Inbox closed during: asked again under its launch id once in this Inbox. */
+  orcaReplayed?: boolean;
 }
 
 /** A host To offers: an agent of its own (every host but T3 Code's, which runs a launch's agent there). */
@@ -857,8 +859,10 @@ export function createInboxLaunch(options: {
     // A run its app says failed (an agent not signed in there) never reached the Inbox and won't: the line at once.
     const heard = host.connectWaitMs ? heardFrom(root) : null;
     if (heard === false && live && !live.busy) {
-      const ended = quietTurnEnded(host, launch, memo);
-      if (ended === "failed" || (ended && now() - Math.max(memo.startedAt, bootAt) >= host.connectWaitMs!)) live = null;
+      const due = now() - Math.max(memo.startedAt, bootAt) >= host.connectWaitMs!;
+      // Orca is asked (`orca agent show`) only once the line is due; T3 Code also earlier, for a run that failed.
+      const ended = due || host !== orca ? quietTurnEnded(host, launch, memo) : false;
+      if (ended === "failed" || (ended && due)) live = null;
     }
     // In Rex: the host has no word on it (Rex runs it); its Rex pane's status says when it waits on the person.
     const inRex = inboxLaunchInRex(launch);
@@ -888,6 +892,16 @@ export function createInboxLaunch(options: {
     const cut = host.interruptedStart && !launch.session_ref && !launch.error && !starting.has(launch.id) ? { code: "failed" as const, text: host.interruptedStart, at: launch.started_at } : null;
     // Its agent wrote in the thread since: that start made the thread, so it settles as started by itself.
     if (cut && host === t3) settleWritten(root, memo);
+    // In Orca, a cut start that reached `agent launch` is asked again under its own id (once per Inbox): Orca gives back
+    // the chat it made then, or starts it now if it never got the call. Never a second chat.
+    if (cut && host === orca && !memo.orcaReplayed && orca.replayable(launch.id)) {
+      memo.orcaReplayed = true;
+      startLog(launch.id, "The Inbox closed during this start: Orca is asked again under the same launch id");
+      queueMicrotask(() => {
+        const current = store.message(root.id);
+        if (current?.launch?.id === launch.id && !current.launch.session_ref && !current.launch.error && !current.launch.deleted_at && !starting.has(launch.id)) void run(current, host, true);
+      });
+    }
     return inboxRunOf({
       launch: cut ? { ...launch, error: cut } : launch,
       project,
@@ -1805,7 +1819,7 @@ ${result.text}`);
    * switch (Claude Code's words, `settingsState`) and the scratch root. Off, those rows are hidden, so nothing else is
    * read (no Claude settings, no login shell).
    */
-  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
+  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
     // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
     ...(options.platform === "win32" ? { unsupported: true } : {}),
     ...(enabled()
@@ -1832,7 +1846,8 @@ ${result.text}`);
           ...(t3Here ? { t3_here: t3Here.installed, t3_open: t3Here.open } : {}),
           t3_agents: hostList.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
           // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
-          ...(orcaHere ? { orca_here: orcaHere.installed, orca_open: orcaHere.open } : {}),
+          // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
+          ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}) } : {}),
           orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
         }
       : { enabled: false, full_permissions: false }),
@@ -1999,11 +2014,13 @@ ${result.text}`);
       // now if stale. Asked for any window of this Inbox, this computer's own or the tailnet's: a Send from either
       // starts in Rex here, and the row has to show where the person is for Rex to be chosen at all (a window on
       // this computer opened on its tailnet address too). Never for the device door (a phone's or a linked machine's read).
+      // Orca's command, and whether Orca answers `orca status`: asked first, so it runs beside the reads below, and
+      // waited on at most ORCA_SETTINGS_WAIT_MS (a slower answer reads as the last one), for the same read only.
+      const orcaAsked = !door && !ahead && enabled() ? orca.here() : undefined;
       const rexHere = !door && !ahead && enabled() ? (await options.rex?.appAttachedNow()) === true : undefined;
       // T3 Code's `t3` and its server, read from files: shown where Rex's row is, for the same reason (a Send from either window starts in T3 Code here).
       const t3Here = !door && !ahead && enabled() ? await t3.here() : undefined;
-      // Orca's command, and whether Orca answers it now (`orca status`, at most its read timeout), for the same read only.
-      const orcaHere = !door && !ahead && enabled() ? await orca.here() : undefined;
+      const orcaHere = await orcaAsked;
       return json({ launch: settingsState(rexHere, rexHere === false && options.rex?.shared?.() === true, t3Here, orcaHere) });
     }
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -2931,6 +2948,27 @@ ${result.text}`);
     /** A launched row with its run word, and a session blocked on a prompt placed in Stopped on you (through `rowDecorator`). */
     decorateLaunched<T extends InboxListRow>(row: T): T {
       return decorate(row, threadLaunch(row.thread_id) ?? null);
+    },
+
+    /**
+     * A Claude Code poll that named its Orca chat (INBOX_ORCA_CHAT_POLL_FIELD): the launch that started that chat
+     * moves its root, and what the person wrote to it since, to this session, as a background start's root is its
+     * session's (the chat's Claude reaches the Inbox as itself, never as the chat). Its mod, or the Orca wake while
+     * Orca has it asleep, then puts the message in as its next turn. Once per launch: a root already delivered, held
+     * by another connection, or moved before is left as it is.
+     */
+    orcaChat(session: string, chat: string | null): void {
+      if (!chat || !session) return;
+      for (const root of roots()) {
+        const launch = root.launch!;
+        if (launch.deleted_at || !inboxLaunchInOrca(launch) || launch.session_ref !== chat) continue;
+        if (root.to?.host !== orca.agent || root.to.session !== chat || root.delivery) continue;
+        if (store.handover.handedTo(chat).includes(root.id) || sessionHeld(session, launch.id)) continue;
+        store.settleLaunch(root.id, { to: { host: "claude-code", session }, session_ref: chat, rebind: true });
+        startLog(launch.id, `Orca chat ${chat}: its Claude Code session ${session} reached the Inbox; the message is that session's`);
+        log(`Inbox launch ${launch.id}: Orca chat ${chat} is Claude Code ${session}`);
+        options.onChange();
+      }
     },
 
     /**

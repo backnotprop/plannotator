@@ -5221,7 +5221,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,
-    onOrcaChat: (session, chat) => orcaWake.noteChat(session, chat),
+    onOrcaChat: (session, chat) => {
+      orcaWake.noteChat(session, chat);
+      // A chat the Inbox started in Orca: its launch's message becomes this session's (inbox-launch.ts `orcaChat`).
+      launch.orcaChat(session, chat);
+    },
     onPoll: (session, continues) =>
       agentFacesFile.link(session, () => [
         ...continues,
