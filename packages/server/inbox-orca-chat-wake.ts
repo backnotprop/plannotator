@@ -154,7 +154,7 @@ export function createInboxOrcaWake(options: {
     if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === CLAUDE && tag.wakes) ?? false;
     if (item.to) return item.to.host === CLAUDE;
     const asked = item.reply_to ? store.message(item.reply_to) : null;
-    return asked?.author.kind === "agent" && asked.author.host === CLAUDE && asked.author.session === session;
+    return asked?.author.kind === "agent" && asked.author.host === CLAUDE;
   };
   const keyOf = (itemId: string, session: string) => `${itemId}.${session}`;
   const uncertain = new Set<string>();
