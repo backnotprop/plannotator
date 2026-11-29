@@ -32,7 +32,7 @@ const inFile = (route: Route) => !!route.thread && (!!route.file || !!route.guid
 export function wallMarkFor(next: Route): Record<string, unknown> | undefined {
   const now = readRoute();
   const entry = wallEntry();
-  if (!entry || !inFile(now) || !inFile(next) || next.thread !== now.thread) return undefined;
+  if (!entry || next.artifacts || !inFile(now) || !inFile(next) || next.thread !== now.thread) return undefined;
   return { [FROM]: entry.from, [DEPTH]: entry.depth + 1 };
 }
 

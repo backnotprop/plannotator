@@ -421,3 +421,29 @@ test('a link inside a file opened from the Wall, to another attached file or to 
     await context.close();
   }
 });
+
+test("a file opened from the thread's own Artifacts grid, reached from a file opened on the Wall, closes back to that grid", async () => {
+  test.setTimeout(120_000);
+  const context = await world.browser.newContext({ ...DESKTOP, reducedMotion: 'reduce' });
+  for (const way of ['close', 'header', 'escape'] as const) {
+    const page = await context.newPage();
+    const { pane } = await openLinkingFromWall(page);
+    await page.locator('[data-artifacts-button]').click();
+    const grid = page.locator('[data-artifacts-view]');
+    await expect(grid).toBeVisible();
+    await grid.locator('[data-artifact-tile]').filter({ hasText: 'harbor-note-5.md' }).first().click();
+    await expect(pane).toHaveAttribute('data-attachment-pane', /.+/);
+    await expect(pane.getByRole('button', { name: 'Close harbor-note-5.md' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Back to Artifacts' })).toHaveCount(0);
+    await expect(page.locator('[data-file-back]')).not.toHaveText('Artifacts');
+    if (way === 'close') await pane.getByRole('button', { name: 'Close harbor-note-5.md' }).click();
+    else if (way === 'header') await page.locator('[data-file-back]').click();
+    else await page.keyboard.press('Escape');
+    await expect(pane).toHaveCount(0);
+    await expect(grid, `${way}: back on the thread's grid`).toBeVisible();
+    await expect(wallOf(page)).toHaveCount(0);
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has('artifacts')).toBe(true);
+    await page.close();
+  }
+  await context.close();
+});
