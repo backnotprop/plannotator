@@ -293,6 +293,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
   "POST grid/seen": "set",
+  // Grid's Hide and Unhide (inbox-grid-hidden.ts): each time keeps its larger value, so a held one lands as of then.
+  "POST grid/hidden": "set",
   "POST threads/:id/read": "set",
   "POST threads/:id/unread": "set",
   "POST threads/:id/mark-unread": "set",

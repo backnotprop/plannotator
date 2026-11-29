@@ -185,6 +185,22 @@
       "relay": true
     },
     {
+      "name": "POST grid/hidden",
+      "method": "POST",
+      "path": "grid/hidden",
+      "params": [],
+      "call": "postGridHidden",
+      "window": "/api/inbox/grid/hidden",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/read",
       "method": "POST",
       "path": "threads/{thread}/read",

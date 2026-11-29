@@ -59,9 +59,11 @@ export interface GridInputs {
   labels?: Readonly<Record<string, string>>;
   /** The look this sitting compares with, per thread (the page keeps the first it read; grid/gridSeen.ts). */
   seenOf: (row: InboxListRow) => InboxListRow['grid_seen'] | undefined;
+  /** The person hid the thread from Grid (its row's `grid_hidden`, or a Hide or Unhide on its way; grid/gridHide.ts). */
+  hiddenOf?: (row: InboxListRow) => boolean;
 }
 
-export function gridThreads({ sections, groups, machines, labels, seenOf }: GridInputs): GridThreadIn[] {
+export function gridThreads({ sections, groups, machines, labels, seenOf, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
   const rows = gridRows(sections);
   const find = agentFinder({ sections, groups, machines, labels });
   const agents = rows.map((row) => find(row));
@@ -112,6 +114,7 @@ export function gridThreads({ sections, groups, machines, labels, seenOf }: Grid
         pulls,
         steps: steps ? { done: steps.done, total: steps.total, doing: steps.doing, at: local(steps.at) } : null,
         seen: seen ? { through: seen.through - clock, at: seen.at - clock } : null,
+        hidden: hiddenOf(row),
       },
     ];
   });

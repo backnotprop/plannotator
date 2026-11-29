@@ -1,7 +1,8 @@
 /**
- * Grid (approval "inbox-agent-grid", 2026-11-24, round 3): one list of the
- * pieces of work agents carry, grouped Needs you, Moving, Not moving, Landed,
- * Not started and Dropped, each with a bar of its life and the bar in words.
+ * Grid (approval "inbox-agent-grid", 2026-11-24, round 3; the bars taken out
+ * 2026-11-29): one list of the pieces of work agents carry, grouped Needs you,
+ * Moving, Not moving, Landed, Not started and Dropped, each with its PR's state
+ * and how long it has been where it is ("Needs you 32 min", "Quiet 3 h").
  *
  * A piece of work is a thread with an agent, as the window's list already has
  * it (every linked computer's rows included), with the PRs put on it. A PR on
@@ -23,6 +24,9 @@
  * its own computer). An end older than 7 days that no look ever showed (work
  * that ended before Grid could show it) is not drawn.
  *
+ * A line the person hid (`GridThreadIn.hidden`) is in none of the groups,
+ * counts or the Since line: it is only in `hidden`, for good, until Unhide.
+ *
  * Room for round 4 (being drawn, not built): a Stale group is one more
  * `GridGroup` in `GRID_GROUPS` and one more branch in `gridPlace`; a per-line
  * action (Nudge) is one more `GridAction` kind on `GridLine.actions`.
@@ -42,14 +46,17 @@ export const GRID_GROUPS: readonly { id: GridGroup; heading: string; count: stri
   { id: "drop", heading: "Dropped", count: "dropped" },
 ];
 
-/** A piece of a bar: where the work was, from when to when (ms). */
+/** A piece of a line's life (the readout lists them with their times): where the work was, from when to when (ms). */
 export type GridPieceKind = "work" | "pr" | "wait" | "idle";
 export interface GridPiece {
   kind: GridPieceKind;
   from: number;
   to: number;
 }
-export const GRID_PIECE_NAMES: Readonly<Record<GridPieceKind, string>> = { work: "Working", pr: "PR", wait: "Needs you", idle: "Not moving" };
+export const GRID_PIECE_NAMES: Readonly<Record<GridPieceKind, string>> = { work: "Working", pr: "PR", wait: "Needs you", idle: "Quiet" };
+
+/** A line's PR state, as the list's row mark draws it: the PR still in play, else merged or closed. */
+export type GridPrState = "open" | "draft" | "merged" | "closed" | "unknown";
 
 export type GridDropWhy = "PR closed" | "agent ended" | "quiet 3 days";
 
@@ -126,6 +133,8 @@ export interface GridThreadIn {
   steps: GridStepsIn | null;
   /** The person's last look at this line (`through`: its last landing or drop that look showed; `at`: when), ms. */
   seen: { through: number; at: number } | null;
+  /** The person hid this line from Grid (kept with the thread on its own computer). */
+  hidden: boolean;
 }
 
 export interface GridLine {
@@ -133,6 +142,9 @@ export interface GridLine {
   name: string;
   /** The PR's number as shown beside the name (`#88`). */
   pr: string | null;
+  /** Its PRs as one mark: the state and how many (null: no PR). */
+  pull: { state: GridPrState; count: number } | null;
+  hidden: boolean;
   machine: string | null;
   agent: GridThreadIn["agent"];
   group: GridGroup;
@@ -163,8 +175,8 @@ export interface GridModel {
   counted: GridLine[];
   /** What left Grid in the last 7 days, newest first. */
   earlier: GridLine[];
-  /** The clock the bars share: `to` is now. */
-  span: { from: number; to: number };
+  /** The lines the person hid (wherever they would be), newest first. */
+  hidden: GridLine[];
 }
 
 const ms = (iso: string | null | undefined): number | null => {
@@ -186,15 +198,16 @@ function askWords(t: GridThreadIn): string | null {
 const inPlay = (state: GridPullIn["state"]) => state === "open" || state === "draft" || state === "unknown";
 
 /** A line's PRs as one: open while any is; else merged (any merged) or closed, ended at the last end. */
-function prsOf(pulls: readonly GridPullIn[]): { label: string | null; at: number | null; state: "open" | "merged" | "closed"; end: number | null; detail: GridLine["detail"] } | null {
+function prsOf(pulls: readonly GridPullIn[]): { label: string | null; at: number | null; state: "open" | "merged" | "closed"; mark: GridPrState; end: number | null; detail: GridLine["detail"] } | null {
   if (pulls.length === 0) return null;
   const starts = pulls.flatMap((p) => ms(p.added_at) ?? []);
   const at = starts.length > 0 ? Math.min(...starts) : null;
   const open = pulls.filter((p) => inPlay(p.state));
-  if (open.length > 0) return { label: open[0]!.label, at, state: "open", end: null, detail: detailOf(open) };
+  if (open.length > 0) return { label: open[0]!.label, at, state: "open", mark: open[0]!.state, end: null, detail: detailOf(open) };
   const merged = pulls.filter((p) => p.state === "merged");
   const ends = pulls.flatMap((p) => ms(p.read_at) ?? []);
-  return { label: (merged.at(-1) ?? pulls.at(-1)!).label, at, state: merged.length > 0 ? "merged" : "closed", end: ends.length > 0 ? Math.max(...ends) : null, detail: null };
+  const state = merged.length > 0 ? "merged" : "closed";
+  return { label: (merged.at(-1) ?? pulls.at(-1)!).label, at, state, mark: state, end: ends.length > 0 ? Math.max(...ends) : null, detail: null };
 }
 
 function detailOf(open: readonly GridPullIn[]): GridLine["detail"] {
@@ -206,7 +219,7 @@ function detailOf(open: readonly GridPullIn[]): GridLine["detail"] {
   return first.state === "draft" ? { words: "draft", bad: false } : null;
 }
 
-/** The bar: Working from the start, PR from when it was put on, and over them Needs you or Not moving to the end. */
+/** The line's pieces: Working from the start, PR from when it was put on, and over them Needs you or Quiet to the end. */
 function piecesOf(start: number, prAt: number | null, end: number, over: GridPiece | null): GridPiece[] {
   let pieces: GridPiece[] = prAt !== null && prAt < end ? [{ kind: "work", from: start, to: prAt }, { kind: "pr", from: prAt, to: end }] : [{ kind: "work", from: start, to: end }];
   if (over && over.to > over.from) {
@@ -264,6 +277,8 @@ export function gridPlaceTimed(t: GridThreadIn, now: number): { placed: GridPlac
     id: t.id,
     name: t.name,
     pr: pr?.label ?? null,
+    pull: pr ? { state: pr.mark, count: t.pulls.length } : null,
+    hidden: t.hidden,
     machine: t.machine,
     agent: t.agent,
     fresh: false,
@@ -395,17 +410,23 @@ export function createGridModel(): (threads: readonly GridThreadIn[], now: numbe
       if (entry.placed) placedAll.push(entry.placed);
     }
     held = next;
-    return assemble(placedAll, now, look);
+    return assemble(placedAll, look);
   };
 }
 
-function assemble(placed: readonly GridPlace[], now: number, look: number | null): GridModel {
+function assemble(placed: readonly GridPlace[], look: number | null): GridModel {
   const shown = new Map<GridGroup, GridLine[]>(GRID_GROUPS.map((g) => [g.id, []]));
   const earlier: GridLine[] = [];
   const counted: GridLine[] = [];
+  const hidden: GridLine[] = [];
   let mergedSince = 0;
   let droppedSince = 0;
   for (const { line, place } of placed) {
+    // Hidden for good: in no group, count or Since line, only in Hidden (new messages do not bring it back).
+    if (line.hidden) {
+      hidden.push(line);
+      continue;
+    }
     if (line.unseen && line.merged !== null) mergedSince++;
     if (line.unseen && line.dropped) droppedSince++;
     if (place === "shown") shown.get(line.group)!.push(line);
@@ -417,14 +438,13 @@ function assemble(placed: readonly GridPlace[], now: number, look: number | null
     return { id, lines: id === "move" ? byAgent(lines) : lines };
   });
   const counts = Object.fromEntries(groups.map((g) => [g.id, g.lines.length])) as Record<GridGroup, number>;
-  const width = look === null ? 6 * GRID_HOUR : Math.max(6 * GRID_HOUR, Math.min(12 * GRID_HOUR, now - look + 40 * GRID_MIN));
   return {
     groups: groups.filter((g) => g.lines.length > 0),
     counts,
     since: look !== null && mergedSince + droppedSince > 0 ? { at: look, merged: mergedSince, dropped: droppedSince } : null,
     counted,
     earlier: earlier.sort((a, b) => b.at - a.at),
-    span: { from: now - width, to: now },
+    hidden: hidden.sort((a, b) => b.at - a.at),
   };
 }
 
@@ -458,27 +478,29 @@ export function gridSpoken(length: string): string {
   return length.replace(/(\d) h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`).replace(/(\d) min\b/g, "$1 minutes").replace(/(\d) d\b/g, (_, n) => `${n} ${n === "1" ? "day" : "days"}`);
 }
 
-/** One piece of a line's words: its kind, its name, how long; `on`: where the work is now. */
-export interface GridSaid {
-  kind: GridPieceKind;
-  name: string;
+/** How long a line has been where it is: its word, the length, and whether that is "ago" (a landing, a drop, a plan). */
+export interface GridWaited {
+  word: string;
   length: string;
-  on: boolean;
+  ago: boolean;
 }
 
 /**
- * The bar in words, at most three pieces (two on a phone when there are more): the oldest are cut, and `cut` says so
- * (the line starts with "…"; the readout has them all). On a desktop line the pieces also have to fit `room`
- * characters, keeping two at least.
+ * A line's one state in words, where its bar was: "Needs you 32 min" (since it began to wait), "Working 2 h" (since it
+ * began), "Quiet 3 h" (since it last moved), "Planned 2 h ago", "Merged 3 h ago", "Dropped 3 h ago".
  */
-export function gridSaid(line: GridLine, options: { phone: boolean; room?: number } = { phone: false }): { cut: boolean; pieces: GridSaid[] } {
-  const all = line.pieces.map((p, i, list) => ({ kind: p.kind, name: GRID_PIECE_NAMES[p.kind], length: gridRounded(p.to - p.from), on: i === list.length - 1 && line.merged === null }));
-  let shown = options.phone && all.length > 3 ? all.slice(-2) : all.slice(-3);
-  const room = options.room ?? 50;
-  const width = (pieces: GridSaid[]) => pieces.reduce((n, p) => n + p.name.length + p.length.length + 4, pieces.length < all.length ? 3 : 0);
-  while (!options.phone && shown.length > 2 && width(shown) > room) shown = shown.slice(1);
-  return { cut: shown.length < all.length, pieces: shown };
+export function gridWaited(line: GridLine, now: number): GridWaited {
+  const since = (at: number, word: string, ago = false): GridWaited => ({ word, length: gridRounded(Math.max(0, now - at)), ago });
+  if (line.dropped) return since(line.dropped.at, "Dropped", true);
+  if (line.merged !== null) return since(line.merged, "Merged", true);
+  if (line.planned !== null) return since(line.planned, "Planned", true);
+  if (line.group === "you") return since(line.at, GRID_PIECE_NAMES.wait);
+  if (line.group === "quiet") return since(line.at, GRID_PIECE_NAMES.idle);
+  return since(line.at, GRID_PIECE_NAMES.work);
 }
+
+/** `gridWaited` as one string ("Needs you 32 min", "Merged 3 h ago"). */
+export const gridWaitedWords = (w: GridWaited): string => `${w.word} ${w.length}${w.ago ? " ago" : ""}`;
 
 /**
  * Landed's word, from when its work landed (local time, `offset`: minutes east of UTC at `now`, as `-getTimezoneOffset()`):
@@ -495,17 +517,4 @@ export function gridLandedWord(times: readonly number[], now: number, offset: nu
   if (hours(now) < 12 && hours(first) >= -6 && times.every((at) => hours(at) < 9)) return "overnight";
   if (hours(first) >= 0) return "today";
   return null;
-}
-
-/** The whole hours, local time, after `from` and before `to`: where the clock's ticks go (a :30 or :45 zone included). */
-export function gridHourTicks(from: number, to: number): number[] {
-  const out: number[] = [];
-  const at = new Date(from);
-  at.setMinutes(0, 0, 0);
-  if (at.getTime() <= from) at.setHours(at.getHours() + 1);
-  for (let guard = 0; at.getTime() < to && guard < 48; guard++) {
-    out.push(at.getTime());
-    at.setHours(at.getHours() + 1);
-  }
-  return out;
 }

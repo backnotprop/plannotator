@@ -8,8 +8,12 @@
  * - "seen" meaning anything but shown: a line counts only once it was on screen in a tab that shows, a line behind
  *   "N more" never does, and a look is kept with the thread on its own computer (a linked one's through its forward,
  *   on its own clock); a look made elsewhere (the row's `grid_seen`) counts here;
- * - a screen reader missing the states or the times (the bar stays hidden from it);
- * - a click that does not open the thread; on a phone, a tap that does not open the readout with Open thread.
+ * - a screen reader missing the states or the times;
+ * - a line without its PR state or how long it has been where it is;
+ * - the filter keeping lines it should not (No PR, Needs you), or the header's funnel not saying it is set;
+ * - Hide: a hidden line still shown, or brought back by new activity, or a hide not kept on the thread's own
+ *   computer (a linked one's through its forward, on its own clock); "Hidden N" not listing it with Unhide;
+ * - a click that does not open the thread; on a phone, a tap that does not open the readout with Open thread and Hide.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -249,9 +253,15 @@ test.skipIf(!hasDom)("on: every computer's work in its groups, the question unde
   expect(page.querySelector('[data-grid-counts]')!.textContent).toBe('1 needs you·2 moving');
   const asks = page.querySelector('[data-grid-line="msg_page"]')!;
   expect(asks.querySelector('.ib-grid-q')!.textContent).toBe('Keep the old page param?');
-  // The PR's words come from the row's summary: the PR piece, then the checks. Nothing was read for them.
+  // How long each has been where it is, where the bar was; the PR's state mark and number, from the row's summary,
+  // then its checks. Nothing was read for them.
+  expect(asks.querySelector('[data-grid-waited]')!.textContent).toBe('Needs you 32 min');
+  expect(asks.querySelector('[data-grid-pr]')).toBeNull();
   const rate = page.querySelector('[data-grid-line="msg_rate"]')!;
-  expect(rate.querySelector('.ib-grid-s')!.textContent).toContain('PR 37 min · tests running');
+  expect(rate.querySelector('[data-grid-pr]')!.getAttribute('data-grid-pr')).toBe('open');
+  expect(rate.querySelector('[data-grid-pr] [data-ref-state="open"]')).not.toBeNull();
+  expect(rate.querySelector('[data-grid-pr]')!.textContent).toBe('#418');
+  expect(rate.querySelector('[data-grid-waited]')!.textContent).toBe('Working 2 h · tests running');
   expect(asked).toEqual([]);
   // The linked computer's thread is here, moving by its own clock, and its readout names its computer.
   const farLine = page.querySelector('[data-grid-line="msg_push"]')!;
@@ -366,32 +376,127 @@ test.skipIf(!hasDom)('a look made on another device (the row\'s `grid_seen`) cou
   expect(host.querySelector('[data-grid-since]')!.textContent).toContain('1 merged');
 });
 
-test.skipIf(!hasDom)('a screen reader hears the states and the times; the bar stays hidden from it', async () => {
+test.skipIf(!hasDom)('a screen reader hears the state, the PR and how long; the readout gives the times', async () => {
   fakeScreen();
   requests();
   const { host } = mount({ on: true });
   await settle();
   const line = host.querySelector('[data-grid-line="msg_page"]')!;
   const name = line.querySelector<HTMLButtonElement>('.ib-grid-name')!;
-  expect(name.getAttribute('aria-label')).toBe('Pagination cursors. Needs you. Working 1.5 hours, Needs you 32 minutes. Keep the old page param?');
+  expect(name.getAttribute('aria-label')).toBe('Pagination cursors. Needs you 32 minutes. Keep the old page param?');
+  expect(host.querySelector('[data-grid-line="msg_rate"] .ib-grid-name')!.getAttribute('aria-label')).toBe('Rate limit the export. Moving. Pull request #418, open. Working 2 hours, tests running');
   const readout = document.getElementById(name.getAttribute('aria-describedby')!)!;
   expect(readout.closest('[aria-hidden="true"]')).toBeNull();
   expect(readout.textContent).toMatch(/\d{1,2}:\d{2}/);
-  expect(line.querySelector('.ib-grid-bar')!.getAttribute('aria-hidden')).toBe('true');
 });
 
-test.skipIf(!hasDom)('phone: a tap opens the readout under the line, with Open thread', async () => {
+/** Base UI opens a menu on the pointer's press, as a person's click does. */
+async function press(target: HTMLElement) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    target.click();
+  });
+  await settle();
+}
+const lineIds = (host: HTMLElement) => [...host.querySelectorAll('.ib-grid-list[aria-label="Work"] [data-grid-line]')].map((el) => el.getAttribute('data-grid-line'));
+
+test.skipIf(!hasDom)('the filter: No PR keeps the lines without one, Needs you the lines that need the person; the funnel says how many picks', async () => {
   fakeScreen();
-  requests();
+  const asked = requests();
+  const merged = row({ thread_id: 'msg_done', thread_name: 'Retry the webhook', section: 'quiet', sent: null, pulls: pr(77, 'merged', 120, 10) });
+  const { host } = mount({ on: true, rows: [...baseRows(), merged] });
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate', 'msg_push', 'msg_done']);
+  await press(host.querySelector<HTMLElement>('[data-grid-filter]')!);
+  const menu = document.querySelector('[data-grid-filter-menu]')!;
+  // Each pick says how many lines it would leave.
+  expect(menu.querySelector('[data-grid-filter-pull="none"]')!.textContent).toContain('2');
+  expect(menu.querySelector('[data-grid-filter-pull="merged"]')!.textContent).toContain('1');
+  await press(menu.querySelector<HTMLElement>('[data-grid-filter-pull="none"]')!);
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_push']);
+  expect(host.querySelector('[data-grid-filter-count]')!.textContent).toBe('1');
+  // With Needs you too: both must hold.
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-state="you"]')!);
+  expect(lineIds(host)).toEqual(['msg_page']);
+  // Has a PR and Needs you: nothing; the page says so and clears.
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-pull="none"]')!);
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-pull="any"]')!);
+  expect(lineIds(host)).toEqual([]);
+  expect(host.querySelector('[data-grid-filter-empty]')!.textContent).toContain('No threads match');
+  await press(host.querySelector<HTMLElement>('[data-grid-filter-empty] button')!);
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate', 'msg_push', 'msg_done']);
+  // The counts line is the whole page's, filtered or not; nothing was read or written.
+  expect(host.querySelector('[data-grid-counts]')!.textContent).toMatch(/^1 needs you·2 moving·1 landed/);
+  expect(asked).toEqual([]);
+});
+
+test.skipIf(!hasDom)('Hide: the line goes at once and stays gone, kept on its own computer; Hidden N lists it with Unhide', async () => {
+  fakeScreen();
+  const asked = requests();
+  const { host, put } = mount({ on: true });
+  await settle();
+  const hide = (id: string) => host.querySelector<HTMLButtonElement>(`[data-grid-line="${id}"] [data-grid-hide="hide"]`)!;
+  expect(hide('msg_rate').textContent).toBe('Hide');
+  await act(async () => hide('msg_rate').click());
+  await act(async () => hide('msg_push').click());
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page']);
+  expect(host.querySelector('[data-grid-counts]')!.textContent).toBe('1 needs you');
+  // Each to the thread's own computer: the linked one's through its forward, at a time on its own clock.
+  const posts = asked.filter((r) => r.url.includes('/grid/hidden'));
+  expect(posts.map((p) => p.url)).toEqual(['/api/inbox/grid/hidden', `/api/inbox/m/${MINI}/grid/hidden`]);
+  expect(posts[0]!.body).toEqual({ thread: 'msg_rate', hidden: true, at: expect.any(Number) });
+  const farAt = (posts[1]!.body as { at: number }).at;
+  expect(Math.abs(farAt - (Date.now() + MINI_AHEAD))).toBeLessThan(5_000);
+  // The list comes back saying so (and the thread moved again): still hidden.
+  act(() => put(baseRows().map((r) => (r.thread_id === 'msg_page' ? r : { ...r, grid_hidden: true, last_agent_at: ago(0), last_at: ago(0) }))));
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page']);
+  const door = host.querySelector<HTMLButtonElement>('[data-grid-hidden] > button')!;
+  expect(door.textContent!.trim()).toBe('Hidden 2');
+  await act(async () => door.click());
+  const unhide = host.querySelector<HTMLButtonElement>('[data-grid-hidden] [data-grid-line="msg_rate"] [data-grid-hide="unhide"]')!;
+  expect(unhide.textContent).toBe('Unhide');
+  await act(async () => unhide.click());
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate']);
+  expect(asked.filter((r) => r.url.includes('/grid/hidden')).at(-1)!.body).toEqual({ thread: 'msg_rate', hidden: false, at: expect.any(Number) });
+  // A hidden line is never sent as seen.
+  expect(seenPosts(asked).flatMap((p) => (p.body as { seen: { thread: string }[] }).seen.map((s) => s.thread))).not.toContain('msg_push');
+});
+
+test.skipIf(!hasDom)('Hide made on another device (the row\'s `grid_hidden`) hides it here; a refused hide puts the line back', async () => {
+  fakeScreen();
+  globalThis.fetch = (async () => new Response('{"error":"No such thread."}', { status: 404, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+  const { host } = mount({ on: true, rows: baseRows().map((r) => (r.thread_id === 'msg_push' ? { ...r, grid_hidden: true } : r)) });
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate']);
+  expect(host.querySelector('[data-grid-hidden] > button')!.textContent!.trim()).toBe('Hidden 1');
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-grid-line="msg_rate"] [data-grid-hide]')!.click());
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate']);
+});
+
+test.skipIf(!hasDom)('phone: a tap opens the readout under the line, with Open thread and Hide', async () => {
+  fakeScreen();
+  const asked = requests();
   const opened: string[] = [];
   const { host } = mount({ on: true, phone: true, opened });
   await settle();
   const line = () => host.querySelector('[data-grid-line="msg_page"]')!;
   expect(line().querySelector('[data-grid-readout]')).toBeNull();
+  expect(line().querySelector('[data-grid-hide]')).toBeNull();
   act(() => line().querySelector<HTMLButtonElement>('.ib-grid-name')!.click());
   expect(opened).toEqual([]);
   const readout = line().querySelector('[data-grid-readout]')!;
   expect(readout.textContent).toContain('Needs you');
-  act(() => readout.querySelector<HTMLButtonElement>('.ib-grid-ro-open')!.click());
+  act(() => readout.querySelector<HTMLButtonElement>('.ib-grid-ro-open:not([data-grid-hide])')!.click());
   expect(opened).toEqual(['msg_page']);
+  await act(async () => readout.querySelector<HTMLButtonElement>('[data-grid-hide="hide"]')!.click());
+  await settle();
+  expect(host.querySelector('[data-grid-line="msg_page"]')).toBeNull();
+  expect(asked.filter((r) => r.url.includes('/grid/hidden')).map((r) => r.body)).toEqual([{ thread: 'msg_page', hidden: true, at: expect.any(Number) }]);
 });

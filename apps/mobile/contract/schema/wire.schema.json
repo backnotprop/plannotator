@@ -4044,6 +4044,10 @@
           ],
           "additionalProperties": true
         },
+        "grid_hidden": {
+          "type": "boolean",
+          "const": true
+        },
         "steps_progress": {
           "type": "object",
           "properties": {
