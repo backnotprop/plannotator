@@ -1,3 +1,4 @@
+import { canvasSkill } from './canvas-skill';
 import { GRILL_ME_NOTE_TEXT, isGrillMeSkill } from './grill-me';
 import { createRoutineSkill } from './create-routine-skill';
 import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from './inbox-review';
@@ -34,8 +35,9 @@ export function composeInboxSkillsBlock(
   return grillMe ? `${block}\n\n${inboxSkillNoteSection(grillMe.name, GRILL_ME_NOTE_TEXT)}` : block;
 }
 
-export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, diagrams: boolean): SkillExportContent | undefined {
+/** `threadId`: the thread the message goes to, which `/canvas`'s text names (without one it has no text). */
+export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, diagrams: boolean, threadId?: string): SkillExportContent | undefined {
   if (ref.root !== INBOX_BUILTIN_SKILL_ROOT) return undefined;
-  const skill = inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name);
+  const skill = inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? canvasSkill(ref.name, threadId);
   return skill ? { content: skill.body, truncated: false, dir: '', path: '' } : undefined;
 }
