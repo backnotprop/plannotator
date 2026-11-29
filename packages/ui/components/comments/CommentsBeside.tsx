@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from '../../lib/utils';
+import { isImeCompositionKey } from '../../utils/commentSubmitKey';
 import {
   BESIDE_CARD,
   BESIDE_CARD_GAP,
@@ -177,9 +178,11 @@ export interface CommentsBesideProps {
   /** `arrangement="list"` only. The list in the margin needs `gutter` px kept free at the right of the scroll
    *  element, which the layout does not write itself: the host keeps it with a class, a custom property its own
    *  CSS turns into padding, or a wrapper of its own, never with inline `padding-right` on the scroll element.
-   *  `tight` says the tight mark is on the content's frame (the layout puts it there itself). Called before the
-   *  `resize` that goes with each change, with `{ gutter: 0, tight: false }` when the list needs no room (above
-   *  the text on a phone, no threads), on leaving the list and on unmount. Never called in `beside`. */
+   *  `tight` says the text gives up its side room (the layout puts the tight mark on the content's frame itself,
+   *  when there is one). Called before the `resize` that goes with each change, so a host that writes the room
+   *  into the document here is measured with it; with `{ gutter: 0, tight: false }` when the list needs no room
+   *  (above the text on a phone, no threads), on leaving the list and on unmount. Never called in `beside`, and
+   *  not again only because `scrollViewport` changed. */
   onRoomChange?(room: { gutter: number; tight: boolean }): void;
   /** The layout scrolls the page to a selected thread's words itself (`true`), so the host's viewer should not
    *  also centre them; `false` when it stops, and on unmount. */
@@ -323,8 +326,9 @@ const ThreadSlot = memo(function ThreadSlot({
  *
  * - Both arrangements, on the painted marks: `data-comment-anchor` on the
  *   first mark of each open thread, `data-comment-lit` (`near` or `active`)
- *   on the marks of the pointed-at and the selected thread, and in `sheet`
- *   mode `tabindex`, `role="button"` and `aria-label` on the first mark.
+ *   on the marks of the pointed-at and the selected thread, and `tabindex`
+ *   on the first mark (`-1`; in `sheet` mode `0`, with `role="button"` and
+ *   `aria-label`).
  * - Both arrangements, listeners and observers: a `ResizeObserver` and a
  *   `MutationObserver` on the scroll element (and one on its parent),
  *   `keydown` on the scroll element and, while a thread is selected,
@@ -470,7 +474,11 @@ export const CommentsBeside = memo(function CommentsBeside({
     litNow.current = want;
   }, []);
 
+  // The scroll element the layout holds now: a measure still queued for one it let go of (unmount, or another
+  // element) writes nothing, since nothing would take its writes back.
+  const holding = useRef<HTMLElement | null>(null);
   const sync = useCallback(() => {
+    if (holding.current !== scrollViewport) return;
     const current = live.current;
     const content = scrollViewport.querySelector<HTMLElement>(current.selectors.content);
     const surface = scrollViewport.querySelector<HTMLElement>(current.selectors.surface);
@@ -591,6 +599,14 @@ export const CommentsBeside = memo(function CommentsBeside({
   // A rail that is taken away, or replaced, is let go before the next one is asked.
   const askRail = rail.ask;
   useLayoutEffect(() => () => askRail(false), [askRail, scrollViewport]);
+
+  // Declared before the first measure below, which it lets through.
+  useLayoutEffect(() => {
+    holding.current = scrollViewport;
+    return () => {
+      holding.current = null;
+    };
+  }, [scrollViewport]);
 
   useLayoutEffect(() => {
     sync();
@@ -956,8 +972,7 @@ export const CommentsBeside = memo(function CommentsBeside({
     const fromList = performance.now() - pressedAt.current < PRESS_WINDOW_MS;
     const thread = live.current.open.find((entry) => entry.id === activeId);
     const wordless = thread === undefined || thread.anchorless === true;
-    // A thread placed at the top for want of marks is not waited on for them.
-    const atTop = thread?.placeAtTop === true;
+    // A `placeAtTop` thread is waited on like any other: its words may be painted a frame or two late.
     let tries = 0;
     let frame = 0;
     const settle = () => {
@@ -975,7 +990,6 @@ export const CommentsBeside = memo(function CommentsBeside({
         wordsIntoView(scrollViewport, mark, false);
         return;
       }
-      if (atTop) return;
       tries += 1;
       if (tries < 30) frame = requestAnimationFrame(settle);
     };
@@ -987,6 +1001,8 @@ export const CommentsBeside = memo(function CommentsBeside({
     if (activeId === null || sheet) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // An Escape that ends an input method's composition belongs to the field it was typed in.
+      if (isImeCompositionKey(event)) return;
       const target = event.target instanceof Element ? event.target : null;
       if (target !== null) {
         // The host's own element keeps the key.
@@ -995,8 +1011,12 @@ export const CommentsBeside = memo(function CommentsBeside({
         // A field in a card keeps it (its box closes). A field outside the cards does not: the page's own text
         // may be one, and Escape there lets go of the thread (focus stays in the field, see `focusBack`).
         if (inLayer && target.closest(EDITABLE) !== null) return;
-        // Inside a dialog or menu that is not the layout's it is theirs.
-        if (!inLayer && target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null) {
+        // Inside a dialog or menu that is not the layout's it is theirs (a native `<dialog>` has the role without
+        // the attribute).
+        if (
+          !inLayer &&
+          target.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null
+        ) {
           return;
         }
       }

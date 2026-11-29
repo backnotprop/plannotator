@@ -6,14 +6,14 @@
  * does not light its words; text that moves on a selection; a sheet opened or own scroll claimed before the page
  * was measured; a card laid over the text on a narrow page; a layout that flips every frame at the width where the
  * gutter's scrollbar takes the room back; a rail asked to close twice while it is closing, or a crash when the host
- * stops passing one; Escape kept by a field outside the cards, or taken from a card's field, a foreign dialog or an
- * element the host keeps it for; focus taken from a field; a press on the scrollbar that lets go of the card; focus
+ * stops passing one; Escape kept by a field outside the cards, or taken from a card's field, a foreign dialog (a
+ * native `<dialog>` too), an input method's composition or an element the host keeps it for; focus taken from a field; a press on the scrollbar that lets go of the card; focus
  * dropped to the page when the open thread is resolved; one thread's hover or selection drawing the other threads
  * again, or measuring the page again; a list out of the order of the words, or one that scrolls the page when the
  * words are already in view; a linked comment handed over twice, left waiting for words that are gone, or a
- * `placeAtTop` one sent to the list; the list arrangement writing padding, or not following the tight mark and the
- * `resize` that goes with it; and, for both arrangements, anything left on the host's document after unmount, or a
- * last `resize` sent before the document is back.
+ * `placeAtTop` one sent to the list or not waited for when its words are painted late; the list arrangement writing padding, or not following the tight mark and the
+ * `resize` that goes with it; and, for both arrangements, anything left on the host's document after unmount (also
+ * by a measure that runs after it), or a last `resize` sent before the document is back.
  *
  * Time: animation frames are a queue the tests run by hand (`flush`), so "nothing happened" is asserted after the
  * queue is empty, not after a sleep. Assertions compare strings, numbers and booleans, never elements.
@@ -439,6 +439,30 @@ async function key(target: Element, name: string): Promise<boolean> {
   return event.defaultPrevented;
 }
 
+/** Presses Escape on `target` as part of an input method's composition; says whether something used it. */
+async function composingEscape(target: Element, how: { isComposing?: boolean; keyCode?: number }): Promise<boolean> {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  if (how.isComposing !== undefined) Object.defineProperty(event, 'isComposing', { value: how.isComposing });
+  if (how.keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: how.keyCode });
+  await act(async () => {
+    target.dispatchEvent(event);
+  });
+  await flush();
+  return event.defaultPrevented;
+}
+
+/** Runs the animation frames that are due now, `turns` times, without running on until the queue is empty. */
+async function runFrames(turns: number): Promise<void> {
+  await act(async () => {
+    for (let turn = 0; turn < turns; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const due = frames;
+      frames = [];
+      for (const frame of due) frame.callback(performance.now());
+    }
+  });
+}
+
 async function press(target: Element, at: { clientX: number; clientY: number } = { clientX: 10, clientY: 10 }): Promise<void> {
   await act(async () => {
     target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, ...at }));
@@ -688,7 +712,11 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     await open({ threads, rail, overruledNow: () => openedByHand }, { marks, width: MIDDLE });
     expect(asked(rail)).toBe(true);
     const before = rail.asks.length;
+    // Flipped after the last render: only a measure that calls the function now can know it.
     openedByHand = true;
+    await measureAgain();
+    expect(rail.asks.slice(before).includes(true)).toBe(false);
+    expect(gaveWay).toBe(1);
     // Two measures in one frame: one from the new threads array, one from the page's size observer.
     await act(async () => {
       setThreads([...threads]);
@@ -771,6 +799,34 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
         box.remove();
       }
     }
+    // A native `<dialog>` has the role without the attribute.
+    for (const within of [document.body, scroller!]) {
+      const box = document.createElement('dialog');
+      box.setAttribute('open', '');
+      const inside = document.createElement('button');
+      box.appendChild(inside);
+      within.appendChild(box);
+      inside.focus();
+      expect(await key(inside, 'Escape')).toBe(false);
+      expect(selectedNow).toBe('c-cache');
+      box.remove();
+    }
+  });
+
+  test('an Escape that only ends an input method composition in the page text being written keeps the thread selected', async () => {
+    await open({ threads: three(), first: 'c-cache' }, { marks, width: WIDE });
+    await waitFor(() => expect(card('c-cache') !== null).toBe(true));
+    const text = scroller!.querySelector<HTMLElement>('[data-doc-text-root]')!;
+    text.setAttribute('contenteditable', 'true');
+    text.focus();
+    expect(await composingEscape(text, { isComposing: true })).toBe(false);
+    expect(selectedNow).toBe('c-cache');
+    // Safari's legacy sign of a composition key.
+    expect(await composingEscape(text, { keyCode: 229 })).toBe(false);
+    expect(selectedNow).toBe('c-cache');
+    // The same field, with the composition over: the key lets go of the thread.
+    expect(await key(text, 'Escape')).toBe(true);
+    expect(selectedNow === null).toBe(true);
   });
 
   test('a host that keeps Escape for its own element (`keepsEscape`) gets it untouched; any other Escape on the page still lets go of the thread', async () => {
@@ -1083,6 +1139,40 @@ describe.skipIf(!hasDom)('the comments list in the margin', () => {
     expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
   });
 
+  test('a selected `placeAtTop` thread whose words are painted a few frames late is still waited for, and the text is scrolled to them', async () => {
+    await open({ threads: [thread('c-chart', { placeAtTop: true }), ...listThreads()], arrangement: 'list' }, { marks: listMarks, width: WIDE });
+    await waitFor(() => expect(order()).toEqual(['c-chart', 'c-teams', 'c-post']));
+    await act(async () => select('c-chart'));
+    await runFrames(2);
+    expect(scrolledTo).toEqual([]);
+    // The highlighter paints its words before the third frame.
+    const mark = document.createElement('mark');
+    mark.setAttribute('data-bind-id', 'c-chart');
+    mark.textContent = 'words of c-chart';
+    mark.getBoundingClientRect = () => rect(20, 760, 80, 20);
+    scroller!.querySelector('[data-doc-text-root]')!.appendChild(mark);
+    await flush();
+    expect(selectedNow).toBe('c-chart');
+    expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
+  });
+
+  test('a selected `placeAtTop` thread whose words never come stays at the top, the wait ends with no frame left asked for, and a later selection still scrolls to its words', async () => {
+    await open({ threads: [thread('c-chart', { placeAtTop: true }), ...listThreads()], arrangement: 'list' }, { marks: listMarks, width: WIDE });
+    await waitFor(() => expect(order()).toEqual(['c-chart', 'c-teams', 'c-post']));
+    await act(async () => select('c-chart'));
+    await flush();
+    expect(selectedNow).toBe('c-chart');
+    expect(order()[0]).toBe('c-chart');
+    expect(scrolledTo).toEqual([]);
+    const after = framesAsked;
+    await flush();
+    expect(framesAsked).toBe(after);
+    expect(frames.length).toBe(0);
+    await act(async () => select('c-post'));
+    await flush();
+    expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
+  });
+
   test('a page with no comment at all gets no list, nothing above the text and no room asked for', async () => {
     await open({ threads: [], arrangement: 'list' }, { marks: [], width: WIDE });
     await measureAgain();
@@ -1181,7 +1271,7 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
     scene: Scene,
     width: number,
     during: (other: HTMLDivElement) => Promise<void>,
-    options: { strict?: boolean } = {},
+    options: { strict?: boolean; afterUnmount?: () => Promise<void> } = {},
   ): Promise<void> {
     pageWidth = width;
     const rail = railNotes();
@@ -1222,6 +1312,7 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
       expect(watching > watchingBefore).toBe(true);
       const heard = seen.length;
       await unmount();
+      await options.afterUnmount?.();
       await flush();
       expect(document.body.innerHTML).toBe(before);
       // A host that heard of the gutter or the tight mark hears of their going once more, and then measures the
@@ -1278,6 +1369,32 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
 
   test('beside under a double mount (React StrictMode): the same, with nothing written twice or left from the first mount', async () => {
     await leavesNoTrace({ threads: three() }, MIDDLE, lightsAndTightens, { strict: true });
+  });
+
+  test('a measure that was already due when the layout unmounted, and runs after it, writes nothing back', async () => {
+    // A frame the browser runs before React's passive clean-up (an unmount in a transition): kept here by hand,
+    // since the clean-up takes it off the queue.
+    let due: Array<{ id: number; callback: FrameRequestCallback }> = [];
+    await leavesNoTrace(
+      { threads: three() },
+      MIDDLE,
+      async () => {
+        await lightsAndTightens();
+        const queued = frames.length;
+        for (const entry of observers) {
+          if (entry.targets.has(scroller!)) entry.callback([], entry as unknown as ResizeObserver);
+        }
+        due = frames.slice(queued);
+        expect(due.length).toBe(1);
+      },
+      {
+        afterUnmount: async () => {
+          await act(async () => {
+            for (const frame of due) frame.callback(performance.now());
+          });
+        },
+      },
+    );
   });
 
   test('beside on a page with no room: the button marks and the room made above the sheet are gone', async () => {
