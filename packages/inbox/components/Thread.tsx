@@ -11,7 +11,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
+import { INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSavedResume, inboxSessionlessSend, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import { StartedBy } from './StartedBy';
 import { earlierRunsLabel, RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
@@ -93,6 +93,8 @@ import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
 import { useHandoffUndo } from '../useHandoffUndo';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
+import { SavedLine } from '../compose/ResumeSession';
+import { ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { authorWithLabel, labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
@@ -141,7 +143,7 @@ import { removeAgentAction } from '../thread/removeAgent';
 import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
-import { isStartRow, replyStartOf } from '../thread/replyStart';
+import { isStartRow, replyStartsOf } from '../thread/replyStart';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
@@ -227,7 +229,7 @@ export { routeSendAnnotations, sendTargetsOf, type SendTarget };
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter }: ThreadPaneProps) {
+export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -252,8 +254,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const cloudName = [...thread.messages].reverse().find((m) => m.cloud_wake)?.cloud_wake?.name ?? null;
   const addresseeName = (host: string) => (isInboxCloudHost(host) && cloudName ? cloudName : hostName(host));
   const asker = startedTo ? addresseeName(startedTo.host) : threadAskerName(thread.messages);
-  // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts).
-  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch) ?? root;
+  // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts). A saved reply's Resume not taken yet is no launch here: the saved line speaks for it.
+  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch && !inboxSavedResume(m.launch)) ?? root;
   const launched = launchedAt.launch ?? null;
   // Launch is on for this thread (a launched thread whose read carries a run line).
   const launchOn = !!launched && runLine !== undefined;
@@ -292,7 +294,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           // A resting agent (no line) still runs in the background: Stop is offered then too.
           stop: inboxLaunchStops(!!launched.session_ref, runLine?.state ?? null, inboxLaunchRexUnstoppable(launched), inboxLaunchInT3(launched)) ? () => void launchAct(() => inboxApi.launchStop(launched.id, machine?.id ?? null)) : null,
           // On a phone too (owner ruling 2026-11-11: one person, the same app on every device).
-          remove: () => setConfirmDelete(true),
+          // None for a session it only resumed (`adopted_session`): the Inbox did not start it.
+          remove: launched.adopted_session ? null : () => setConfirmDelete(true),
         }
       : null;
   // Archived (resolved). What an agent wrote after the archive line behaves as
@@ -1066,7 +1069,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** The session the ended note and the choice are about: the words', else another this Send answers that ended. */
   const asking = endedOther ?? wordsAsking;
   const askerEnded = wordsEnded || endedOther !== null;
-  const replyStart = replyStartOf(useReplyLaunchBlock(!resolved && askerEnded, machine), thread, asking, !!machine && machine.state !== 'online');
+  const { start: replyStart, resume: replyResume } = replyStartsOf(useReplyLaunchBlock(!resolved && askerEnded, machine), thread, asking, !!machine && machine.state !== 'online');
   /** Each session whose replies the choice sends on: every one of this Send's sessions that ended. */
   const endedSends = new Set([...(wordsEnded && wordsAsking ? [wordsAsking.session] : []), ...otherSessions.filter((s) => !resolved && endedOthers.has(s.session)).map((s) => s.session)]);
   // Tags (approval "inbox-tag-agents"): who the person can tag with `@`, read while the reply box is open. In a
@@ -3584,19 +3587,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // No Send now because that session runs an older plugin than a restart loads (the "Steps" line,
   // owner approval "restart-warning"): only while the reply waits for a working session.
   const restart = delivered?.state === 'queued' && !last.deliver_now_at ? restartNote(recipientConnection) : null;
-  const restartName =
-    restart?.runtime === 'oh-my-pi'
-      ? 'Oh My Pi'
-      : lastTo
-        ? hostName(lastTo.host)
-        : repliedTo?.author.kind === 'agent' && repliedTo.author.host
-          ? hostName(repliedTo.author.host)
-          : asker;
-  const ownerLineName = lastTo
-    ? last.to
-      ? toName(last, last.to)
-      : hostName(lastTo.host)
-    : recipientName(repliedTo);
+  const restartName = restartNameOf(restart, lastTo, repliedTo, asker);
+  const ownerLineName = ownerLineNameOf(last, lastTo, repliedTo, toName, recipientName);
   const { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: sendHeld } = useSendNow(last.id, onChanged, loadPendingLive, loadTagConnections, footHeld.scope);
   const { takeBack, takeBackOf } = useThreadTakeBack({
     threadId: thread.thread_id,
@@ -3614,6 +3606,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     changed: onChanged, scope: footHeld.scope, typed: () => (boxRef.current.open ? boxRef.current.text : ''),
   });
   const takeBackLast = takeBackOf(last);
+  // A plain reply saved for a session that ended (or one its session will never deliver): Send to another session, and Resume where it can (compose/ResumeSession.tsx).
+  const savedFor = (delivered?.ended || delivered?.stuck || delivered?.inboxOff) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) ? askedSession : null;
+  const savedCard = !!savedFor && !!delivered?.ended && !shownRun && !t3Wait && !delivered.wait && tagLines.length === 0;
   const takingBack = (takeBack.state?.id === last.id && takeBack.state.busy) || (sendNowState?.id === last.id && sendNowState.busy) || sendHeld.now.waiting, sendingNow = takingBack; // one write for the reply at a time: Take back and Send now both busy while either is on its way (held too)
 
   // Take a hand-off back inside its Undo window (the toast's Undo, or the line's): the reply goes as an Ask.
@@ -4599,10 +4594,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {/* A file beside the thread hides the list: the same way back leads; it closes the file. */}
             {backBesideFile && (
               <>
-                <Tip content={openAttachment ? `Close ${openAttachment.name} and show the list` : `Back to ${backLabel}`}>
-                  <button type="button" className="ib-pback" onClick={backToList} aria-label={`Back to ${backLabel}`} data-file-back="">
+                <Tip content={openAttachment ? `Close ${openAttachment.name} and show ${fileBackLabel ?? 'the list'}` : `Back to ${fileBackLabel ?? backLabel}`}>
+                  <button type="button" className="ib-pback" onClick={backToList} aria-label={`Back to ${fileBackLabel ?? backLabel}`} data-file-back="">
                     <Icon name="chevL" size={16} />
-                    <span className="ib-pback-l">{backLabel}</span>
+                    <span className="ib-pback-l">{fileBackLabel ?? backLabel}</span>
                   </button>
                 </Tip>
                 <span className="ib-vsep" aria-hidden="true" />
@@ -4726,7 +4721,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
         {notice}
-        {launched && <StartedBy launched={launched} root={thread.messages[0]} project={thread.project.name} />}
+        {launched && !launched.adopted_session && <StartedBy launched={launched} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <div className="ib-cp-note ib-warn ib-run-confirm" role="alertdialog" aria-label={`Delete the ${hostName(launched.agent)} session`} data-launch-confirm="">
             <Icon name="warn" size={16} />
@@ -5194,7 +5189,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && (
+                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
                   // tabIndex -1: Send to another session puts focus here once it moved the message.
                   <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} tabIndex={-1}>
                     <span className="ib-dl-main">
@@ -5223,15 +5218,18 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {/* A plain reply saved for a session that ended, or that its session took and will never deliver, moves the same way (the server checks). */}
-                {message === last && (delivered?.ended || delivered?.stuck || delivered?.inboxOff) && !lastTo && askedSession && !isDelivered(last, thread.messages[0]!) && (
-                  <SendToAnotherSession
-                    messageId={last.id}
-                    stuck={delivered.stuck === true}
-                    ended={{ host: repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? '') : '', session: askedSession }}
+                {message === last && savedFor && delivered && (
+                  <SavedLine
+                    card={savedCard}
+                    message={last}
+                    delivered={delivered}
+                    name={ownerLineName}
+                    ended={{ host: repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? '') : '', session: savedFor }}
                     taken={lastTags.filter((tag) => tag.delivery && !tag.handed_away).map((tag) => tag.session)}
-                    project={thread.project.name}
+                    thread={thread}
                     live={live}
+                    resumable={replyResume}
+                    takeBack={takeBackLast ? { busy: takingBack, press: takeBackLast } : null}
                     onReload={loadLive}
                     onMoved={onChanged}
                   />
@@ -5592,7 +5590,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         onToast={onToast}
         questions={fileQuestions}
         onOpenAt={(attachmentId, version, focus) => onOpenFile({ id: attachmentId, version, focus, view: currentView, set: setFor(attachmentId) }, { replace: true })}
-        onClose={() => onOpenFile(null)}
+        onClose={() => onOpenFile(null, { closes: true })}
         strip={{
           picks: picksCount,
           annotations: records.length,

@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { readRoute, type Route } from '../app/route';
-import { closeTo } from '../app/focus';
+import { closeByPerson, closeTo } from '../app/focus';
 import { currentHash, hashOf, writeRoute } from '../app/writeRoute';
 import { sameScreenAnyView } from '../fileView';
 import { fileEntryOp, pageBackPastSwitch, type FrameMove } from '../fullScreenOrigin';
@@ -10,7 +10,7 @@ import type { ThreadPaneProps } from './paneProps';
 /** A thread pane's file opener (ThreadPane's `onOpenFile`): the file in the address, its frames kept as history entries. */
 export function fileOpener(routeRef: RefObject<Route>): ThreadPaneProps['onOpenFile'] {
   return (file, options) => {
-    if (!file) return closeTo({ ...routeRef.current, file });
+    if (!file) return (options?.closes ? closeByPerson : closeTo)({ ...routeRef.current, file });
     // A call that names no view keeps the one in the address (the pane names it for a step, a version, a linked page).
     const keepView = file.view === undefined ? (routeRef.current.file?.view ?? null) : file.view;
     const next = { ...routeRef.current, ref: null, file: { ...file, view: keepView } };

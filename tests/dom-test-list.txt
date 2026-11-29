@@ -188,6 +188,7 @@ packages/inbox/listColumn.test.tsx
 packages/inbox/shell/edgeTip.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
+packages/inbox/savedLineResume.test.tsx
 packages/inbox/listRowEnded.test.tsx
 packages/inbox/multiAgentNames.test.tsx
 packages/inbox/movedTo.test.tsx
@@ -1008,6 +1009,7 @@ packages/inbox/guide/diffFontLoad.test.tsx
 packages/ui/components/diagram/DiagramCanvas.controlsReserve.test.tsx
 packages/ui/components/diagram/diagramSourceAccept.test.tsx
 packages/inbox/decisionHeldRetry.test.tsx
+packages/inbox/decisionQuestionChanged.test.tsx
 packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/settingsReadKeepsFlip.test.tsx

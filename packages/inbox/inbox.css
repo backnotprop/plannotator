@@ -6474,8 +6474,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-dl-acts { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .pn-inbox .ib-undl .ib-takeback { margin-left: 0; height: 28px; border-radius: var(--ib-pill-s, 7px); }
 /* It can't go in sooner: the same band, quieter, no button, the reason under it. */
-.pn-inbox .ib-delivered.ib-undl[data-stuck] { background: color-mix(in oklab, var(--foreground) 4%, var(--card)); border-color: var(--border); flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px 9px 11px; max-width: min(620px, 100%); }
-.pn-inbox .ib-delivered.ib-undl[data-stuck] .ib-dl-main > svg, .pn-inbox .ib-delivered.ib-undl[data-stuck] strong { color: var(--foreground); }
+.pn-inbox .ib-delivered.ib-undl[data-stuck], .pn-inbox .ib-delivered.ib-undl[data-saved-ended] { background: color-mix(in oklab, var(--foreground) 4%, var(--card)); border-color: var(--border); flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 12px 9px 11px; max-width: min(620px, 100%); }
+.pn-inbox .ib-delivered.ib-undl[data-stuck] .ib-dl-main > svg, .pn-inbox .ib-delivered.ib-undl[data-stuck] strong, .pn-inbox .ib-delivered.ib-undl[data-saved-ended] .ib-dl-main > svg { color: var(--foreground); }
 .pn-inbox .ib-undl .ib-m-whybox { margin: 0; padding: 0; border: 0; background: none; width: 100%; }
 .pn-inbox .ib-undl .ib-m-why { color: var(--muted-foreground); padding-left: 20px; line-height: 1.7; margin: 0; }
 .pn-inbox .ib-undl .ib-m-why > span { margin-right: 6px; }
@@ -6494,6 +6494,37 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-delivered.ib-undl .ib-dl-main { flex: 1 1 100%; }
   .pn-inbox .ib-sendnow.ib-sendnow-go { height: 36px; margin-left: 20px; padding: 0 14px 0 12px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-sendnow.ib-sendnow-go::after { inset: -4px -4px; }
+}
+/* The saved line for a session that ended (compose/ResumeSession.tsx), the same card for every agent: the words with
+   Take back at their end where they fit, as main's plain line has it (no width cap, so it is not pushed to a row of
+   its own), then Resume (where it can) beside Send to another session. Too narrow for both: the row wraps inside the
+   card, each button its own width; Resume never loses its word, only a long name is cut with "…", and Send is never
+   cut. Send's choice open: it alone, full width. */
+.pn-inbox .ib-delivered.ib-undl[data-saved-ended] { max-width: 100%; }
+.pn-inbox .ib-saved-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; max-width: 100%; }
+.pn-inbox .ib-saved-acts { display: flex; flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.pn-inbox .ib-saved-acts > [data-resume-saved] { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.pn-inbox .ib-saved-acts .ib-resume-l { display: inline-flex; white-space: nowrap; min-width: 0; }
+.pn-inbox .ib-saved-acts .ib-resume-l > :first-child { flex: none; }
+.pn-inbox .ib-saved-acts .ib-resume-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox .ib-saved-acts > .ib-readdress { flex: none; margin-top: 0; }
+.pn-inbox .ib-saved-acts:has([data-readdress-choice]) { flex: 1 1 100%; flex-wrap: wrap; }
+.pn-inbox .ib-saved-acts:has([data-readdress-choice]) > [data-resume-saved] { display: none; }
+.pn-inbox .ib-saved-acts:has([data-readdress-choice]) > .ib-readdress { flex: 1 1 100%; }
+.pn-inbox .ib-delivered[data-saved-ended] > .ib-error { margin: 0; }
+/* While Resume starts: the app's spinner in its icon's place, the same size, so nothing beside it moves. */
+.pn-inbox .ib-saved-acts [data-resume-saved] > .ib-spin { flex: none; box-sizing: border-box; width: 14px; height: 14px; }
+/* A phone: Resume and Send side by side at 390 px (the card's sides, the buttons' sides and the gap between them a
+   little narrower; text and touch height as they are). No icons; while Resume starts, the spinner takes its words'
+   place and the button keeps its width (as the reply box's Send), so Send never jumps to a row of its own. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-delivered.ib-undl[data-saved-ended] { padding-left: 8px; padding-right: 8px; }
+  .pn-inbox .ib-delivered.ib-undl .ib-dl-acts.ib-saved-acts { margin-left: 0; gap: 6px 4px; }
+  .pn-inbox .ib-saved-acts .ib-btn.ib-sm { padding: 0 8px; }
+  .pn-inbox .ib-saved-acts .ib-btn.ib-sm > svg { display: none; }
+  .pn-inbox .ib-saved-acts [data-resume-saved] { position: relative; }
+  .pn-inbox .ib-saved-acts [data-resume-saved] > .ib-spin { position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; }
+  .pn-inbox .ib-saved-acts [data-resume-saved]:has(> .ib-spin) > .ib-resume-l { visibility: hidden; }
 }
 /* After it went into its turn by itself: the check in the delivered tick's colour. */
 .pn-inbox .ib-delivered[data-auto] .ib-dl-main > svg { color: var(--ib-tick-delivered); }
