@@ -12,6 +12,12 @@ export interface InboxLaunchChoice {
  */
 export type InboxLaunchChoicesUnread = "timeout" | "exit" | "unreadable" | "missing" | "not_started" | "empty";
 
+/**
+ * How long each of OpenCode's list reads (its models, its agents, its default) may take, one after another: each is a
+ * whole OpenCode start with the person's plugins. `timeout` is past this; the window's words name it.
+ */
+export const OPENCODE_LIST_RUN_MS = 30_000;
+
 export interface InboxLaunchChoices {
   models: string[];
   efforts: string[];

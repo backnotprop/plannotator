@@ -4,7 +4,7 @@
  * OpenCode's default instead. Against a small fake `opencode2` (no real OpenCode, no network, no Inbox started).
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -32,6 +32,12 @@ const args = process.argv.slice(2);
 fs.appendFileSync(path.join(__dirname, "calls.log"), JSON.stringify({ cwd: process.cwd(), args }) + "\n");
 if (args[0] === "--version") { process.stdout.write("opencode v2.2.7\n"); process.exit(0); }
 const mode = fs.existsSync(path.join(__dirname, "mode")) ? fs.readFileSync(path.join(__dirname, "mode"), "utf8").trim() : "good";
+// When each api read ran (start and end, ms), so a test sees whether two ran at once. "pace": each takes 300 ms, as a
+// real OpenCode start takes a while; "late": the model list takes 6 s, longer than the old 5 s limit.
+const began = Date.now();
+if (args[1] === "api") process.on("exit", () => fs.appendFileSync(path.join(__dirname, "spans.log"), JSON.stringify({ route: args[3], began, ended: Date.now() }) + "\n"));
+if (args[1] === "api" && mode === "pace") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+if (args[1] === "api" && args[3] === "/api/model" && mode === "late") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
 if (args[0] === "--standalone" && args[1] === "api" && args[2] === "GET" && args[3] === "/api/model/default") {
   fs.appendFileSync(path.join(__dirname, "defaults.log"), process.cwd() + "\n");
   if (mode === "slowdefault") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000); process.exit(0); }
@@ -72,7 +78,7 @@ process.exit(1);
 
 function setup(
   models: { providerID: string; id: string }[],
-  options: { loginEnv?: Record<string, string>; ownEnv?: Record<string, string>; noShellRead?: boolean; loginFallback?: boolean; defaultModel?: { providerID: string; id: string } } = {},
+  options: { loginEnv?: Record<string, string>; ownEnv?: Record<string, string>; noShellRead?: boolean; loginFallback?: boolean; defaultModel?: { providerID: string; id: string }; listMs?: number } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-opencode-choices-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -94,7 +100,15 @@ function setup(
     defaultModel = next;
     write();
   };
-  const mode = (next: "good" | "slow" | "exit" | "garbage" | "nodata" | "empty" | "slowdefault") => writeFileSync(join(bin, "mode"), next);
+  const mode = (next: "good" | "slow" | "exit" | "garbage" | "nodata" | "empty" | "slowdefault" | "pace" | "late") => writeFileSync(join(bin, "mode"), next);
+  /** Each api read's route and when it ran, in the order they ended. */
+  const spans = () =>
+    existsSync(join(bin, "spans.log"))
+      ? readFileSync(join(bin, "spans.log"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { route: string; began: number; ended: number })
+      : [];
   /** The folders the default was read in, in order. */
   const defaultReads = () => (existsSync(join(bin, "defaults.log")) ? readFileSync(join(bin, "defaults.log"), "utf8").trim().split("\n") : []);
   state(models);
@@ -129,7 +143,7 @@ function setup(
     bridge: { runStateOf: () => null },
     log: () => {},
   } as unknown as LaunchHostContext;
-  const host = createOpenCodeLaunchHost(ctx);
+  const host = createOpenCodeLaunchHost(ctx, options.listMs === undefined ? {} : { listMs: options.listMs });
   cleanup.push(() => host.close());
   const reads = () => (existsSync(join(bin, "reads.log")) ? readFileSync(join(bin, "reads.log"), "utf8").trim().split("\n").length : 0);
   const envNames = () => JSON.parse(readFileSync(join(bin, "env-names.json"), "utf8")) as string[];
@@ -151,7 +165,7 @@ function setup(
     }
     return dir;
   };
-  return { host, root, home, bin, globalConfig, state, setDefault, mode, defaultReads, reads, envNames, calls, project, loginReads: () => loginReads };
+  return { host, root, home, dataDir, bin, globalConfig, state, setDefault, mode, spans, defaultReads, reads, envNames, calls, project, loginReads: () => loginReads };
 }
 
 /** Polls until `check` holds (a list read again runs in the background), or fails after `ms`. */
@@ -179,6 +193,35 @@ describe("OpenCode's model list reaches the picker", () => {
     expect(choices).not.toBeNull();
     expect(choices!.models).toContain("ollama/qwen2.5-coder:32b");
     expect(choices!.models).toHaveLength(zen.length + gateway.length + 1);
+  });
+
+  test("a list of megabytes, written at once by an opencode2 that exits as soon as it wrote it, is read whole", async () => {
+    // About 3.5 MB of JSON, then process.exit(0) at once: through a pipe the end of it can be lost.
+    const catalog = Array.from({ length: 6_000 }, (_, n) => ({ providerID: "gateway", id: `vendor-${n % 40}/model-${n}-instruct` }));
+    const t = setup([...zen, ...catalog, local]);
+    expect((await t.host.available()).ok).toBe(true);
+    const choices = await t.host.choices();
+    expect(choices!.unread).toBeUndefined();
+    expect(choices!.models).toHaveLength(zen.length + catalog.length + 1);
+    expect(choices!.models.at(-1)).toBe("ollama/qwen2.5-coder:32b");
+    // The output went through a file in the Inbox's own launch folder, and the read took it away again.
+    expect(existsSync(join(t.dataDir, "inbox", "launch")) ? readdirSync(join(t.dataDir, "inbox", "launch")) : []).toEqual([]);
+  }, 30_000);
+
+  test("a list file an earlier Inbox left behind (it quit during a read) is removed by the first read; the folder's other files stay", async () => {
+    const t = setup(zen);
+    const dir = join(t.dataDir, "inbox", "launch");
+    mkdirSync(dir, { recursive: true });
+    const leftover = join(dir, ".opencode-list-2147483646-0123456789ab.tmp");
+    const kept = join(dir, "last-choice.json");
+    const old = new Date(Date.now() - 60 * 60_000);
+    for (const at of [leftover, kept]) {
+      writeFileSync(at, "{}");
+      utimesSync(at, old, old);
+    }
+    expect((await t.host.available()).ok).toBe(true);
+    expect((await t.host.choices())!.models).toEqual(["opencode/big-pickle", "opencode/flint-40b-free"]);
+    expect(readdirSync(dir)).toEqual(["last-choice.json"]);
   });
 
   test("a provider the person adds to OpenCode's config after the first read shows on the next read", async () => {
@@ -470,11 +513,31 @@ describe("OpenCode's default model and why its list could not be read", () => {
     expect((await t.host.choices())!.unread).toBe("empty");
   });
 
-  test("a list read longer than 5 seconds says so", async () => {
-    const t = setup(zen);
+  test("a list read longer than its limit says so", async () => {
+    const t = setup(zen, { listMs: 1_000 });
     expect((await t.host.available()).ok).toBe(true);
     t.mode("slow");
     expect((await t.host.choices())!.unread).toBe("timeout");
+  }, 20_000);
+
+  test("a list read that takes 6 seconds (OpenCode starting with the person's plugins) is read, not cut off", async () => {
+    const t = setup([...zen, local]);
+    expect((await t.host.available()).ok).toBe(true);
+    t.mode("late");
+    const choices = await t.host.choices();
+    expect(choices!.unread).toBeUndefined();
+    expect(choices!.models).toHaveLength(3);
+  }, 20_000);
+
+  test("the models, the agents and the default are read one after another, the models first, never two at once", async () => {
+    // A login read finished before the first list read: the list key stays the same, so each is read once.
+    const t = setup([...zen, local], { defaultModel: { providerID: "opencode", id: "big-pickle" }, noShellRead: true });
+    expect((await t.host.available()).ok).toBe(true);
+    t.mode("pace");
+    await until(async () => (await t.host.choices({ defaultIn: null }))!.default_model === "opencode/big-pickle");
+    const spans = t.spans().sort((a, b) => a.began - b.began);
+    expect(spans.map((s) => s.route)).toEqual(["/api/model", "/api/agent", "/api/model/default"]);
+    for (let n = 1; n < spans.length; n++) expect(spans[n]!.began).toBeGreaterThanOrEqual(spans[n - 1]!.ended);
   }, 20_000);
 
   test("an opencode2 gone since it was found, or one that can't start, says so", async () => {
@@ -556,5 +619,18 @@ describe("a run's output", () => {
     const ran = await e.run([process.execPath, "-e", script], { timeoutMs: 5_000 });
     expect(ran.exitCode).toBe(0);
     expect(ran.stdout).toBe("a€b");
+  });
+
+  test("stdout through a file: the run's answer, and the file is gone after it, a run cut off at its limit too; no file to be made, a pipe", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-run-file-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const e = createAgentEnvironmentFor({ platform: process.platform, homeDir: dir, env: { PATH: "/usr/bin:/bin" } });
+    const said = await e.run([process.execPath, "-e", "process.stdout.write('listed'); process.exit(0)"], { timeoutMs: 5_000, stdoutFile: join(dir, "out.tmp") });
+    expect(said).toMatchObject({ exitCode: 0, timedOut: false, stdout: "listed" });
+    const cut = await e.run([process.execPath, "-e", "process.stdout.write('half'); setTimeout(() => {}, 10_000)"], { timeoutMs: 500, stdoutFile: join(dir, "slow.tmp") });
+    expect(cut).toMatchObject({ timedOut: true, stdout: "" });
+    expect(readdirSync(dir)).toEqual([]);
+    const piped = await e.run([process.execPath, "-e", "process.stdout.write('piped')"], { timeoutMs: 5_000, stdoutFile: join(dir, "no-such-folder", "out.tmp") });
+    expect(piped.stdout).toBe("piped");
   });
 });
