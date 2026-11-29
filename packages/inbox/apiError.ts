@@ -1,3 +1,5 @@
+export const ANSWERED_IN_REPLY_LINE = 'This question was marked answered from your reply. Reopen it on the card to pick here.';
+
 export class InboxApiError extends Error {
   constructor(
     readonly status: number,
@@ -17,7 +19,7 @@ export class InboxApiError extends Error {
     /** How this Inbox's outbox holds the write the answer is about (`X-Plannotator-Outbox`), when the answer is the outbox's. */
     readonly outboxState: string | null = null,
   ) {
-    super(message);
+    super(code === 'question_answered_in_reply' ? ANSWERED_IN_REPLY_LINE : message);
     this.name = 'InboxApiError';
   }
 }
