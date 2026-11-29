@@ -700,7 +700,8 @@ export function createInboxAntigravityWake(options: {
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
     linkNeeded: (session, meta) => {
       if (meta !== undefined) remember(session, meta);
-      return products.get(session) === "cli" && !printRuns.has(session) && !found.has(session) && !dead.has(session) && !existsSync(linkPath(session));
+      // The hand-over file decides, not an earlier answer: another conversation's hand-over removes a dead one's file.
+      return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
     },
     canWake: () => clientFor(null) !== null,
     sweep,
