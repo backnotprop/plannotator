@@ -265,14 +265,17 @@ test.skipIf(!hasDom)("on: every computer's work in its groups, the question unde
   expect(rate.querySelector('[data-grid-pr]')!.textContent).toBe('#418');
   expect(rate.querySelector('[data-grid-waited]')!.textContent).toBe('Working 2 h · tests running');
   expect(asked).toEqual([]);
-  // The linked computer's thread is here, moving by its own clock; its agent's tooltip names its computer.
+  // The linked computer's thread is here, moving by its own clock; the line's tooltip names its computer.
   const farLine = page.querySelector('[data-grid-line="msg_push"]')!;
   expect(farLine.getAttribute('data-group')).toBe('move');
-  expect(farLine.querySelector('.ib-grid-who')!.getAttribute('title')).toBe('ledger · Mac mini');
+  expect(farLine.querySelector('.ib-grid-name')!.getAttribute('title')!.split('\n').at(-1)).toBe('ledger · Mac mini');
   // On a computer no pop-up opens under a line (it said what the line says and covered the next lines): what only it
-  // said, each piece's clock time, is the length's tooltip.
+  // said, each piece's clock time, is the tooltip of the name button, the one element under the pointer anywhere on
+  // the line (its ::after is the line's click target). No cell under it carries a tooltip no one could see.
   expect(page.querySelector('[data-grid-readout]')).toBeNull();
-  expect(rate.querySelector('[data-grid-waited]')!.getAttribute('title')).toMatch(/^\d{1,2}:\d{2}\s?[AP]M {2}Working/);
+  expect(rate.querySelector('.ib-grid-name')!.getAttribute('title')!.split('\n')[1]).toMatch(/^\d{1,2}:\d{2}\s?[AP]M {2}Working/);
+  expect(asks.querySelector('.ib-grid-name')!.getAttribute('title')).toContain('Keep the old page param?');
+  expect(page.querySelectorAll('[data-grid-line] [title]:not(.ib-grid-name)').length).toBe(0);
   act(() => rate.querySelector<HTMLButtonElement>('.ib-grid-name')!.click());
   expect(opened).toEqual(['msg_rate']);
 });
@@ -505,6 +508,20 @@ test.skipIf(!hasDom)('everything in Earlier: unfiltered it says no work in fligh
   await press(host.querySelector<HTMLElement>('[data-grid-filter]')!);
   await press(document.querySelector<HTMLElement>('[data-grid-filter-menu] [data-grid-filter-pull="merged"]')!);
   expect(host.querySelector('.ib-grid-empty')).toBeNull();
+  expect(earlierIds(host)).toEqual(['msg_old']);
+  // Earlier opened by itself; the person can still close it, and it stays closed until the filter changes.
+  const door = () => host.querySelector<HTMLButtonElement>('[data-grid-earlier] .ib-grid-door')!;
+  expect(door().getAttribute('aria-expanded')).toBe('true');
+  await press(door());
+  expect(door().getAttribute('aria-expanded')).toBe('false');
+  expect(earlierIds(host)).toEqual([]);
+  await press(door());
+  expect(earlierIds(host)).toEqual(['msg_old']);
+  await press(door());
+  expect(earlierIds(host)).toEqual([]);
+  await press(host.querySelector<HTMLElement>('[data-grid-filter]')!);
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-menu] [data-grid-filter-pull="merged"]')!);
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-menu] [data-grid-filter-pull="merged"]')!);
   expect(earlierIds(host)).toEqual(['msg_old']);
 });
 

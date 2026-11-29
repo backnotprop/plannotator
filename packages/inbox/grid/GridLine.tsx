@@ -2,7 +2,7 @@
  * One line of Grid (approval "inbox-agent-grid", round 3; the bars taken out 2026-11-29): the work's name, its PR's
  * state (the list row's own mark) and number, its agent, and how long it has been where it is ("Needs you 32 min",
  * "Not moving 3 h"). What it asks the person sits under the name in amber, two lines at most. Pointing at the line
- * (focus too) shows Hide at its right end (the list rows' hover action); the length's tooltip has the readout, every
+ * (focus too) shows Hide at its right end (the list rows' hover action); the line's tooltip has the readout, every
  * piece of its life with its clock time. On a phone or a touch screen a tap opens the readout under the line, with
  * Open thread and Hide.
  *
@@ -39,8 +39,8 @@ function readoutRows(line: Line): ReadoutRow[] {
 }
 
 /**
- * The readout as the tooltip of a line's length on a computer (the pop-up under the line is gone: it said what the
- * line says and covered the lines below). What only it says stays here: each piece's clock time and the checklist.
+ * The readout as a line's tooltip on a computer (the pop-up under the line is gone: it said what the line says and
+ * covered the lines below). What only it says stays here: each piece's clock time and the checklist.
  */
 export function gridReadoutWords(line: Line, clock: GridClock): string {
   const rows = readoutRows(line).map((r) => [clock.at(r.at), r.what, r.how].filter(Boolean).join('  '));
@@ -91,11 +91,11 @@ function Pr({ line }: { line: Line }) {
 }
 
 /** How long it has been where it is; an open PR's checks or review after it, and a drop's reason. */
-function Waited({ line, clock, title }: { line: Line; clock: GridClock; title?: string }) {
+function Waited({ line, clock }: { line: Line; clock: GridClock }) {
   const w = gridWaited(line, clock.now);
   const after = line.dropped ? { words: line.dropped.why, bad: false } : line.group !== 'you' ? line.detail : null;
   return (
-    <span className="ib-grid-w" data-grid-waited="" data-group={line.group} title={title}>
+    <span className="ib-grid-w" data-grid-waited="" data-group={line.group}>
       <b>{w.word}</b> {w.length}
       {w.ago ? ' ago' : ''}
       {after && (
@@ -143,11 +143,13 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
   const readoutId = useId();
   const thread = line.actions.find((a) => a.kind === 'open')?.thread ?? line.id;
   const hide = line.hidden ? 'Unhide' : 'Hide';
-  // The agent, and the computer it runs on (in the tooltip: the line has no room to say it).
+  // The agent, and the computer it runs on (in the readout: the line has no room to say it).
   const by = [line.agent?.name, computer].filter(Boolean).join(' · ');
-  const readout = tap ? null : gridReadoutWords(line, clock);
+  // On a computer: the readout's times, the whole question and the agent with its computer, for a screen reader (the
+  // name's description) and as the line's one tooltip, on the name button, whose click target covers the whole line.
+  const described = tap ? null : [gridReadoutWords(line, clock), by].filter(Boolean).join('\n');
   const who = line.agent && (
-    <span className="ib-grid-who" title={by}>
+    <span className="ib-grid-who">
       <span className="ib-grid-mk">
         <HostMark host={line.agent.host} />
       </span>
@@ -181,8 +183,9 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
         aria-expanded={tap ? open : undefined}
         aria-label={gridLineSpoken(line, clock)}
         aria-describedby={tap ? (open ? readoutId : undefined) : readoutId}
+        title={described === null ? undefined : [line.name, described].filter(Boolean).join('\n')}
       >
-        <span className="ib-grid-t" title={line.name} dir="auto">
+        <span className="ib-grid-t" dir="auto">
           {line.name}
         </span>
       </button>
@@ -203,14 +206,14 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
           <Pr line={line} />
           {who ?? <span />}
           <span aria-hidden="true" className="ib-grid-wc">
-            <Waited line={line} clock={clock} title={readout ?? undefined} />
+            <Waited line={line} clock={clock} />
           </span>
         </>
       )}
       {line.ask && (
-        // Two lines at most; the whole question in its tooltip, and in full when a tap opens the line. Its direction
-        // comes from its own words (grid.css), its edge from the page's, like every other line's.
-        <span className="ib-grid-q" aria-hidden="true" title={line.ask}>
+        // Two lines at most; the whole question in the line's tooltip, and in full when a tap opens the line. Its
+        // direction comes from its own words (grid.css), its edge from the page's, like every other line's.
+        <span className="ib-grid-q" aria-hidden="true">
           {gridBreakable(line.ask)}
         </span>
       )}
@@ -230,7 +233,7 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
         <>
           {/* For a screen reader: what the readout says (the times), with the agent and its computer. */}
           <span id={readoutId} hidden>
-            {[readout, by].filter(Boolean).join('\n')}
+            {described}
           </span>
           {hideButton('ib-ract ib-grid-hide')}
         </>
