@@ -28,9 +28,14 @@ export interface BesideThread {
   id: string;
   /** Resolved threads get no card beside the text; in the list they sit behind the Resolved word. */
   resolved: boolean;
-  /** The thread has no words in the text (they were edited away, or it is about a figure). It is placed at the
-   *  top of the text, and a link to it is answered through `onArrivalElsewhere`. */
+  /** A comment on the whole page, not on words in it. Without a painted mark it is placed at the top of the text,
+   *  and a link to it is answered in the list, through `onArrivalElsewhere`. */
   anchorless?: boolean;
+  /** Without a painted mark, place the thread at the top of the text as a whole-page one (for a comment on a
+   *  part of the page that has no words, such as a figure). Unlike `anchorless`, a link to it is opened beside
+   *  the text: the layout waits for it to be placed, selects it there and scrolls to its first mark if it has
+   *  one. A thread with a painted mark is placed at the mark, whatever either flag says. */
+  placeAtTop?: boolean;
   /** The accessible name of the thread's words while they are the way to open it (`sheet` mode), such as
    *  "Comment by Charlie Dunn". Default: `labels.mark`. */
   markLabel?: string;
@@ -48,9 +53,16 @@ export interface BesideRail {
   gain(): number;
   /** Ask the rail to close (`true`) or say it is free to come back (`false`). */
   ask(wanted: boolean): void;
-  /** The reader opened the rail by hand while it was asked to stay closed. The host reads this from its own
-   *  state and passes the value; when it turns true the layout calls `onGiveWay` and stops asking. */
-  overruled: boolean;
+  /** The reader opened the rail by hand while it was asked to stay closed. When it turns true the layout calls
+   *  `onGiveWay` and stops asking. Either the value from the host's last render, or a plain function (not a
+   *  hook) that reads the host's state now: the layout calls it outside render, at the moment each measure
+   *  decides, so a measure that runs after the host's state changed and before it renders again does not act
+   *  on the old value. */
+  overruled: boolean | (() => boolean);
+}
+
+function overruledNow(rail: BesideRail): boolean {
+  return typeof rail.overruled === 'function' ? rail.overruled() : rail.overruled;
 }
 
 const NO_RAIL: BesideRail = {
@@ -150,7 +162,7 @@ export interface CommentsBesideProps {
   arrivalId?: string;
   /** The linked comment was opened (or found gone): do not hand it over again. */
   onArrivalHandled?(id: string): void;
-  /** The linked comment cannot be shown beside its words (gone, resolved or anchorless): turn to the list. */
+  /** The linked comment cannot be shown beside the text (gone, resolved or `anchorless`): turn to the list. */
   onArrivalElsewhere?(): void;
   /** The reader opened the rail by hand while it had given way: put the comments away. */
   onGiveWay?(): void;
@@ -163,13 +175,18 @@ export interface CommentsBesideProps {
    *  the host's own; without this nothing is drawn in `sheet` mode and the host shows the selection its own way. */
   renderSheet?(sheet: BesideSheetSlot): ReactNode;
   /** `arrangement="list"` only. The list in the margin needs `gutter` px kept free at the right of the scroll
-   *  element, which the layout does not write itself: the host keeps it with a class on the scroll element or a
-   *  wrapper of its own, never with inline padding on the scroll element. Called with 0 when the list needs no
-   *  room (above the text on a phone, no threads), on leaving the list and on unmount. Never called in `beside`. */
-  onRoomChange?(room: { gutter: number }): void;
+   *  element, which the layout does not write itself: the host keeps it with a class, a custom property its own
+   *  CSS turns into padding, or a wrapper of its own, never with inline `padding-right` on the scroll element.
+   *  `tight` says the tight mark is on the content's frame (the layout puts it there itself). Called before the
+   *  `resize` that goes with each change, with `{ gutter: 0, tight: false }` when the list needs no room (above
+   *  the text on a phone, no threads), on leaving the list and on unmount. Never called in `beside`. */
+  onRoomChange?(room: { gutter: number; tight: boolean }): void;
   /** The layout scrolls the page to a selected thread's words itself (`true`), so the host's viewer should not
    *  also centre them; `false` when it stops, and on unmount. */
   onOwnScrollChange?(owns: boolean): void;
+  /** Escape on this element is the host's (a search box of its own, say): when it returns true for the key's
+   *  target, the layout leaves the key alone and the selection stays. */
+  keepsEscape?: (target: Element) => boolean;
   /** A line for screen readers (a polite status), such as "Sending your comment". */
   notice?: string;
   labels?: Partial<BesideLabels>;
@@ -181,6 +198,8 @@ const LIT = 'data-comment-lit';
 const MARK_SELECTOR = `[${ANCHOR}], [data-bind-id], [data-highlight-id], [data-highlight-id-extra]`;
 const QUOTE_SELECTOR = '[data-annotation-quote]';
 const MUTATION_SYNC_MS = 150;
+/** No gutter and no tight mark: what the host had before the layout came. */
+const AT_REST = '0:false';
 /** How much narrower than the width that gave the cards room the page may get before they leave it. */
 export const BESIDE_HOLD = 24;
 const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -311,29 +330,41 @@ const ThreadSlot = memo(function ThreadSlot({
  *   `keydown` on the scroll element and, while a thread is selected,
  *   `keydown` on the document and `pointerdown` on the scroll element.
  * - Both arrangements: `rail.ask(...)`, ended with `rail.ask(false)`.
+ * - Both arrangements: `data-comments-tight` on the content's frame (the
+ *   parent of the `selectors.content` element; none when that parent is the
+ *   scroll element) while the text gives up its side room, taking off only
+ *   a mark it put on, and a `resize` event on `window` each
+ *   time the gutter or the tight mark is put on, changed or taken off (also
+ *   when the arrangement turns and on unmount, after the layout's writes are
+ *   taken back), so that the host's measured parts follow. Never on a
+ *   measure that changed neither.
  * - `beside` only: one element appended to the scroll element
  *   (`data-comments-beside-host`, `display: contents`) that holds the
- *   cards, `padding-right` (the gutter) inline on the scroll element,
- *   `data-comments-tight` on the content's wrapper, and a `resize` event on
- *   `window` each time the gutter or the tight mark is put on or taken off
- *   (also when the arrangement turns to `list` and on unmount), so that the
- *   host's measured parts follow. In `sheet` mode with a sheet,
- *   `padding-bottom` inline on the scroll element while the sheet covers
- *   the words. An inline value that was there before is put back; one the
- *   host wrote in the meantime is left alone.
+ *   cards, and `padding-right` (the gutter) inline on the scroll element.
+ *   In `sheet` mode with a sheet, `padding-bottom` inline on the scroll
+ *   element while the sheet covers the words. An inline value that was
+ *   there before is put back; one the host wrote in the meantime is left
+ *   alone. No other inline style is touched.
  * - `list` only: one element prepended to the scroll element
  *   (`data-comments-list-host`, `margin` or `top`) that holds the list. No
- *   padding is written and no `resize` is sent. The host keeps the room the
- *   list needs at the right of the scroll element, told through
- *   `onRoomChange`: a class on the scroll element or a wrapper of its own,
- *   not inline padding. The list is drawn over the scroll element's right
- *   padding, or over its right edge when it has none.
+ *   padding is written. The host keeps the room the list needs at the right
+ *   of the scroll element, told through `onRoomChange`: a class, a custom
+ *   property its own CSS reads, or a wrapper of its own, not inline
+ *   padding. The list is drawn over the scroll element's right padding, or
+ *   over its right edge when it has none.
  *
  * Until the page has been measured once nothing is drawn, the sheet stays
  * closed and no own scroll is reported. Once cards are beside the text they
  * stay there until the page is `BESIDE_HOLD` px narrower than the width that
  * brought them, so a scrollbar that comes and goes with the gutter does not
  * flip the layout.
+ *
+ * Escape, while a thread is selected beside the text or in the list, lets
+ * go of it, except in a text field inside the cards (the field keeps it),
+ * inside a dialog, menu or list of choices that is not the layout's, on an
+ * element `keepsEscape` claims, or when something already used the key.
+ * Escape in a field outside the cards (the page's own text being written,
+ * say) lets go of the thread and leaves focus in the field.
  *
  * One layout per scroll element: two instances on the same element write
  * over each other's marks and padding, and that is not supported.
@@ -358,14 +389,11 @@ export const CommentsBeside = memo(function CommentsBeside({
   renderSheet,
   onRoomChange,
   onOwnScrollChange,
+  keepsEscape,
   notice,
   labels,
 }: CommentsBesideProps) {
   const words = useMemo(() => ({ ...DEFAULT_LABELS, ...labels }), [labels]);
-  const railInsisted = rail.overruled;
-  useEffect(() => {
-    if (railInsisted) onGiveWay?.();
-  }, [railInsisted, onGiveWay]);
 
   const open = useMemo(() => threads.filter((thread) => !thread.resolved), [threads]);
   const resolved = useMemo(() => threads.filter((thread) => thread.resolved), [threads]);
@@ -391,6 +419,8 @@ export const CommentsBeside = memo(function CommentsBeside({
   const naturalPadding = useRef<{ readonly at: string; readonly frame: HTMLElement | null; readonly value: number } | null>(null);
   const held = useRef<{ readonly element: HTMLElement; readonly beside: boolean } | null>(null);
   const railHeld = useRef<{ readonly element: HTMLElement; readonly wanted: boolean } | null>(null);
+  /** The element the layout put the tight mark on (the content's frame), if it did. */
+  const tightOn = useRef<HTMLElement | null>(null);
   const painted = useRef<ReadonlyMap<string, readonly HTMLElement[]>>(new Map());
   const litNow = useRef<ReadonlyMap<HTMLElement, string>>(new Map());
   const [measure, setMeasure] = useState<Measure>(NO_MEASURE);
@@ -406,9 +436,22 @@ export const CommentsBeside = memo(function CommentsBeside({
     markLabel: words.mark,
     onRoomChange,
     onOwnScrollChange,
+    keepsEscape,
+    onGiveWay,
   };
   const live = useRef(latest);
   live.current = latest;
+
+  // `onGiveWay` once each time `rail.overruled` turns true, whether a render or a measure sees it first.
+  const insisted = useRef(false);
+  const noteOverruled = useCallback((now: boolean) => {
+    const before = insisted.current;
+    insisted.current = now;
+    if (now && !before) live.current.onGiveWay?.();
+  }, []);
+  useEffect(() => {
+    noteOverruled(overruledNow(rail));
+  });
   const contentSelector = selectors?.content ?? DEFAULT_SELECTORS.content;
   const surfaceSelector = selectors?.surface ?? DEFAULT_SELECTORS.surface;
   const headerSelector = selectors?.header ?? DEFAULT_SELECTORS.header;
@@ -469,7 +512,7 @@ export const CommentsBeside = memo(function CommentsBeside({
     const railRoom = current.rail.roomNow(scrollViewport);
     const railGain = current.rail.gain();
     const stale = new Set(surface.querySelectorAll<HTMLElement>(`[${ANCHOR}]`));
-    const tightMarked = [...scrollViewport.querySelectorAll<HTMLElement>(`[${TIGHT}]`)];
+    const tightHeld = frame?.hasAttribute(TIGHT) === true;
 
     const textWidth = Number.isFinite(widest) ? widest : contentRect.width;
     const none = current.open.length === 0 && !current.listed;
@@ -497,19 +540,30 @@ export const CommentsBeside = memo(function CommentsBeside({
       (current.list ? railOpen.mode !== 'beside' : railOpen.crowded);
     railHeld.current = { element: scrollViewport, wanted };
     const contentTop = Math.round(contentRect.top + offset);
+    // Read now, not from the last render: the host's state may have changed since.
+    const overruled = overruledNow(current.rail);
 
     // Every write.
-    if (!wanted || !current.rail.overruled) current.rail.ask(wanted);
-    // The tight mark is the layout's own write, so it is kept off in the list arrangement.
-    const tightFrame = !current.list && geometry.tight ? frame : null;
-    for (const marked of tightMarked) if (marked !== tightFrame) marked.removeAttribute(TIGHT);
-    if (tightFrame !== null && !tightMarked.includes(tightFrame)) tightFrame.setAttribute(TIGHT, '');
+    noteOverruled(overruled);
+    if (!wanted || !overruled) current.rail.ask(wanted);
+    // The tight mark, in both arrangements: only ever the layout's own, on the content's wrapper.
+    // Only a mark the layout put on is ever taken off: one the host put on is the host's.
+    const tightFrame = geometry.tight ? frame : null;
+    const tightMine = tightOn.current;
+    if (tightMine !== null && tightMine !== tightFrame) {
+      tightMine.removeAttribute(TIGHT);
+      tightOn.current = null;
+    }
+    if (tightFrame !== null && !tightHeld) {
+      tightFrame.setAttribute(TIGHT, '');
+      tightOn.current = tightFrame;
+    }
     const anchors = new Map<string, number>();
     const marksById = new Map<string, readonly HTMLElement[]>();
     for (const { thread, marks, top } of found) {
       const first = marks[0];
       if (first === undefined || top === null) {
-        if (thread.anchorless === true) anchors.set(thread.id, contentTop);
+        if (thread.anchorless === true || thread.placeAtTop === true) anchors.set(thread.id, contentTop);
         continue;
       }
       anchors.set(thread.id, top);
@@ -532,7 +586,7 @@ export const CommentsBeside = memo(function CommentsBeside({
     relight();
     const next: Measure = { ready: true, geometry, contentTop, viewHeight, toolsTop, padRight, anchors };
     setMeasure((previous) => (sameMeasure(previous, next) ? previous : next));
-  }, [scrollViewport, relight]);
+  }, [scrollViewport, relight, noteOverruled]);
 
   // A rail that is taken away, or replaced, is let go before the next one is asked.
   const askRail = rail.ask;
@@ -594,11 +648,14 @@ export const CommentsBeside = memo(function CommentsBeside({
     };
   }, [scrollViewport, sync, contentSelector]);
 
-  // Unmount (or another scroll element): every mark and the tight mark are released.
-  useEffect(
+  // Unmount (or another scroll element): every mark and the tight mark are released. A layout cleanup declared
+  // before the last `resize` below, so a host that measures on it finds the document as it was; and before the
+  // next element's first measure, so the marks found there are not forgotten.
+  useLayoutEffect(
     () => () => {
       for (const mark of scrollViewport.querySelectorAll<HTMLElement>(`[${ANCHOR}], [${LIT}]`)) releaseAnchor(mark);
-      for (const marked of scrollViewport.querySelectorAll<HTMLElement>(`[${TIGHT}]`)) marked.removeAttribute(TIGHT);
+      tightOn.current?.removeAttribute(TIGHT);
+      tightOn.current = null;
       painted.current = new Map();
       litNow.current = new Map();
     },
@@ -639,10 +696,32 @@ export const CommentsBeside = memo(function CommentsBeside({
     };
   }, [scrollViewport, gutter]);
 
-  // The host's measured parts follow the gutter and the tight mark: one `resize` when either is put on, changed
-  // or taken off, the last time when the layout leaves (after the padding above is back).
-  const shape = list ? '0:false' : `${geometry.gutter}:${geometry.tight}`;
-  const shaped = useRef('0:false');
+  // The room the list needs, for the host to keep: the list arrangement writes none. Told before the `resize`
+  // below, so a host that keeps it at once is measured with it.
+  const listGutter = placement === 'margin' ? geometry.gutter : 0;
+  const listTight = placement === 'margin' && geometry.tight;
+  const room = `${listGutter}:${listTight}`;
+  const told = useRef(AT_REST);
+  useLayoutEffect(() => {
+    if (told.current === room) return;
+    told.current = room;
+    live.current.onRoomChange?.({ gutter: listGutter, tight: listTight });
+  }, [room, listGutter, listTight]);
+  useLayoutEffect(
+    () => () => {
+      if (told.current === AT_REST) return;
+      told.current = AT_REST;
+      live.current.onRoomChange?.({ gutter: 0, tight: false });
+    },
+    [],
+  );
+
+  // The host's measured parts follow the gutter and the tight mark, in both arrangements: one `resize` when
+  // either is put on, changed or taken off, or when the room passes between the layout's padding and the host's,
+  // and the last one when the layout leaves (after the marks, the padding and the room above are back).
+  const shape =
+    geometry.gutter === 0 && !geometry.tight ? AT_REST : `${list ? 'list' : 'beside'}:${geometry.gutter}:${geometry.tight}`;
+  const shaped = useRef(AT_REST);
   useLayoutEffect(() => {
     if (shaped.current === shape) return;
     shaped.current = shape;
@@ -650,28 +729,11 @@ export const CommentsBeside = memo(function CommentsBeside({
   }, [shape, scrollViewport]);
   useLayoutEffect(
     () => () => {
-      if (shaped.current === '0:false') return;
-      shaped.current = '0:false';
+      if (shaped.current === AT_REST) return;
+      shaped.current = AT_REST;
       window.dispatchEvent(new Event('resize'));
     },
     [scrollViewport],
-  );
-
-  // The room the list needs, for the host to keep: the list arrangement writes none.
-  const listGutter = placement === 'margin' ? geometry.gutter : 0;
-  const told = useRef(0);
-  useLayoutEffect(() => {
-    if (told.current === listGutter) return;
-    told.current = listGutter;
-    live.current.onRoomChange?.({ gutter: listGutter });
-  }, [listGutter]);
-  useEffect(
-    () => () => {
-      if (told.current === 0) return;
-      told.current = 0;
-      live.current.onRoomChange?.({ gutter: 0 });
-    },
-    [],
   );
 
   const placed = useMemo(
@@ -692,6 +754,8 @@ export const CommentsBeside = memo(function CommentsBeside({
     if (arrivalId === undefined || arrived.current === arrivalId) return;
     if (!loaded) return;
     const thread = threads.find((entry) => entry.id === arrivalId);
+    // Gone, resolved or a whole-page comment: the list. Any other (`placeAtTop` too) waits to be placed and is
+    // opened where it is.
     if (thread === undefined || thread.resolved || thread.anchorless === true) {
       arrived.current = arrivalId;
       onArrivalHandled?.(arrivalId);
@@ -892,6 +956,8 @@ export const CommentsBeside = memo(function CommentsBeside({
     const fromList = performance.now() - pressedAt.current < PRESS_WINDOW_MS;
     const thread = live.current.open.find((entry) => entry.id === activeId);
     const wordless = thread === undefined || thread.anchorless === true;
+    // A thread placed at the top for want of marks is not waited on for them.
+    const atTop = thread?.placeAtTop === true;
     let tries = 0;
     let frame = 0;
     const settle = () => {
@@ -909,6 +975,7 @@ export const CommentsBeside = memo(function CommentsBeside({
         wordsIntoView(scrollViewport, mark, false);
         return;
       }
+      if (atTop) return;
       tries += 1;
       if (tries < 30) frame = requestAnimationFrame(settle);
     };
@@ -921,14 +988,13 @@ export const CommentsBeside = memo(function CommentsBeside({
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
-      const layer = layerRef.current;
       if (target !== null) {
-        // Escape in a field is that field's, in the card (its box closes) or anywhere else on the page.
-        if (target.closest(EDITABLE) !== null) return;
-        const inLayer = layer?.contains(target) === true;
-        // Escape is the layout's only from its cards, from the page's text and marks, or with nothing focused.
-        const nowhere = target === document.body || target === document.documentElement;
-        if (!inLayer && !nowhere && !scrollViewport.contains(target)) return;
+        // The host's own element keeps the key.
+        if (live.current.keepsEscape?.(target) === true) return;
+        const inLayer = layerRef.current?.contains(target) === true;
+        // A field in a card keeps it (its box closes). A field outside the cards does not: the page's own text
+        // may be one, and Escape there lets go of the thread (focus stays in the field, see `focusBack`).
+        if (inLayer && target.closest(EDITABLE) !== null) return;
         // Inside a dialog or menu that is not the layout's it is theirs.
         if (!inLayer && target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null) {
           return;
