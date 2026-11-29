@@ -79,6 +79,7 @@ import {
   INBOX_T3_HOST,
   isT3ThreadId,
   INBOX_ANTIGRAVITY_HOST,
+  INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
   INBOX_WAKING_HOSTS,
@@ -1940,6 +1941,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await qwenWake.wakes(host, session, meta)) ||
       (await t3Wake.wakes(host, session)) ||
       (await antigravityWake.wakes(host, session, meta)),
+    // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
+    antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
     sessionOff: (session) => live.inboxOff(session) || offHold(session),
@@ -5198,6 +5201,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
     uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session)],
+    linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,

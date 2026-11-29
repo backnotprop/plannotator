@@ -24361,6 +24361,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxdeliveryreason-link",
+      "title": "enum:InboxDeliveryReason.link",
+      "surface": [
+        "enum:InboxDeliveryReason.link"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
