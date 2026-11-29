@@ -73,7 +73,9 @@ function world() {
     await states.refresh(store.threadPulls(thread), { refresh: true, ...(retry ? { retry } : {}) });
     await settle();
   };
-  return { store, thread, states, lines, add, ghCalls, readAt, setMode: (m: Mode) => (mode = m), advance: (ms: number) => (now += ms) };
+  /** The PR numbers the last gh read asked for. */
+  const lastRead = () => [...(calls.filter((c) => c[1] === "api").at(-1) ?? []).join(" ").matchAll(/n(\d+): pullRequest/g)].map((m) => Number(m[1]));
+  return { store, thread, states, lines, add, ghCalls, lastRead, readAt, setMode: (m: Mode) => (mode = m), advance: (ms: number) => (now += ms) };
 }
 
 describe("the Inbox's log line for a PR not read", () => {
@@ -160,21 +162,28 @@ describe("a rate-limit answer's hold", () => {
     expect(w.lines[0]).toMatch(/^Inbox: PR o\/r#1 on github\.com not read: tool\.rate_limited \(hold 60 s\); exit 1 after \d+ ms: "GraphQL: API rate limit exceeded/);
   });
 
-  test("the person's Try again reads through the hold", async () => {
+  test("the card offers Try again, held or just answered, and the person's Try again reads through the hold once", async () => {
     const w = world();
     w.add("o/r#1");
     w.setMode("rate");
     await w.readAt(0);
     expect(w.ghCalls()).toBe(1);
-    w.setMode("ok");
-    await w.readAt(10_000, true);
+    expect(w.states.live("github.com/o/r#1")?.problem).toMatchObject({ code: "tool.rate_limited", retry: true });
+    // Limited again: held 120 s (to 180.001 s). Reopening the thread in the hold runs nothing, and still offers it.
+    await w.readAt(60_001);
     expect(w.ghCalls()).toBe(2);
+    await w.readAt(121_000);
+    expect(w.ghCalls()).toBe(2);
+    expect(w.states.live("github.com/o/r#1")?.problem).toMatchObject({ code: "tool.rate_limited", retry: true });
+    w.setMode("ok");
+    await w.readAt(130_000, true);
+    expect(w.ghCalls()).toBe(3);
     expect(w.store.threadPulls(w.thread)[0]!.state).toBe("open");
   });
 });
 
 describe("an agent's read of the thread", () => {
-  test("starts the read a window's would, behind its answer, under the same limits; its words do not change", async () => {
+  test("starts the read the thread list's would, behind its answer, under the same limits; its words do not change", async () => {
     const w = world();
     w.add("o/r#1");
     const context = { store: w.store, pulls: w.states };
@@ -188,17 +197,28 @@ describe("an agent's read of the thread", () => {
     await settle();
     expect(w.ghCalls()).toBe(1);
     expect(w.store.threadPulls(w.thread)[0]!.state).toBe("open");
-    // Again within 30 s: no read.
-    w.advance(10_000);
+    // Read fine within 5 min: an agent's read never reads it again (an open thread's would after 30 s).
+    w.advance(60_000);
+    threadPullsText(context, w.thread, "ses_a");
+    await settle();
+    w.advance(200_000);
     threadPullsText(context, w.thread, "ses_a");
     await settle();
     expect(w.ghCalls()).toBe(1);
-    // The thread_pulls tool's read starts it too, once the answer is older than 30 s.
-    let handler: ((input: Record<string, unknown>) => Promise<unknown>) | null = null;
-    registerInboxThreadPullsTool({ registerTool: (_n: string, _c: unknown, h: typeof handler) => (handler = h) } as unknown as McpServer, context);
-    w.advance(25_000);
-    await handler!({ thread_id: w.thread, agent_session: "ses_a" });
+    // A PR just added and never read is read at once.
+    w.add("o/r#2");
+    threadPullsText(context, w.thread, "ses_a");
     await settle();
     expect(w.ghCalls()).toBe(2);
+    expect(w.lastRead()).toEqual([2]);
+    expect(w.store.threadPulls(w.thread).map((p) => p.state)).toEqual(["open", "open"]);
+    // The thread_pulls tool's read starts it too, once o/r#1's read is older than 5 min: only that one is read.
+    let handler: ((input: Record<string, unknown>) => Promise<unknown>) | null = null;
+    registerInboxThreadPullsTool({ registerTool: (_n: string, _c: unknown, h: typeof handler) => (handler = h) } as unknown as McpServer, context);
+    w.advance(45_000);
+    await handler!({ thread_id: w.thread, agent_session: "ses_a" });
+    await settle();
+    expect(w.ghCalls()).toBe(3);
+    expect(w.lastRead()).toEqual([1]);
   });
 });

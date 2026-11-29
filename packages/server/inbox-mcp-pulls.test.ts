@@ -77,7 +77,8 @@ describe("thread_pulls", () => {
     const result = await w.call({ thread_id: w.thread, add: [`${url}/diff`], ...FILLED });
     expect(result.isError).toBeUndefined();
     expect(textOf(result).split("\n")[0]).toBe(`Thread ${w.thread}: Added ${url} . Nothing was sent to the person.`);
-    expect(w.refreshed[0]).toEqual(["bitbucket.org/acme/api#3:pull"]);
+    // Read once for the add, once behind the answer: no more.
+    expect(w.refreshed).toEqual([["bitbucket.org/acme/api#3:pull"], ["bitbucket.org/acme/api#3:pull"]]);
     expect(threadPullsText(w.context, w.thread, "ses_a")[1]).toStartWith(`- ${url} `);
   });
 

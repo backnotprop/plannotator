@@ -118,10 +118,11 @@ function stateWords(pull: InboxThreadPull, live: InboxPullsMcpContext["pulls"]):
  * the last 7 days that is not back, with who removed it. Empty for a thread
  * that never had one.
  *
- * Then, behind the answer, the PRs still in play are read as a window's read
- * of the thread reads them (older than 30 s, merged never, a failure held
- * 1 min), so a PR no window looks at still gets read. Never waited on: the
- * text says what is stored now.
+ * Then, behind the answer, the PRs still in play are read as the window's
+ * thread list reads them (never read or older than 5 min, merged never, a
+ * failure held 1 min), so a PR no window looks at still gets read, and an
+ * agent polling many threads adds no reads a list would not. Never waited
+ * on: the text says what is stored now.
  */
 export function threadPullsText(context: InboxPullsMcpContext, threadId: string, reader: string | null): string[] {
   const { store } = context;
@@ -134,7 +135,7 @@ export function threadPullsText(context: InboxPullsMcpContext, threadId: string,
   for (const pull of removed) out.push(`Removed by ${who(pull.removed_by!, reader, pull.removed_at!, false, context.sessionName)}: ${inboxThreadPullText(pull)}`);
   // After the caller's answer is built (a sandbox's stand-in states land at once): the structured list says the same.
   const pulls = context.pulls;
-  if (live.length > 0 && pulls) void Promise.resolve().then(() => pulls.refresh(live, { refresh: true })).catch(() => undefined);
+  if (live.length > 0 && pulls) void Promise.resolve().then(() => pulls.refresh(live)).catch(() => undefined);
   return out;
 }
 
