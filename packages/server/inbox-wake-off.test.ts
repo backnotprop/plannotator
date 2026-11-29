@@ -6,7 +6,7 @@ import { writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
-import { createInboxSessionsOff, inboxWakeHolds } from "./inbox-sessions-off";
+import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
 
 const CONVERSATION = "6640fa39-c263-49df-b314-312ed85b242f";
@@ -34,7 +34,7 @@ describe("a wake for a session with its Inbox turned off", () => {
     fake.hub("app", 57930, APP_TOKEN);
     const sessionsOff = createInboxSessionsOff({ dataDir, statusOf: () => "alive", apply: () => {} });
     const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { PATH: "/usr/bin:/bin", HOME: fake.home } });
-    const wake = createInboxAntigravityWake({ store, environment, commandOf, appClients: [], waitCheckMs: 50, skip: inboxWakeHolds(() => false, sessionsOff) });
+    const wake = createInboxAntigravityWake({ store, environment, commandOf, appClients: [], waitCheckMs: 50, hold: inboxOffHold(sessionsOff, () => false) });
     wakes.push(wake);
     expect(
       await wake.wakes("antigravity", CONVERSATION, {

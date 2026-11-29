@@ -1601,6 +1601,10 @@ export function createInboxLiveSessions(options: {
       return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
     },
     markOff,
+    keepsOwnOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);
+    },
     replyTarget,
     seenOverMcp,
     route,

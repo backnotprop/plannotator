@@ -190,6 +190,7 @@ export function createInboxAntigravityWake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
@@ -567,7 +568,7 @@ export function createInboxAntigravityWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
         pendingKeys.add(key);
-        if (claimed.has(key)) continue;
+        if (claimed.has(key) || options.hold?.(session)) continue;
         work.push({ item, session });
       }
     }

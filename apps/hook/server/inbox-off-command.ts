@@ -4,6 +4,10 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxStatus } from "@plannotator/shared/inbox/registry";
 import { inboxCallerOf } from "./inbox-call-command";
 
+const OWN_SWITCH_HOSTS: ReadonlySet<string> = new Set(["claude-code", "pi", "opencode", "dsh"]);
+
+export const inboxOffOwnSwitchLine = (word: "off" | "on") => `Type /plannotator-inbox ${word} in this session instead.`;
+
 export interface InboxOffDeps {
   dataDir: string;
   env: Record<string, string | undefined>;
@@ -31,20 +35,43 @@ export async function runInboxOffCommand(word: "off" | "on", argv: readonly stri
     return answer.usage ? 2 : 1;
   }
   const caller = answer.caller;
+  const ownSwitch = () => {
+    err(`${inboxOffOwnSwitchLine(word)}\n`);
+    return 1;
+  };
+  if (caller?.host && OWN_SWITCH_HOSTS.has(caller.host)) return ownSwitch();
   if (caller) {
-    writeInboxSessionOff(deps.dataDir, caller.host ?? "", caller.session, word === "off", deps.now?.());
-    const entry = await deps.running().catch(() => null);
-    if (entry) {
-      await (deps.fetch ?? fetch)(`http://127.0.0.1:${entry.port}/api/inbox/control/session-off`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${entry.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ session: caller.session }),
-        signal: AbortSignal.timeout(5_000),
-      }).catch(() => null);
+    const host = caller.host ?? "";
+    try {
+      writeInboxSessionOff(deps.dataDir, host, caller.session, word === "off", deps.now?.());
+    } catch (error) {
+      err(`inbox_off_not_saved: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
     }
+    const entry = await deps.running().catch(() => null);
+    const said = entry
+      ? ((await (deps.fetch ?? fetch)(`http://127.0.0.1:${entry.port}/api/inbox/control/session-off`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${entry.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ session: caller.session }),
+          signal: AbortSignal.timeout(5_000),
+        })
+          .then((response) => response.json())
+          .catch(() => null)) as { polls?: unknown } | null)
+      : null;
+    if (said?.polls === true) return withdrawn(deps, host, caller.session) && ownSwitch();
   }
   out(word === "off" ? `${INBOX_OFF_NOTICE}\n${INBOX_OFF_AGENT_TEXT}\n` : `${INBOX_ON_NOTICE}\n${INBOX_ON_AGENT_TEXT}\n`);
   return 0;
+}
+
+function withdrawn(deps: InboxOffDeps, host: string, session: string): true {
+  try {
+    writeInboxSessionOff(deps.dataDir, host, session, false, deps.now?.());
+  } catch (error) {
+    (deps.err ?? ((text: string) => void process.stderr.write(text)))(`inbox_off_not_saved: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+  return true;
 }
 
 export function inboxOffDeps(): InboxOffDeps {

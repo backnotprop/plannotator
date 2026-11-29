@@ -27,7 +27,7 @@ const scratch = () => {
 const CODEX = "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6a7b";
 
 describe("a CLI agent's session with its Inbox turned off", () => {
-  test("it lasts while the session is seen, ends when it is gone, and an ended session's id never comes back off", () => {
+  test("it lasts while the session does something, never because the window or a wake looked, and ends when the session is gone", () => {
     const dataDir = join(scratch(), "data");
     const day = 24 * 60 * 60 * 1000;
     let clock = 1_000_000;
@@ -38,16 +38,14 @@ describe("a CLI agent's session with its Inbox turned off", () => {
     expect(off.refresh(CODEX)).toBe(true);
     expect(applied).toEqual([[CODEX, true]]);
     clock += 6 * day;
-    expect(off.isOff(CODEX)).toBe(true);
+    off.seen(CODEX);
     clock += 6 * day;
     expect(off.isOff(CODEX)).toBe(true);
-    status = null;
-    clock += INBOX_SESSION_OFF_UNSEEN_MS - 1;
+    clock += INBOX_SESSION_OFF_UNSEEN_MS - 6 * day - 1;
     expect(off.isOff(CODEX)).toBe(true);
     clock += 1;
     expect(off.isOff(CODEX)).toBe(false);
 
-    status = "alive";
     writeInboxSessionOff(dataDir, "codex", CODEX, true, clock);
     expect(off.isOff(CODEX)).toBe(true);
     status = "dead";
@@ -116,5 +114,32 @@ describe("a CLI agent's session with its Inbox turned off", () => {
       _meta: { [INBOX_WAKES_META_KEY]: true },
     })) as { isError?: boolean; content: { text: string }[] };
     expect(refused.content[0]!.text).toBe(INBOX_OFF_TOOL_TEXT);
+  });
+
+  test("a session whose own connection keeps its switch ignores the file: never refused, and the route says so", async () => {
+    const root = scratch();
+    const project = join(root, "harbor");
+    mkdirSync(project, { recursive: true });
+    const dataDir = join(root, "data");
+    const server = await startInboxServer({ dataDir });
+    servers.push(server);
+    const client = new Client({ name: "inbox-sessions-off-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
+    clients.push(client);
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` };
+    await fetch(`http://127.0.0.1:${server.port}${INBOX_BRIDGE_POLL_PATH}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ session: "ses-own", host: "claude-code", project_path: project, waitMs: 0, busy: false, [INBOX_OFF_POLL_FIELD]: false }),
+    });
+    writeInboxSessionOff(dataDir, "claude-code", "ses-own", true);
+    const said = await fetch(`http://127.0.0.1:${server.port}/api/inbox/control/session-off`, { method: "POST", headers, body: JSON.stringify({ session: "ses-own" }) });
+    expect(await said.json()).toEqual({ off: false, polls: true });
+    const sent = (await client.callTool({
+      name: "send_message",
+      arguments: { body: "The harbor build is green. Merge?", project_path: project, agent_session: "ses-own", agent_host: "claude-code" },
+      _meta: { [INBOX_WAKES_META_KEY]: true },
+    })) as { isError?: boolean };
+    expect(sent.isError).not.toBe(true);
   });
 });

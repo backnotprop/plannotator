@@ -1,8 +1,5 @@
 import { statSync } from "node:fs";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_SESSION_OFF_UNSEEN_MS, type InboxSessionOffEntry, inboxSessionsOffPath, readInboxSessionsOff, touchInboxSessionOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
-
-const SEEN_WRITE_EVERY_MS = 60 * 60 * 1000;
+import { INBOX_SESSION_OFF_SEEN_WRITE_MS, INBOX_SESSION_OFF_UNSEEN_MS, type InboxSessionOffEntry, inboxSessionsOffPath, readInboxSessionsOff, touchInboxSessionOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
 
 export interface InboxSessionsOff {
   isOff: (session: string) => boolean;
@@ -37,29 +34,25 @@ export function createInboxSessionsOff(options: {
     return entry && now() - entry.seen < INBOX_SESSION_OFF_UNSEEN_MS ? entry : null;
   };
 
-  const seen = (session: string): void => {
-    const entry = entryOf(session);
-    if (!entry || now() - entry.seen < SEEN_WRITE_EVERY_MS) return;
+  const write = (change: () => void): void => {
     cache = null;
     try {
-      touchInboxSessionOff(options.dataDir, session, now());
+      change();
     } catch {
       return;
     }
   };
 
+  const seen = (session: string): void => {
+    const entry = entryOf(session);
+    if (entry && now() - entry.seen >= INBOX_SESSION_OFF_SEEN_WRITE_MS) write(() => touchInboxSessionOff(options.dataDir, session, now()));
+  };
+
   const isOff = (session: string): boolean => {
     const entry = entryOf(session);
     if (!entry) return false;
-    const status = options.statusOf(session);
-    if (status === "alive") seen(session);
-    if (status !== "dead") return true;
-    cache = null;
-    try {
-      writeInboxSessionOff(options.dataDir, entry.host, session, false, now());
-    } catch {
-      return false;
-    }
+    if (options.statusOf(session) !== "dead") return true;
+    write(() => writeInboxSessionOff(options.dataDir, entry.host, session, false, now()));
     return false;
   };
 
@@ -73,6 +66,6 @@ export function createInboxSessionsOff(options: {
   return { isOff, seen, refresh };
 }
 
-export function inboxWakeHolds(withdrawn: (item: InboxMessage) => boolean, sessionsOff: Pick<InboxSessionsOff, "isOff">): (item: InboxMessage, session: string) => boolean {
-  return (item, session) => withdrawn(item) || sessionsOff.isOff(session);
+export function inboxOffHold(sessionsOff: Pick<InboxSessionsOff, "isOff">, keepsItsOwn: (session: string) => boolean): (session: string) => boolean {
+  return (session) => !keepsItsOwn(session) && sessionsOff.isOff(session);
 }

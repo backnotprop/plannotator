@@ -414,6 +414,7 @@ const rawArgs = process.argv.slice(2);
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        dataDir: callDataDir,
         ensureRunning: () => ensureInboxRunning(callDataDir),
       }),
     );

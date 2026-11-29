@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE } from "@plannotator/shared/inbox/connection";
 import { readInboxSessionsOff } from "@plannotator/shared/inbox/session-off-file";
-import { runInboxOffCommand } from "./inbox-off-command";
+import { runInboxCallCommand } from "./inbox-call-command";
+import { inboxOffOwnSwitchLine, runInboxOffCommand } from "./inbox-off-command";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -13,7 +14,7 @@ afterEach(() => {
 
 const CODEX = "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6a7b";
 
-function harness(env: Record<string, string | undefined>) {
+function harness(env: Record<string, string | undefined>, answer: unknown = {}) {
   const dataDir = join(mkdtempSync(join(tmpdir(), "plannotator-inbox-off-cli-")), "data");
   roots.push(join(dataDir, ".."));
   const asked: unknown[] = [];
@@ -26,7 +27,7 @@ function harness(env: Record<string, string | undefined>) {
       running: async () => ({ port: 61234, token: "t" }),
       fetch: (async (_url: string, init: RequestInit) => {
         asked.push(JSON.parse(String(init.body)));
-        return new Response("{}");
+        return new Response(JSON.stringify(answer));
       }) as unknown as typeof fetch,
       out: (text) => void (out += text),
       err: (text) => void (err += text),
@@ -56,5 +57,42 @@ describe("plannotator inbox off | on", () => {
     expect(await nested.run("off")).toBe(1);
     expect(nested.err()).toStartWith("session_ambiguous: ");
     expect(readInboxSessionsOff(nested.dataDir)).toEqual({});
+  });
+
+  test("in a session whose own plugin keeps the switch, it writes nothing and says to type the command there", async () => {
+    const mod = harness({ PLANNOTATOR_SESSION_TAG: "claude-code:ses_own" });
+    expect(await mod.run("off")).toBe(1);
+    expect(mod.err()).toBe(`${inboxOffOwnSwitchLine("off")}\n`);
+    expect(mod.out()).toBe("");
+    expect(readInboxSessionsOff(mod.dataDir)).toEqual({});
+    expect(mod.asked).toEqual([]);
+
+    const polled = harness({ CODEX_THREAD_ID: CODEX }, { off: false, polls: true });
+    expect(await polled.run("off")).toBe(1);
+    expect(polled.err()).toBe(`${inboxOffOwnSwitchLine("off")}\n`);
+    expect(readInboxSessionsOff(polled.dataDir)).toEqual({});
+  });
+
+  test("while off, `inbox call` refuses every write (a snooze, a plain resolve) before reaching the Inbox, and reads go on", async () => {
+    const h = harness({ CODEX_THREAD_ID: CODEX });
+    await h.run("off");
+    const call = async (action: string, json: string) => {
+      let err = "";
+      const code = await runInboxCallCommand([action, json], {
+        cwd: h.dataDir,
+        env: { CODEX_THREAD_ID: CODEX },
+        dataDir: h.dataDir,
+        ensureRunning: async () => {
+          throw new Error("not running");
+        },
+        out: () => {},
+        err: (text) => void (err += text),
+      });
+      return { code, err };
+    };
+    for (const [action, json] of [["snooze_thread", '{"thread_id":"msg_a","until":"tomorrow"}'], ["resolve_message", '{"message_id":"msg_a"}']] as const) {
+      expect(await call(action, json)).toEqual({ code: 1, err: `inbox_off: ${INBOX_OFF_TOOL_TEXT}\n` });
+    }
+    expect((await call("read_thread", '{"thread_id":"msg_a"}')).err).toStartWith("inbox_not_running:");
   });
 });
