@@ -6,6 +6,7 @@
 import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
 import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
 import { awayLine, isAway, type MachinesModel } from '../machines';
 
@@ -275,7 +276,7 @@ export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: 
   // Where it lives (a Rex pane, as Rex named it at the last read): a row of its own.
   if (agent.place?.line) rows.push(['Where', agent.place.line]);
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  return { title: entry.name, sub, state, rows };
+  return { title: entry.name, sub, state: agent.live && agent.inbox_off ? `${state} · ${INBOX_OFF_LABEL}` : state, rows };
 }
 
 /** What a session's line says it is doing: nothing for a live agent whose host reports no turns (never "idle"). */

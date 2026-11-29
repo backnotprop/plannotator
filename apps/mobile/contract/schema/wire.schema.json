@@ -1876,6 +1876,10 @@
           ],
           "x-open": true
         },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
+        },
         "waiting": {
           "type": "number"
         },
@@ -2753,6 +2757,10 @@
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2815,6 +2823,7 @@
         "ended",
         "handed",
         "idle",
+        "inbox_off",
         "next_turn",
         "reads",
         "sending_now",
