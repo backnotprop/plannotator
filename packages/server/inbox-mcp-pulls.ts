@@ -57,6 +57,8 @@ export const PULLS_FIELD = z.array(z.string()).describe(INBOX_PULLS_FIELD_DESCRI
 export interface InboxPullsMcpLive {
   live(key: string): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null } | undefined;
   refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean }): Promise<void>;
+  /** What another thread knows of these PRs, written now (no read): the records as they now are. */
+  borrow?(pulls: readonly InboxThreadPull[]): InboxThreadPull[];
 }
 
 export interface InboxPullsMcpContext {
@@ -127,7 +129,9 @@ function stateWords(pull: InboxThreadPull, live: InboxPullsMcpContext["pulls"]):
 export function threadPullsText(context: InboxPullsMcpContext, threadId: string, reader: string | null): string[] {
   const { store } = context;
   const now = context.now?.() ?? Date.now();
-  const live = store.threadPulls(threadId);
+  // A state another thread knows (merged there) is written before the text is built, so the first answer says it.
+  const stored = store.threadPulls(threadId);
+  const live = stored.length > 0 && context.pulls?.borrow ? context.pulls.borrow(stored) : stored;
   const removed = store.threadPullsRemoved(threadId, new Date(now - INBOX_THREAD_PULLS_REMOVED_MS).toISOString());
   if (live.length === 0 && removed.length === 0) return [];
   const out = [live.length > 0 ? `PRs (${live.length}):` : "PRs: none on this thread now."];

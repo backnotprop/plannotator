@@ -3524,7 +3524,7 @@ function Inbox() {
     setUpdateDialog(null);
   };
 
-  const saveUpdateSwitches = async (change: { update_check?: boolean; auto_update?: boolean }) => {
+  const saveUpdateSwitches = async (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) => {
     setSettingsError(null);
     setUpdateError(null);
     try {

@@ -2404,10 +2404,15 @@ export const AUTO_RELOAD_DEFAULT = true;
  * empty or unrecognized value counts as unset.
  */
 export function resolveAutoReload(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseAutoReloadEnv(env) ?? parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+}
+
+/** The PLANNOTATOR_AUTO_RELOAD override, or undefined when it does not decide. */
+export function parseAutoReloadEnv(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
   const v = env.PLANNOTATOR_AUTO_RELOAD?.trim().toLowerCase();
   if (v === "1" || v === "true" || v === "on") return true;
   if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
-  return parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+  return undefined;
 }
 
 /**

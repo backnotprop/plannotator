@@ -1115,7 +1115,7 @@ export const AGENTS: Agent[] = [
     slug: 'antigravity',
     name: 'Antigravity',
     tier: 'mcp',
-    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked.',
+    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked. In agy the agent first runs one command.',
     diff: 'Reply wakes it · App, IDE and agy',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.gemini/config/mcp_config.json`, the file the App, the IDE and agy all read.', 'AG (antigravity); packages/server/inbox-agents.ts'),
@@ -1138,6 +1138,12 @@ export const AGENTS: Agent[] = [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Antigravity … to the Inbox`.'),
       { do: 'Restart the Antigravity App or IDE. A new agy session has it at once.' },
+      // agy hands its agent API only to commands its own agent runs (apps/hook/server/inbox-antigravity-command.ts).
+      {
+        do: 'In agy, ask the agent to run this once each time you start agy. It works only when the agent runs it, not in your own terminal.',
+        code: 'plannotator inbox antigravity',
+        see: 'The command’s answer starts with `Done:`.',
+      },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'Merge this into `mcpServers`. The App, the IDE and agy read the same file.', file: '~/.gemini/config/mcp_config.json', code: MCP_JSON }] },
@@ -1147,8 +1153,8 @@ export const AGENTS: Agent[] = [
     trouble: [
       {
         symptom: 'In agy, your reply never shows up on its own',
-        fix: 'The agent runs `plannotator inbox antigravity` once per agy launch; the Inbox tells it to when it asks. `agy -p` ends after its turn, so it reads the thread instead.',
-        src: 'apps/hook/server/inbox-antigravity-command.ts',
+        fix: 'The agent hasn’t run `plannotator inbox antigravity` since agy started. Ask it to. Until then your reply is saved, and the agent sees it when it next reads the thread. `agy -p` ends after its turn, so it can only read the thread.',
+        src: 'apps/hook/server/inbox-antigravity-command.ts; packages/server/inbox-antigravity-wake.ts (saved for the agent’s next read)',
       },
       { symptom: 'The App doesn’t list the `plannotator-inbox` tools', fix: 'The App reads its MCP file when it starts. Restart it.', src: 'packages/server/inbox-agents.ts formatConnectReport' },
       dockPath,
