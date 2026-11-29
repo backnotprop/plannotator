@@ -361,6 +361,13 @@ export const MAX_QUESTION_TEXT_CHARS = 4000;
 /** @deprecated No longer applied; see MAX_QUESTION_OTHER_CHARS. */
 export const MAX_QUESTION_NOTE_CHARS = 2000;
 
+/**
+ * U+2028 and U+2029, read as a space before any line is matched: `.` stops at
+ * them, so a choice, bullet or recommendation line holding one failed its
+ * `(.*)$` pattern and was lost to the context. Nobody means a line break
+ * inside a line of a question; real `\n` lines are unchanged.
+ */
+const UNICODE_LINE_SEPARATORS_RE = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
 const CHOICE_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\[([ xX])\]\s+(.*)$/;
 const PLAIN_BULLET_RE = /^\s*[-*+]\s+(.*)$/;
 const RECOMMENDED_RE = /^\s*(?:[*_]{1,2})?(?:recommended|recommendation)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*)$/i;
@@ -1206,7 +1213,7 @@ export const parseQuestionBlock = (
   const readOptionLines = options?.optionLines === true;
   const readChangeLines = options?.changeLines === true;
   if (typeof body !== 'string') return null;
-  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const lines = body.replace(/\r\n?/g, '\n').replace(UNICODE_LINE_SEPARATORS_RE, ' ').split('\n');
 
   let prompt = '';
   let promptLine = -1;

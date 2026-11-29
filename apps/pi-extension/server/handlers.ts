@@ -62,12 +62,12 @@ function getExtension(filePath: string): string {
 	return filePath.slice(lastDot + 1).toLowerCase();
 }
 
-function validateImagePath(rawPath: string): {
+function validateImagePath(rawPath: string, cwd?: string): {
 	valid: boolean;
 	resolved: string;
 	error?: string;
 } {
-	const resolved = resolvePath(rawPath);
+	const resolved = cwd ? resolvePath(cwd, rawPath) : resolvePath(rawPath);
 	const ext = getExtension(resolved);
 
 	if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
@@ -120,7 +120,8 @@ export function handleAnnotateMediaRequest(req: IncomingMessage, res: Res, url: 
 // session origin.
 const TEXT_HEADERS = localImageResponseHeaders("text/plain; charset=utf-8");
 
-export function handleImageRequest(res: Res, url: URL): void {
+/** `cwd`: the folder a relative `path` resolves against (the Pi session's); absent, the process's. */
+export function handleImageRequest(res: Res, url: URL, cwd?: string): void {
 	const imagePath = url.searchParams.get("path");
 	if (!imagePath) {
 		send(res, "Missing path parameter", 400, TEXT_HEADERS);
@@ -128,7 +129,7 @@ export function handleImageRequest(res: Res, url: URL): void {
 	}
 
 	const tryServePath = (candidate: string): boolean => {
-		const validation = validateImagePath(candidate);
+		const validation = validateImagePath(candidate, cwd);
 		if (!validation.valid) return false;
 		try {
 			if (!existsSync(validation.resolved)) return false;
@@ -156,7 +157,7 @@ export function handleImageRequest(res: Res, url: URL): void {
 		return;
 	}
 
-	const validation = validateImagePath(imagePath);
+	const validation = validateImagePath(imagePath, cwd);
 	if (!validation.valid) {
 		send(res, validation.error || "Invalid image path", 403, TEXT_HEADERS);
 		return;
