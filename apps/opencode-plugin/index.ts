@@ -54,6 +54,7 @@ import { announceSessionUrl } from "./session-url";
 import { addInboxReminderOpenCode1, findInboxConnection, inboxToolArgs, openCode1AgentHasInbox } from "./inbox";
 import { inboxAgentTool, inboxAgentWords, inboxOffRefuses, INBOX_OFF_TOOL_TEXT } from "@plannotator/shared/inbox/connection";
 import { openCode1ReminderLine, openCodeRootInboxOff } from "./inbox-off";
+import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import {
   appendCommandFeedback,
   CommandMessageAgents,
@@ -745,6 +746,7 @@ Do NOT proceed with implementation until your plan is approved.`;
     const inbox = await findInboxConnection();
     const spec = inbox ? inboxAgentTool(inbox.tools, { wakes: false, words: inboxAgentWords(loadConfig()) }) : null;
     if (inbox && spec) {
+      readInboxStartOff(process.env);
       const inboxParentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: ctx.directory } }))?.data?.parentID;
       plugin.tool = {
         ...(plugin.tool ?? {}),
@@ -796,7 +798,8 @@ Do NOT proceed with implementation until your plan is approved.`;
           }
           if (lastAnswer.size > 500 && !lastAnswer.has(input.sessionID)) lastAnswer.clear();
           lastAnswer.set(input.sessionID, hasInbox);
-          if (hasInbox) addInboxReminderOpenCode1(output.system, await openCode1ReminderLine(input.sessionID, inboxParentOf, reminderText));
+          const line = hasInbox ? await openCode1ReminderLine(input.sessionID, inboxParentOf, reminderText) : null;
+          if (line) addInboxReminderOpenCode1(output.system, line);
         };
       }
     }

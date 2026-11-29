@@ -53,7 +53,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { isAskAiChild } from "@plannotator/shared/child-env";
 import { isNewerStableVersion } from "@plannotator/shared/update-check";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { INBOX_OFF_LINE, inboxOffArgument } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, INBOX_START_ENV, inboxOffArgument, inboxStartsOff } from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn, markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import {
   acquireInboxStartLock,
@@ -821,6 +821,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
     });
     process.exit(0);
   }

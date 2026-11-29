@@ -157,6 +157,7 @@ import {
 import { inboxAgentTool, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
+import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
 import { inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { COMMANDS, debugAppendArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
@@ -401,6 +402,7 @@ let modDecided = false
 let inboxTools: readonly InboxToolInfo[] | null = null
 /** `mcp__<plugin server>__plannotator_inbox` as the engine registered it; null until then. */
 let inboxToolName: string | null = null
+let silentInboxSpec: ReturnType<typeof inboxAgentTool> = null
 /** `inbox/inbox.json` existed at the first session.start: the person has run the Inbox here (the reminder's gate). */
 let inboxRanHere = false
 let mod: PlannotatorMod | null = null
@@ -426,6 +428,10 @@ let endedAt: number | null = null
  */
 function reminderOn(): boolean {
   return !!allowed?.inboxReminder && inboxRanHere && !!inboxToolName
+}
+
+function reminderAfterOn(settings: Allowed | null): boolean {
+  return !!settings?.inboxReminder && inboxRanHere && !!silentInboxSpec
 }
 
 /**
@@ -493,7 +499,7 @@ async function plainReminderAgain($: Engine): Promise<void> {
 }
 
 function reminderEnvNow(): string | undefined {
-  if (inboxOffState().off) return INBOX_OFF_AGENT_TEXT
+  if (inboxOffState().off) return inboxSilent() ? undefined : INBOX_OFF_AGENT_TEXT
   return allowed ? inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules) : undefined
 }
 
@@ -504,6 +510,11 @@ async function noteSessionOff($: Engine, instance: PlannotatorMod, off: boolean)
 }
 
 async function answerInboxOff($: Engine, instance: PlannotatorMod, word: 'off' | 'on'): Promise<{ text: string; context: string[] }> {
+  if (inboxSilent()) {
+    if (word === 'off') return { text: INBOX_OFF_NOTICE, context: [] }
+    endInboxSilence()
+    await registerSilentInboxTool($)
+  }
   const sentence = word === 'off' ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT
   const state = inboxOffState()
   state.owed = instance.turns.busy ? sentence : null
@@ -1139,6 +1150,15 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
   const tools = await discoverInboxTools(host, settings.dataDir).catch(() => INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })))
   const spec = tools.length > 0 ? inboxAgentTool(tools, { words: settings.inboxWords }) : null
   if (!spec) return
+  if (inboxSilent()) {
+    silentInboxSpec = spec
+    inboxTools = tools
+    return
+  }
+  await registerInboxSpec($, spec, tools)
+}
+
+async function registerInboxSpec($: Engine, spec: NonNullable<ReturnType<typeof inboxAgentTool>>, tools: readonly InboxToolInfo[]): Promise<void> {
   try {
     const registered = await $.tool.register(spec)
     inboxToolName = registered && typeof registered.tool === 'string' ? registered.tool : null
@@ -1147,6 +1167,12 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
     inboxToolName = null
     $.ui.log(`Plannotator: the plannotator_inbox tool is not available in this session (${error instanceof Error ? error.message : String(error)}).`)
   }
+}
+
+async function registerSilentInboxTool($: Engine): Promise<void> {
+  const spec = silentInboxSpec
+  silentInboxSpec = null
+  if (spec && inboxTools) await registerInboxSpec($, spec, inboxTools)
 }
 
 /** A tool call's arguments: the event minus the keys the engine reserves (and `requestMeta`, which a hook may set). */
@@ -1189,6 +1215,7 @@ export function register(on: On) {
       if (decided) await applyPlanSwitch($, decided)
       // Before `allowed` is set: a turn.start that beats this hook (a
       // --reply-on-resume launch) would build the instance without the Inbox link.
+      if (decided?.inboxTool) readInboxStartOff(await $.env.get('PLANNOTATOR_INBOX'))
       if (decided?.inboxTool) await registerInboxTool($, decided)
       allowed = decided
       modDecided = true
@@ -1202,7 +1229,7 @@ export function register(on: On) {
     } finally {
       // Decided (or inert): a first prompt the engine may already be raising
       // gets its context now, without waiting for the commands and tools below.
-      settleReminderGate(reminderOn())
+      settleReminderGate(reminderOn() || reminderAfterOn(allowed))
     }
     const instance = await currentMod($)
     if (!instance) return result
@@ -1215,7 +1242,7 @@ export function register(on: On) {
     if (allowed.agentTool) await registerTool($)
     void checkedIn.then((reloaded) => {
       if (!reloaded || !allowed) return
-      const registered = (!allowed.agentTool || toolName !== null) && (!allowed.inboxTool || inboxToolName !== null)
+      const registered = (!allowed.agentTool || toolName !== null) && (!allowed.inboxTool || inboxToolName !== null || silentInboxSpec !== null)
       return instance.autoReload?.noteTools(registered)
     }).catch(() => undefined)
     // After the commands and the tool, and never holding them: a safety net only (a
@@ -1274,7 +1301,7 @@ export function register(on: On) {
   // engine's, and a reused precomputed summary installs at once.
   on('session.compact', async ($: Engine, e: any, next: Next) => {
     if (e?.trigger !== 'precompute' && !e?.agentId && allowed && inboxOffState().off) {
-      await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
+      if (!inboxSilent()) await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
       try {
         const reminder = inboxReminderEnvValue(true, inboxToolName, allowed.inboxReminderCustom, await freshReminderRules($, allowed))
@@ -1299,7 +1326,7 @@ export function register(on: On) {
   // Matched by name: an unmatched hook makes the engine credit Plannotator on every plugin's command answer.
   on('command.run', { command: [...Object.keys(COMMANDS), INBOX_COMMAND.name] }, async ($: Engine, e: any, next: Next) => {
     const name: string = typeof e.command === 'string' ? e.command : ''
-    const offWord = name === INBOX_COMMAND.name && allowed && inboxToolName ? inboxOffArgument(e.args) : null
+    const offWord = name === INBOX_COMMAND.name && allowed && (inboxToolName || silentInboxSpec) ? inboxOffArgument(e.args) : null
     if (offWord) {
       const instance = await currentMod($)
       if (instance) return await answerInboxOff($, instance, offWord)

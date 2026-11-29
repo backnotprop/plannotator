@@ -58,8 +58,9 @@ sed -i.bak -e "s|from ['\"]@plannotator/sem-jiff/grammars['\"]|from './sem-diff-
 # tailnet-audience and so this-machine-reader) imports ../tailscale.
 # pi-session-claim (which process runs a Pi session) imports node: only.
 # turned-on (whether the person turned the Inbox on here) imports ./connection and node:.
+# session-off imports ./session-start-off, which imports ./connection.
 mkdir -p generated/inbox
-for f in connection agent-link tailnet pi-session-claim turned-on session-off; do
+for f in connection agent-link tailnet pi-session-claim turned-on session-off session-start-off; do
   src="../../packages/shared/inbox/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/shared/inbox/%s.ts\n' "$f" | cat - "$src" > "generated/inbox/$f.ts"
 done

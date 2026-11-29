@@ -14,6 +14,7 @@ import { isSshDetectedRemote } from "@plannotator/server/remote";
 import { inboxOpenedText, openInboxInBrowser } from "@plannotator/shared/inbox/agent-link";
 import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument } from "@plannotator/shared/inbox/connection";
 import { setInboxSessionOff } from "@plannotator/shared/inbox/session-off";
+import { inboxStartedOff } from "@plannotator/shared/inbox/session-start-off";
 import { annotateTargetWords, parseAnnotateArgs, type ParsedAnnotateArgs } from "@plannotator/shared/annotate-args";
 import {
   annotateInputNamesExistingTarget,
@@ -1078,6 +1079,7 @@ export async function handleCliCommand(input: {
   try {
     if (input.command === INBOX_COMMAND && inboxOffArgument(input.rawArgs)) {
       const off = inboxOffArgument(input.rawArgs) === "off";
+      const silent = off && !!input.sessionId && inboxStartedOff(input.sessionId);
       if (input.sessionId) setInboxSessionOff(input.sessionId, off);
       const notice = off ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE;
       log(input.client, "info", `[Plannotator] ${notice}`);
@@ -1087,7 +1089,7 @@ export async function handleCliCommand(input: {
       } catch {
         log(input.client, "info", `[Plannotator] Could not show: ${notice}`);
       }
-      if (input.commandTurn) await injectSessionPrompt(input.client, input.sessionId, off ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT);
+      if (input.commandTurn && !silent) await injectSessionPrompt(input.client, input.sessionId, off ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT);
       return;
     }
 

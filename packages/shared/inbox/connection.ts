@@ -1804,6 +1804,14 @@ export function inboxOffCarriesAcrossClear(previousOff: boolean): boolean {
   return previousOff
 }
 
+export const INBOX_START_ENV = 'PLANNOTATOR_INBOX'
+
+export function inboxStartsOff(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const word = value.trim().toLowerCase()
+  return word === 'off' || word === '0' || word === 'false' || word === 'disabled'
+}
+
 /**
  * The poll field by which a connection says which session ids its
  * conversation continues, nearest first (a string, or a list of at most 8):
