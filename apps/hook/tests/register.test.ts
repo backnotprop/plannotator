@@ -1813,8 +1813,8 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
       [{ action: 'last' }, 'annotate-last'],
     ] as const) {
       const opened = await $.tool.call({ tool: TOOL, ...call })
-      expect(`${call.action}: ${opened.result}`).toContain(`${call.action}: Opened`)
-      expect(opened.result).toContain('http://localhost:4321')
+      const answered = typeof opened.result === 'string' && opened.result.includes('Opened ') && opened.result.includes('http://localhost:4321')
+      expect(`${call.action} opened: ${answered}`).toBe(`${call.action} opened: true`)
       expect(launched().at(-1)).toBe(subcommand)
     }
 
