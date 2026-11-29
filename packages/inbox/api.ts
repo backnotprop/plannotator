@@ -1589,10 +1589,10 @@ export const inboxApi = {
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
   /**
-   * `row`: a picture's or a film's own comment row (heldRowComment.ts). Its key makes a press again the same write, and
-   * its message names the thread the write is about (forwardThread.ts).
+   * `row`: a comment that may be held (heldRowComment.ts, heldFileComment.ts). Its key makes a press again the same
+   * write, and its message (a row's) names the thread the write is about (forwardThread.ts).
    */
-  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message: string }) => {
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string }) => {
     const machine = machineOf(attachmentId);
     const body = { attachment_id: attachmentId, version, annotation, ...(row && machine ? { idempotency_key: row.key } : {}) };
     const saved = post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machine), body, { ...WITHIN, about: row?.message });

@@ -297,7 +297,7 @@
   "inbox-video.spec.ts": 18,
   "inbox-view-skill.spec.ts": 20,
   "inbox-voice.spec.ts": 452,
-  "inbox-wall-file-close.spec.ts": 55,
+  "inbox-wall-file-close.spec.ts": 60,
   "inbox-whats-new-behind.spec.ts": 2,
   "inbox-whats-new-tailnet.spec.ts": 2,
   "inbox-window-controls.spec.ts": 82,
@@ -345,5 +345,6 @@
   "vscode-guides-answer.spec.ts": 3,
   "vscode-guides-sanitize.spec.ts": 9,
   "compact-navigation-scroll.spec.ts": 20,
-  "compact-panel-swipe.spec.ts": 60
+  "compact-panel-swipe.spec.ts": 60,
+  "review-semantic-pool.spec.ts": 8
 }

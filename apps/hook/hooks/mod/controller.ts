@@ -347,6 +347,7 @@ export interface SessionInfo {
   place?: () => Promise<InboxPlace | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
   launchReminder?: () => Promise<InboxLaunchReminder | null>
+  owedSentence?: () => InboxLaunchReminder | null
   /**
    * Made by the self-heal (self-heal.ts), not by anything the person did: the
    * Inbox link starts without a touch, so a live lease another process holds stands.
@@ -468,6 +469,7 @@ export class PlannotatorMod {
           turns: this.turns,
           ...(this.autoReload ? { reload: this.autoReload } : {}),
           ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
+          ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
         })
       : null
     this.inbox?.start({ touch: !session.healed })

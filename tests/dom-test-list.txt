@@ -879,6 +879,7 @@ packages/inbox/agents/agentRexPlace.test.tsx
 packages/inbox/agents/rexMark.test.tsx
 packages/inbox/agents/agentStatusMark.test.tsx
 packages/inbox/agents/linkedAgentFaces.test.tsx
+packages/inbox/agents/setsAlwaysListed.test.tsx
 packages/review-editor/dock/panels/ReviewCallFlowPanel.states.test.tsx
 packages/review-editor/components/callTree/CallTree.test.tsx
 packages/review-editor/dock/panels/ReviewCallFlowPanel.callTree.test.tsx
@@ -1015,6 +1016,7 @@ packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/settingsReadKeepsFlip.test.tsx
 packages/inbox/heldCommentDurable.test.tsx
+packages/inbox/heldFileComment.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx

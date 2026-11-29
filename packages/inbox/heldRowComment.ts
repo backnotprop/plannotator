@@ -15,7 +15,7 @@ import { boxHolds, heldComments, holds, keepHeldComment, onHeldCommentLanded, ro
 /** What a row's press hands the pane's save beside its comment: the write's key, the file, what the row held. */
 export type RowSave = { key: string; file: string; row: HeldRow };
 
-const newKey = (): string => (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+export const newKey = (): string => (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
 /**
  * The pane's save, after its write failed (`cause`). Held: remembered, and the follow-up (listed once it lands,
@@ -48,7 +48,7 @@ export function rowWrote(save: RowSave | undefined, annotation: Annotation, caus
  * held (a reload). Words of a comment listed meanwhile are spent.
  */
 export function heldRowStart<D extends Pick<HeldRow, 'text' | 'markup' | 'time'> & { files?: HeldRow['files'] }>(file: string, waiting: D | null, listed: readonly Annotation[]): D | HeldRow | null {
-  const held = heldComments(file);
+  const held = heldComments(file).filter((one) => one.row.on === undefined);
   const isListed = (one: HeldComment) => listed.some((annotation) => annotation.id === one.annotation.id);
   if (waiting) return held.filter(isListed).reduce<D | null>((row, one) => (row ? rowAfter(row, one.row) : null), waiting);
   return held.filter((one) => one.boxed && !isListed(one)).pop()?.row ?? null;
@@ -63,7 +63,7 @@ export function useHeldRow(file: string, listed: readonly Annotation[], now: () 
   }), [file]);
   // Listed (its landing read in another way: the file opened again, a reload): it waits no more.
   useEffect(() => {
-    for (const one of heldComments(file)) if (listed.some((annotation) => annotation.id === one.annotation.id)) settleHeldComment(file, one.key, true);
+    for (const one of heldComments(file)) if (one.row.on === undefined && listed.some((annotation) => annotation.id === one.annotation.id)) settleHeldComment(file, one.key, true);
   }, [file, listed]);
   const heldAs = (row: HeldRow) => heldComments(file).find((one) => sameRow(row, one.row));
   /** What a press sends: exactly what a held comment sent is that write again; anything else a new comment. */

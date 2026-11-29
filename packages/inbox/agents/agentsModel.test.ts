@@ -131,6 +131,12 @@ test("an unnamed agent's row keeps its first thread's name while another thread 
   expect(entry.thread?.id).toBe('t_waits');
 });
 
+test("the hover card says a session's Inbox is off", () => {
+  const now = new Date('2026-11-09T12:00:00.000Z');
+  const facts = (extra: Record<string, unknown>) => agentFacts({ agent: agent('ses_f', { started_at: null, last_seen_at: null, ...extra }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(facts({ state: 'idle', inbox_off: true }).state).toBe('Idle · Inbox off');
+});
+
 test('the hover card says where and when from what the window has, and leaves out what it does not', () => {
   const now = new Date('2026-11-09T12:00:00.000Z');
   const launched = agent('lch_1', { launch: { id: 'lch_1', thread_id: 't1' }, state: 'waiting', waiting: 1 });
