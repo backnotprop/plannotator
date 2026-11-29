@@ -2798,7 +2798,7 @@ export class InboxStore {
     const connectionOf = (session: string): InboxDeliveryConnection | null | undefined => {
       if (!presence) return undefined;
       const connection = presence.connection(session);
-      return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}) } : null;
+      return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}), ...(connection.link_command ? { link_command: connection.link_command } : {}) } : null;
     };
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
     const uncertain = (session: string | null, itemId: string): boolean => !!session && presence?.uncertain?.(session, itemId) === true;
@@ -8911,7 +8911,12 @@ export class InboxStore {
    * title or branches changed (a quiet PR writes nothing). Null when the PR
    * is not on the thread (removed meanwhile), or nothing changed.
    */
-  setThreadPullState(threadId: string, key: string, read: { state: InboxThreadPullState; title: string | null; base: string | null; head: string | null }): InboxThreadPull | null {
+  setThreadPullState(
+    threadId: string,
+    key: string,
+    /** `read_at`: when another thread's coupling read it (a state copied from there keeps its time). */
+    read: { state: InboxThreadPullState; title: string | null; base: string | null; head: string | null; read_at?: string | null },
+  ): InboxThreadPull | null {
     const root = this.messages.get(threadId)?.thread_id ?? threadId;
     const prev = this.pullsById.get(`${root}:${key}`);
     if (!prev || prev.removed_at !== undefined) return null;
@@ -8923,7 +8928,7 @@ export class InboxStore {
     const project = this.projectsById.get(prev.project_id);
     if (!project) return null;
     const at = this.now().toISOString();
-    const record: InboxThreadPull = { ...prev, state: read.state, title, base, head, read_at: at };
+    const record: InboxThreadPull = { ...prev, state: read.state, title, base, head, read_at: read.read_at ?? at };
     this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "thread_pull", id: record.id, record });
     return record;
   }

@@ -55,9 +55,12 @@ export function rowDeliverySpoken(d: InboxRowDelivery): string {
   const stopped = held ? held.charAt(0).toLowerCase() + held.slice(1) : null;
   // It waits on T3: the first words of the thread's line (approval "inbox-t3-reply-waiting-line"), not "queued".
   const t3 = d.t3_wait ? inboxT3WaitLine(d.t3_wait).text.split('.', 1)[0]! : null;
+  // An agy conversation not linked yet: the tooltip's whole sentence, the command it runs included.
+  const link = d.reason === 'link' && !t3 ? deliveryText('link', { name, at: d.at, time: whenTime, undeliveredHost: name, endedName: name }) : null;
   const words =
     t3 ??
     stopped ??
+    (link && link.charAt(0).toLowerCase() + link.slice(1)) ??
     {
       delivered: `delivered to ${name}`,
       undelivered: 'not delivered',

@@ -55,6 +55,7 @@ const heldOf = new WeakMap<object, readonly string[]>();
 const KEYS_OF: Record<string, readonly string[]> = {
   update_check: ['updates'],
   auto_update: ['updates'],
+  auto_reload: ['updates'],
   diff_options: ['diff_options', 'diff_style'],
   reaction_change: ['reactions', 'reactions_rev'],
   rows: ['rows', 'rows_rev'],

@@ -234,6 +234,7 @@ packages/inbox/relativeTime.test.tsx
 packages/inbox/composeThread.test.tsx
 packages/inbox/sendNow.test.tsx
 packages/inbox/t3WaitLine.test.tsx
+packages/inbox/agyLinkLine.test.tsx
 packages/inbox/t3AgentGroup.test.tsx
 packages/inbox/takeBack.test.tsx
 packages/inbox/sendWaitsForComments.test.tsx
@@ -738,6 +739,7 @@ packages/inbox/linearKeySettings.test.tsx
 packages/ui/components/RenderedMarkdown.softLineBreaks.test.tsx
 packages/inbox/personLineBreaks.test.tsx
 packages/inbox/aboutPrivacy.test.tsx
+packages/inbox/aboutAutoReload.test.tsx
 packages/inbox/snoozeIntroDialog.test.tsx
 packages/inbox/priorityIntro.test.tsx
 packages/inbox/boardReveal.test.tsx
@@ -844,6 +846,7 @@ packages/inbox/contextNotes/contextNotes.test.tsx
 packages/inbox/composeLaunchTip.test.tsx
 packages/inbox/sidebarTip.test.tsx
 packages/inbox/attachmentDownload.test.tsx
+packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx
 packages/inbox/listFilterButton.test.tsx
 packages/inbox/listFilterSearchMenu.test.tsx
