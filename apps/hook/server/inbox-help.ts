@@ -656,6 +656,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     INBOX_COMMAND_USAGE,
     // Thread steps from a shell, only while the person has them on.
     ...(steps ? ["", "  plannotator inbox steps [--session <id>] <thread> --json '<list>'", "                                  Your steps in a thread (see steps); '-' reads the list from stdin."] : []),
+    // No line for a thread's canvas: an agent hears of it only from a reply sent from the canvas, whose last line
+    // names `plannotator inbox canvas --help` (the owner, 2026-11-29).
     // Routines from a shell: one line whatever the setting, so an agent asked for one finds the command (its help says
     // they must be on). Not on Windows, where there are no routines.
     ...(ctx.platform !== "windows" ? ["", INBOX_ROUTINE_COMMAND_LINE] : []),
