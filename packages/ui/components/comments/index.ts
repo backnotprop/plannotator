@@ -40,6 +40,7 @@ export {
   type StackItem,
 } from './besideLayout';
 export {
+  BESIDE_HOLD,
   CommentsBeside,
   type BesideLabels,
   type BesideRail,
