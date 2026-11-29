@@ -3,8 +3,8 @@
  * inbox-update-switches.ts): off writes `autoReload: false` into config.json, and the two readers a new session runs
  * then say off: Pi's `resolveAutoReload(loadConfig(), env)` (apps/pi-extension/index.ts) and the Claude Code mod's
  * `resolveAutoReloadEnabled(env, config.json text)` (register.ts, at a module's first session.start). On puts it back.
- * PLANNOTATOR_AUTO_RELOAD in the environment still wins, and the answer says so. No Inbox is started: the save is
- * called directly, in a scratch data dir.
+ * The Inbox's own PLANNOTATOR_AUTO_RELOAD neither locks the switch nor shows in the answer (sessions read their own
+ * environment). No Inbox is started: the save is called directly, in a scratch data dir.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -41,20 +41,20 @@ const sessionsRead = () => {
 
 describe("Settings → About: reload sessions after an update", () => {
   test("on by default; off reaches config.json and both runtimes; on restores it", () => {
-    expect(updateSwitchesState().auto_reload).toEqual({ on: true, env: null });
+    expect(updateSwitchesState().auto_reload).toEqual({ on: true });
 
     const off = saveUpdateSwitches({ auto_reload: false });
-    expect(off.auto_reload).toEqual({ on: false, env: null });
+    expect(off.auto_reload).toEqual({ on: false });
     expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).autoReload).toBe(false);
     expect(sessionsRead()).toEqual({ pi: false, claudeCode: false });
 
     const on = saveUpdateSwitches({ auto_reload: true });
-    expect(on.auto_reload).toEqual({ on: true, env: null });
+    expect(on.auto_reload).toEqual({ on: true });
     expect(sessionsRead()).toEqual({ pi: true, claudeCode: true });
   });
 
   test("leaves the other update switches as they were", () => {
-    const before = updateSwitchesState();
+    const before = saveUpdateSwitches({ update_check: true, auto_update: true });
     saveUpdateSwitches({ auto_reload: false });
     const after = updateSwitchesState();
     expect(after.update_check).toEqual(before.update_check);
@@ -66,12 +66,12 @@ describe("Settings → About: reload sessions after an update", () => {
     expect(loadConfig().autoReload).toBeUndefined();
   });
 
-  test("PLANNOTATOR_AUTO_RELOAD in the environment decides, and the answer names it", () => {
-    saveUpdateSwitches({ auto_reload: false });
+  test("the Inbox's env var does not lock the switch; the config value is saved and answered", () => {
     process.env.PLANNOTATOR_AUTO_RELOAD = "1";
-    expect(updateSwitchesState().auto_reload).toEqual({ on: true, env: true });
+    expect(saveUpdateSwitches({ auto_reload: false }).auto_reload).toEqual({ on: false });
+    expect(loadConfig().autoReload).toBe(false);
     process.env.PLANNOTATOR_AUTO_RELOAD = "0";
-    saveUpdateSwitches({ auto_reload: true });
-    expect(updateSwitchesState().auto_reload).toEqual({ on: false, env: false });
+    expect(saveUpdateSwitches({ auto_reload: true }).auto_reload).toEqual({ on: true });
+    expect(loadConfig().autoReload).toBe(true);
   });
 });

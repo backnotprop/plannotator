@@ -3,14 +3,15 @@
  * has no Pi twin):
  *  - `update_check` (`updateCheck`, PLANNOTATOR_UPDATE_CHECK): tell me when a new version is out;
  *  - `auto_update` (`autoUpdate`, PLANNOTATOR_AUTO_UPDATE): keep Plannotator up to date;
- *  - `auto_reload` (`autoReload`, PLANNOTATOR_AUTO_RELOAD): Claude Code and Pi sessions reload an updated Plannotator
- *    by themselves. The same key both read at a session's start (`resolveAutoReloadEnabled` in the Claude Code mod's
- *    enabled.ts, `resolveAutoReload` in Pi), so a switch turned off here reaches every session started after it.
- * Each answers its effective value and, when the env var decides, that value (`env`), as the Inbox's environment has it.
+ *  - `auto_reload` (`autoReload`): Claude Code and Pi sessions reload an updated Plannotator by themselves. Both read
+ *    the key at a session's start (`resolveAutoReloadEnabled` in the Claude Code mod's enabled.ts, `resolveAutoReload`
+ *    in Pi), so a switch turned off here reaches every session started after it.
+ * The first two answer their effective value and, when the env var decides, that value (`env`): the Inbox reads them
+ * itself. `auto_reload` answers the config.json value alone, never the Inbox's PLANNOTATOR_AUTO_RELOAD: each session
+ * reads that from its own environment, which the Inbox cannot see, so it neither locks nor names it.
  */
 import {
   loadConfig,
-  parseAutoReloadEnv,
   parseAutoUpdateEnv,
   parseUpdateCheckEnv,
   resolveAutoReload,
@@ -31,7 +32,7 @@ export function updateSwitchesState() {
   return {
     update_check: { on: resolveUpdateCheck(config), env: parseUpdateCheckEnv() ?? null },
     auto_update: { on: resolveAutoUpdate(config), env: parseAutoUpdateEnv() ?? null },
-    auto_reload: { on: resolveAutoReload(config), env: parseAutoReloadEnv() ?? null },
+    auto_reload: { on: resolveAutoReload(config, {}) },
   };
 }
 

@@ -1119,7 +1119,7 @@ export function AboutBlock({
   const autoSupported = details?.auto_update.supported ?? false;
   const available = update?.version ?? (latest && newerThan(latest.version, version) ? latest.version : null);
   const updateLabel = update?.state === 'ready' ? 'Restart to update' : update?.state === 'failed' ? 'Update failed…' : 'Update now';
-  const locked = [checks, auto, reload].some((sw) => sw?.env !== null && sw?.env !== undefined);
+  const locked = (checks?.env !== null && checks?.env !== undefined) || (auto?.env !== null && auto?.env !== undefined);
   // The running release's notes; a development build has none to name.
   const running = whatsNewRunning && onWhatsNew && STABLE.test(version) ? version : null;
   if (!updates) {
@@ -1241,7 +1241,7 @@ export function AboutBlock({
               <span className="ib-l" id="ib-upd-reload">
                 Reload sessions after an update
               </span>
-              <span className="ib-desc">Idle Claude Code and Pi sessions reload by themselves. Off: you get a note and reload when you choose. Applies to new sessions.</span>
+              <span className="ib-desc">Idle Pi sessions, and Claude Code sessions with the Inbox tool, reload by themselves. Off: you get a note and reload when you choose.</span>
             </span>
             <span className="ib-ctl">
               <button
@@ -1250,7 +1250,7 @@ export function AboutBlock({
                 className="ib-sw"
                 aria-checked={reload?.on ?? true}
                 aria-labelledby="ib-upd-reload"
-                disabled={!reload || reload.env !== null}
+                disabled={!reload}
                 onClick={() => onToggle({ auto_reload: !(reload?.on ?? true) })}
               />
             </span>
@@ -1261,9 +1261,7 @@ export function AboutBlock({
           {locked
             ? checks?.env !== null && checks?.env !== undefined
               ? `PLANNOTATOR_UPDATE_CHECK is set in this Inbox's environment, so update checks are ${checks.env ? 'on' : 'off'}. Restart the Inbox without it to change that.${checks.env ? '' : ' Check now and Update still work.'}`
-              : auto?.env !== null && auto?.env !== undefined
-                ? `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto.env ? 'on' : 'off'}.`
-                : `PLANNOTATOR_AUTO_RELOAD is set in this Inbox's environment, so reloading after an update is ${reload?.env ? 'on' : 'off'}.`
+              : `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto?.env ? 'on' : 'off'}.`
             : 'Off makes no request to GitHub at all. Check now always asks.'}
         </div>
         {failing && details && <CheckFailingCommand command={details.command} />}

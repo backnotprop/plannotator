@@ -212,7 +212,7 @@ function heldReply(cause: unknown): ReplyResult {
 export interface UpdateSwitches {
   update_check: { on: boolean; env: boolean | null };
   auto_update: { on: boolean; env: boolean | null };
-  auto_reload?: { on: boolean; env: boolean | null }; // `autoReload`: Claude Code and Pi sessions reload an update by themselves
+  auto_reload?: { on: boolean }; // config.json `autoReload` only: each session reads PLANNOTATOR_AUTO_RELOAD from its own env
 }
 
 /** GET /api/inbox/update: what the update dialogs and Settings → About read (packages/server/inbox-updates.ts). */

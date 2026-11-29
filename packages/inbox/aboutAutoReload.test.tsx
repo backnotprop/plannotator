@@ -1,8 +1,8 @@
 /**
  * Settings → About's "Reload sessions after an update" switch (config.json `autoReload`, read by Claude Code and Pi
  * sessions when they start; the save itself: packages/server/inbox-update-switches.test.ts): it shows the Inbox's
- * value, a press sends `auto_reload` with the other position, and with PLANNOTATOR_AUTO_RELOAD in the Inbox's
- * environment it is disabled and the note under the card names the variable, as its neighbours do.
+ * value and a press sends `auto_reload` with the other position. It is never locked: sessions read
+ * PLANNOTATOR_AUTO_RELOAD from their own environment, so the note under the card stays its neighbours' own.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
@@ -48,7 +48,7 @@ function render(reload: UpdateSwitches['auto_reload']) {
 }
 
 test.skipIf(!hasDom)('on: the switch reads on and a press sends auto_reload false', () => {
-  const { sw, sent } = render({ on: true, env: null });
+  const { sw, sent } = render({ on: true });
   expect(sw).not.toBeNull();
   expect(sw!.getAttribute('aria-checked')).toBe('true');
   expect(sw!.disabled).toBe(false);
@@ -57,16 +57,16 @@ test.skipIf(!hasDom)('on: the switch reads on and a press sends auto_reload fals
 });
 
 test.skipIf(!hasDom)('off: the switch reads off and a press sends auto_reload true', () => {
-  const { sw, sent } = render({ on: false, env: null });
+  const { sw, sent } = render({ on: false });
   expect(sw!.getAttribute('aria-checked')).toBe('false');
   act(() => sw!.click());
   expect(sent).toEqual([{ auto_reload: true }]);
 });
 
-test.skipIf(!hasDom)('the env var decides: disabled, and the note names it', () => {
-  const { el, sw, sent } = render({ on: false, env: false });
-  expect(sw!.disabled).toBe(true);
-  act(() => sw!.click());
-  expect(sent).toEqual([]);
-  expect(el.querySelector('.ib-note')?.textContent).toContain('PLANNOTATOR_AUTO_RELOAD');
+test.skipIf(!hasDom)('no env lock: the switch stays usable and the note is the update checks’ line', () => {
+  const { el, sw } = render({ on: false });
+  expect(sw!.disabled).toBe(false);
+  const note = el.querySelector('.ib-note')?.textContent ?? '';
+  expect(note).not.toContain('PLANNOTATOR_AUTO_RELOAD');
+  expect(note).toContain('GitHub');
 });
