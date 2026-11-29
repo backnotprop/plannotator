@@ -1,6 +1,6 @@
 import { chromium, expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -15,6 +15,11 @@ const PROJECTS = ['harbor', 'fern-api', 'quill-docs', 'ledger'];
 const PEOPLE = ['Charlie Dunn', 'Bob Tully'];
 const NOTES = 18;
 const DOCUMENTS = PROJECTS.length * NOTES + 1;
+const LINKING = 'harbor-note-3.md';
+const NOTE_BODY = (name: string, i: number) =>
+  name === 'harbor' && i === 3
+    ? `# harbor note 3\n\nCharlie Dunn wrote this for harbor, part 3. See [harbor note 4](harbor-note-4.md) and [the berth plan](harbor-berths.md).\n`
+    : `# ${name} note ${i}\n\n${PEOPLE[i % 2]} wrote this for ${name}, part ${i}.\n`;
 const PNG = [
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQSJgAAAG0ARHcak2KAAAAAElFTkSuQmCC',
@@ -85,7 +90,7 @@ test.beforeAll(async () => {
   for (const [p, name] of PROJECTS.entries()) {
     const files: string[] = [];
     for (let i = 1; i <= NOTES; i++) {
-      writeFileSync(join(dirs[p], `${name}-note-${i}.md`), `# ${name} note ${i}\n\n${PEOPLE[i % 2]} wrote this for ${name}, part ${i}.\n`);
+      writeFileSync(join(dirs[p], `${name}-note-${i}.md`), NOTE_BODY(name, i));
       files.push(`${name}-note-${i}.md`);
     }
     if (p === 0) {
@@ -97,6 +102,8 @@ test.beforeAll(async () => {
     const sent = await agent.send({ project_path: dirs[p], subject: `${name}: the notes for ${PEOPLE[p % 2]}`, body: `The ${name} notes, one per part.`, attachments: files });
     if (!firstThread) firstThread = sent.thread_id as string;
   }
+  writeFileSync(join(dirs[0], 'harbor-berths.md'), '# The berth plan\n\nBob Tully keeps berth 4 free on Fridays.\n');
+  appendFileSync(join(dirs[0], LINKING), '\nBob Tully moved the crane to berth 2.\n');
   world = { url: started.stdout.trim(), browser, agent, ledger: dirs[3], firstThread, guideThread: guide.thread_id as string, question: question as World['question'] };
 });
 
@@ -322,4 +329,121 @@ test('a file opened from its thread still closes back to its thread', async () =
     await expect(page.locator('section.ib-pane')).toBeVisible();
     await context.close();
   }
+});
+
+async function openLinkingFromWall(page: Page): Promise<{ tile: Locator; top: number; pane: Locator }> {
+  await openWall(page, '#artifacts', 60, true);
+  await showDocuments(page);
+  await loadAll(page, DOCUMENTS);
+  const tile = tilesOf(page).filter({ has: page.locator(`[data-wall-name="${LINKING}"]`) });
+  const top = await scrollTo(page, tile);
+  expect(top).toBeGreaterThan(1000);
+  await tile.locator('.ib-wall-tile').click();
+  const pane = page.locator('[data-attachment-pane]');
+  await expect(pane).toBeVisible({ timeout: 20_000 });
+  return { tile, top, pane };
+}
+
+async function expectArtifactsWords(page: Page, phone: boolean, name: string, what: string): Promise<void> {
+  await expect(page.getByRole('button', { name: 'Back to the thread' }), `${what}: no way back to the thread`).toHaveCount(0);
+  if (phone) {
+    await expect(page.getByRole('button', { name: 'Back to Artifacts' }), `${what}: Back to Artifacts`).toBeVisible();
+    return;
+  }
+  const header = page.locator('[data-file-back]');
+  await expect(header, `${what}: the header`).toHaveText('Artifacts');
+  await expect(header).toHaveAccessibleName('Back to Artifacts');
+  await header.hover();
+  await expect(page.getByText(`Close ${name} and show Artifacts`), `${what}: the header's tip`).toBeVisible();
+}
+
+test('a file opened from the Wall, switched to its sent version, still closes back to the Wall where it was, and says Artifacts throughout', async () => {
+  test.setTimeout(240_000);
+  for (const size of [
+    { label: '1280', options: DESKTOP, phone: false },
+    { label: '390', options: PHONE, phone: true },
+  ]) {
+    const context = await world.browser.newContext({ ...size.options, reducedMotion: 'reduce' });
+    const ways = size.phone ? (['close', 'escape', 'back'] as const) : (['close', 'header', 'escape', 'back'] as const);
+    for (const way of ways) {
+      const page = await context.newPage();
+      const { tile, top, pane } = await openLinkingFromWall(page);
+      await pane.getByRole('button', { name: 'View sent version' }).first().click();
+      await expect(pane).toHaveAttribute('data-version', 'sent');
+      const shots = way === 'close';
+      if (shots) await page.screenshot({ path: join(shotsDir, `version-${size.label}-1-switched.png`) });
+      await expectArtifactsWords(page, size.phone, LINKING, `${size.label} ${way}`);
+      if (way === 'close') await (size.phone ? page.getByRole('button', { name: 'Back to Artifacts' }) : pane.getByRole('button', { name: `Close ${LINKING}` })).click();
+      else if (way === 'header') await page.locator('[data-file-back]').click();
+      else if (way === 'escape') await page.keyboard.press('Escape');
+      else {
+        await page.goBack();
+        await expect(pane).toHaveAttribute('data-version', 'current');
+        await expectArtifactsWords(page, size.phone, LINKING, `${size.label} back to the current version`);
+        await page.goBack();
+      }
+      await expect(pane).toHaveCount(0);
+      if (shots) await page.screenshot({ path: join(shotsDir, `version-${size.label}-2-after-close.png`) });
+      await expect(wallOf(page).locator('[data-wall-type="documents"]')).toHaveAttribute('aria-pressed', 'true');
+      await expectBackOnWall(page, `${size.label} ${way} after the version switch`, '#artifacts', top, tile);
+      await page.close();
+    }
+    await context.close();
+  }
+});
+
+test('a link inside a file opened from the Wall, to another attached file or to a page it names, still closes back to the Wall', async () => {
+  test.setTimeout(180_000);
+  for (const size of [
+    { label: '1280', options: DESKTOP, phone: false },
+    { label: '390', options: PHONE, phone: true },
+  ]) {
+    const context = await world.browser.newContext({ ...size.options, reducedMotion: 'reduce' });
+    for (const target of ['file', 'page'] as const) {
+      const page = await context.newPage();
+      const { tile, top, pane } = await openLinkingFromWall(page);
+      if (target === 'file') {
+        await pane.getByRole('link', { name: 'harbor note 4' }).click();
+        await expect(pane.getByText('harbor note 4', { exact: true })).toBeVisible();
+        await expect(pane.getByRole('link', { name: 'the berth plan' })).toHaveCount(0);
+        await expectArtifactsWords(page, size.phone, 'harbor-note-4.md', `${size.label} linked file`);
+        await (size.phone ? page.getByRole('button', { name: 'Back to Artifacts' }) : pane.getByRole('button', { name: 'Close harbor-note-4.md' })).click();
+      } else {
+        await pane.getByRole('link', { name: 'the berth plan' }).click();
+        await expect(page.locator('[data-linked-page="harbor-berths.md"]')).toBeVisible();
+        await expectArtifactsWords(page, size.phone, LINKING, `${size.label} linked page`);
+        await (size.phone ? page.getByRole('button', { name: 'Back to Artifacts' }) : page.locator('[data-file-back]')).click();
+      }
+      await expect(pane).toHaveCount(0);
+      await expectBackOnWall(page, `${size.label} after a linked ${target}`, '#artifacts', top, tile);
+      await page.close();
+    }
+    await context.close();
+  }
+});
+
+test("a file opened from the thread's own Artifacts grid, reached from a file opened on the Wall, closes back to that grid", async () => {
+  test.setTimeout(120_000);
+  const context = await world.browser.newContext({ ...DESKTOP, reducedMotion: 'reduce' });
+  for (const way of ['close', 'header', 'escape'] as const) {
+    const page = await context.newPage();
+    const { pane } = await openLinkingFromWall(page);
+    await page.locator('[data-artifacts-button]').click();
+    const grid = page.locator('[data-artifacts-view]');
+    await expect(grid).toBeVisible();
+    await grid.locator('[data-artifact-tile]').filter({ hasText: 'harbor-note-5.md' }).first().click();
+    await expect(pane).toHaveAttribute('data-attachment-pane', /.+/);
+    await expect(pane.getByRole('button', { name: 'Close harbor-note-5.md' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Back to Artifacts' })).toHaveCount(0);
+    await expect(page.locator('[data-file-back]')).not.toHaveText('Artifacts');
+    if (way === 'close') await pane.getByRole('button', { name: 'Close harbor-note-5.md' }).click();
+    else if (way === 'header') await page.locator('[data-file-back]').click();
+    else await page.keyboard.press('Escape');
+    await expect(pane).toHaveCount(0);
+    await expect(grid, `${way}: back on the thread's grid`).toBeVisible();
+    await expect(wallOf(page)).toHaveCount(0);
+    expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).has('artifacts')).toBe(true);
+    await page.close();
+  }
+  await context.close();
 });

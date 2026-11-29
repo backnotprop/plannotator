@@ -184,6 +184,8 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     },
     [read, pinned, type, archived],
   );
+  const latestLoad = useRef(load);
+  latestLoad.current = load;
   useEffect(() => {
     setPage(null);
     load(back.current?.shown ?? INBOX_ARTIFACTS_PAGE);
@@ -210,10 +212,8 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       firstPins.current = false;
       return;
     }
-    const timer = setTimeout(() => load(loaded.current), 120);
+    const timer = setTimeout(() => latestLoad.current(loaded.current), 120);
     return () => clearTimeout(timer);
-    // `pins` is the trigger; `load` is read fresh.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pins]);
 
   const loadMore = useCallback(() => {

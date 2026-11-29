@@ -256,7 +256,13 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
             if (typeof threadId === 'string') handlers.onSteps?.(threadId);
             return;
           }
-          if (machineKind === 'thread_pull') return;
+          // Its PR line: that thread's PR button and an open card read again (its PRs are read on that machine), as for
+          // this Inbox's own `thread-pulls`; never the list, a thread or a notification.
+          if (machineKind === 'thread_pull') {
+            const threadId = (data.record as { thread_id?: unknown }).thread_id;
+            if (typeof threadId === 'string') handlers.onThreadPulls?.([threadId]);
+            return;
+          }
           rememberMachine(idsIn(data.record), data.machine);
           handlers.onMachine?.({ machine: data.machine, seq: data.seq, live: data.live === true, record: (data.record as InboxEvent | undefined) ?? null });
           scheduledMachineFrame((data.record as InboxEvent | undefined) ?? null);

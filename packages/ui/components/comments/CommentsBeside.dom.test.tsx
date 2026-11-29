@@ -6,12 +6,14 @@
  * does not light its words; text that moves on a selection; a sheet opened or own scroll claimed before the page
  * was measured; a card laid over the text on a narrow page; a layout that flips every frame at the width where the
  * gutter's scrollbar takes the room back; a rail asked to close twice while it is closing, or a crash when the host
- * stops passing one; Escape or focus taken from a field of the host's; a press on the scrollbar that lets go of the
- * card; focus dropped to the page when the open thread is resolved; one thread's hover or selection drawing the
- * other threads again, or measuring the page again; a list out of the order of the words, or one that scrolls the
- * page when the words are already in view; a linked comment handed over twice or left waiting for words that are
- * gone; the list arrangement writing padding or sending `resize`; and, for both arrangements, anything left on the
- * host's document after unmount.
+ * stops passing one; Escape kept by a field outside the cards, or taken from a card's field, a foreign dialog (a
+ * native `<dialog>` too), an input method's composition or an element the host keeps it for; focus taken from a field; a press on the scrollbar that lets go of the card; focus
+ * dropped to the page when the open thread is resolved; one thread's hover or selection drawing the other threads
+ * again, or measuring the page again; a list out of the order of the words, or one that scrolls the page when the
+ * words are already in view; a linked comment handed over twice, left waiting for words that are gone, or a
+ * `placeAtTop` one sent to the list or not waited for when its words are painted late; the list arrangement writing padding, or not following the tight mark and the
+ * `resize` that goes with it; and, for both arrangements, anything left on the host's document after unmount (also
+ * by a measure that runs after it), or a last `resize` sent before the document is back.
  *
  * Time: animation frames are a queue the tests run by hand (`flush`), so "nothing happened" is asserted after the
  * queue is empty, not after a sleep. Assertions compare strings, numbers and booleans, never elements.
@@ -157,12 +159,21 @@ let pageMeasures = 0;
 /** The width a scrollbar takes from the page while the gutter is written (0: overlay scrollbars). */
 let scrollbar = 0;
 
-/** A host page: a positioned scroll element, a wrapper, the text column, and one painted mark per entry. */
-function buildPage(marks: ReadonlyArray<readonly [string, number]>, within: HTMLElement = document.body): HTMLDivElement {
+/**
+ * A host page: a positioned scroll element, a wrapper, the text column, and one painted mark per entry. `sideRoom`
+ * is the wrapper's own padding at each side (0: the text has no side room of its own, so it is always tight).
+ */
+function buildPage(
+  marks: ReadonlyArray<readonly [string, number]>,
+  within: HTMLElement = document.body,
+  sideRoom = 0,
+): HTMLDivElement {
   const page = document.createElement('div');
   page.style.position = 'relative';
   Object.defineProperty(page, 'clientWidth', {
-    get: () => pageWidth - (scrollbar > 0 && page.style.paddingRight !== '' ? scrollbar : 0),
+    get: () =>
+      pageWidth -
+      (scrollbar > 0 && (page.style.paddingRight !== '' || page.classList.contains('keeps-room')) ? scrollbar : 0),
   });
   Object.defineProperty(page, 'clientHeight', { get: () => VIEW_HEIGHT });
   page.getBoundingClientRect = () => {
@@ -173,6 +184,7 @@ function buildPage(marks: ReadonlyArray<readonly [string, number]>, within: HTML
     scrolledTo.push(options.top ?? 0);
   }) as typeof page.scrollTo;
   const wrapper = document.createElement('div');
+  if (sideRoom > 0) wrapper.style.padding = `0 ${sideRoom}px`;
   const content = document.createElement('div');
   content.setAttribute('data-document-read-content', '');
   content.getBoundingClientRect = () => rect(0, 40, TEXT_WIDTH, 2000);
@@ -229,6 +241,11 @@ interface Scene {
   rail?: RailNotes;
   sheet?: boolean;
   footer?: (id: string) => ReactNode;
+  /** The host keeps the list's room with the `keeps-room` class while it is told of room. */
+  keepRoom?: boolean;
+  keepsEscape?: (target: Element) => boolean;
+  /** The rail's `overruled` as a function that reads the host's state at the moment it is called. */
+  overruledNow?: () => boolean;
 }
 
 let root: Root | null = null;
@@ -237,7 +254,8 @@ let draws = new Map<string, number>();
 let handled: string[] = [];
 let elsewhere = 0;
 let gaveWay = 0;
-let rooms: number[] = [];
+/** What `onRoomChange` said, as `gutter:tight`. */
+let rooms: string[] = [];
 let ownScroll: boolean[] = [];
 let sheetOpens: boolean[] = [];
 let sheetThread: string | null = null;
@@ -267,6 +285,7 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
   passRail = setRailOn;
   moveTo = setViewport;
   const notes = scene.rail;
+  const overruledNow = scene.overruledNow;
   const ask = useCallback(
     (wanted: boolean) => {
       notes?.asks.push(wanted);
@@ -279,8 +298,8 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
     () =>
       notes === undefined || !railOn
         ? undefined
-        : { roomNow: () => notes.width, gain: () => notes.gained, ask, overruled },
-    [notes, railOn, ask, overruled],
+        : { roomNow: () => notes.width, gain: () => notes.gained, ask, overruled: overruledNow ?? overruled },
+    [notes, railOn, ask, overruled, overruledNow],
   );
   const onDeselect = useCallback(() => setSelected(null), []);
   const onHandled = useCallback((id: string) => {
@@ -294,9 +313,14 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
   const onGiveWay = useCallback(() => {
     gaveWay += 1;
   }, []);
-  const onRoom = useCallback((room: { gutter: number }) => {
-    rooms.push(room.gutter);
-  }, []);
+  const keepRoom = scene.keepRoom === true;
+  const onRoom = useCallback(
+    (room: { gutter: number; tight: boolean }) => {
+      rooms.push(`${room.gutter}:${room.tight}`);
+      if (keepRoom) viewport.classList.toggle('keeps-room', room.gutter > 0);
+    },
+    [keepRoom, viewport],
+  );
   const onOwn = useCallback((owns: boolean) => {
     ownScroll.push(owns);
   }, []);
@@ -304,13 +328,16 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
   const renderThread = useCallback(
     (slot: BesideThreadSlot) => {
       draws.set(slot.id, (draws.get(slot.id) ?? 0) + 1);
+      // The 8 px around the card that the layout's widths and heights count on (README: a host wraps its card so).
       return (
-        <AnnotationCard
-          annotation={annotation(slot.id)}
-          isSelected={slot.selected}
-          onSelect={() => slot.onSelect(slot.id)}
-          footer={footer?.(slot.id)}
-        />
+        <div style={{ padding: 8 }}>
+          <AnnotationCard
+            annotation={annotation(slot.id)}
+            isSelected={slot.selected}
+            onSelect={() => slot.onSelect(slot.id)}
+            footer={footer?.(slot.id)}
+          />
+        </div>
       );
     },
     [AnnotationCard, footer],
@@ -354,16 +381,17 @@ function Harness({ scene, viewport: firstViewport }: { scene: Scene; viewport: H
       renderSheet={scene.sheet === false ? undefined : renderSheet}
       onRoomChange={onRoom}
       onOwnScrollChange={onOwn}
+      keepsEscape={scene.keepsEscape}
     />
   );
 }
 
 async function open(
   scene: Scene,
-  page: { marks: ReadonlyArray<readonly [string, number]>; width: number; within?: HTMLElement },
+  page: { marks: ReadonlyArray<readonly [string, number]>; width: number; within?: HTMLElement; sideRoom?: number },
 ): Promise<void> {
   pageWidth = page.width;
-  scroller = buildPage(page.marks, page.within);
+  scroller = buildPage(page.marks, page.within, page.sideRoom);
   const mount = document.createElement('div');
   document.body.appendChild(mount);
   await act(async () => {
@@ -401,11 +429,38 @@ async function click(element: Element): Promise<void> {
   await flush();
 }
 
-async function key(target: Element, name: string): Promise<void> {
+/** Presses a key on `target`; says whether something used it (`preventDefault`). */
+async function key(target: Element, name: string): Promise<boolean> {
+  const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
   await act(async () => {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    target.dispatchEvent(event);
   });
   await flush();
+  return event.defaultPrevented;
+}
+
+/** Presses Escape on `target` as part of an input method's composition; says whether something used it. */
+async function composingEscape(target: Element, how: { isComposing?: boolean; keyCode?: number }): Promise<boolean> {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  if (how.isComposing !== undefined) Object.defineProperty(event, 'isComposing', { value: how.isComposing });
+  if (how.keyCode !== undefined) Object.defineProperty(event, 'keyCode', { value: how.keyCode });
+  await act(async () => {
+    target.dispatchEvent(event);
+  });
+  await flush();
+  return event.defaultPrevented;
+}
+
+/** Runs the animation frames that are due now, `turns` times, without running on until the queue is empty. */
+async function runFrames(turns: number): Promise<void> {
+  await act(async () => {
+    for (let turn = 0; turn < turns; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const due = frames;
+      frames = [];
+      for (const frame of due) frame.callback(performance.now());
+    }
+  });
 }
 
 async function press(target: Element, at: { clientX: number; clientY: number } = { clientX: 10, clientY: 10 }): Promise<void> {
@@ -650,6 +705,31 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     expect(rail.asks.slice(before).includes(true)).toBe(false);
   });
 
+  test('a rail opened by hand that the host reports through a function is not asked to close again by measures that run before the host draws again', async () => {
+    const rail = railNotes();
+    let openedByHand = false;
+    const threads = three();
+    await open({ threads, rail, overruledNow: () => openedByHand }, { marks, width: MIDDLE });
+    expect(asked(rail)).toBe(true);
+    const before = rail.asks.length;
+    // Flipped after the last render: only a measure that calls the function now can know it.
+    openedByHand = true;
+    await measureAgain();
+    expect(rail.asks.slice(before).includes(true)).toBe(false);
+    expect(gaveWay).toBe(1);
+    // Two measures in one frame: one from the new threads array, one from the page's size observer.
+    await act(async () => {
+      setThreads([...threads]);
+      for (const entry of observers) {
+        if (entry.targets.has(scroller!)) entry.callback([], entry as unknown as ResizeObserver);
+      }
+    });
+    await flush();
+    await measureAgain();
+    expect(rail.asks.slice(before).includes(true)).toBe(false);
+    expect(gaveWay).toBe(1);
+  });
+
   test('a host that passes a rail on one render and none on the next does not break the layout, and the rail it took away is told it is free', async () => {
     const rail = railNotes();
     await open({ threads: three(), rail }, { marks, width: MIDDLE });
@@ -684,20 +764,90 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     expect(selectedNow).toBe('c-cache');
   });
 
-  test('Escape in a text field of the host, outside the cards, is not the layout: the thread stays selected and focus stays in the field', async () => {
+  test('Escape in a text field outside the cards lets go of the selected thread and leaves focus in the field: in a field of the host and in the page text being written', async () => {
     await open({ threads: three(), first: 'c-cache' }, { marks, width: WIDE });
     await waitFor(() => expect(card('c-cache') !== null).toBe(true));
     const field = hostField();
     field.focus();
-    await key(field, 'Escape');
-    expect(selectedNow).toBe('c-cache');
+    expect(await key(field, 'Escape')).toBe(true);
+    expect(selectedNow === null).toBe(true);
     expect(document.activeElement === field).toBe(true);
-    const inText = document.createElement('input');
-    scroller!.querySelector('[data-doc-text-root]')!.appendChild(inText);
-    inText.focus();
-    await key(inText, 'Escape');
+
+    const text = scroller!.querySelector<HTMLElement>('[data-doc-text-root]')!;
+    text.setAttribute('contenteditable', 'true');
+    await act(async () => select('c-retry'));
+    await flush();
+    text.focus();
+    expect(await key(text, 'Escape')).toBe(true);
+    expect(selectedNow === null).toBe(true);
+    expect(document.activeElement === text).toBe(true);
+  });
+
+  test('Escape inside a dialog or menu that is not the layout is theirs, even with the dialog drawn in the page', async () => {
+    await open({ threads: three(), first: 'c-cache' }, { marks, width: WIDE });
+    await waitFor(() => expect(card('c-cache') !== null).toBe(true));
+    for (const role of ['dialog', 'alertdialog', 'menu', 'listbox']) {
+      for (const within of [document.body, scroller!]) {
+        const box = document.createElement('div');
+        box.setAttribute('role', role);
+        const inside = document.createElement('button');
+        box.appendChild(inside);
+        within.appendChild(box);
+        inside.focus();
+        expect(await key(inside, 'Escape')).toBe(false);
+        expect(selectedNow).toBe('c-cache');
+        box.remove();
+      }
+    }
+    // A native `<dialog>` has the role without the attribute.
+    for (const within of [document.body, scroller!]) {
+      const box = document.createElement('dialog');
+      box.setAttribute('open', '');
+      const inside = document.createElement('button');
+      box.appendChild(inside);
+      within.appendChild(box);
+      inside.focus();
+      expect(await key(inside, 'Escape')).toBe(false);
+      expect(selectedNow).toBe('c-cache');
+      box.remove();
+    }
+  });
+
+  test('an Escape that only ends an input method composition in the page text being written keeps the thread selected', async () => {
+    await open({ threads: three(), first: 'c-cache' }, { marks, width: WIDE });
+    await waitFor(() => expect(card('c-cache') !== null).toBe(true));
+    const text = scroller!.querySelector<HTMLElement>('[data-doc-text-root]')!;
+    text.setAttribute('contenteditable', 'true');
+    text.focus();
+    expect(await composingEscape(text, { isComposing: true })).toBe(false);
     expect(selectedNow).toBe('c-cache');
-    expect(document.activeElement === inText).toBe(true);
+    // Safari's legacy sign of a composition key.
+    expect(await composingEscape(text, { keyCode: 229 })).toBe(false);
+    expect(selectedNow).toBe('c-cache');
+    // The same field, with the composition over: the key lets go of the thread.
+    expect(await key(text, 'Escape')).toBe(true);
+    expect(selectedNow === null).toBe(true);
+  });
+
+  test('a host that keeps Escape for its own element (`keepsEscape`) gets it untouched; any other Escape on the page still lets go of the thread', async () => {
+    const keepsEscape = (target: Element) => target.closest('[data-test-search]') !== null;
+    await open({ threads: three(), first: 'c-cache', keepsEscape }, { marks, width: WIDE });
+    await waitFor(() => expect(card('c-cache') !== null).toBe(true));
+    const search = document.createElement('div');
+    search.setAttribute('data-test-search', '');
+    const clear = document.createElement('button');
+    search.appendChild(clear);
+    scroller!.querySelector('[data-doc-text-root]')!.appendChild(search);
+    const field = hostField();
+    field.setAttribute('data-test-search', '');
+    for (const target of [clear, field]) {
+      target.focus();
+      expect(await key(target, 'Escape')).toBe(false);
+      expect(selectedNow).toBe('c-cache');
+      expect(document.activeElement === target).toBe(true);
+    }
+    expect(await key(markOf('c-retry'), 'Escape')).toBe(true);
+    expect(selectedNow === null).toBe(true);
   });
 
   test('a thread selected while the reader is in a text field of the host does not take focus from the field, and neither does letting go of it', async () => {
@@ -794,6 +944,49 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     }
   });
 
+  test('a thread the host places at the top (`placeAtTop`) and that has no painted words sits at the top of the text, and a link to it is opened beside the text, not sent to the list', async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this.getAttribute('data-bind-id') ?? this.tagName);
+    };
+    try {
+      await open(
+        { threads: [thread('c-chart', { placeAtTop: true }), ...three()], arrival: 'c-chart' },
+        { marks, width: WIDE },
+      );
+      await waitFor(() => expect(handled).toEqual(['c-chart']));
+      expect(cards()).toEqual(['c-chart', 'c-retry', 'c-cache']);
+      expect(cardTop('c-cache') - cardTop('c-chart')).toBe(480 - 40);
+      expect(selectedNow).toBe('c-chart');
+      expect(place('c-chart')!.hasAttribute('data-beside-active')).toBe(true);
+      expect(elsewhere).toBe(0);
+      expect(mode()).toBe('beside');
+      expect(scrolled).toEqual([]);
+    } finally {
+      Element.prototype.scrollIntoView = () => undefined;
+    }
+  });
+
+  test('a `placeAtTop` thread whose words are painted sits level with them, and a link to it scrolls to them', async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled.push(this.getAttribute('data-bind-id') ?? this.tagName);
+    };
+    try {
+      await open(
+        { threads: [thread('c-retry'), thread('c-cache', { placeAtTop: true })], arrival: 'c-cache' },
+        { marks, width: WIDE },
+      );
+      await waitFor(() => expect(handled).toEqual(['c-cache']));
+      expect(cardTop('c-cache') - cardTop('c-retry')).toBe(480 - 120);
+      expect(selectedNow).toBe('c-cache');
+      expect(scrolled).toEqual(['c-cache']);
+      expect(elsewhere).toBe(0);
+    } finally {
+      Element.prototype.scrollIntoView = () => undefined;
+    }
+  });
+
   test('a linked comment is not called gone while the threads have not been read', async () => {
     await open({ threads: [], arrival: 'c-cache', loaded: false }, { marks, width: WIDE });
     await measureAgain();
@@ -810,7 +1003,7 @@ const listMarks = [
 const order = () => cards();
 
 describe.skipIf(!hasDom)('the comments list in the margin', () => {
-  test('List is the same cards packed in the order of their words in an element of its own at the head of the scroll element; it writes no padding and no tight mark and sends no resize, and tells the host once the room to keep', async () => {
+  test('List is the same cards packed in the order of their words in an element of its own at the head of the scroll element; it writes no padding, puts the tight mark on as the cards beside the text do, tells the host once the room to keep and sends one resize', async () => {
     await resizesDuring(async (resizes) => {
       await open({ threads: listThreads(), arrangement: 'list' }, { marks: listMarks, width: WIDE });
       await waitFor(() => expect(order()).toEqual(['c-teams', 'c-post']));
@@ -818,10 +1011,57 @@ describe.skipIf(!hasDom)('the comments list in the margin', () => {
       expect(scroller!.firstElementChild === listHost()).toBe(true);
       for (const row of layer()!.querySelectorAll<HTMLElement>('[data-beside-thread]')) expect(row.style.transform).toBe('');
       expect(scroller!.style.paddingRight).toBe('');
-      expect(tightWrapper()).toBe(false);
-      expect(resizes()).toBe(0);
-      expect(rooms).toEqual([300]);
+      expect(tightWrapper()).toBe(true);
+      expect(resizes()).toBe(1);
+      expect(rooms).toEqual(['300:true']);
       expect(ownScroll).toEqual([true]);
+    });
+  });
+
+  test('the list puts on and takes off the tight mark as the width changes, tells the host each change, and sends one resize for each change and none when nothing changed', async () => {
+    const tightLeft = WIDE - 40;
+    await resizesDuring(async (resizes) => {
+      await open({ threads: listThreads(), arrangement: 'list' }, { marks: listMarks, width: WIDE, sideRoom: 40 });
+      await waitFor(() => expect(mode()).toBe('list'));
+      expect(tightWrapper()).toBe(false);
+      expect(rooms).toEqual(['300:false']);
+      expect(resizes()).toBe(1);
+      for (let turn = 0; turn < 3; turn += 1) await measureAgain();
+      expect(resizes()).toBe(1);
+
+      await resizeTo(tightLeft);
+      expect(tightWrapper()).toBe(true);
+      expect(rooms).toEqual(['300:false', '300:true']);
+      expect(resizes()).toBe(2);
+      await measureAgain();
+      expect(resizes()).toBe(2);
+
+      await resizeTo(NARROW);
+      expect(listHost()!.getAttribute('data-comments-list-host')).toBe('top');
+      expect(tightWrapper()).toBe(false);
+      expect(rooms).toEqual(['300:false', '300:true', '0:false']);
+      expect(resizes()).toBe(3);
+
+      await resizeTo(tightLeft);
+      expect(tightWrapper()).toBe(true);
+      expect(resizes()).toBe(4);
+      await unmount();
+      expect(tightWrapper()).toBe(false);
+      expect(rooms[rooms.length - 1]).toBe('0:false');
+      expect(resizes()).toBe(5);
+      expect(scroller!.style.paddingRight).toBe('');
+    });
+  });
+
+  test('at the width where the room the host keeps brings a scrollbar, the list settles instead of flipping on every measure', async () => {
+    scrollbar = 15;
+    await resizesDuring(async (resizes) => {
+      await open({ threads: listThreads(), arrangement: 'list', keepRoom: true }, { marks: listMarks, width: THRESHOLD });
+      for (let turn = 0; turn < 10; turn += 1) await measureAgain();
+      expect(listHost()!.getAttribute('data-comments-list-host')).toBe('margin');
+      expect(scroller!.classList.contains('keeps-room')).toBe(true);
+      expect(rooms).toEqual(['300:true']);
+      expect(resizes()).toBe(1);
     });
   });
 
@@ -847,7 +1087,7 @@ describe.skipIf(!hasDom)('the comments list in the margin', () => {
     await waitFor(() => expect(mode()).toBe('list'));
     await act(async () => arrange('beside'));
     await waitFor(() => expect(mode()).toBe('beside'));
-    expect(rooms).toEqual([300, 0]);
+    expect(rooms).toEqual(['300:true', '0:false']);
     expect(listHost() === null).toBe(true);
   });
 
@@ -857,7 +1097,7 @@ describe.skipIf(!hasDom)('the comments list in the margin', () => {
     await waitFor(() => expect(order()).toEqual(['c-teams', 'c-post']));
     expect(listHost()!.getAttribute('data-comments-list-host')).toBe('margin');
     expect(rail.asks.includes(true)).toBe(false);
-    expect(rooms).toEqual([300]);
+    expect(rooms).toEqual(['300:true']);
   });
 
   test('a resolved thread is not in the list until the toggle for resolved threads is pressed, and pressing it selects nothing', async () => {
@@ -896,6 +1136,40 @@ describe.skipIf(!hasDom)('the comments list in the margin', () => {
     expect(scrolledTo).toEqual([]);
 
     await click(card('c-post')!.querySelector('[data-annotation-quote]')!);
+    expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
+  });
+
+  test('a selected `placeAtTop` thread whose words are painted a few frames late is still waited for, and the text is scrolled to them', async () => {
+    await open({ threads: [thread('c-chart', { placeAtTop: true }), ...listThreads()], arrangement: 'list' }, { marks: listMarks, width: WIDE });
+    await waitFor(() => expect(order()).toEqual(['c-chart', 'c-teams', 'c-post']));
+    await act(async () => select('c-chart'));
+    await runFrames(2);
+    expect(scrolledTo).toEqual([]);
+    // The highlighter paints its words before the third frame.
+    const mark = document.createElement('mark');
+    mark.setAttribute('data-bind-id', 'c-chart');
+    mark.textContent = 'words of c-chart';
+    mark.getBoundingClientRect = () => rect(20, 760, 80, 20);
+    scroller!.querySelector('[data-doc-text-root]')!.appendChild(mark);
+    await flush();
+    expect(selectedNow).toBe('c-chart');
+    expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
+  });
+
+  test('a selected `placeAtTop` thread whose words never come stays at the top, the wait ends with no frame left asked for, and a later selection still scrolls to its words', async () => {
+    await open({ threads: [thread('c-chart', { placeAtTop: true }), ...listThreads()], arrangement: 'list' }, { marks: listMarks, width: WIDE });
+    await waitFor(() => expect(order()).toEqual(['c-chart', 'c-teams', 'c-post']));
+    await act(async () => select('c-chart'));
+    await flush();
+    expect(selectedNow).toBe('c-chart');
+    expect(order()[0]).toBe('c-chart');
+    expect(scrolledTo).toEqual([]);
+    const after = framesAsked;
+    await flush();
+    expect(framesAsked).toBe(after);
+    expect(frames.length).toBe(0);
+    await act(async () => select('c-post'));
+    await flush();
     expect(scrolledTo).toEqual([760 - VIEW_HEIGHT * 0.4]);
   });
 
@@ -997,7 +1271,7 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
     scene: Scene,
     width: number,
     during: (other: HTMLDivElement) => Promise<void>,
-    options: { strict?: boolean } = {},
+    options: { strict?: boolean; afterUnmount?: () => Promise<void> } = {},
   ): Promise<void> {
     pageWidth = width;
     const rail = railNotes();
@@ -1012,11 +1286,21 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
     scroller = page;
     const before = document.body.innerHTML;
     const watchingBefore = watching;
+    // A part of the host's that measures the page on every `resize`: what it saw each time.
+    const seen: string[] = [];
+    const room = () =>
+      `${page.style.paddingRight} ${other.style.paddingRight} tight:${document.querySelectorAll('[data-comments-tight]').length}`;
+    const found = room();
+    const measurer = () => {
+      seen.push(room());
+    };
+    window.addEventListener('resize', measurer);
     // React's own listeners go on at createRoot, before the count starts.
     root = createRoot(mount);
     const onPage = countListeners(page);
     const onOther = countListeners(other);
     const onDocument = countListeners(document);
+    const onWindow = countListeners(window);
     try {
       const tree = <Harness scene={{ ...scene, rail }} viewport={page} />;
       await act(async () => {
@@ -1026,9 +1310,20 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
       await during(other);
       expect(document.body.innerHTML === before).toBe(false);
       expect(watching > watchingBefore).toBe(true);
+      const heard = seen.length;
       await unmount();
+      await options.afterUnmount?.();
       await flush();
       expect(document.body.innerHTML).toBe(before);
+      // A host that heard of the gutter or the tight mark hears of their going once more, and then measures the
+      // document as it was found: the layout's writes are taken back before that last event.
+      if (heard > 0) {
+        expect(seen.length).toBe(heard + 1);
+        expect(seen[seen.length - 1]).toBe(found);
+      } else {
+        expect(seen.length).toBe(0);
+      }
+      expect(onWindow.left()).toBe(0);
       for (const each of [page, other]) {
         expect(each.style.paddingRight).toBe('12px');
         expect(each.style.paddingBottom).toBe('7px');
@@ -1040,12 +1335,14 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
       expect(observers.size).toBe(0);
       expect(frames.length).toBe(0);
       expect(asked(rail)).toBe(false);
-      expect(rooms[rooms.length - 1] ?? 0).toBe(0);
+      expect(rooms[rooms.length - 1] ?? '0:false').toBe('0:false');
       expect(ownScroll[ownScroll.length - 1] ?? false).toBe(false);
     } finally {
       onPage.restore();
       onOther.restore();
       onDocument.restore();
+      onWindow.restore();
+      window.removeEventListener('resize', measurer);
     }
   }
 
@@ -1074,6 +1371,32 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
     await leavesNoTrace({ threads: three() }, MIDDLE, lightsAndTightens, { strict: true });
   });
 
+  test('a measure that was already due when the layout unmounted, and runs after it, writes nothing back', async () => {
+    // A frame the browser runs before React's passive clean-up (an unmount in a transition): kept here by hand,
+    // since the clean-up takes it off the queue.
+    let due: Array<{ id: number; callback: FrameRequestCallback }> = [];
+    await leavesNoTrace(
+      { threads: three() },
+      MIDDLE,
+      async () => {
+        await lightsAndTightens();
+        const queued = frames.length;
+        for (const entry of observers) {
+          if (entry.targets.has(scroller!)) entry.callback([], entry as unknown as ResizeObserver);
+        }
+        due = frames.slice(queued);
+        expect(due.length).toBe(1);
+      },
+      {
+        afterUnmount: async () => {
+          await act(async () => {
+            for (const frame of due) frame.callback(performance.now());
+          });
+        },
+      },
+    );
+  });
+
   test('beside on a page with no room: the button marks and the room made above the sheet are gone', async () => {
     sheetHeight = 400;
     await leavesNoTrace({ threads: three(), first: 'c-cache' }, NARROW, async () => {
@@ -1083,18 +1406,31 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
     });
   });
 
-  test('list: the element prepended to the scroll element and the marks are gone, and no padding was ever written', async () => {
+  test('list: the element prepended to the scroll element, the tight mark and the marks are gone, no padding was ever written, and the host hears one last resize', async () => {
     await leavesNoTrace({ threads: three(), arrangement: 'list' }, MIDDLE, async () => {
       await waitFor(() => expect(mode()).toBe('list'));
       expect(scroller!.firstElementChild === listHost()).toBe(true);
       expect(scroller!.style.paddingRight).toBe('12px');
       await click(card('c-cache')!);
       expect(markOf('c-cache', scroller!).getAttribute('data-comment-lit')).toBe('active');
-      expect(tightWrapper()).toBe(false);
+      expect(tightWrapper()).toBe(true);
     });
   });
 
-  test('beside, then list: the gutter and the tight mark go at the turn, with a resize, and nothing of either arrangement is left', async () => {
+  test('list under a double mount (React StrictMode): the same', async () => {
+    await leavesNoTrace(
+      { threads: three(), arrangement: 'list' },
+      MIDDLE,
+      async () => {
+        await waitFor(() => expect(mode()).toBe('list'));
+        expect(tightWrapper()).toBe(true);
+        expect(rooms[rooms.length - 1]).toBe('300:true');
+      },
+      { strict: true },
+    );
+  });
+
+  test('beside, then list: the gutter goes at the turn with a resize, the tight mark stays for the list, and nothing of either arrangement is left', async () => {
     await resizesDuring(async (resizes) => {
       await leavesNoTrace({ threads: three() }, MIDDLE, async () => {
         await lightsAndTightens();
@@ -1102,20 +1438,52 @@ describe.skipIf(!hasDom)('unmounting leaves the host document as it was found', 
         await act(async () => arrange('list'));
         await waitFor(() => expect(mode()).toBe('list'));
         expect(scroller!.style.paddingRight).toBe('12px');
-        expect(tightWrapper()).toBe(false);
+        expect(tightWrapper()).toBe(true);
+        expect(rooms).toEqual(['300:true']);
         expect(resizes()).toBe(before + 1);
       });
     });
   });
 
-  test('list, then beside: the list and the room it asked for go at the turn, and nothing of either arrangement is left', async () => {
-    await leavesNoTrace({ threads: three(), arrangement: 'list' }, MIDDLE, async () => {
-      await waitFor(() => expect(mode()).toBe('list'));
-      await act(async () => arrange('beside'));
-      await lightsAndTightens();
-      expect(listHost() === null).toBe(true);
-      expect(rooms).toEqual([300, 0]);
+  test('list, then beside: the list and the room it asked for go at the turn, with a resize, and nothing of either arrangement is left', async () => {
+    await resizesDuring(async (resizes) => {
+      await leavesNoTrace({ threads: three(), arrangement: 'list' }, MIDDLE, async () => {
+        await waitFor(() => expect(mode()).toBe('list'));
+        const before = resizes();
+        await act(async () => arrange('beside'));
+        await lightsAndTightens();
+        expect(listHost() === null).toBe(true);
+        expect(rooms).toEqual(['300:true', '0:false']);
+        expect(resizes()).toBe(before + 1);
+      });
     });
+  });
+
+  test("a custom property, other inline styles and a tight mark of the host's own on the scroll element survive every turn between the arrangements and the unmount", async () => {
+    await open({ threads: three(), arrangement: 'list' }, { marks, width: MIDDLE });
+    await waitFor(() => expect(mode()).toBe('list'));
+    scroller!.style.setProperty('--harbor-list-room', '314px');
+    scroller!.style.scrollPaddingTop = '12px';
+    const banner = document.createElement('div');
+    banner.setAttribute('data-comments-tight', 'harbor');
+    scroller!.appendChild(banner);
+    const kept = () =>
+      `${scroller!.style.getPropertyValue('--harbor-list-room')} ${scroller!.style.scrollPaddingTop} ${banner.getAttribute('data-comments-tight')}`;
+    await measureAgain();
+    expect(kept()).toBe('314px 12px harbor');
+    await act(async () => arrange('beside'));
+    await waitFor(() => expect(mode()).toBe('beside'));
+    expect(kept()).toBe('314px 12px harbor');
+    expect(scroller!.style.paddingRight).toBe(GUTTER);
+    await act(async () => arrange('list'));
+    await waitFor(() => expect(mode()).toBe('list'));
+    expect(kept()).toBe('314px 12px harbor');
+    await act(async () => arrange('beside'));
+    await waitFor(() => expect(mode()).toBe('beside'));
+    await unmount();
+    expect(kept()).toBe('314px 12px harbor');
+    expect(scroller!.style.paddingRight).toBe('');
+    expect(scroller!.querySelectorAll('[data-comments-tight]').length).toBe(1);
   });
 
   test('a changed scroll element: the first is left as it was found at the change, the second when the layout unmounts', async () => {

@@ -1521,6 +1521,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onLiveChange: (threadIds) => {
       for (const listener of threadPullLiveListeners) listener(threadIds);
     },
+    // Why a PR is not read, once per change, in the Inbox's own log (inbox.log).
+    log: (line) => process.stderr.write(`${line}\n`),
   });
   // Pull requests (inbox-pulls.ts): read only while the page is open and Code review is on; the route refuses first otherwise.
   // The project roots whose origin the Pull requests list has waited for once.

@@ -274,6 +274,30 @@ test.skipIf(!hasDom)('the Wall: Pinned, a type chip and Show more reach its read
   expect(el.querySelector('[data-wall-empty] b')?.textContent).toBe('No pinned artifacts yet');
 });
 
+test.skipIf(!hasDom)('the Wall: a pin landing as a type chip is pressed reloads with the chip, never the filter before it', async () => {
+  resetArtifactPinsForTest([]);
+  const reads: Record<string, unknown>[] = [];
+  const read = (async (query: Record<string, unknown>) => {
+    reads.push(query);
+    const rows = query.type === 'videos' ? [wallRow(1, false)] : [wallRow(1, false), wallRow(2, false), wallRow(3, false)];
+    return { serverSession: 's', artifacts: rows, next_cursor: null, total: rows.length, counts: { all: 3, pinned: 0, types: { images: 0, videos: 1, pages: 0, documents: 2, other: 0 } } };
+  }) as unknown as typeof import('./api').inboxApi.artifacts;
+  const el = mount(
+    <SidebarProvider>
+      <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={() => {}} phone={false} read={read} />
+    </SidebarProvider>,
+  );
+  await settle();
+  expect(reads).toHaveLength(1);
+  act(() => resetArtifactPinsForTest([pin(9, OTHER)]));
+  act(() => el.querySelector<HTMLButtonElement>('[data-wall-type="videos"]')!.click());
+  for (let i = 0; i < 50 && reads.length < 3; i++) await settle();
+  expect(reads.map((q) => q.type)).toEqual([null, 'videos', 'videos']);
+  await settle();
+  expect(el.querySelector('[data-wall-type="videos"]')!.getAttribute('aria-pressed')).toBe('true');
+  expect(el.querySelectorAll('[data-wall-artifact]').length).toBe(1);
+});
+
 // A linked machine's thread (approval "inbox-linked-marks": one experience across the person's computers): the pin
 // lives on that machine, so the press goes there; an older Inbox there offers none until it updates.
 const SELF = `ibx_01K${'0'.repeat(22)}S`;
