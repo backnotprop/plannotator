@@ -742,7 +742,7 @@ function Inbox() {
       if (event.defaultPrevented || !(event.target instanceof Element)) return;
       const link = event.target.closest('a[href]');
       // `data-local-link`: a link to an attached file, whose own click opens it as its tile does.
-      if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download') || link.hasAttribute('data-local-link')) return;
+      if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download') || link.hasAttribute('data-local-link') || link.hasAttribute('data-topic-msg')) return;
       const open = inboxLink(link.getAttribute('href') ?? '');
       if (!open) return;
       if (isNewTabClick(event) || event.altKey) {
@@ -2048,11 +2048,11 @@ function Inbox() {
       // (approval "inbox-thread-artifacts": one more rung before Escape closes the thread).
       // A thread in full screen leaves it before it closes (the sidebar and the list come back, the thread stays).
       const now = routeRef.current;
-      if (!now.guide && !now.artifacts && threadFullRef.current) {
+      if (!now.guide && !now.artifacts && !now.topicTree && threadFullRef.current) {
         leaveFullRef.current();
         return;
       }
-      closeByPerson(now.guide ? { ...now, guide: null } : now.artifacts ? { ...now, artifacts: false } : { ...now, thread: null });
+      closeByPerson(now.guide ? { ...now, guide: null } : now.artifacts ? { ...now, artifacts: false } : now.topicTree ? { ...now, topicTree: false, topicView: undefined } : { ...now, thread: null });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -3316,7 +3316,7 @@ function Inbox() {
     when: (event: KeyboardEvent) => {
       if (!bareKeyAllowed(event)) return false;
       const now = routeRef.current;
-      if (now.page !== 'inbox' || now.file || now.guide || now.artifacts) return false;
+      if (now.page !== 'inbox' || now.file || now.guide || now.artifacts || now.topicTree) return false;
       const target = keyTarget(event);
       if (!now.thread) return !!target?.closest('.ib-main .ib-lbody') && target.matches(LIST_STOPS);
       return !target || target === document.body || !!target.closest('section.ib-pane, .ib-main .ib-lbody');
