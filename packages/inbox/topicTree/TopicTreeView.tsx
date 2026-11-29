@@ -14,6 +14,7 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TOPIC_STATUS_LABELS,
+  topicMessageHash,
   type TopicTreeModel,
   type TopicViewMode,
 } from './model';
@@ -380,7 +381,7 @@ export const TopicTreeView = forwardRef<HTMLHeadingElement, TopicTreeViewProps>(
                       <li key={rowKey}>
                         <a
                           id={sourceId}
-                          href={`#topic-msg=${encodeURIComponent(row.id)}`}
+                          href={topicMessageHash(model.seed, row.id)}
                           className="ib-tt-rail-link"
                           data-topic-msg={row.id}
                           aria-current={selectedSourceId === sourceId ? 'location' : undefined}
@@ -424,7 +425,7 @@ export const TopicTreeView = forwardRef<HTMLHeadingElement, TopicTreeViewProps>(
                       <li key={rep.oldId}>
                         <a
                           id={sourceId}
-                          href={`#topic-msg=${encodeURIComponent(rep.targetId)}`}
+                          href={topicMessageHash(model.seed, rep.targetId)}
                           className="ib-tt-rail-link"
                           data-topic-msg={rep.targetId}
                           aria-current={selectedSourceId === sourceId ? 'location' : undefined}
@@ -495,7 +496,7 @@ export const TopicTreeView = forwardRef<HTMLHeadingElement, TopicTreeViewProps>(
                 {selectedReplacement && (
                   <a
                     id="preview-open-replacement"
-                    href={`#topic-msg=${encodeURIComponent(selectedReplacement.targetId)}`}
+                    href={topicMessageHash(model.seed, selectedReplacement.targetId)}
                     className="ib-tt-replacement-preview"
                     data-topic-msg={selectedReplacement.targetId}
                     onClick={(e) => {
@@ -537,7 +538,7 @@ export const TopicTreeView = forwardRef<HTMLHeadingElement, TopicTreeViewProps>(
         model={model}
         highlightArtifactKey={timelineHighlightKey}
         onClose={() => setTimelineOpen(false)}
-        onSelectSource={(src) => selectMessage(src, null, true)}
+        onSelectSource={(src, key) => (key ? handleFocusFruit(key) : selectMessage(src, null, true))}
         onOpenNativeArtifacts={onOpenNativeArtifacts ? openNativeArtifacts : undefined}
         onExportMarkdown={onExportTimelineMarkdown}
       />

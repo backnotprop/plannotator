@@ -5,7 +5,7 @@
  * (so it works identically on local and linked-machine threads).
  */
 
-import { forwardRef, useEffect, useMemo } from 'react';
+import { forwardRef, useEffect, useMemo, type RefObject } from 'react';
 import type { InboxAttachmentState, InboxProjectRepo, InboxThread } from '@plannotator/core/inbox-types';
 import { readableVersion } from '../attachments';
 import { Tip } from '../components/Tip';
@@ -46,6 +46,8 @@ export interface ThreadTopicTreeSlotProps {
   onOpenMessageInThread: (messageId: string) => void;
   /** Opens the thread's native Artifacts view, where a file is opened and read. */
   onOpenArtifacts: () => void;
+  /** The header's Topic Tree button: Escape (or any close that unmounts the tree) returns focus here. */
+  exitFocusRef?: RefObject<HTMLButtonElement | null>;
 }
 
 export const ThreadTopicTreeSlot = forwardRef<HTMLHeadingElement, ThreadTopicTreeSlotProps>(function ThreadTopicTreeSlot(
@@ -60,6 +62,7 @@ export const ThreadTopicTreeSlot = forwardRef<HTMLHeadingElement, ThreadTopicTre
     onBackToThread,
     onOpenMessageInThread,
     onOpenArtifacts,
+    exitFocusRef,
   },
   headingRef,
 ) {
@@ -68,7 +71,8 @@ export const ThreadTopicTreeSlot = forwardRef<HTMLHeadingElement, ThreadTopicTre
     if (headingRef && typeof headingRef !== 'function') {
       headingRef.current?.focus({ preventScroll: true });
     }
-  }, [headingRef]);
+    return () => exitFocusRef?.current?.focus({ preventScroll: true });
+  }, [headingRef, exitFocusRef]);
 
   const model = useMemo(
     () =>

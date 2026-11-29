@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { exportTopicTimelineMarkdown, formatUtcDateText, TIMELINE_UNKNOWN_TIME, type TopicTimelineKind, type TopicTreeModel } from './model';
+import { exportTopicTimelineMarkdown, formatUtcDateText, TIMELINE_UNKNOWN_TIME, topicMessageHash, type TopicTimelineKind, type TopicTreeModel } from './model';
 import { timelineKindIconName, TopicIcon } from './icons';
 import { ensureFocusUnobscured, useDialogLightDismiss, useRovingToolbar } from './navigation';
 
@@ -63,7 +63,8 @@ export interface TopicTimelineDialogProps {
   model: TopicTreeModel;
   highlightArtifactKey: string | null;
   onClose: () => void;
-  onSelectSource: (sourceId: string) => void;
+  /** Selects a row's source message; an artifact row also carries its provenance key so Growth highlights that fruit. */
+  onSelectSource: (sourceId: string, artifactKey?: string | null) => void;
   /** Opens the thread's native Artifacts view; absent in a standalone render. */
   onOpenNativeArtifacts?: () => void;
   onExportMarkdown?: (markdown: string, filename: string) => void;
@@ -213,14 +214,14 @@ export function TopicTimelineDialog({
                   {row.kind}
                 </span>
                 <a
-                  href={`#topic-msg=${encodeURIComponent(row.sourceId)}`}
+                  href={topicMessageHash(model.seed, row.sourceId)}
                   className="ib-tt-source-link"
                   data-topic-msg={row.sourceId}
                   onClick={(e) => {
                     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                     e.preventDefault();
                     onClose();
-                    onSelectSource(row.sourceId);
+                    onSelectSource(row.sourceId, row.artifactKey);
                   }}
                 >
                   <TopicIcon name="chevron" small />

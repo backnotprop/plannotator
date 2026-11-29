@@ -13,7 +13,7 @@
 
 import { useEffect, useId, useMemo, useRef, type CSSProperties } from 'react';
 import { buildGrowthLayout, positionCanopyTooltip, quadraticPathData } from './growthLayout';
-import { canopyMorphology, GROWTH_LABELS, type GrowthMarkKind, type TopicTreeModel } from './model';
+import { canopyMorphology, GROWTH_LABELS, topicMessageHash, type GrowthMarkKind, type TopicTreeModel } from './model';
 import { CanopyShape } from './icons';
 
 export interface TopicGrowthViewProps {
@@ -136,7 +136,7 @@ export function TopicGrowthView({
             </summary>
             <a
               id={sourceId}
-              href={`#topic-msg=${encodeURIComponent(id)}`}
+              href={topicMessageHash(model.seed, id)}
               className="ib-tt-pruned-message"
               data-topic-msg={id}
               data-selected={isSelected ? '' : undefined}
@@ -154,7 +154,7 @@ export function TopicGrowthView({
         ) : (
           <a
             id={sourceId}
-            href={`#topic-msg=${encodeURIComponent(id)}`}
+            href={topicMessageHash(model.seed, id)}
             className="ib-tt-growth-node"
             data-topic-msg={id}
             data-selected={isSelected ? '' : undefined}

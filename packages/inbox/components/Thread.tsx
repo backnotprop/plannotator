@@ -5289,7 +5289,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           />
         </div>
       )}
-      {topicTreeOn && <div className="ib-pbody ib-artbody" data-topic-tree-body=""><ThreadTopicTreeSlot ref={topicTreeHeadingRef} thread={thread} attachments={attachments} inlineImages={inlineImages} repoOf={refRepos.repoOf} fallbackHost={refHost} view={topicView} onViewChange={(v) => onTopicView?.(v)} onBackToThread={() => { onTopicTree?.(false); topicTreeButtonRef.current?.focus(); }} onOpenMessageInThread={(id) => { onTopicTree?.(false); requestAnimationFrame(() => jumpTo({ kind: 'message', messageId: id })); }} onOpenArtifacts={() => onArtifacts?.(true)} /></div>}
+      {topicTreeOn && <div className="ib-pbody ib-artbody" data-topic-tree-body=""><ThreadTopicTreeSlot ref={topicTreeHeadingRef} thread={thread} attachments={attachments} inlineImages={inlineImages} repoOf={refRepos.repoOf} fallbackHost={refHost} view={topicView} onViewChange={(v) => onTopicView?.(v)} onBackToThread={() => { onTopicTree?.(false); topicTreeButtonRef.current?.focus(); }} onOpenMessageInThread={(id) => { onTopicTree?.(false); requestAnimationFrame(() => jumpTo({ kind: 'message', messageId: id })); }} onOpenArtifacts={() => onArtifacts?.(true)} exitFocusRef={topicTreeButtonRef} /></div>}
       <div className="ib-pfoot" hidden={swappedView} data-under={textUnder ? '' : undefined}>
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">

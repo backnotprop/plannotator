@@ -129,6 +129,130 @@ run('TopicTreeView DOM interactions', () => {
     expect(openedArtifacts).toBe(2);
   });
 
+  test('every source link is a real thread/message address that still selects in place on an ordinary click', () => {
+    const host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const model = createSyntheticTrailSignageModel();
+    act(() => root!.render(<TopicTreeView model={model} />));
+
+    const hrefsOf = () => [...host.querySelectorAll<HTMLAnchorElement>('a[data-topic-msg]')].map((a) => a.getAttribute('href') ?? '');
+    const expectRealAddress = () => {
+      const hrefs = hrefsOf();
+      expect(hrefs.length).toBeGreaterThan(0);
+      for (const href of hrefs) {
+        const params = new URLSearchParams(href.slice(1));
+        expect(params.get('thread')).toBe(model.seed);
+        expect(params.get('msg')).toBeTruthy();
+        expect(params.has('topic-tree')).toBe(false);
+      }
+    };
+
+    // List, Tree, Growth and the context rail all carry copyable addresses.
+    expectRealAddress();
+    act(() => host.querySelector<HTMLButtonElement>('#view-tree')!.click());
+    expectRealAddress();
+    act(() => host.querySelector<HTMLButtonElement>('#view-growth')!.click());
+    expectRealAddress();
+
+    // Timeline rows too (artifact rows and message rows).
+    act(() => host.querySelector<HTMLButtonElement>('#timeline-control')!.click());
+    expectRealAddress();
+    const artifactRow = host.querySelector<HTMLAnchorElement>('#timeline-list li[data-reference] a[data-topic-msg]')!;
+    expect(new URLSearchParams(artifactRow.getAttribute('href')!.slice(1)).get('msg')).toBeTruthy();
+    act(() => host.querySelector<HTMLButtonElement>('#topic-timeline [data-dismiss]')!.click());
+
+    // An ordinary click still selects in place (the address is only the fallback for copy or a new tab).
+    act(() => host.querySelector<HTMLButtonElement>('#view-list')!.click());
+    act(() => host.querySelector<HTMLAnchorElement>('#entry-q-legend')!.click());
+    expect(host.querySelector('#preview-title')?.textContent).toBe('Where should the trail legend go?');
+    expect(location.hash).not.toContain('topic-tree');
+  });
+
+  test('a Timeline artifact row highlights precisely its own Growth fruit, and Open in Artifacts stays native', () => {
+    let openedArtifacts = 0;
+    const { host } = mountTopicTree({ onOpenArtifacts: () => (openedArtifacts += 1) });
+
+    act(() => host.querySelector<HTMLButtonElement>('#view-growth')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('#timeline-control')!.click());
+    // #6 is the second reference to print-notes, on the map-layout message; #2 is the first.
+    const row = host.querySelector<HTMLElement>('#timeline-list li[data-reference="map-layout-2"]')!;
+    act(() => row.querySelector<HTMLAnchorElement>('a[data-topic-msg]')!.click());
+
+    expect(host.querySelector('#topic-timeline')?.hasAttribute('open')).toBe(false);
+    expect(host.querySelector('[data-topic-panel="growth"]')).not.toBeNull();
+    expect(host.querySelector('#fruit-6')?.hasAttribute('data-current')).toBe(true);
+    expect(host.querySelector('#fruit-2')?.hasAttribute('data-current')).toBe(false);
+    expect(host.querySelectorAll('.ib-tt-canopy-fruit[data-current]')).toHaveLength(1);
+    expect(host.querySelector('#preview-title')?.textContent).toBe('Compare the two map layouts');
+
+    // The row's own hand-off is untouched: it opens the native Artifacts surface.
+    act(() => host.querySelector<HTMLButtonElement>('#timeline-control')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('#timeline-list li[data-reference="map-layout-2"] [data-open-artifact]')!.click());
+    expect(openedArtifacts).toBe(1);
+  });
+
+  test('two attachments on one message keep distinct Timeline rows and each row highlights its own fruit', () => {
+    const host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const thread = {
+      thread_id: 'thr_two_files',
+      title: 'Two files',
+      subject: 'Two files',
+      status: 'open',
+      project: { id: 'prj_1', name: 'trail-guide', root: '/synthetic/trail-guide' },
+      messages: [
+        {
+          id: 'msg_two_files',
+          thread_id: 'thr_two_files',
+          author: { kind: 'agent', name: 'Field Agent', session: 'sess_1' },
+          body: 'Two synthetic notes are attached.',
+          created_at: '2026-06-24T09:00:00Z',
+          attachments: [
+            { id: 'att_a', name: 'a-notes.md', path: '/synthetic/a-notes.md', kind: 'text', size: 10 },
+            { id: 'att_b', name: 'b-notes.md', path: '/synthetic/b-notes.md', kind: 'text', size: 12 },
+          ],
+        },
+      ],
+    } as unknown as InboxThread;
+    const attachments = [
+      { id: 'att_a', message_id: 'msg_two_files', name: 'a-notes.md', path: 'a-notes.md', kind: 'text', size: 10, media_type: 'text/plain', sent_at: '2026-06-24T09:00:00Z' },
+      { id: 'att_b', message_id: 'msg_two_files', name: 'b-notes.md', path: 'b-notes.md', kind: 'text', size: 12, media_type: 'text/plain', sent_at: '2026-06-24T09:00:00Z' },
+    ] as unknown as InboxAttachmentState[];
+    act(() => {
+      root!.render(
+        <InboxFileSourceProvider source={INBOX_FILE_SOURCE}>
+          <ThreadTopicTreeSlot
+            thread={thread}
+            attachments={attachments}
+            inlineImages={[]}
+            view="growth"
+            onViewChange={() => {}}
+            onBackToThread={() => {}}
+            onOpenMessageInThread={() => {}}
+            onOpenArtifacts={() => {}}
+          />
+        </InboxFileSourceProvider>,
+      );
+    });
+
+    act(() => host.querySelector<HTMLButtonElement>('#timeline-control')!.click());
+    const rows = [...host.querySelectorAll<HTMLElement>('#timeline-list li[data-reference]')];
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.dataset.reference)).size).toBe(2);
+    const target = rows[1]!;
+    const reference = target.dataset.reference!;
+    act(() => target.querySelector<HTMLAnchorElement>('a[data-topic-msg]')!.click());
+
+    const current = [...host.querySelectorAll<HTMLElement>('.ib-tt-canopy-fruit[data-current]')];
+    expect(current).toHaveLength(1);
+    expect(current[0]!.dataset.reference).toBe(reference);
+    expect(host.querySelector('#preview-title')?.textContent).toBe('Two synthetic notes are attached.');
+  });
+
   test('mixed-input Escape dismisses Growth tooltip persistently until explicit active re-entry', () => {
     const { host } = mountTopicTree();
     act(() => host.querySelector<HTMLButtonElement>('#view-growth')!.click());
@@ -361,6 +485,36 @@ run('TopicTreeView DOM interactions', () => {
     act(() => growth.onTopicView('tree'));
     expect(location.hash).toContain('topic-tree');
     expect(location.hash).toContain('topic-view=tree');
+  });
+
+  test('unmounting the tree returns focus to the header button that opened it', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const opener = document.createElement('button');
+    opener.textContent = 'Topic tree';
+    document.body.appendChild(opener);
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <InboxFileSourceProvider source={INBOX_FILE_SOURCE}>
+          <ThreadTopicTreeSlot
+            thread={{ thread_id: 'thr_focus', subject: 'Focus', project: { id: 'prj_focus', name: 'trail-guide', root: '/synthetic/trail-guide' }, messages: [{ id: 'msg_focus', thread_id: 'thr_focus', author: { kind: 'agent', name: 'Field Agent' }, body: 'One message.', created_at: '2026-06-24T09:00:00Z' }] } as unknown as InboxThread}
+            attachments={[]}
+            inlineImages={[]}
+            view="list"
+            onViewChange={() => {}}
+            onBackToThread={() => {}}
+            onOpenMessageInThread={() => {}}
+            onOpenArtifacts={() => {}}
+            exitFocusRef={{ current: opener }}
+          />
+        </InboxFileSourceProvider>,
+      );
+    });
+    act(() => root!.unmount());
+    root = null;
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 
   test('same-message link keys stay stable on removal and reorder instead of reassigning highlight', () => {

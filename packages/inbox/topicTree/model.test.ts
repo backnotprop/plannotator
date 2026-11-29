@@ -532,6 +532,42 @@ describe('Topic Tree provenance & model', () => {
     expect(answerRow?.at).toBe('2026-06-24T10:30:00Z');
   });
 
+  test('timeline Markdown exports message bodies and inline HTML source but never an attached file\'s bytes', () => {
+    const thread = {
+      thread_id: 'msg_export_boundary',
+      project: { id: 'prj_1', name: 'field-guide', root: '/synthetic/field-guide' },
+      subject: 'Export boundary',
+      resolved_at: null,
+      messages: [
+        {
+          id: 'msg_export_boundary',
+          thread_id: 'msg_export_boundary',
+          reply_to: null,
+          author: { kind: 'agent', host: 'claude-code', session: 'ses_1', name: 'Field Agent' },
+          body: 'A page is inline.\n\n```html\n<p>INLINE_HTML_SENTINEL</p>\n```',
+          created_at: '2026-06-24T09:00:00Z',
+          questions: [],
+          attachments: [{ id: 'att_1', name: 'field-notes.md', path: '/synthetic/field-notes.md', kind: 'text', size: 32 }],
+        },
+      ],
+    } as unknown as InboxThread;
+    const attachment = {
+      id: 'att_1',
+      message_id: 'msg_export_boundary',
+      name: 'field-notes.md',
+      path: '/synthetic/field-notes.md',
+      kind: 'text',
+      size: 32,
+      status: 'ready',
+    } as unknown as InboxAttachmentState;
+
+    const model = buildTopicTreeFromThread({ thread, attachments: [attachment], inlineImages: [] });
+    const markdown = exportTopicTimelineMarkdown(model);
+    expect(markdown).toContain('INLINE_HTML_SENTINEL');
+    expect(markdown).toContain('field-notes.md');
+    expect(markdown).not.toContain('ATTACHED_BYTES_SENTINEL');
+  });
+
   test('keeps stable per-reference artifact keys across same-message attachment removal and reordering', () => {
     const makeThread = () =>
       ({

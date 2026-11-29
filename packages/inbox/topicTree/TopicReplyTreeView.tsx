@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { TOPIC_STATUS_LABELS, type TopicTreeModel } from './model';
+import { TOPIC_STATUS_LABELS, topicMessageHash, type TopicTreeModel } from './model';
 import { statusIconName, TopicIcon } from './icons';
 
 export interface TopicReplyTreeViewProps {
@@ -170,7 +170,7 @@ export function TopicReplyTreeView({ model, selectedId, selectedChain, onSelectM
                     if (el) nodeRefs.current.set(item.id, el);
                     else nodeRefs.current.delete(item.id);
                   }}
-                  href={`#topic-msg=${encodeURIComponent(item.id)}`}
+                  href={topicMessageHash(model.seed, item.id)}
                   className="ib-tt-reply-node"
                   data-topic-msg={item.id}
                   data-root={item.parentId === null ? '' : undefined}
