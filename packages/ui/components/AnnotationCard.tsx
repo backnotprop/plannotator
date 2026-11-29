@@ -439,7 +439,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
           )}
           {/* Quote — the annotated text */}
           {!region && parts?.quote !== false && (
-            <p className={ANNOTATION_QUOTE_CLASS}>
+            <p data-annotation-quote="true" className={ANNOTATION_QUOTE_CLASS}>
               "{annotation.originalText}"
             </p>
           )}

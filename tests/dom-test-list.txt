@@ -118,6 +118,7 @@ packages/inbox/whatsNewHeader.test.tsx
 packages/inbox/whatsNewTailnet.test.tsx
 packages/inbox/whatsNewImages.test.tsx
 packages/inbox/replaced.test.tsx
+packages/inbox/answeredInReply.test.tsx
 packages/inbox/reask.test.tsx
 packages/inbox/openQuestions.test.tsx
 packages/inbox/threadPulls/ThreadPulls.test.tsx
@@ -1019,3 +1020,6 @@ packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
 packages/inbox/heldControls.test.tsx
 packages/inbox/heldTakeBack.test.tsx
+packages/ui/components/comments/commentsView.dom.test.tsx
+packages/ui/components/comments/CommentsBeside.dom.test.tsx
+packages/ui/components/comments/CommentsViewControl.dom.test.tsx
