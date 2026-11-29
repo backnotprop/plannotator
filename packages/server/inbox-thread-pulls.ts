@@ -34,15 +34,19 @@
  *   the device door see it. Checks and the review verdict are kept here only;
  *   a change to them tells the windows (`onLiveChange`, `event: thread-pulls`).
  * - No gh or glab, no Bitbucket token, signed out, a failure or a timeout: nothing is written, the
- *   PR keeps its last state (`unknown` until a first answer) and its checks and
- *   review as last answered, the failure is kept for 1 min, and nothing nags.
- * - A PR on several threads: a coupling made after its read, or while reads
- *   failed, takes the state another thread holds; merged there is merged
- *   here with no read. Why it failed is kept as a problem
+ *   PR keeps its last state (`unknown` until a first answer), the failure is
+ *   kept for 1 min, and nothing nags. Why it failed is kept as a problem
  *   (inbox-thread-pull-problem.ts: one of six tool states in the one table's
- *   words) that the window's card shows under what is known; a new or
- *   cleared problem tells the windows like checks do. The person's Try again
- *   (`GET …/pulls?retry=1`) reads a held failure again at once.
+ *   words) that the window's card shows under what is known, with the last
+ *   answer's checks and review beside it; an agent's text and Grid show no
+ *   checks then. A new or cleared problem tells the windows like checks do.
+ *   The person's Try again (`GET …/pulls?retry=1`) reads a held failure again
+ *   at once. A number GitHub answers is not a pull request (an issue) is read
+ *   again only every CLOSED_REREAD_MS.
+ * - A PR on several threads (`borrow`): a coupling made after its read, or
+ *   while reads failed, takes the state another thread holds before it is
+ *   shown; merged there is merged here with no read, any other state still
+ *   gets its read.
  * - The window's read never waits on a forge: it answers what is known at
  *   once and reads behind it (a hover once said "Loading" for as long as a
  *   stuck glab ran). Every CLI has a hard deadline (the runner) and no slot is
@@ -136,8 +140,17 @@ export function cardDataThreadPullRead(data: ForgeRefCardData): ThreadPullRead |
 export type ThreadPullFixture = Readonly<Record<string, Partial<ThreadPullRead>>>;
 
 export interface ThreadPullStates {
-  /** What the reader knows now about a PR beyond the stored state (checks, review), or undefined. */
-  live(key: string): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; problem?: ThreadPullFailure["problem"] } | undefined;
+  /**
+   * What the reader knows now about a PR beyond the stored state (checks, review), or undefined. After a failed read
+   * the checks and review are null, unless `kept`: then the last answer's, for a surface that shows them beside the
+   * problem (the window's card, `threadPullsAnswer`). An agent's text and Grid never take them as current.
+   */
+  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; problem?: ThreadPullFailure["problem"] } | undefined;
+  /**
+   * What another thread knows of these PRs, written now on the couplings that lack it (no read, no gh): an `unknown`
+   * coupling takes the state another thread holds, and any coupling takes merged. The records as they now are.
+   */
+  borrow(pulls: readonly InboxThreadPull[]): InboxThreadPull[];
   /** The private detail of a PR's last failed read (the tool's last line, exit, time), never sent; undefined when none. */
   diag(key: string): ProblemDiag | null | undefined;
   /**
@@ -157,6 +170,8 @@ interface Cached {
   known?: ThreadPullRead;
   /** Why the last read failed (read null), when known. */
   failure?: ThreadPullFailure;
+  /** GitHub answered, and this number is not a pull request there (an issue): read again only every CLOSED_REREAD_MS. */
+  notPull?: true;
   /** What the log last said of this PR (`threadPullLogState`): a line is written only when it changes. */
   logged: string | null;
 }
@@ -194,6 +209,9 @@ export function createThreadPullStates(options: {
   const cache = new Map<string, Cached>();
   const pending = new Map<string, Promise<void>>();
   const holdUntil = new Map<string, number>();
+  // PRs a coupling took a state other than merged for from another thread, not read since: they get the read an
+  // `unknown` coupling gets (a copied closed, with its old time, is not held to the closed cadence).
+  const unread = new Set<string>();
   // A rate-limit answer holds its host, longer each time in a row (60 s, doubling to 15 min), so the reader does not
   // try again into the same burst every minute for hours; the first read that gets through starts it at 60 s again.
   const holdFor = new Map<string, number>();
@@ -227,7 +245,7 @@ export function createThreadPullStates(options: {
   const fresh = (hit: Cached | undefined, refresh: boolean, retry = false): boolean => {
     if (!hit) return false;
     const age = now() - hit.at;
-    if (!hit.read) return !retry && age < CARD_MARK_FAILURE_MS;
+    if (!hit.read) return !retry && age < (hit.notPull ? CLOSED_REREAD_MS : CARD_MARK_FAILURE_MS);
     return age < (refresh ? CARD_MARK_REFRESH_MS : CARD_MARK_FRESH_MS);
   };
 
@@ -255,7 +273,9 @@ export function createThreadPullStates(options: {
     const logged = note.quiet ? loggedBefore : threadPullLogState(read ? null : failure?.problem, silent, holdMs);
     // A failed read never erases what the last answer said: it is kept beside the failure.
     const known = read ?? prev?.known;
-    cache.set(key, { read, at: now(), ...(known ? { known } : {}), ...(failure ? { failure } : {}), logged });
+    const notPull = !read && !failure && note.silent === "no_entry";
+    cache.set(key, { read, at: now(), ...(known ? { known } : {}), ...(failure ? { failure } : {}), ...(notPull ? { notPull: true as const } : {}), logged });
+    if (read) unread.delete(key);
     // Why it is not read appeared, changed or cleared: one line in the Inbox's own log, never one per read.
     const line = options.log ? threadPullLogLine({ key, before: loggedBefore, now: logged, problem: read ? null : failure?.problem, silent, holdMs, diag: failure?.diag }) : null;
     if (line) {
@@ -359,14 +379,34 @@ export function createThreadPullStates(options: {
     );
   };
 
+  /**
+   * What another thread knows of this PR: a coupling made after its read, or while reads failed, starts from its own
+   * last state ("unknown"). Merged there is merged here, and never read; any other state shows meanwhile, and the
+   * coupling still gets its read (`unread`). Cheap: no gh, one store write per coupling that changes.
+   */
+  const borrow = (pulls: readonly InboxThreadPull[]): InboxThreadPull[] => {
+    if (!pulls.some((pull) => pull.state !== "merged")) return [...pulls];
+    const knownOf = knownElsewhere(store);
+    return pulls.map((original) => {
+      const known = knownOf.get(original.pull);
+      if (!known || (known.state !== "merged" && original.state !== "unknown")) return original;
+      const copied = copyKnown(store, original, known);
+      if (!copied) return original;
+      if (copied.state !== "merged") unread.add(copied.pull);
+      return copied;
+    });
+  };
+
   return {
-    live(key) {
+    live(key, { kept = false } = {}) {
       const hit = cache.get(key);
       if (hit?.read) return { checks: hit.read.checks, review: hit.read.review };
-      // A failed read: the last answer's checks and review, with why this read failed.
-      if (!hit?.failure && !hit?.known) return undefined;
-      return { checks: hit.known?.checks ?? null, review: hit.known?.review ?? null, ...(hit.failure ? { problem: hit.failure.problem } : {}) };
+      if (!hit?.failure) return undefined;
+      // A failed read: the last answer's checks and review only where why it failed is shown beside them.
+      const last = kept ? hit.known : undefined;
+      return { checks: last?.checks ?? null, review: last?.review ?? null, problem: hit.failure.problem };
     },
+    borrow,
     diag(key) {
       return cache.get(key)?.failure?.diag;
     },
@@ -377,16 +417,12 @@ export function createThreadPullStates(options: {
       const fixture = options.fixture?.() ?? null;
       // The person's Try again (after signing in or installing): what the CLIs say about their hosts is read again now.
       if (retry) hostsOf.clear();
-      const knownOf = pulls.some((pull) => pull.state !== "merged") ? knownElsewhere(store) : null;
-      for (const original of pulls) {
-        // What another thread knows of this PR: a coupling made after its read, or while reads failed, starts from its
-        // own last state ("unknown"). Merged there is merged here, with no read; any other state is a start.
-        const known = knownOf?.get(original.pull);
-        const pull = known && (known.state === "merged" || original.state === "unknown") ? (copyKnown(store, original, known) ?? original) : original;
+      for (const pull of borrow(pulls)) {
         // Merged is final: never read again. Closed can be reopened: one closed in the last week is read again, at most
-        // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark).
+        // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark). A closed taken from
+        // another thread and not read since is read as an unknown one would be.
         if (pull.state === "merged") continue;
-        if (pull.state === "closed" && !closedDue(pull, cache.get(pull.pull))) continue;
+        if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
         if (seen.has(pull.pull) || fresh(cache.get(pull.pull), refresh, retry)) continue;
         seen.add(pull.pull);
         if (fixture) {
@@ -508,7 +544,8 @@ export function threadPullsAnswer(store: InboxStore, states: Pick<ThreadPullStat
   const live = store.threadPulls(threadId);
   const removed = store.threadPullsRemoved(threadId, new Date(now - INBOX_THREAD_PULLS_REMOVED_MS).toISOString());
   return {
-    pulls: live.map((pull) => inboxThreadPullWire(pull, states.live(pull.pull))),
+    // The card shows a failed read's problem under what is known: the last answer's checks and review stay there.
+    pulls: live.map((pull) => inboxThreadPullWire(pull, states.live(pull.pull, { kept: true }))),
     groups: inboxThreadPullGroups(live),
     removed: removed.map((pull) => inboxThreadPullWire(pull)),
   };
