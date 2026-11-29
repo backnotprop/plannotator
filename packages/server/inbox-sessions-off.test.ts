@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
-import { INBOX_SESSION_OFF_MS, readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
+import { INBOX_SESSION_OFF_UNSEEN_MS, readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxSessionsOff } from "./inbox-sessions-off";
 
@@ -27,8 +27,9 @@ const scratch = () => {
 const CODEX = "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6a7b";
 
 describe("a CLI agent's session with its Inbox turned off", () => {
-  test("it lasts until on, the session's end or twelve hours, and an ended session's id never comes back off", () => {
+  test("it lasts while the session is seen, ends when it is gone, and an ended session's id never comes back off", () => {
     const dataDir = join(scratch(), "data");
+    const day = 24 * 60 * 60 * 1000;
     let clock = 1_000_000;
     let status: "alive" | "dead" | null = "alive";
     const applied: [string, boolean][] = [];
@@ -36,11 +37,17 @@ describe("a CLI agent's session with its Inbox turned off", () => {
     writeInboxSessionOff(dataDir, "codex", CODEX, true, clock);
     expect(off.refresh(CODEX)).toBe(true);
     expect(applied).toEqual([[CODEX, true]]);
-    clock += INBOX_SESSION_OFF_MS - 1;
+    clock += 6 * day;
+    expect(off.isOff(CODEX)).toBe(true);
+    clock += 6 * day;
+    expect(off.isOff(CODEX)).toBe(true);
+    status = null;
+    clock += INBOX_SESSION_OFF_UNSEEN_MS - 1;
     expect(off.isOff(CODEX)).toBe(true);
     clock += 1;
     expect(off.isOff(CODEX)).toBe(false);
 
+    status = "alive";
     writeInboxSessionOff(dataDir, "codex", CODEX, true, clock);
     expect(off.isOff(CODEX)).toBe(true);
     status = "dead";
@@ -48,7 +55,6 @@ describe("a CLI agent's session with its Inbox turned off", () => {
     expect(readInboxSessionsOff(dataDir, clock)).toEqual({});
     status = "alive";
     expect(off.isOff(CODEX)).toBe(false);
-    off.stop();
   });
 
   test("its sends are refused with the one line while reads still work, and on lets it send again", async () => {

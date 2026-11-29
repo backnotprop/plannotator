@@ -1315,7 +1315,7 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
 
 function offFor(context: Pick<InboxMcpContext, "sessionOff">, name: string, input: Record<string, unknown>): boolean {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
-  return !!session && !!context.sessionOff && inboxOffRefuses({ action: name }) && context.sessionOff(session);
+  return !!session && !!context.sessionOff && context.sessionOff(session) && inboxOffRefuses({ action: name });
 }
 
 export function createInboxMcpServer(context: InboxMcpContext): McpServer {

@@ -255,7 +255,7 @@ import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
-import { createInboxSessionsOff } from "./inbox-sessions-off";
+import { createInboxSessionsOff, inboxWakeHolds } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -1945,7 +1945,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await antigravityWake.wakes(host, session, meta)),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
-    sessionOff: (session) => live.inboxOff(session) || sessionsOff.isOff(session),
+    sessionOff: (session) => {
+      sessionsOff.seen(session);
+      return live.inboxOff(session) || sessionsOff.isOff(session);
+    },
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
@@ -5190,6 +5193,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     statusOf: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session),
     apply: (session, off) => live.markOff(session, off),
   });
+  const wakeHolds = inboxWakeHolds(withdrawnTidy, sessionsOff);
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     // A session tagged in from another computer (inbox-far-tags.ts).
@@ -5264,7 +5268,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     deliver: (session, text) => (launchReady ? launch.deliver(INBOX_CODEX_HOST, session, text) : Promise.resolve(launchedCodex(session) ? ("hold" as const) : ("queue" as const))),
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
+    skip: wakeHolds,
     // A Codex thread T3 Code runs: its items go into the T3 thread with T3's own `t3` command (inbox-t3-local.ts).
     t3: t3Local,
     route: noteT3Route,
@@ -5281,7 +5285,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
+    skip: wakeHolds,
     ...options.qwenWake,
   });
 
@@ -5291,7 +5295,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
-    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session),
+    skip: wakeHolds,
     ...options.antigravityWake,
   });
 
@@ -5322,7 +5326,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
-    skip: (item, session) => withdrawnTidy(item) || sessionsOff.isOff(session) || t3ModDelivers(item, session),
+    skip: (item, session) => wakeHolds(item, session) || t3ModDelivers(item, session),
     local: t3Local,
     route: noteT3Route,
     ...options.t3Wake,
@@ -9360,7 +9364,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     combine.close();
     codexWake.stop();
     qwenWake.stop();
-    sessionsOff.stop();
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();

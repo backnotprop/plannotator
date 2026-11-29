@@ -915,18 +915,14 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--no-open") noOpen = true;
     else if (arg === "--open") {
       open = true;
-      const next = args[i + 1];
-      const word = inboxOffArgument(next);
-      if (word && args.length === 2) {
+      const words: string[] = [];
+      while (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) words.push(args[++i]!);
+      const word = words.length === 1 ? inboxOffArgument(words[0]) : null;
+      if (word) {
         const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
         process.exit(await runInboxOffCommand(word, [], inboxOffDeps()));
       }
-      if (next === "") i++;
-      else if (next !== undefined && !next.startsWith("--")) {
-        thread = inboxThreadRef(next);
-        if (!thread) usageError(`--open takes a thread id, a message id or a #thread= link, not ${next}`);
-        i++;
-      }
+      if (words.length === 1) thread = inboxThreadRef(words[0]!);
     }
     else if (arg === "--tailscale") tailscale = true;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");

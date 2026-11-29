@@ -1,10 +1,13 @@
 import { statSync } from "node:fs";
-import { INBOX_SESSION_OFF_MS, type InboxSessionOffEntry, inboxSessionsOffPath, readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
+import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_OFF_UNSEEN_MS, type InboxSessionOffEntry, inboxSessionsOffPath, readInboxSessionsOff, touchInboxSessionOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
+
+const SEEN_WRITE_EVERY_MS = 60 * 60 * 1000;
 
 export interface InboxSessionsOff {
   isOff: (session: string) => boolean;
+  seen: (session: string) => void;
   refresh: (session: string) => boolean;
-  stop: () => void;
 }
 
 export function createInboxSessionsOff(options: {
@@ -16,13 +19,12 @@ export function createInboxSessionsOff(options: {
   const now = () => options.now?.() ?? Date.now();
   const path = inboxSessionsOffPath(options.dataDir);
   let cache: { key: string; sessions: Record<string, InboxSessionOffEntry> } | null = null;
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const sessions = (): Record<string, InboxSessionOffEntry> => {
     let key = "";
     try {
       const stat = statSync(path);
-      key = `${stat.mtimeMs}:${stat.size}`;
+      key = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
     } catch {
       return {};
     }
@@ -30,26 +32,31 @@ export function createInboxSessionsOff(options: {
     return cache.sessions;
   };
 
-  const expireLater = (session: string, ms: number) => {
-    const timer = setTimeout(() => {
-      timers.delete(session);
-      options.apply(session, isOff(session));
-    }, ms);
-    (timer as { unref?: () => void }).unref?.();
-    timers.set(session, timer);
+  const entryOf = (session: string): InboxSessionOffEntry | null => {
+    const entry = session ? sessions()[session] : undefined;
+    return entry && now() - entry.seen < INBOX_SESSION_OFF_UNSEEN_MS ? entry : null;
+  };
+
+  const seen = (session: string): void => {
+    const entry = entryOf(session);
+    if (!entry || now() - entry.seen < SEEN_WRITE_EVERY_MS) return;
+    cache = null;
+    try {
+      touchInboxSessionOff(options.dataDir, session, now());
+    } catch {
+      return;
+    }
   };
 
   const isOff = (session: string): boolean => {
-    const entry = session ? sessions()[session] : undefined;
+    const entry = entryOf(session);
     if (!entry) return false;
-    const at = now();
-    if (at < entry.at || at - entry.at >= INBOX_SESSION_OFF_MS) return false;
-    if (options.statusOf(session) !== "dead") {
-      if (!timers.has(session)) expireLater(session, entry.at + INBOX_SESSION_OFF_MS - at + 1);
-      return true;
-    }
+    const status = options.statusOf(session);
+    if (status === "alive") seen(session);
+    if (status !== "dead") return true;
+    cache = null;
     try {
-      writeInboxSessionOff(options.dataDir, entry.host, session, false, at);
+      writeInboxSessionOff(options.dataDir, entry.host, session, false, now());
     } catch {
       return false;
     }
@@ -57,19 +64,15 @@ export function createInboxSessionsOff(options: {
   };
 
   const refresh = (session: string): boolean => {
-    clearTimeout(timers.get(session));
-    timers.delete(session);
+    cache = null;
     const off = isOff(session);
     options.apply(session, off);
     return off;
   };
 
-  return {
-    isOff,
-    refresh,
-    stop: () => {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    },
-  };
+  return { isOff, seen, refresh };
+}
+
+export function inboxWakeHolds(withdrawn: (item: InboxMessage) => boolean, sessionsOff: Pick<InboxSessionsOff, "isOff">): (item: InboxMessage, session: string) => boolean {
+  return (item, session) => withdrawn(item) || sessionsOff.isOff(session);
 }
