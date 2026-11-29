@@ -5442,17 +5442,28 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 [data-open-in-menu] a[data-open-in-item] { color: inherit; text-decoration: none; }
 .ib-openin-status.ib-err { position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; max-width: 18rem; padding: 4px 8px; border-radius: 6px; background: var(--popover); border: 1px solid var(--border); color: var(--destructive); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--ib-shadow-tooltip); }
 
-/* A tile's ⋯: the tile button's sibling, at its right edge; on hover, keyboard focus or open, always on a touch screen. */
+/* A tile's ⋯: the tile button's sibling, at its right edge; always shown on a file tile (below), on an Artifacts card on
+   hover, keyboard focus or open, always on a touch screen. */
 .ib-att-w { position: relative; display: flex; min-width: 0; }
 .ib-att-w > .ib-att-t { flex: 1 1 auto; }
 .ib-att-w > .ib-att-t .ib-open { margin-right: 28px; }
 .pn-inbox .ib-att-more { position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease; }
-.ib-att-w:hover .ib-att-more, .ib-att-w:focus-within .ib-att-more, .pn-inbox .ib-att-more[data-popup-open] { opacity: 1; }
+.pn-inbox .ib-att-more[data-popup-open] { opacity: 1; }
 .pn-inbox .ib-att-more:hover, .pn-inbox .ib-att-more[data-popup-open] { background: var(--muted); color: var(--foreground); }
 @media (hover: none) { .pn-inbox .ib-att-more { opacity: 1; } }
+/* A message's file tile (`.ib-att-w-more`): its ⋯ is always shown, here, through the tailnet and on a phone, where the
+   tile's add-to-reply button was. With Open lying over the tile (Soft, below) the tile keeps the ⋯'s room at rest.
+   Without hover it is the touch size the add-to-reply button had on a download tile, with Open beside it. */
+.pn-inbox .ib-att-w-more .ib-att-more { opacity: 1; }
+@media (hover: hover) { .ib-att-w-more > .ib-att-t:not(.ib-open-beside) { padding-right: var(--ib-sf-more-pr-s, 12px); } }
+@media (hover: none) {
+  .pn-inbox .ib-att-w-more .ib-att-more { width: 44px; height: 44px; right: 2px; }
+  .ib-att-w-more > .ib-att-t .ib-open { margin-right: 34px; }
+  .ib-att-w-more > a.ib-dl .ib-open { padding-left: 0; }
+}
 /* A right-click's menu is open on a tile, a gallery picture or an Artifacts card (TileMenu): it keeps its hover look, and its ⋯ shows. */
 .pn-inbox .ib-att-w[data-popup-open] > .ib-att-t, .pn-inbox .ib-att-t[data-popup-open] { background: var(--ib-sf-tile-hover-s, color-mix(in oklch, var(--primary) 4%, var(--card))); }
-.pn-inbox .ib-att-w[data-popup-open] .ib-att-more, .pn-inbox .ib-art-w[data-popup-open] .ib-att-more { opacity: 1; }
+.pn-inbox .ib-art-w[data-popup-open] .ib-att-more { opacity: 1; }
 .pn-inbox .ib-art-w[data-popup-open] > .ib-art-tile { background: color-mix(in oklch, var(--foreground) 6%, var(--ib-raise)); }
 .ib-gal-w[data-popup-open] .ib-gal-frame { border-color: color-mix(in oklch, var(--primary) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-att-more { transition: none; } }
@@ -5632,6 +5643,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   --ib-sf-open-pr-s: var(--ib-soft-surfaces) 6px;
   --ib-sf-open-pr-more-s: var(--ib-soft-surfaces) 30px;
   --ib-sf-open-mr-s: var(--ib-soft-surfaces) 0px;
+  /* A file tile's ⋯ is always shown: the tile keeps its room (12 px, then the ⋯). */
+  --ib-sf-more-pr-s: var(--ib-soft-surfaces) 40px;
   --ib-sf-kbd-hidden-s: var(--ib-soft-surfaces) 0;
   --ib-sf-beside-bg-s: var(--ib-soft-surfaces) color-mix(in oklch, var(--primary) 9%, var(--card));
   --ib-sf-beside-ring-s: var(--ib-soft-surfaces) inset 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent);
@@ -10896,20 +10909,7 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 .pn-inbox .ib-reuse:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-reuse.ib-reuse-on { color: var(--ib-calm-s, var(--primary)); }
 .pn-inbox .ib-reuse:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; opacity: 1; }
-/* A tile: beside the ⋯, on the same patch as Open. */
-.pn-inbox .ib-reuse-tile { position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 26px; height: 26px; opacity: 0; }
-.ib-att-w-more .ib-reuse-tile { right: 36px; }
-.ib-att-w:hover .ib-reuse-tile, .ib-att-w:focus-within .ib-reuse-tile, .pn-inbox .ib-reuse-tile.ib-reuse-on { opacity: 1; }
-@media (hover: hover) {
-  .ib-att-w-reuse > .ib-att-t:not(.ib-open-beside) .ib-open { padding-right: 30px; margin-right: 0; }
-  .ib-att-w-reuse.ib-att-w-more > .ib-att-t:not(.ib-open-beside) .ib-open { padding-right: 58px; }
-}
-/* No hover: Open stays where it was, unless the check rests on the tile and needs the room (approval: nothing new rests on a phone's thread). */
-@media (hover: none) {
-  .ib-att-w-reuse:not(.ib-att-w-more) > .ib-att-t .ib-open { margin-right: 0; }
-  .ib-att-w-reuse:has(.ib-reuse-on) > .ib-att-t .ib-open { margin-right: 30px; }
-  .ib-att-w-reuse.ib-att-w-more:has(.ib-reuse-on) > .ib-att-t .ib-open { margin-right: 58px; }
-}
+/* A message's file tile has none: Add to your reply is the first item of its ⋯ (TileMenu). */
 /* A big preview: top right of the frame, on the card's colour, like an Artifacts card's ⋯. */
 .ib-gal-w { position: relative; display: flex; min-width: 0; }
 .ib-gal-w > .ib-gal-item { flex: 1 1 auto; width: 100%; }
@@ -10933,14 +10933,9 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 .ib-fvbar-phone .ib-reuse-bar { width: 44px !important; height: 44px !important; }
 /* A phone's HTML page opens clear, the pill and the toolbar in one row (approval "inbox-html-attachments-phone"): no room
    until the pill opens the card, so AttachmentPane draws no bar button while the pill shows (`phonePillShown`). */
-/* A screen with no hover: nothing new rests on the thread's tiles and pictures; the viewer holds the button.
-   A download tile opens no viewer, so its button rests on it (q-0136fc02, A). */
+/* A screen with no hover: nothing new rests on the thread's pictures; the viewer holds the button. */
 @media (hover: none) {
-  .pn-inbox .ib-reuse-gallery:not(.ib-reuse-on), .ib-reuse-spot:not(:has(.ib-reuse-on)), .pn-inbox .ib-att-w:not(:has(> a.ib-dl)) > .ib-reuse-tile:not(.ib-reuse-on), .pn-inbox .ib-reuse-card:not(.ib-reuse-on) { display: none; }
-  .pn-inbox .ib-att-w:has(> a.ib-dl) > .ib-reuse-tile { opacity: 1; width: 44px; height: 44px; right: 2px; }
-  .pn-inbox .ib-att-w-more:has(> a.ib-dl) > .ib-reuse-tile { right: 36px; }
-  .ib-att-w-reuse:has(> a.ib-dl) > .ib-att-t .ib-open { margin-right: 34px; padding-left: 0; }
-  .ib-att-w-reuse.ib-att-w-more:has(> a.ib-dl) > .ib-att-t .ib-open { margin-right: 68px; }
+  .pn-inbox .ib-reuse-gallery:not(.ib-reuse-on), .ib-reuse-spot:not(:has(.ib-reuse-on)), .pn-inbox .ib-reuse-card:not(.ib-reuse-on) { display: none; }
 }
 /* A tile pointed at again. */
 .ib-cp-file.ib-cp-flash { animation: ib-cp-flash 900ms ease-out; }
