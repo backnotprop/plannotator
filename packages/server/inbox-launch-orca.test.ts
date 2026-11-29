@@ -1,0 +1,155 @@
+/**
+ * Start an agent in Orca: Settings → Agents' "Start new agents in" Orca, as T3 Code is. New message starts the
+ * person's Claude Code as a new Orca chat in the project's folder, with the Inbox's first turn as its prompt and the
+ * person's model and effort; a folder Orca has no project for is added first. When Orca isn't open or says no, the
+ * agent starts in the background and the line says why. The other agents keep starting as they did.
+ *
+ * The launch engine and the real Orca runner against the Orca stand-in (tests/helpers/fake-orca.ts: an `orca` that
+ * answers `status`, `repo list`, `repo add` and `agent launch` as Orca 1.4.281's CLI does), in a scratch home and data
+ * folder, with the agents' own hosts standing in (tests/helpers/t3-launch.ts). No Inbox server, no Orca and no agent run.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
+import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
+import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { orcaChildEnv, orcaFor } from "./inbox-launch-orca";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+/** The engine with "Start new agents in" Orca, and the Orca stand-in on PATH (`orca: null`: no Orca on this computer). */
+function setup(orca: Partial<FakeOrcaState> | null = {}, startIn: "orca" | "inbox" = "orca") {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-orca-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const fake = orca ? makeFakeOrca(root, { running: true, repos: [], ...orca }) : null;
+  const t = t3LaunchSetup(cleanup, { startIn, t3: false, ...(fake ? { pathFirst: fake.binDir } : {}) });
+  return { ...t, orca: fake };
+}
+
+const launches = (fake: ReturnType<typeof makeFakeOrca>) => fake.calls().filter((c) => c.argv[0] === "agent" && c.argv[1] === "launch");
+const adds = (fake: ReturnType<typeof makeFakeOrca>) => fake.calls().filter((c) => c.argv[0] === "repo" && c.argv[1] === "add");
+const flag = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+
+describe("Start new agents in Orca", () => {
+  test("Claude Code starts as an Orca chat in the project's folder, with the first turn, the model and the effort", async () => {
+    const t = setup();
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy", { model: "opus", effort: "high" });
+    const session = await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(session).toBe(FAKE_ORCA_SESSION);
+    const [call] = launches(t.orca!);
+    expect(call!.argv).toEqual(expect.arrayContaining(["--agent", "claude", "--surface", "chat", "--json"]));
+    expect(flag(call!.argv, "--worktree")).toBe(`path:${t.shop}`);
+    expect(flag(call!.argv, "--prompt")).toContain("Fix the checkout total.");
+    expect(flag(call!.argv, "--model")).toBe("opus");
+    expect(flag(call!.argv, "--effort")).toBe("high");
+    expect(call!.cwd).toBe(t.shop);
+    // The chat is Orca's: the root went in as its first turn, and nothing started in the background.
+    const settled = t.store.message(root.id)!;
+    expect(settled.to).toMatchObject({ host: "orca", session: FAKE_ORCA_SESSION });
+    expect(t.background).toHaveLength(0);
+    expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ started: true });
+  });
+
+  test("a folder Orca has no project for is added once; one it has is not added again", async () => {
+    const t = setup();
+    const first = await t.send("One.", "claude-code", "One");
+    await until("the first chat", () => t.store.message(first.id)!.launch!.session_ref);
+    expect(adds(t.orca!).map((c) => flag(c.argv, "--path"))).toEqual([t.shop]);
+    // Not a git repository's top: added as a folder.
+    expect(adds(t.orca!)[0]!.argv).toContain("folder");
+    const second = await t.send("Two.", "claude-code", "Two");
+    await until("the second chat", () => t.store.message(second.id)!.launch!.session_ref);
+    expect(adds(t.orca!)).toHaveLength(1);
+    expect(launches(t.orca!)).toHaveLength(2);
+  });
+
+  test("a git repository's top is added as a git project", async () => {
+    const t = setup();
+    mkdirSync(join(t.shop, ".git"));
+    const root = await t.send("Three.", "claude-code", "Three");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(adds(t.orca!)[0]!.argv).not.toContain("--kind");
+  });
+
+  test("an effort with no model goes on no command line (Orca needs a model for it)", async () => {
+    const t = setup();
+    const root = await t.send("Four.", "claude-code", "Four", { effort: "high" });
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(launches(t.orca!)[0]!.argv).not.toContain("--effort");
+    expect(launches(t.orca!)[0]!.argv).not.toContain("--model");
+  });
+
+  test("Orca closed: it starts in the background, and the line says why", async () => {
+    const t = setup({ running: false });
+    const root = await t.send("Five.", "claude-code", "Five");
+    await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.unavailable);
+    expect(launches(t.orca!)).toHaveLength(0);
+    expect(t.store.message(root.id)!.to?.host).toBe("claude-code");
+    expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ unavailable: true });
+  });
+
+  test("no Orca on this computer: it starts in the background, and Settings doesn't offer Orca", async () => {
+    const t = setup(null);
+    const root = await t.send("Six.", "claude-code", "Six");
+    await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.unavailable);
+    expect(await t.settings()).toMatchObject({ orca_here: false, orca_agents: ["claude-code"] });
+  });
+
+  test("Orca says no: it starts in the background, marked refused", async () => {
+    const t = setup({ refuseLaunch: "incompatible_runtime" });
+    const root = await t.send("Seven.", "claude-code", "Seven");
+    await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.refused);
+    expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true });
+  });
+
+  test("the Inbox's own agents stay: Codex starts in the background as before, and Orca is never asked", async () => {
+    const t = setup();
+    const root = await t.send("Eight.", "codex", "Eight");
+    await until("the background start", () => t.background.length > 0);
+    expect(t.background[0]!.agent).toBe("codex");
+    expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
+    expect(launches(t.orca!)).toHaveLength(0);
+  });
+
+  test("with the background chosen, Orca is never asked, and Settings says Orca is here and open", async () => {
+    const t = setup({}, "inbox");
+    const root = await t.send("Nine.", "claude-code", "Nine");
+    await until("the background start", () => t.background.length > 0);
+    expect(launches(t.orca!)).toHaveLength(0);
+    expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
+    expect(await t.settings()).toMatchObject({ orca_here: true, orca_open: true, orca_agents: ["claude-code"] });
+  });
+
+  test("Stop of an Orca chat is refused in Orca's words, and nothing reads as stopped", async () => {
+    const t = setup();
+    const root = await t.send("Ten.", "claude-code", "Ten");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    const stopped = await t.route(t.store.message(root.id)!.launch!.id, "stop");
+    expect(stopped).toMatchObject({ ok: false, message: INBOX_RUN_IN_ORCA_STOP });
+    expect(t.launch.runOfMessage(root.id)?.state ?? null).not.toBe("stopped");
+  });
+});
+
+describe("the orca command", () => {
+  test("an Inbox started inside an Orca chat never hands Orca's CLI that chat's identity", () => {
+    const e = createAgentEnvironmentFor({ platform: "darwin", homeDir: "/tmp/h", env: { HOME: "/tmp/h", PATH: "/usr/bin", ORCA_AGENT_SESSION_ID: "chat-1", ORCA_TERMINAL_HANDLE: "term_1", ORCA_STRUCTURED_SESSION: "1", ORCA_USER_DATA_PATH: "/tmp/h/orca" } });
+    expect(orcaChildEnv(e)).toEqual({ HOME: "/tmp/h", PATH: "/usr/bin", ORCA_USER_DATA_PATH: "/tmp/h/orca" });
+  });
+
+  test("on Linux only `orca-ide` is Orca's: a bare `orca` there is GNOME's screen reader", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-linux-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const bare = makeFakeOrca(root, { running: true, repos: [] }, "orca");
+    const env = (path: string) => createAgentEnvironmentFor({ platform: "linux", homeDir: root, env: { HOME: root, PATH: path } });
+    expect(orcaFor(env(bare.binDir), "linux")).toBeNull();
+    const ide = makeFakeOrca(join(root, "ide"), { running: true, repos: [] }, "orca-ide");
+    expect(orcaFor(env(ide.binDir), "linux")).toBe(ide.bin);
+    expect(orcaFor(env(ide.binDir), "win32")).toBeNull();
+  });
+});

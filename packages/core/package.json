@@ -81,6 +81,7 @@
     "./inbox-scheduled": "./inbox-scheduled.ts",
     "./inbox-scheduled-types": "./inbox-scheduled-types.ts",
     "./inbox-launch-choice": "./inbox-launch-choice.ts",
+    "./inbox-orca": "./inbox-orca.ts",
     "./inbox-launch-ready": "./inbox-launch-ready.ts",
     "./inbox-scratch": "./inbox-scratch.ts",
     "./inbox-git-url": "./inbox-git-url.ts",

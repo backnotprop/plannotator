@@ -19,6 +19,7 @@
  */
 
 import { join } from "node:path";
+import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-orca";
 import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
@@ -278,8 +279,8 @@ export interface LaunchHostPermissions {
 }
 
 export interface LaunchHost {
-  /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) is only ever a session's host. */
-  readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST;
+  /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) and Orca's (`orca`) are only ever a session's host. */
+  readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST | typeof INBOX_ORCA_HOST;
   /** "Claude Code": To's row, a refusal, the questions' author. */
   readonly name: string;
   /** What of Plannotator's connects a session, in the line's words: "plugin" (the default), Pi's "extension". */

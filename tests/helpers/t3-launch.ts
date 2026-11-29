@@ -111,7 +111,9 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
 
 export interface T3LaunchOptions {
   /** "Start new agents in" (default "t3"). */
-  startIn?: "t3" | "rex" | "inbox";
+  startIn?: "t3" | "rex" | "inbox" | "orca";
+  /** A folder put first on PATH (the Orca stand-in's, tests/helpers/fake-orca.ts). */
+  pathFirst?: string;
   /** No T3 Code on this computer. */
   t3?: false;
   /** T3 doesn't know the project's folder yet. */
@@ -164,7 +166,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
           ...(options.authToken ? { authToken: options.authToken } : {}),
           ...(options.origin ? { origin: options.origin } : {}),
         });
-  const path = "/usr/bin:/bin";
+  const path = options.pathFirst ? `${options.pathFirst}:/usr/bin:/bin` : "/usr/bin:/bin";
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "shop", root: shop });
   const bridge = stubBridge(dataDir, store);

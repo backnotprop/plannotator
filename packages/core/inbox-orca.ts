@@ -1,0 +1,41 @@
+/**
+ * Orca (orca.dev, github.com/stablyai/orca), the desktop app that hosts coding agents as chats in its own window, as a
+ * place new agents start (Settings → Agents' "Start new agents in" Orca, as T3 Code is). Only Orca's documented
+ * command line is used (`orca agent launch`, `orca repo list` / `repo add`, `orca status`), never its internals.
+ */
+
+/** The host an Orca chat's launch record is settled on (`to.host`), and the host name the Inbox already shows for it. */
+export const INBOX_ORCA_HOST = "orca";
+export const INBOX_ORCA_NAME = "Orca";
+
+/**
+ * The Inbox's agents that can start as an Orca chat, by the id Orca's `--agent` takes (Orca 1.4.281,
+ * src/shared/agent-launch/catalog/tui-agent-config.ts). Claude Code only for now: a Claude in an Orca chat reaches
+ * the Inbox through Plannotator's Claude Code mod (CLAUDE_CODE_ENTRYPOINT=orca, #3325). Whether Codex, OpenCode and
+ * Pi in an Orca chat reach the Inbox is not known yet, so they start in the background.
+ */
+export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-code": "claude" };
+
+/** Settings → Agents, with Orca chosen while it is closed (T3 Code's sentence with Orca's name). */
+export const INBOX_ORCA_NOT_HERE_SETTINGS = "Orca isn't open on this computer now, so new agents start in the background until it is.";
+
+/** Stop, Open in Terminal and Try again of an agent Orca runs: Orca has no public command for these (T3 Code's words). */
+export const INBOX_RUN_IN_ORCA_STOP = "This agent runs in Orca. Stop it in its chat there.";
+export const INBOX_RUN_IN_ORCA_OPEN = "This agent runs in Orca. Open its chat there.";
+export const INBOX_RUN_IN_ORCA_AGAIN = "This agent runs in Orca. Look at its chat there.";
+
+/** The run line, while Orca is asked and once it started the chat. */
+export const inboxOrcaStartingWords = (agent: string): string => `Starting ${agent} in Orca…`;
+export const INBOX_ORCA_STARTED = "Started in Orca";
+
+/** The run line's cause after "{agent} opened in Orca but hasn't connected to the Inbox." (T3 Code's with "chat"). */
+export const INBOX_RUN_ORCA_NOT_CONNECTED = "Look at its chat there.";
+
+/** The run line of an agent Orca couldn't take, started in the background instead (T3 Code's words with Orca's name). */
+export const INBOX_ORCA_AWAY = "Orca isn't open on this computer, so it started in the background.";
+export const INBOX_ORCA_REFUSED = "Orca didn't start a chat for it, so it started in the background.";
+
+/** The run line's words for a launch that asked for Orca and started in the background instead; null otherwise. */
+export function inboxOrcaFallbackWords(orca: { unavailable?: true; refused?: true } | null | undefined): string | null {
+  return orca?.unavailable ? INBOX_ORCA_AWAY : orca?.refused ? INBOX_ORCA_REFUSED : null;
+}

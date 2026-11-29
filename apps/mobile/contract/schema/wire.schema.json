@@ -1786,6 +1786,10 @@
               "type": "boolean",
               "const": true
             },
+            "orca": {
+              "type": "boolean",
+              "const": true
+            },
             "adopted": {
               "type": "boolean",
               "const": true
@@ -3715,6 +3719,21 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchOrca": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3807,6 +3826,9 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "orca": {
+          "$ref": "#/$defs/InboxLaunchOrca"
         }
       },
       "required": [
@@ -7028,6 +7050,24 @@
             },
             "declined_effort": {
               "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "orca": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": true

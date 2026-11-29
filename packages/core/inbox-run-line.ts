@@ -27,6 +27,7 @@
  */
 
 import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
+import { INBOX_RUN_ORCA_NOT_CONNECTED } from "./inbox-orca";
 
 /**
  * A launched session's turn that ended in an error (approval "inbox-failed-turn-note"): after the agent's name, on its
@@ -153,6 +154,8 @@ export interface InboxRunEvidence {
   rex?: InboxRun["rex"];
   /** A start in T3 Code (`InboxRun.t3`): on every line it gives. */
   t3?: InboxRun["t3"];
+  /** A start in Orca (`InboxRun.orca`): on every line it gives. */
+  orca?: InboxRun["orca"];
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
@@ -216,6 +219,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     attach_command: e.attachCommand,
     ...(e.rex ? { rex: e.rex } : {}),
     ...(e.t3 ? { t3: e.t3 } : {}),
+    ...(e.orca ? { orca: e.orca } : {}),
     // A clone that is done: the line after it still names it (E11's "Cloned into …", E10's trust words).
     ...(clone && clone.state === "done" ? { clone: cloneOf() } : {}),
     ...extra,
@@ -250,7 +254,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   if (inGrace) return starting();
   const hostStopped = e.host === "absent" || host?.state === "stopped" || host?.state === "done";
   // The person's Stop says stopped, even before the agent took its first message (a Rex tab closed by Stop).
-  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
+  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : e.orca?.started ? INBOX_RUN_ORCA_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
   const byPerson = e.stoppedByPersonAt !== null;
   // Not the person's Stop: the host's own words, when it has some.
   return line("stopped", { stopped_by_person: byPerson, since: iso(e.stoppedByPersonAt), ...(!byPerson && e.stoppedNote ? { cause: e.stoppedNote } : {}) });
