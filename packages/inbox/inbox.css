@@ -5442,12 +5442,13 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 [data-open-in-menu] a[data-open-in-item] { color: inherit; text-decoration: none; }
 .ib-openin-status.ib-err { position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; max-width: 18rem; padding: 4px 8px; border-radius: 6px; background: var(--popover); border: 1px solid var(--border); color: var(--destructive); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--ib-shadow-tooltip); }
 
-/* A tile's ⋯: the tile button's sibling, at its right edge; on hover, keyboard focus or open, always on a touch screen. */
+/* A tile's ⋯: the tile button's sibling, at its right edge; always shown on a file tile (below), on an Artifacts card on
+   hover, keyboard focus or open, always on a touch screen. */
 .ib-att-w { position: relative; display: flex; min-width: 0; }
 .ib-att-w > .ib-att-t { flex: 1 1 auto; }
 .ib-att-w > .ib-att-t .ib-open { margin-right: 28px; }
 .pn-inbox .ib-att-more { position: absolute; right: 8px; top: 50%; translate: 0 -50%; width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease; }
-.ib-att-w:hover .ib-att-more, .ib-att-w:focus-within .ib-att-more, .pn-inbox .ib-att-more[data-popup-open] { opacity: 1; }
+.pn-inbox .ib-att-more[data-popup-open] { opacity: 1; }
 .pn-inbox .ib-att-more:hover, .pn-inbox .ib-att-more[data-popup-open] { background: var(--muted); color: var(--foreground); }
 @media (hover: none) { .pn-inbox .ib-att-more { opacity: 1; } }
 /* A message's file tile (`.ib-att-w-more`): its ⋯ is always shown, here, through the tailnet and on a phone, where the
@@ -5462,7 +5463,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 }
 /* A right-click's menu is open on a tile, a gallery picture or an Artifacts card (TileMenu): it keeps its hover look, and its ⋯ shows. */
 .pn-inbox .ib-att-w[data-popup-open] > .ib-att-t, .pn-inbox .ib-att-t[data-popup-open] { background: var(--ib-sf-tile-hover-s, color-mix(in oklch, var(--primary) 4%, var(--card))); }
-.pn-inbox .ib-att-w[data-popup-open] .ib-att-more, .pn-inbox .ib-art-w[data-popup-open] .ib-att-more { opacity: 1; }
+.pn-inbox .ib-art-w[data-popup-open] .ib-att-more { opacity: 1; }
 .pn-inbox .ib-art-w[data-popup-open] > .ib-art-tile { background: color-mix(in oklch, var(--foreground) 6%, var(--ib-raise)); }
 .ib-gal-w[data-popup-open] .ib-gal-frame { border-color: color-mix(in oklch, var(--primary) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-att-more { transition: none; } }

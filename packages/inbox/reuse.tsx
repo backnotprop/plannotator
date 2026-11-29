@@ -97,7 +97,7 @@ export function ReuseButton({ file, surface, version, className = '', big = fals
       <button
         type="button"
         className={`ib-reuse ib-reuse-${surface}${added ? ' ib-reuse-on' : ''} ${className}`}
-        // Explicit: Safari's Tab skips a button without one (by default), and the tile's ⋯ beside it has one.
+        // Explicit: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         aria-label={words.label}
         aria-pressed={reuse.target === 'reply' ? added : undefined}

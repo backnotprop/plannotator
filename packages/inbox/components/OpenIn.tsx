@@ -820,8 +820,9 @@ const NO_SLOT = { order: [], fallback: () => null };
  * A file's menu on a tile and on an Artifacts card (the owner, 2026-11-08: "a
  * simpler, faster way to download attachments ... the context menu should
  * also have Download"). On this computer a ⋯ sits beside the tile (a sibling
- * of its button, never inside it; shown on hover, keyboard focus or open,
- * always on a touch screen). A right-click anywhere on the tile opens the same
+ * of its button, never inside it); on an Artifacts card it shows on hover,
+ * keyboard focus or open, always on a touch screen, and on a message's file
+ * tile always (below). A right-click anywhere on the tile opens the same
  * list at the pointer, here and through the tailnet alike: Open side by side /
  * Open full screen, Download (the version the tile opens, as the file's own
  * name), Pin / Unpin (a thread of this machine, as the viewer's pin), then the
@@ -880,6 +881,17 @@ export function TileMenu({
       : null;
   const pin = pinOf && artifactPinnable(pinOf.threadId) ? pinOf : null;
   const empty = !reusable && !onOpenAs && !download && !pin && !menu;
+  // Closed by a key (an item, Escape), the ⋯'s menu puts focus back on the ⋯, as the tile's own button kept it. Not
+  // after a pointer (no ring left on a tile the pointer has left), nor after Open as: that moves focus into the pane.
+  const toPane = useRef(false);
+  const openAs = onOpenAs && ((view: 'full' | 'side') => {
+    toPane.current = true;
+    onOpenAs(view);
+  });
+  const openMenu = (next: boolean) => {
+    if (next) toPane.current = false;
+    setOpen(next);
+  };
   // The wrapper `render` draws, or the tile's own button or link when it draws no wrapper (typed as Base UI's div).
   const trigger = useRef<HTMLDivElement>(null);
   const control = (): HTMLElement | null => {
@@ -900,7 +912,7 @@ export function TileMenu({
   // Shift+F10 stays the rows', cards' and messages' (no new shortcut): the platform's own context-menu key still sends `contextmenu`.
   const { onKeyDown: _key, ...triggerProps } = context.trigger;
   const items = (
-    <TileMenuItems attachment={attachment} version={version} fileTile={fileTile} reusable={reusable} onOpenAs={onOpenAs} download={download} pin={pin} onCopyImage={copyImage} menu={menu} onLaunch={(item) => void launch(item)} onCopyPath={() => void copyPath()} />
+    <TileMenuItems attachment={attachment} version={version} fileTile={fileTile} reusable={reusable} onOpenAs={openAs} download={download} pin={pin} onCopyImage={copyImage} menu={menu} onLaunch={(item) => void launch(item)} onCopyPath={() => void copyPath()} />
   );
   // Far from the view (messageArming.tsx): the same ⋯, with no menu behind it yet; a press arms its message and opens
   // the menu. Only the ⋯ changes: the tile (and its right-click menu) stays the same element, so arming never remounts
@@ -913,9 +925,11 @@ export function TileMenu({
         aria-label={`More: ${attachment.name}`}
         aria-haspopup="menu"
         aria-expanded={false}
+        // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
+        tabIndex={0}
         data-open-in-more={attachment.id}
         onClick={() => {
-          setOpen(true);
+          openMenu(true);
           arm.arm();
         }}
       >
@@ -925,13 +939,13 @@ export function TileMenu({
   const more = !arm.armed
     ? plain
     : dots && !empty ? (
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu open={open} onOpenChange={openMenu}>
         <Tip content="More">
           <DropdownMenuTrigger render={<button type="button" className="ib-att-more" aria-label={`More: ${attachment.name}`} data-open-in-more={attachment.id} />}>
             <Icon name="dots" size={16} />
           </DropdownMenuTrigger>
         </Tip>
-        <DropdownMenuContent align="end" sideOffset={6} className="min-w-[12rem]" finalFocus={false} data-open-in-menu={attachment.id}>
+        <DropdownMenuContent align="end" sideOffset={6} className="min-w-[12rem]" finalFocus={(type) => !toPane.current && type === 'keyboard'} data-open-in-menu={attachment.id}>
           {items}
         </DropdownMenuContent>
       </DropdownMenu>

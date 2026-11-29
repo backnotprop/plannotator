@@ -110,9 +110,10 @@ test.skipIf(!hasDom)('through the tailnet a file tile has its ⋯, with Add to y
       <AttachmentTiles attachments={[plan, bundle]} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" />
     </Reply>,
   );
+  // With a reply to add to, the tile once drew its own add-to-reply button (`data-reuse`) beside it, on every surface.
+  expect(host!.querySelector('[data-reuse]')).toBeNull();
   for (const a of [plan, bundle]) {
     expect(dotsOf(a)?.getAttribute('aria-label')).toBe(`More: ${a.name}`);
-    expect(host!.querySelector(`[data-open-in-tile="${a.id}"] [data-reuse]`)).toBeNull();
     const menu = await openDots(a);
     const labels = labelsOf(menu);
     expect(labels.slice(0, 2)).toEqual(['Add to your reply', 'Download']);
@@ -164,14 +165,23 @@ test.skipIf(!hasDom)("an archived thread's tile offers New message with this; an
   expect(labelsOf(menu)[0]).toBe('Download');
 });
 
-test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu behind it; a press arms the message', async () => {
+test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu behind it; the first press arms the message and opens the menu', async () => {
   const armed: string[] = [];
+  let isArmed = false;
+  const listeners = new Set<() => void>();
   const arms: MessageArms = {
-    armed: () => false,
-    subscribe: () => () => {},
+    armed: () => isArmed,
+    subscribe: (_id, listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     ref: () => () => {},
     element: () => null,
-    arm: (id) => void armed.push(id),
+    arm: (id) => {
+      armed.push(id);
+      isArmed = true;
+      for (const listener of listeners) listener();
+    },
     settled: () => {},
     disconnect: () => {},
   };
@@ -189,20 +199,116 @@ test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu be
     expect(dots.getAttribute('aria-expanded')).toBe('false');
     expect(dots.hasAttribute('data-slot')).toBe(false);
     expect(dots.hasAttribute('data-base-ui-tooltip-trigger')).toBe(false);
+    // In Safari's Tab order as the armed trigger is (a button without an explicit tabIndex is skipped there).
+    expect(dots.getAttribute('tabindex')).toBe('0');
   }
-  // Near the view (armed), the same tile's ⋯ is the real trigger.
-  act(() => root!.unmount());
-  host!.remove();
-  await render(<AttachmentTiles attachments={[plan]} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" />);
-  expect(dotsOf(plan)!.getAttribute('data-slot')).toBe('dropdown-menu-trigger');
-  act(() => root!.unmount());
-  host!.remove();
-  await render(
-    <ArmScope arms={arms} id="msg_far">
-      <AttachmentTiles attachments={[plan, bundle]} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" />
-    </ArmScope>,
-  );
   expect(document.querySelector('[data-open-in-menu]')).toBeNull();
+  // One press: the message arms, the real trigger takes the plain one's place, and its menu is open.
   await act(async () => dotsOf(plan)!.click());
   expect(armed).toEqual(['msg_far']);
+  await until(() => menuOf(plan) !== null, "plan.md's menu after the first press");
+  expect(labelsOf(menuOf(plan)!).slice(0, 2)).toEqual(['Add to your reply', 'Download']);
+  expect(dotsOf(plan)!.getAttribute('data-slot')).toBe('dropdown-menu-trigger');
+});
+
+const keyDown = (target: Element, key: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+/** Tab to the ⋯ and press Enter: a button's Enter is its click (detail 0, a keyboard's), which happy-dom does not send itself. */
+async function openByKeys(a: InboxAttachmentState): Promise<HTMLElement> {
+  const dots = dotsOf(a)!;
+  await act(async () => {
+    dots.focus();
+    keyDown(dots, 'Enter');
+    dots.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+  });
+  await until(() => menuOf(a)?.contains(document.activeElement) === true, `${a.name}'s menu, focused`);
+  return menuOf(a)!;
+}
+
+/** Enter on a menu item: Base UI's item takes the key as its click. */
+async function pickByKeys(item: HTMLElement) {
+  await act(async () => {
+    item.focus();
+    keyDown(item, 'Enter');
+  });
+}
+
+test.skipIf(!hasDom)('on this computer the list holds Add to your reply and Download, then Open side by side and Open full screen', async () => {
+  await render(
+    <Reply toggles={[]}>
+      <AttachmentTiles attachments={[plan]} annotationCounts={new Map()} onOpen={() => {}} onOpenAs={() => {}} openIn="apps" />
+    </Reply>,
+  );
+  expect(host!.querySelector('[data-reuse]')).toBeNull();
+  const menu = await openDots(plan);
+  expect(labelsOf(menu).slice(0, 4)).toEqual(['Add to your reply', 'Download', 'Open side by side', 'Open full screen']);
+  // Add and Download are one group; Open as the next, after a separator.
+  const kids = [...menu.querySelectorAll('[role="menuitem"], [role="separator"]')].map((el) => el.getAttribute('role') === 'separator' ? '|' : el.textContent);
+  expect(kids.slice(0, 5)).toEqual(['Add to your reply', 'Download', '|', 'Open side by side', 'Open full screen']);
+});
+
+test.skipIf(!hasDom)('by keys, Add to your reply and Escape put focus back on the ⋯; Open as leaves it in the pane; a pointer pick moves none', async () => {
+  const toggles: string[] = [];
+  // The pane takes focus once it has drawn (AttachmentPane's `focusRequest`), after the menu has let the page go.
+  const pane = document.createElement('button');
+  document.body.appendChild(pane);
+  await render(
+    <Reply toggles={toggles}>
+      <AttachmentTiles attachments={[plan]} annotationCounts={new Map()} onOpen={() => {}} onOpenAs={() => void setTimeout(() => pane.focus(), 0)} openIn="tab" />
+    </Reply>,
+  );
+  try {
+    let menu = await openByKeys(plan);
+    await pickByKeys(menu.querySelector<HTMLElement>(`[data-tile-reuse="${plan.id}"]`)!);
+    expect(toggles).toEqual([`${plan.id}:current`]);
+    await until(() => menuOf(plan) === null && document.activeElement === dotsOf(plan), 'focus back on the ⋯ after Add');
+    menu = await openByKeys(plan);
+    await act(async () => void keyDown(document.activeElement!, 'Escape'));
+    await until(() => menuOf(plan) === null && document.activeElement === dotsOf(plan), 'focus back on the ⋯ after Escape');
+    menu = await openByKeys(plan);
+    await pickByKeys(menu.querySelector<HTMLElement>('[data-open-as="side"]')!);
+    await until(() => menuOf(plan) === null, 'the menu to close after Open as');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement === pane).toBe(true);
+    // A pointer: the pick moves no focus (the case `finalFocus={false}` was for).
+    pane.blur();
+    menu = await openDots(plan);
+    const item = menu.querySelector<HTMLElement>(`[data-tile-reuse="${plan.id}"]`)!;
+    await act(async () => {
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+        item.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
+      }
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    expect(toggles).toEqual([`${plan.id}:current`, `${plan.id}:current`]);
+    await until(() => menuOf(plan) === null, 'the menu to close after a pointer pick');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement === dotsOf(plan)).toBe(false);
+  } finally {
+    pane.remove();
+  }
+});
+
+test.skipIf(!hasDom)("Escape in a header band tile's ⋯ menu closes the menu only: the band's own Escape never sees it", async () => {
+  const bandEscapes: number[] = [];
+  // The band's handler as Thread.tsx's `closeHeaderOnEscape`: an Escape not yet taken (`defaultPrevented`) closes it.
+  await render(
+    <Reply toggles={[]}>
+      <div
+        role="region"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) bandEscapes.push(1);
+        }}
+      >
+        <AttachmentTiles attachments={[plan]} annotationCounts={new Map()} onOpen={() => {}} openIn="tab" placement="header" />
+      </div>
+    </Reply>,
+  );
+  await openByKeys(plan);
+  await act(async () => void keyDown(document.activeElement!, 'Escape'));
+  await until(() => menuOf(plan) === null, 'the menu to close');
+  expect(bandEscapes).toEqual([]);
+  // The same key on the ⋯ itself, the menu closed, is the band's.
+  await act(async () => void keyDown(dotsOf(plan)!, 'Escape'));
+  expect(bandEscapes).toEqual([1]);
 });

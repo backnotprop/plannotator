@@ -359,6 +359,8 @@ test("the keyboard: Tab from a tile reaches its ⋯, Enter opens it, Enter on Ad
   await first.focus();
   await page.keyboard.press('Enter');
   await expect(replyTiles(page)).toHaveCount(1);
+  // Focus is back on the ⋯, as the tile's own button kept it: the next Tab goes on from this tile.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(`More: ${REF_A}`);
   await expectTileState(page, REF_A, 'added');
 });
 
@@ -584,8 +586,13 @@ test("a phone, a thread with only a PDF: its tile holds a 44 px ⋯ clear of Dow
     await items.nth(0).tap();
     await expect(tileMenu(phone)).toHaveCount(0);
     await expect(phone.locator(`[data-reply-files] [data-compose-file="done"][data-compose-file-name="${SHEET}"]`)).toBeVisible();
-    // The ⋯ stays where it was; its item now takes the file out.
-    expect(await more.boundingBox()).toEqual(box);
+    // The ⋯ stays where it was on its tile (the reply box may move the pane): the same size, the same place in the tile.
+    const [after, tileAfter] = [(await more.boundingBox())!, (await tile(phone, SHEET).boundingBox())!];
+    expect(Math.abs(after.width - box.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.height - box.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.x - tileAfter.x - (box.x - tileBox.x))).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.y - tileAfter.y - (box.y - tileBox.y))).toBeLessThanOrEqual(1);
+    // Its item now takes the file out.
     const added = await tileReuse(phone, SHEET, true);
     await expect(added).toHaveAttribute('data-reuse-state', 'added');
     expect(downloads).toEqual([]);
