@@ -191,6 +191,7 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   inboxHandedAwayLine,
   inboxReaskItemsOf,
+  INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_MAX_REQUEST_BYTES,
   INBOX_REMOVED_ACTION,
   INBOX_REMOVED_ACTION_TEXT,
@@ -275,9 +276,9 @@ import { createInboxCloudWake, type InboxCloudWaker } from "./inbox-cloud-wake";
 import {
   claudePluginBehindInbox,
   claudeRestartCommand,
-  claudeSessionOutdated,
   CLAUDE_PLUGIN_UPDATE_COMMAND,
   createClaudePluginInstallReader,
+  createClaudeSessionJudge,
   createOpenCodeSpecReader,
   createPiPinReader,
   openCodeSessionOutdated,
@@ -636,6 +637,11 @@ export interface InboxServerOptions {
   storeNow?: () => Date;
   /** A clock for the live sessions (their grace), for tests. */
   sessionsNow?: () => number;
+  /**
+   * Tests: the reader the Claude Code restart judgment reads its plugin registry with (packages/server/inbox-restart.ts),
+   * so a test can make that file slow and hold the list's answer to what it is.
+   */
+  claudePluginReader?: ReturnType<typeof createClaudePluginInstallReader>;
   /**
    * The argv that runs this CLI (the compiled binary's absolute path, or bun
    * plus the entry script), so the window's connect snippets name a command
@@ -2766,6 +2772,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return { id, label: INBOX_AGENT_LABELS[id], detected, reach, tool, reminder, note, plugin: inboxPluginStatus(id, agentEnvironment), ...wakes };
       }),
     );
+    // A Claude Code session's verdict is read off the event loop: read the stale ones now, so this answer names a
+    // reload the moment the session is live.
+    await settleRestartJudgments();
     return {
       agents,
       records,
@@ -2781,7 +2790,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The open sessions that poll now, per host, and which need a restart or an update (inbox-restart.ts).
       sessions: live.hostSessions((host) => {
         if (host !== "claude-code") return { installed: host === "pi" && version !== "dev" ? version : null, update_command: null };
-        const install = claudePluginInstall.read();
+        const install = claudeJudge.installed();
         return {
           installed: install?.version ?? null,
           update_command: claudePluginBehindInbox(install, version) ? CLAUDE_PLUGIN_UPDATE_COMMAND : null,
@@ -4976,6 +4985,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
     const answered = await live.pollStarted(session, bridgeHost(body), body);
+    // Auto reload (owner approval "cc-auto-reload"): an answer tells a connection that reloads itself the version a
+    // /reload-plugins loads. Its judgment is read off the event loop, so it is read now, before this answer.
+    if (body[INBOX_AUTO_RELOAD_POLL_FIELD] === true) await settleRestartJudgments();
     const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
     // Tags: what this session was only tagged in goes to a connection that words it truthfully.
     const tags = body[INBOX_TAGS_POLL_FIELD] === true;
@@ -5178,7 +5190,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   // ── New message (step 8): the live sessions and the window's two routes (packages/server/inbox-sessions.ts) ──
   // Which polling sessions run an older plugin than a restart loads (inbox-restart.ts).
-  const claudePluginInstall = createClaudePluginInstallReader(agentEnvironment);
+  const claudeJudge = createClaudeSessionJudge(agentEnvironment, {
+    ...(options.claudePluginReader ? { reader: options.claudePluginReader } : {}),
+    onChange: () => {
+      if (statusListeners.size === 0) return;
+      const restartAgents = live.restartAgents();
+      for (const listener of statusListeners) listener(restartAgents);
+    },
+  });
+  /** Read now whatever a restart verdict needs: a route that must answer with what is on disk holds here, never the loop. */
+  const settleRestartJudgments = async (): Promise<void> => {
+    // Asking for every live session's verdict queues the judgments of the ones that are stale or new.
+    live.restartAgents();
+    await claudeJudge.settle();
+  };
   // Pi's settings pin an exact extension version: `pi update --extensions` skips it.
   const piPinned = createPiPinReader(agentEnvironment);
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
@@ -5192,20 +5217,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     resolveRoot: async (path) => (await projectRoots.resolveNamed(path)).root,
     outdatedOf: (host, plugin, folder) => {
-      if (host === "claude-code") {
-        return claudeSessionOutdated({
-          loaded: plugin,
-          records: claudePluginInstall.records(),
-          folder,
-          cliVersion: version,
-          pluginsDir: claudePluginInstall.pluginsDir(),
-          changedAt: claudePluginInstall.changedAt,
-          realPath: claudePluginInstall.realPath,
-        });
-      }
+      if (host === "claude-code") return claudeJudge.get({ loaded: plugin, folder, cliVersion: version });
       if (host === "pi") return piSessionOutdated(plugin, version, { pinned: piPinned() });
       return host === "opencode" ? openCodeSessionOutdated(plugin, version, { spec: openCodeSpec() }) : null;
     },
+    settleJudgments: settleRestartJudgments,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     restartCommandOf: (host, folder, session) => (host === "claude-code" ? claudeRestartCommand(folder, session) : null),
     autoSendAfterMs: options.autoSendAfterMs ?? INBOX_AUTO_SEND_AFTER_MS,

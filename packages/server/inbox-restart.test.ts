@@ -8,7 +8,7 @@
  * model's `restart_claude_code`. Nothing reads the real ~/.claude.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -21,6 +21,7 @@ import {
   claudeRestartCommand,
   CLAUDE_PLUGIN_UPDATE_COMMAND,
   claudeSessionOutdated,
+  createClaudePluginInstallReader,
   parseClaudePluginInstall,
   parseClaudePluginInstalls,
   piSessionOutdated,
@@ -279,7 +280,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function world(options: { inboxVersion: string; installed: { version: string; lastUpdated?: string } | null }) {
+async function world(options: { inboxVersion: string; installed: { version: string; lastUpdated?: string } | null; slowRegistry?: boolean }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-restart-")));
   roots.push(root);
   const home = join(root, "home");
@@ -317,18 +318,40 @@ async function world(options: { inboxVersion: string; installed: { version: stri
   };
   if (options.installed) install(options.installed);
   const agentEnvironment = createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, CLAUDE_CONFIG_DIR: claudeDir, PATH: "" } });
+  // `slowRegistry`: the first read of Claude Code's plugin registry waits for the test to let it through, as it
+  // does on a slow file (inbox-restart.ts). Every later read is the file's own text.
+  const registryText = () => readFileSync(join(pluginsDir, "installed_plugins.json"), "utf8");
+  let releaseRegistry: (text: string) => void = () => {};
+  let held = options.slowRegistry === true;
+  const heldRead = new Promise<string>((resolve) => {
+    releaseRegistry = resolve;
+  });
+  const claudePluginReader = createClaudePluginInstallReader(agentEnvironment, undefined, {
+    readFile: async (path) => {
+      if (held) {
+        held = false;
+        return heldRead;
+      }
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return null;
+      }
+    },
+  });
   const server = await startInboxServer({
     dataDir: join(root, "data"),
     version: options.inboxVersion,
     binaryPath: null,
     agentEnvironment,
+    claudePluginReader,
     updates: { fetchRelease: async () => ({ ok: false, error: "offline in tests" }), isManaged: () => false, listSessions: () => [] },
   });
   servers.push(server);
   const client = new Client({ name: "inbox-restart-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
   clients.push(client);
-  return { server, client, project, installPath, install };
+  return { server, client, project, installPath, install, releaseRegistry, registryText };
 }
 
 const base = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
@@ -469,5 +492,28 @@ describe("over a real Inbox", () => {
     });
     const conn = (await connection(server, thread.thread_id, "ses-cd"))!;
     expect(conn.restart_command).toBe("cd ~/code/billing-api && claude --resume ses-cd");
+  });
+
+  test("a slow registry read holds neither the list nor a health check, and the count is in the next list", async () => {
+    // The report's shape (a stat that takes seconds): the judgment reads Claude Code's plugin registry off the
+    // event loop, so a list read answers with what it last published while that read waits.
+    const { server, client, project, installPath, releaseRegistry, registryText } = await world({ inboxVersion: "0.28.25", installed: { version: "0.28.25" }, slowRegistry: true });
+    await asked(client, project, "ses-slow");
+    await poll(server, "ses-slow", { project_path: project, busy: true, plugin: { version: "0.28.24", root: installPath("0.28.24"), loaded_at: Date.parse("2026-10-16T00:00:00Z") } });
+    // Nothing is judged yet, and the list does not wait for it.
+    const reading = performance.now();
+    expect(await list(server)).toMatchObject({ restart_claude_code: 0, restart_agents: { total: 0, runtimes: {} } });
+    const listMs = performance.now() - reading;
+    expect(listMs).toBeLessThan(500);
+    // Beside the same held read: health answers as quickly as the list did.
+    const health = performance.now();
+    expect((await fetch(`${base(server)}/api/inbox/health`)).status).toBe(200);
+    expect(performance.now() - health).toBeLessThan(500);
+    // The read lands: the sidebar's count is in the next list, no restart of anything needed.
+    releaseRegistry(registryText());
+    const deadline = Date.now() + 3_000;
+    while ((await list(server)).restart_claude_code !== 1 && Date.now() < deadline) await Bun.sleep(25);
+    expect((await list(server)).restart_agents).toEqual({ total: 1, runtimes: { "claude-code": 1 } });
+    expect(listMs).toBeLessThan(1_000);
   });
 });
