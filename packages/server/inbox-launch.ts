@@ -301,6 +301,11 @@ export function createInboxLaunch(options: {
   t3StartTimeoutMs?: number;
   /** How long a start in Orca (`orca agent launch`) may take before its line says it didn't answer (a test makes it short). */
   orcaStartTimeoutMs?: number;
+  /**
+   * The Claude Code sessions whose polls already named this Orca chat (the Orca wake's `sessionsOf`): a start that
+   * settles on the chat links them at once, as their next poll would (their Claude may already sleep).
+   */
+  orcaSessionsOf?: (chat: string) => readonly string[];
   /** This computer's name as linked machines know it: a launch another machine sends is refused in words that name it. */
   machineName?: () => string | null;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
@@ -809,6 +814,28 @@ export function createInboxLaunch(options: {
     return wrote || t3WriterOf(root) !== null;
   };
 
+  /**
+   * A Claude Code poll that named its Orca chat (INBOX_ORCA_CHAT_POLL_FIELD), or a start that settled on a chat whose
+   * session polled before (`orcaSessionsOf`): the launch that started that chat moves its root, and what the person
+   * wrote to it since, to this session, as a background start's root is its session's (the chat's Claude reaches the
+   * Inbox as itself, never as the chat). Its mod, or the Orca wake while Orca has it asleep, then puts the message in
+   * as its next turn. Once per launch: a root already delivered, held by another connection, or moved before is left
+   * as it is.
+   */
+  const orcaChat = (session: string, chat: string | null): void => {
+    if (!chat || !session) return;
+    for (const root of roots()) {
+      const launch = root.launch!;
+      if (launch.deleted_at || !inboxLaunchInOrca(launch) || launch.session_ref !== chat) continue;
+      if (root.to?.host !== orca.agent || root.to.session !== chat || root.delivery) continue;
+      if (store.handover.handedTo(chat).includes(root.id) || sessionHeld(session, launch.id)) continue;
+      store.settleLaunch(root.id, { to: { host: "claude-code", session }, session_ref: chat, rebind: true });
+      startLog(launch.id, `Orca chat ${chat}: its Claude Code session ${session} reached the Inbox; the message is that session's`);
+      log(`Inbox launch ${launch.id}: Orca chat ${chat} is Claude Code ${session}`);
+      options.onChange();
+    }
+  };
+
   /** It runs (or starts) in T3 Code or Orca: the Inbox can neither stop it nor start it again. */
   const isAppOwned = (launch: InboxLaunchRecord): boolean => inboxLaunchInT3(launch) || inboxLaunchInOrca(launch);
 
@@ -1274,6 +1301,9 @@ export function createInboxLaunch(options: {
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
         store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
+        // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
+        if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
       } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}) });
       log(`Inbox launch ${launch.id}: ${result.ok ? `started ${result.ref}` : `did not start (${result.code})`}`);
     } catch (error) {
@@ -2950,26 +2980,7 @@ ${result.text}`);
       return decorate(row, threadLaunch(row.thread_id) ?? null);
     },
 
-    /**
-     * A Claude Code poll that named its Orca chat (INBOX_ORCA_CHAT_POLL_FIELD): the launch that started that chat
-     * moves its root, and what the person wrote to it since, to this session, as a background start's root is its
-     * session's (the chat's Claude reaches the Inbox as itself, never as the chat). Its mod, or the Orca wake while
-     * Orca has it asleep, then puts the message in as its next turn. Once per launch: a root already delivered, held
-     * by another connection, or moved before is left as it is.
-     */
-    orcaChat(session: string, chat: string | null): void {
-      if (!chat || !session) return;
-      for (const root of roots()) {
-        const launch = root.launch!;
-        if (launch.deleted_at || !inboxLaunchInOrca(launch) || launch.session_ref !== chat) continue;
-        if (root.to?.host !== orca.agent || root.to.session !== chat || root.delivery) continue;
-        if (store.handover.handedTo(chat).includes(root.id) || sessionHeld(session, launch.id)) continue;
-        store.settleLaunch(root.id, { to: { host: "claude-code", session }, session_ref: chat, rebind: true });
-        startLog(launch.id, `Orca chat ${chat}: its Claude Code session ${session} reached the Inbox; the message is that session's`);
-        log(`Inbox launch ${launch.id}: Orca chat ${chat} is Claude Code ${session}`);
-        options.onChange();
-      }
-    },
+    orcaChat,
 
     /**
      * Every launched session not deleted, as the Agents section reads it (packages/server/inbox-agents-list.ts): its

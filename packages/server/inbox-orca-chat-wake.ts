@@ -26,8 +26,10 @@
  * is stripped, `orcaChildEnv`) Orca would otherwise guess a sender from the folder's terminals. Only a chat: Orca
  * types no mail into a terminal agent.
  *
- *  - Orca is asked about a chat only when needed: once each time its session stops polling, and before a send. Never
- *    on a timer.
+ *  - Orca is asked about a chat only when needed: once each time its session stops polling, and before a send when a
+ *    reply newly waits for that session (a store line for that session only: a delivery record or another session's
+ *    write asks nothing). An answer stands for a while (`LOOK_FRESH_MS`, `LOOK_BACKOFF_MS` when the chat was not
+ *    open), so a burst of writes asks once. Never on a timer.
  *  - The mod's own claim folder for the reply is made before the send, so a mod that wakes never puts it in again, and
  *    the reply is handed over (`store.handover`) as any delivery is. Orca's answer `ok` is delivered: Orca owns the
  *    turn from there, as T3 Code does with `t3 thread send`.
@@ -37,12 +39,13 @@
  *    session reads as ended as before.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxClaimDirs, inboxModClaimDir } from "@plannotator/shared/inbox/claims";
 import { inboxWakeText, parseInboxOrcaChat, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { writeAgentFileAtomic } from "./agent-files";
 import type { AgentEnvironment } from "./inbox-agents";
 import { orcaAnswerOf, orcaChildEnv, orcaFor } from "./inbox-launch-orca";
 
@@ -54,8 +57,10 @@ export const ORCA_WAKE_SENDER = "plannotator-inbox";
 export const ORCA_WAKE_SUBJECT = "Plannotator Inbox";
 const LOOK_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 30_000;
-/** A look this recent stands for a send. */
-const FRESH_MS = 5_000;
+/** Orca's word that a chat is open stands this long for a send (a burst of writes asks once). */
+export const LOOK_FRESH_MS = 60_000;
+/** Its word that it is not (or no answer): not asked again for a send this long; a new quiet spell asks at once. */
+export const LOOK_BACKOFF_MS = 5 * 60_000;
 const CHATS_FILE = "orca-chats.json";
 /** The most sessions the file keeps (the newest). */
 const CHATS_MAX = 500;
@@ -76,6 +81,8 @@ export interface InboxOrcaWake {
   noteChat(session: string, chat: string | null): void;
   /** The Orca chat a Claude Code session is, as its polls said; null when none did. */
   chatOf(session: string): string | null;
+  /** The Claude Code sessions whose polls said they are this Orca chat (a start that settles on it links them). */
+  sessionsOf(chat: string): string[];
   /** `alive` while the session no longer polls and Orca, last asked, has its chat open; null otherwise (as before). */
   status(session: string): "alive" | null;
   /** Sent to Orca with no answer in time: never sent again. */
@@ -117,7 +124,8 @@ export function createInboxOrcaWake(options: {
   const save = () => {
     try {
       const kept = [...chats].slice(-CHATS_MAX);
-      writeFileSync(file, `${JSON.stringify({ v: 1, chats: Object.fromEntries(kept) })}\n`, { mode: 0o600 });
+      // A temp file and a rename: a write cut short never leaves a file that forgets every chat.
+      writeAgentFileAtomic(file, `${JSON.stringify({ v: 1, chats: Object.fromEntries(kept) })}\n`, 0o600, false);
     } catch {
       // Kept in memory; the file is only for a restart.
     }
@@ -148,6 +156,12 @@ export function createInboxOrcaWake(options: {
     asking.set(chat, asked);
     return asked;
   };
+  /** For a send: Orca's last word while it stands, else asked once. */
+  const lookForSend = (chat: string): Promise<boolean> => {
+    const last = looks.get(chat);
+    if (last && now() - last.at <= (last.open ? LOOK_FRESH_MS : LOOK_BACKOFF_MS)) return Promise.resolve(last.open);
+    return look(chat);
+  };
 
   // ── What waits for a sleeping chat ──
   const wakesItem = (item: InboxMessage, session: string): boolean => {
@@ -167,8 +181,7 @@ export function createInboxOrcaWake(options: {
     if (uncertain.has(key) || inFlight.has(key)) return;
     // The mod has it (a process that still runs), or this wake sent it before a restart.
     if (inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir))) return;
-    const fresh = looks.get(chat);
-    const open = fresh && now() - fresh.at <= FRESH_MS ? fresh.open : await look(chat);
+    const open = await lookForSend(chat);
     if (!open || stopped || options.polls(session)) return;
     const claim = inboxModClaimDir(store.dir, id, session);
     if (!claim) return;
@@ -214,14 +227,16 @@ export function createInboxOrcaWake(options: {
     log(`orca orchestration send for ${item.id} (chat ${chat}) ${said?.timedOut ? "ran out of time" : "did not say it went"}; it is not sent again.`);
   };
 
-  let sweeping: Promise<void> | null = null;
-  let again = false;
-  const sweepOnce = async () => {
-    const asleep = new Set([...chats.keys()].filter((session) => !options.polls(session)));
+  // ── Which sessions to sweep: each with the messages whose lines asked for it ("all": every reply waiting) ──
+  const queue = new Map<string, Set<string> | "all">();
+  const sweepOnce = async (take: Map<string, Set<string> | "all">) => {
+    const asleep = new Set([...take.keys()].filter((session) => chats.has(session) && !options.polls(session)));
     if (asleep.size === 0) return;
     for (const [session, items] of store.pendingRepliesFor(asleep, { tags: true })) {
       const chat = chats.get(session);
-      if (!chat) continue;
+      const asked = take.get(session);
+      // A line for a message that no longer waits (its delivery record, a handover) asks Orca nothing.
+      if (!chat || !asked || (asked !== "all" && !items.some((item) => asked.has(item.id)))) continue;
       for (const item of items) {
         if (stopped || options.polls(session)) break;
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
@@ -229,18 +244,16 @@ export function createInboxOrcaWake(options: {
       }
     }
   };
-  const sweep = (): Promise<void> => {
+  let sweeping: Promise<void> | null = null;
+  const drain = (): Promise<void> => {
     if (stopped) return Promise.resolve();
-    if (sweeping) {
-      again = true;
-      return sweeping;
-    }
-    sweeping = (async () => {
+    sweeping ??= (async () => {
       try {
-        do {
-          again = false;
-          await sweepOnce();
-        } while (again && !stopped);
+        while (queue.size > 0 && !stopped) {
+          const take = new Map(queue);
+          queue.clear();
+          await sweepOnce(take);
+        }
       } catch (error) {
         log(`the Orca wake could not run: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
@@ -249,20 +262,43 @@ export function createInboxOrcaWake(options: {
     })();
     return sweeping;
   };
+  const enqueue = (session: string, messageId: string | "all") => {
+    const had = queue.get(session);
+    if (messageId === "all" || had === "all") queue.set(session, "all");
+    else queue.set(session, (had ?? new Set<string>()).add(messageId));
+  };
+  /** Every session the wake knows (a restart, a test): each reply waiting for a sleeping chat. */
+  const sweep = (): Promise<void> => {
+    for (const session of chats.keys()) enqueue(session, "all");
+    return drain();
+  };
 
   let queued = false;
-  const queueSweep = () => {
-    if (queued || stopped || chats.size === 0) return;
+  const queueSweep = (session: string, messageId: string | "all") => {
+    if (stopped || !chats.has(session)) return;
+    enqueue(session, messageId);
+    if (queued || sweeping) return;
     queued = true;
     setTimeout(() => {
       queued = false;
-      void sweep();
+      void drain();
     }, 0);
   };
+  // A person's line asks only for the sleeping chat sessions it is for: its addressee (or the agent it answers) and
+  // the sessions it tags. Every other write (another host's, another session's) runs nothing.
   const unsubscribe = store.subscribe((line) => {
-    if (line.kind === "message" && (line.record as InboxMessage).author.kind === "person") queueSweep();
+    if (line.kind !== "message" || chats.size === 0) return;
+    const message = line.record as InboxMessage;
+    if (message.author.kind !== "person") return;
+    const asked = !message.to && message.reply_to ? store.message(message.reply_to) : null;
+    const owner = message.to?.session ?? (asked?.author.kind === "agent" ? asked.author.session : undefined);
+    for (const session of new Set([owner, ...(message.tags ?? []).map((tag) => tag.session)])) {
+      if (session && chats.has(session) && !options.polls(session)) queueSweep(session, message.id);
+    }
   });
-  if (chats.size > 0) queueSweep();
+  if (chats.size > 0) {
+    for (const session of chats.keys()) queueSweep(session, "all");
+  }
 
   return {
     noteChat(session, chat) {
@@ -277,6 +313,7 @@ export function createInboxOrcaWake(options: {
       save();
     },
     chatOf: (session) => chats.get(session) ?? null,
+    sessionsOf: (chat) => [...chats].flatMap(([session, its]) => (its === chat ? [session] : [])),
     status(session) {
       const chat = chats.get(session);
       if (!chat || stopped) return null;
@@ -288,7 +325,7 @@ export function createInboxOrcaWake(options: {
       if (!quiet.has(session)) {
         quiet.add(session);
         void look(chat).then((open) => {
-          if (open) queueSweep();
+          if (open) queueSweep(session, "all");
         });
       }
       return looks.get(chat)?.open ? "alive" : null;

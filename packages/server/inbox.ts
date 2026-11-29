@@ -5645,6 +5645,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The permission hook runs this Plannotator.
     selfCommand,
     hosts: options.launchHosts,
+    // An Orca start that settles on a chat whose Claude Code session already polled (and may sleep now) links it at once.
+    orcaSessionsOf: (chat) => orcaWake.sessionsOf(chat),
     // T3 Code's `t3 thread start` takes the first message: the same words the T3 wake sends a T3 thread
     // (`codexQueueMessage` of the bridge command), launched lines and all.
     firstTurn: (root) => codexQueueMessage(replyCommand(root, false, root.to?.session ?? null)),

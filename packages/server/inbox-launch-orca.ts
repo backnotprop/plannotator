@@ -38,11 +38,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME } from "@plannotator/core/inbox-orca";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchInner, InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { writeAgentFileAtomic } from "./agent-files";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
 import type { LaunchEnv } from "./inbox-launch-env";
@@ -221,7 +222,8 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     attempts.set(id, attempt);
     try {
       mkdirSync(ctx.launchDir(id), { recursive: true, mode: 0o700 });
-      writeFileSync(attemptFile(id), `${JSON.stringify(attempt)}\n`, { mode: 0o600 });
+      // A temp file and a rename: a write cut short never leaves a file that reads as no id (a second chat on Try again).
+      writeAgentFileAtomic(attemptFile(id), `${JSON.stringify(attempt)}\n`, 0o600, false);
     } catch {
       // Kept in memory: Try again in this Inbox still asks with the same id.
     }

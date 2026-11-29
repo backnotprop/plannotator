@@ -123,6 +123,8 @@ export interface T3LaunchOptions {
   startTimeoutMs?: number;
   /** How long `orca agent launch` may take (the engine's `orcaStartTimeoutMs`). */
   orcaStartTimeoutMs?: number;
+  /** The sessions that polled as an Orca chat (the engine's `orcaSessionsOf`: the Orca wake's `sessionsOf` in the Inbox). */
+  orcaSessionsOf?: (chat: string) => readonly string[];
   /** T3's MCP server answers `orchestrator_capabilities` with this (none: T3 lists nothing). */
   capabilities?: unknown;
   /** The token T3 issues (default: one the MCP stand-in takes). */
@@ -208,6 +210,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background), backgroundHost("pi", "Pi", background)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
+      ...(options.orcaSessionsOf ? { orcaSessionsOf: options.orcaSessionsOf } : {}),
       ...(options.rex
         ? {
             rex: {

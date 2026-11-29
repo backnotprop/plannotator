@@ -186,6 +186,42 @@ describe("as before: the session reads as ended and the reply waits", () => {
   });
 });
 
+describe("what asks Orca: only a reply newly waiting for a sleeping chat, once per burst", () => {
+  test("writes for other sessions and delivery records run no `orca` at all", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    // A reply the mod took while it still polled, then its delivery record written once it sleeps.
+    w.state.polls = true;
+    const taken = w.reply("Taken while it polled.");
+    await Bun.sleep(30);
+    w.state.polls = false;
+    w.store.recordDelivery(taken.id, { host: "claude-code", session: SESSION });
+    // Another agent's thread: its question, the person's replies, their deliveries.
+    const other = w.store.sendMessage({ project_id: w.asked.project_id, author: { kind: "agent", host: "codex", session: "019a0000-0000-7000-8000-000000000001", name: "Codex" }, subject: "Other", body: "Another question?", wakes: true }).message;
+    for (let i = 0; i < 8; i += 1) {
+      const answer = w.store.sendReply(other.id, { words: `Answer ${i}`, idempotency_key: `other-${i}` }).reply!;
+      w.store.recordDelivery(answer.id, { host: "codex", session: "019a0000-0000-7000-8000-000000000001" });
+    }
+    await Bun.sleep(200);
+    expect(w.fake.calls()).toHaveLength(0);
+  });
+
+  for (const open of [true, false]) {
+    test(`a burst of replies for one sleeping chat asks Orca once (its chat ${open ? "open" : "not open"})`, async () => {
+      const w = world({ chats: { [CHAT]: { kind: "chat", open } } });
+      const wake = w.start();
+      wake.noteChat(SESSION, CHAT);
+      const sent = [w.reply("One."), w.reply("Two."), w.reply("Three.")];
+      await Bun.sleep(30);
+      sent.push(w.reply("Four."), w.reply("Five."));
+      await waitFor(() => (open ? sent.every((m) => !!w.store.message(m.id)?.delivery) : false), open ? 4000 : 300);
+      expect(w.shows()).toHaveLength(1);
+      expect(w.sends()).toHaveLength(open ? 5 : 0);
+    });
+  }
+});
+
 test("a restarted Inbox still knows the chat, and the reply that waited goes in", async () => {
   const w = world({ running: false });
   const first = w.start();
