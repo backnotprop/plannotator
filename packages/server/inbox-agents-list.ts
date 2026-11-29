@@ -173,6 +173,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(evidence.labels && entry.title ? { title: entry.title } : {}),
       project: evidence.projectOf(entry.root, entry.session),
       state: !entry.live ? "ended" : entry.busy === true ? "working" : "idle",
+      ...(entry.inboxOff ? { inbox_off: true as const } : {}),
       waiting: 0,
       live: entry.live,
       started_at: iso(entry.startedAt),

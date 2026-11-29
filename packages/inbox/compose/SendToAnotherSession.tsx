@@ -71,6 +71,7 @@ export function SendToAnotherSession({
   const formRef = useRef<HTMLFormElement>(null);
   const name = `ib-readdress-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const running = (live?.sessions ?? []).filter((s) => s.session !== ended.session);
+  const endedOff = (live?.sessions ?? []).some((s: { session: string; inbox_off?: true }) => s.session === ended.session && s.inbox_off === true) || (live?.asker?.session === ended.session && live.asker.connection?.inbox_off === true);
   const others = running.filter((s) => !taken.includes(s.session));
   // The selection stays on its session across re-reads; one that left falls back to the first.
   const chosen = others.find((s) => s.session === selected) ?? others[0] ?? null;
@@ -168,7 +169,9 @@ export function SendToAnotherSession({
               <p className="ib-why">
                 {stuck
                   ? `No other session is running in ${project}. It waits here until you send it to one.`
-                  : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
+                  : endedOff
+                    ? `No other session is running in ${project}. It waits here and goes in when the Inbox is turned back on in that session.`
+                    : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
               </p>
             ) : (
               <div className="ib-gl">Live sessions in {project}</div>

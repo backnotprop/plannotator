@@ -43,6 +43,7 @@ import { createHash } from "node:crypto";
 import type { PatchBlobIds } from "@plannotator/core/diff-files";
 import { gitlabCompareEndpoint, gitlabForkProjects, textsFitPatch, type GitlabForkProjects } from "./inbox-gitlab-stack";
 import { pullDiffBases } from "./inbox-pull-diff-scope";
+import { replaceBracketLinks, withoutCodeTicks, withoutPairedMarkers } from "./inbox-preview-markers";
 import { forgeRefKey } from "@plannotator/core/forge-ref-card";
 import {
   INBOX_PULLS_MERGED_DAYS,
@@ -2466,18 +2467,17 @@ export function startedThreadPullKey(details: string, byKey: ReadonlyMap<string,
 /**
  * An agent message's words as one line for the stack view: Markdown's own markers out (code fences, images, link
  * targets, headings, quotes, list bullets, emphasis and code ticks), the words and code inside them kept as written
- * (`settle_batch()` stays `settle_batch()`, "from `main`." stays "from main."), cut at 240 characters.
+ * (`settle_batch()` stays `settle_batch()`, "from `main`." stays "from main."), cut at 240 characters. Every step is one
+ * forward scan of the whole body (inbox-preview-markers.ts for images, links, code ticks and paired emphasis).
  */
 export function previewOf(body: string): string {
-  const text = body
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+  const fenced = body.replace(/```[\s\S]*?```/g, " ");
+  const linked = replaceBracketLinks(replaceBracketLinks(fenced, "![", () => " "), "[", (words) => words);
+  const lines = linked
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
     .replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, "")
-    .replace(/(`+)([^`]+?)\1/g, "$2")
-    .replace(/(\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, "");
+  const text = withoutPairedMarkers(withoutCodeTicks(lines))
     .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2")
     .replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?![\w_])/g, "$1$2")
     .replace(/\s+/g, " ")
