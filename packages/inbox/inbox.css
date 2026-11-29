@@ -1072,6 +1072,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Its focus track stays centred on the line, but only draws: it never takes the pointer from the scrollbar. */
 .ib-listedge .ib-handle-track { pointer-events: none; }
 .ib-lhead { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 22px 0 max(22px, var(--ib-controls-left, 0px)); flex: none; }
+/* The Inbox list's sidebar toggle (and the title after it) 9 px further out, so the toggle's ink starts on the band
+   labels' and the rows' left edge, as the ⋮ ends on the dates'; never into the window buttons' room (--ib-controls-left). */
+.ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: calc(max(13px, var(--ib-controls-left, 0px)) - max(22px, var(--ib-controls-left, 0px))); }
 /* One line each: a long project name and its folder are cut with "…" (the full text is their hover text), the folder first; neither wraps out of the 60 px header. */
 .ib-lhead h1 { font-size: var(--ib-fs-20, 20px); font-weight: 650; margin: 0; letter-spacing: -0.01em; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Click Inbox to refresh: the title is a button that re-reads the list it names. ↻ beside it on hover
@@ -3782,6 +3785,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-lhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
   .ib-lhead h1 { font-size: var(--ib-fs-22, 22px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pn-inbox .ib-sb-trigger { width: 44px; height: 44px; }
+  .ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
   .ib-sb-trigger-dot { top: 11px; right: 11px; }
   .ib-lbody { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   /* The list's pill: under the group header stuck at the top, above the bottom safe area; 44 px to hit, 32 px to see. */

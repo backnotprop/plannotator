@@ -1,7 +1,7 @@
 /**
  * The list header's right-hand icons sit on the rows' text (the owner's "Icons on the row text", 2026-11-29): the ⋮
  * dots' drawn ink ends on the same x as the dates' right edge in the rows below, at a wide and a narrow list, with
- * the sidebar open and closed. The title does not move: it stays lined up with the section bands' words.
+ * the sidebar open and closed; and at the left end the sidebar toggle's ink starts on the first band label's text.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -76,7 +76,26 @@ async function edges(page: Page) {
     }
     const title = head.querySelector('h1')!.getBoundingClientRect().left;
     const box = last.getBoundingClientRect().right;
-    return { ink, date, title, box, colRight: col.getBoundingClientRect().right, label: last.getAttribute('aria-label') };
+    // The left end: the sidebar toggle's ink against the first band label's text.
+    const toggle = head.querySelector<HTMLElement>('[data-sidebar="trigger"]')!;
+    let leftInk = Infinity;
+    for (const shape of toggle.querySelectorAll<SVGGraphicsElement>('svg path, svg circle, svg rect, svg line')) {
+      const m = shape.getScreenCTM()!;
+      const style = getComputedStyle(shape);
+      const half = style.stroke === 'none' ? 0 : ((parseFloat(style.strokeWidth) || 0) / 2) * Math.hypot(m.a, m.b);
+      leftInk = Math.min(leftInk, shape.getBoundingClientRect().left - half);
+    }
+    let band = NaN;
+    const walk = document.createTreeWalker(col, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (!node.textContent!.includes('Waiting on you')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      band = range.getClientRects()[0]!.left;
+      break;
+    }
+    const toggleBox = toggle.getBoundingClientRect().left;
+    return { ink, date, title, box, colRight: col.getBoundingClientRect().right, label: last.getAttribute('aria-label'), leftInk, band, toggleBox, colLeft: col.getBoundingClientRect().left };
   });
 }
 
@@ -90,6 +109,8 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   expect(wide.label).toBe('More');
   expect(Math.abs(wide.ink - wide.date)).toBeLessThanOrEqual(0.5);
   expect(wide.box).toBeLessThan(wide.colRight);
+  expect(Math.abs(wide.leftInk - wide.band)).toBeLessThanOrEqual(0.5);
+  expect(wide.toggleBox).toBeGreaterThan(wide.colLeft);
 
   // Sidebar closed: Search and New message join the header; the last icon is still the ⋮ and still lines up.
   await page.locator('.ib-lhead [data-sidebar="trigger"]').click();
@@ -97,6 +118,7 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   const closed = await edges(page);
   expect(closed.label).toBe('More');
   expect(Math.abs(closed.ink - closed.date)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(closed.leftInk - closed.band)).toBeLessThanOrEqual(0.5);
   await page.locator('.ib-lhead [data-sidebar="trigger"]').click();
   await expect(page.locator('.ib-lhead [data-open-compose]')).toBeHidden();
 
@@ -106,6 +128,7 @@ test('the ⋮ ink ends above the dates: a wide list, the sidebar closed, and a n
   const narrow = await edges(page);
   expect(Math.abs(narrow.ink - narrow.date)).toBeLessThanOrEqual(0.5);
   expect(narrow.box).toBeLessThan(narrow.colRight);
-  // The title stays where it was.
-  expect(narrow.title).toBe(wide.title);
+  expect(Math.abs(narrow.leftInk - narrow.band)).toBeLessThanOrEqual(0.5);
+  // The title keeps its place after the toggle at every width.
+  expect(narrow.title - narrow.colLeft).toBe(wide.title - wide.colLeft);
 });
