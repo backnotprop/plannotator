@@ -32,35 +32,37 @@ const MOD_TOOL = 'mcp__plugin_plannotator__plannotator'
 const TERMINAL_START = { isInteractive: true, surface: 'terminal', cwd: '/w' }
 
 /**
- * The plugin's two hooks modules (hooks.json "modules": register.ts, then run.ts) as an engine registers them.
- * `before2_1_326`: that engine has no `tool.run`, refuses to load run.ts, whose source names it ("tool.run" is
- * not an event), and its `on` refuses the name, so register.ts naming it would fail here too.
+ * The module's hooks as an engine registers them. `before2_1_326`: that engine has no `tool.run`, and its `on`
+ * refuses the name ("registered "tool.run", which is not an event").
  */
 async function freshHooks(name: string, { before2_1_326 = false } = {}) {
   const { register } = (await import(`./register?early-run-${name}`)) as typeof import('./register')
-  const run = (await import(`./run?early-run-${name}`)) as typeof import('./run')
   const held = new Map<string, Hook>()
   const matchers = new Map<string, unknown>()
-  const registered: { module: string; event: string }[] = []
-  const on = (module: string) => (event: string, ...args: unknown[]) => {
+  const registered: string[] = []
+  register(((event: string, ...args: unknown[]) => {
     if (before2_1_326 && event === 'tool.run') throw new Error('plannotator: registered "tool.run", which is not an event')
-    registered.push({ module, event })
+    registered.push(event)
     if (held.has(event)) return
     held.set(event, args.at(-1) as Hook)
     if (args.length > 1) matchers.set(event, args[0])
-  }
-  register(on('register.ts'))
-  if (!before2_1_326) run.register(on('run.ts'))
+  }) as Parameters<typeof import('./register').register>[0])
   return { hook: (event: string) => held.get(event)!, events: [...held.keys()], matchers, registered }
 }
 
+/** EXPERIMENT (#3915): the patterns the run hook stands on, outermost first. */
+const RUN_PATTERNS = ['*', '!engine.create', 'tool.*']
+
 /**
- * The mod's part of the chain at tool.run, as Claude Code 2.1.329+ selects it: only a hook registered by the name
- * `tool.run` (a `tool.*` hook still hears tool.call and tool.check, never tool.run). With none, the call goes on to
- * what is beneath: for the mod's own tool, the plugin tools' "no hook answered this call" (#3915).
+ * The mod's part of the chain at tool.run, as an engine where every one of the run hook's patterns hears it
+ * (2.1.326-2.1.328 at least): each in registration order, first outermost, then what is beneath.
  */
 function atRun(hook: (event: string) => Hook | undefined): Hook {
-  return hook('tool.run') ?? ((_$, e, next) => (next as (e: unknown) => unknown)(e))
+  const chain = RUN_PATTERNS.map((pattern) => hook(pattern)).filter((h): h is Hook => !!h)
+  return ($, e, next) => {
+    const run = chain.reduceRight<(e: unknown) => unknown>((inner, h) => Object.assign((e2: unknown) => h($, e2, inner), { event: 'tool.run' }), next as (e: unknown) => unknown)
+    return run(e)
+  }
 }
 
 async function settle() {
@@ -270,16 +272,14 @@ describe('where no guard refuses (no guard, or Claude Code before 2.1.326): as b
 })
 
 describe('registration', () => {
-  test('tool.run is hooked by its name (2.1.329+ raises it for no `tool.*` hook), by run.ts alone, matched on Bash and the mod\'s tool alone', async () => {
-    const { events, matchers, registered } = await freshHooks('registration')
+  test('EXPERIMENT: the run hook stands on `*`, `!engine.create` and `tool.*`, first outermost, each matched on Bash and the mod\'s tool alone', async () => {
+    const { matchers, registered } = await freshHooks('registration')
 
-    // One hook hears tool.run, so no engine can raise it to the mod twice; run.ts hooks nothing else.
-    expect(registered.filter((entry) => entry.event === 'tool.run')).toEqual([{ module: 'run.ts', event: 'tool.run' }])
-    expect(registered.filter((entry) => entry.module === 'run.ts')).toEqual([{ module: 'run.ts', event: 'tool.run' }])
-    // No glob: it would put the mod in every tool.* event's chain, which a guard reports skipped.
-    expect(events.filter((event) => event.endsWith('*'))).toEqual([])
+    expect(registered.filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual(RUN_PATTERNS)
+    expect(registered).not.toContain('tool.run')
+    for (const pattern of RUN_PATTERNS) expect(matchers.get(pattern)).toBe(matchers.get('*'))
     // Matched like the engine matches: a name, or a pattern, in the `tool` list.
-    const list = (matchers.get('tool.run') as { tool: (string | RegExp)[] }).tool
+    const list = (matchers.get('*') as { tool: (string | RegExp)[] }).tool
     const hears = (name: string) => list.some((entry) => (typeof entry === 'string' ? entry === name : entry.test(name)))
     const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
     expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator'])
@@ -287,35 +287,35 @@ describe('registration', () => {
     expect(names.map(isServedAtRun)).toEqual(names.map(hears))
   })
 
-  // The refusal is static: an engine before 2.1.326 reads each module's source, and every file it imports, and
-  // refuses the whole module that names an event it lacks in an on() call, try or not. So only run.ts may name it.
-  test('no module source but run.ts names tool.run in an on() call', async () => {
+  // The refusal is static: an engine before 2.1.326 reads the module's source, and every file it imports, and
+  // refuses the whole module that names an event it lacks in an on() call, try or not; and a plugin has one module.
+  test('no module source names tool.run in an on() call, and the plugin has one hooks module', async () => {
     const { readdirSync, readFileSync } = await import('node:fs')
     const folder = import.meta.dir
     const naming = readdirSync(folder)
       .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
       .filter((file) => /\bon\(\s*['"`]tool\.run['"`]/.test(readFileSync(`${folder}/${file}`, 'utf8')))
-    expect(naming).toEqual(['run.ts'])
+    expect(naming).toEqual([])
     const modules = JSON.parse(readFileSync(`${folder}/../hooks.json`, 'utf8')).modules
-    expect(modules).toEqual(['./mod/register.ts', './mod/run.ts'])
+    expect(modules).toEqual(['./mod/register.ts'])
   })
 
-  test('the run hook is the one the last-loaded register.ts handed over (the engine reloads a changed module alone)', async () => {
-    const first = await started('reload-first', true)
-    const second = await started('reload-second', true)
+  test('a call a later pattern hears again, after an earlier one heard it, is passed on there: opened once', async () => {
+    const setup = await started('dedup', true)
     const core = Object.assign(async () => ({ deny: `no hook answered ${MOD_TOOL}` }), { event: 'tool.run' })
 
-    // run.ts as the first load registered it, the register.ts state it reaches the second's.
-    const answer = (await first.hook('tool.run')(second.world.$, TOOL_CALL, core)) as { result?: string }
+    const first = (await setup.hook('*')(setup.world.$, TOOL_CALL, core)) as { result?: string }
+    const again = (await setup.hook('tool.*')(setup.world.$, TOOL_CALL, core)) as { deny?: string }
 
-    expect(answer.result).toContain('Opened notes.md in Plannotator')
-    expect([first.world.launched.length, second.world.launched.length]).toEqual([0, 1])
+    expect(first.result).toContain('Opened notes.md in Plannotator')
+    expect(again.deny).toBe(`no hook answered ${MOD_TOOL}`)
+    expect(setup.world.launched.length).toBe(1)
   })
 
-  test('an engine before 2.1.326, which refuses run.ts: register.ts still loads, and the tool opens at tool.call', async () => {
+  test('an engine before 2.1.326, whose `on` refuses the name tool.run: the module loads whole, and the tool opens at tool.call', async () => {
     const current = await freshHooks('registration-current')
     const older = await freshHooks('registration-older', { before2_1_326: true })
-    expect(older.events).toEqual(current.events.filter((event) => event !== 'tool.run'))
+    expect(older.events).toEqual(current.events)
 
     const world = engine(false)
     await older.hook('session.start')(world.$, TERMINAL_START, async () => ({ cwd: '/w' }))

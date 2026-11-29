@@ -3,7 +3,6 @@ import { PromptDropped, submitOrThrow } from './host'
 import { COMMANDS, INBOX_COMMAND } from './launch'
 import { PLAN_TOOL } from './plan'
 import { register } from './register'
-import { register as registerRun } from './run'
 
 /** Every `on(...)` the module makes, as written: the event, then the matcher when there is one. */
 function registrations(): { event: string; matcher: unknown }[] {
@@ -66,12 +65,10 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // No glob at all: the tool.run hook (early-run.ts) is registered by name in run.ts, the second module, matched
-    // on Bash and the mod's own tool.
-    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual([])
-    const run: { event: string; matcher: unknown }[] = []
-    registerRun((event: string, ...args: unknown[]) => void run.push({ event, matcher: args.length > 1 ? args[0] : undefined }))
-    expect(run.map((hook) => [hook.event, Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool)])).toEqual([['tool.run', true]])
+    // EXPERIMENT (#3915): the tool.run hook (early-run.ts) stands on `*`, a negation and `tool.*`, each matched on a
+    // `tool` list (Bash and the mod's own tool), a key no classic event's input has, so none selects a classic event.
+    const globs = hooks.filter((hook) => hook.event === '*' || hook.event.startsWith('!') || hook.event.endsWith('*'))
+    expect(globs.map((hook) => [hook.event, Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool)])).toEqual([['*', true], ['!engine.create', true], ['tool.*', true]])
   })
 })
 

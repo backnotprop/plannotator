@@ -6,6 +6,7 @@ import { describe, expect, mock, test, tier } from 'claude-code/testing'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, inboxReminderText } from '../hooks/mod/inbox-contract'
 import { CLAUDE_CODE_VERSION } from './engine-under-test'
 import { inboxOffState } from '../hooks/mod/inbox-off-state'
+import { runHeard } from '../hooks/mod/early-run'
 
 tier('user')
 
@@ -1682,10 +1683,10 @@ describe('register', () => {
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
 // tool.run, through a hook registered by that name (from 2.1.329 a `tool.*` hook is not raised for tool.run, #3915).
-// An engine before 2.1.326 refuses to load a module whose source names it, so the hook is the second module's
-// (hooks/mod/run.ts). This suite runs on the oldest engine the mod supports, the old pin, the last engine whose
-// `tool.*` heard tool.run and a current one (test.yml's matrix): every test here loading at all on the first two
-// proves register.ts still loads there with run.ts refused.
+// EXPERIMENT: an engine before 2.1.326 refuses to load a module whose source names it, and a plugin has one module,
+// so the hook stands on `*`, `!engine.create` and `tool.*`. This suite runs on the oldest engine the mod supports,
+// the old pin, the last engine whose `tool.*` heard tool.run and a current one (test.yml's matrix): every test here
+// loading at all on the first two proves the module still loads there.
 describe("Claude Code's guard from 2.1.326 (early run)", () => {
   /** Whether `version` (x.y.z) is `floor` or later. */
   const atLeast = (version: string, floor: string) => {
@@ -1777,6 +1778,23 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
       'early-run: forgot Bash',
     ])
   })
+
+  // EXPERIMENT (#3915): which of the run hook's patterns this engine raises tool.run to. A plain Bash command the mod
+  // passes on, so every registration that hears it records it (hooks/mod/early-run.ts runHeard), outermost first.
+  for (const pattern of ['*', '!engine.create', 'tool.*']) {
+    test(`EXPERIMENT: the run hook registered as ${pattern} hears tool.run`, { plugins: guardFor }, async ($: any, on: any) => {
+      world(on)
+      if (!raisesToolRun($)) return
+      on('tool.call', ($: any, e: any) => ({ result: { stdout: `ran ${e.command}`, stderr: '', interrupted: false } }))
+      await $.session.start(SESSION)
+      const heard = runHeard()
+      heard.length = 0
+      const answer = await $.tool.call({ tool: 'Bash', command: 'echo probe' })
+      console.log(`heard: ${CLAUDE_CODE_VERSION} ${pattern} -> ${JSON.stringify(heard)}`)
+      expect(answer.result.stdout).toBe('ran echo probe')
+      expect(heard).toContain(`${pattern} Bash`)
+    })
+  }
 
   // Review M2. The engine picks a module's hooks for an event by pattern, so a `tool.*` hook is in the chain of every
   // tool.* event, and a guard that sends one past the user tier makes Claude Code report that hook skipped there,

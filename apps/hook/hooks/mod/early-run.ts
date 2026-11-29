@@ -80,25 +80,22 @@ export function isServedAtRun(tool: unknown): boolean {
   return typeof tool === 'string' && (tool === SHELL_TOOL || MOD_TOOL.test(tool))
 }
 
-/** A hook as the engine calls it: `($, e, next)`. */
-export type RunHook = ($: any, e: any, next: any) => unknown
-
 /**
- * Where register.ts leaves its `tool.run` hook for run.ts, the module that
- * registers it (an engine before 2.1.326 refuses a module that names
- * `tool.run`, so register.ts cannot). On `globalThis`, as inbox-off-state.ts
- * keeps its state: the engine reloads only a module that changed, and the
- * hook must always be the one closing over the loaded register.ts's state.
+ * EXPERIMENT (#3915): which of the run hook's registrations heard each
+ * `tool.run`, as `<pattern> <tool>`, newest last (the engine harness,
+ * apps/hook/tests/register.test.ts, reads it per engine version). On
+ * `globalThis`, as inbox-off-state.ts keeps its state.
  */
-const RUN_HOOK = Symbol.for('plannotator.mod.runHook')
+const RUN_HEARD = Symbol.for('plannotator.mod.runHeard')
 
-/** register.ts hands over its `tool.run` hook (each time it registers). */
-export function setRunHook(hook: RunHook): void {
-  ;(globalThis as Record<symbol, unknown>)[RUN_HOOK] = hook
+export function runHeard(): string[] {
+  const slot = globalThis as Record<symbol, unknown>
+  if (!Array.isArray(slot[RUN_HEARD])) slot[RUN_HEARD] = []
+  return slot[RUN_HEARD] as string[]
 }
 
-/** The `tool.run` hook register.ts handed over, or one that passes the call on when it has not. */
-export function runHook(): RunHook {
-  const hook = (globalThis as Record<symbol, unknown>)[RUN_HOOK]
-  return typeof hook === 'function' ? (hook as RunHook) : (_$, e, next) => next(e)
+export function noteRunHeard(pattern: string, tool: unknown): void {
+  const heard = runHeard()
+  heard.push(`${pattern} ${String(tool)}`)
+  if (heard.length > 64) heard.shift()
 }
