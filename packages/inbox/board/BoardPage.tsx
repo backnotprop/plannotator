@@ -384,16 +384,11 @@ export function BoardPage(props: BoardPageProps) {
     let card = dialogCard.current;
     if (!card && madeTry.current) {
       const before = madeTry.current;
-      if (before.target !== target && before.target.startsWith('project:') && target.startsWith('project:')) {
-        // The answer was lost and the person chose another project: look for the card that try made
-        // (by its key) instead of replaying it, so a try that never reached the server is not made in
-        // the old project only to be dropped there.
-        const { cards: all } = await inboxApi.cards();
-        card = all.find((c) => c.idempotency_key === before.key) ?? null;
-      } else {
-        // The last try's answer was lost: replay it as it was.
-        card = await before.run();
-      }
+      // Look for the card that try made by its key, instead of replaying the old
+      // words. A refused try (a bad link, for one) never reached the store, so
+      // replaying it would fail again after the person fixed the field.
+      const { cards: all } = await inboxApi.cards();
+      card = all.find((c) => c.idempotency_key === before.key) ?? null;
       dialogCard.current = card;
       madeFrom.current = card ? { input: before.input, target: before.target } : null;
       madeTry.current = null;

@@ -50,6 +50,8 @@ let buffered = '';
 let loseAnswerOf: { method: string; path: RegExp } | null = null;
 /** The next request that fails before it reaches the server (nothing happens there). */
 let failBeforeOf: { method: string; path: RegExp } | null = null;
+/** The next create carrying this link is refused by the server (nothing is stored). */
+let refuseRefOf: string | null = null;
 /** Whether the window's read of the live sessions has been answered in this test. */
 let sessionsAnswered = false;
 
@@ -92,7 +94,7 @@ beforeAll(async () => {
   // The Board is off by default: this person turned it on (config.json `inboxBoard`), so agents get the card action.
   mkdirSync(join(dir, 'data'), { recursive: true });
   writeFileSync(join(dir, 'data', 'config.json'), JSON.stringify({ inboxBoard: true }));
-  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '5'], {
+  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '6'], {
     env: { ...process.env, DOM_TESTS: '0', PLANNOTATOR_DATA_DIR: join(dir, 'data'), HOME: dir },
     stdin: 'pipe',
     stdout: 'pipe',
@@ -126,6 +128,10 @@ beforeEach(() => {
       failBeforeOf = null;
       throw new TypeError('Failed to fetch');
     }
+    if (refuseRefOf && method === 'POST' && path.startsWith('/api/inbox/cards') && String(init?.body ?? '').includes(refuseRefOf)) {
+      refuseRefOf = null;
+      return new Response(JSON.stringify({ error: 'invalid_ref', message: 'That link is not a valid ref.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    }
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     if (method === 'GET' && path.startsWith('/api/inbox/sessions')) sessionsAnswered = true;
     if (loseAnswerOf && loseAnswerOf.method === method && loseAnswerOf.path.test(path)) {
@@ -143,6 +149,7 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
   loseAnswerOf = null;
   failBeforeOf = null;
+  refuseRefOf = null;
   document.body.innerHTML = '';
 });
 
@@ -363,4 +370,29 @@ test.if(hasDom)('New card: a first try that never reached the server, then anoth
   await until(() => !document.querySelector('[data-new-card-title]'), 'the dialog closed');
   const cards = await cardsTitled('Never reached the server');
   expect(cards.map((c) => [c.project_id, c.column])).toEqual([[other, 'backlog']]);
+});
+
+test.if(hasDom)('New card: a bad link refused, then removed: Add again makes one card without that link', async () => {
+  await drawBoard(null);
+  act(() => document.querySelector<HTMLButtonElement>('[data-board-new]')!.click());
+  await until(() => !!document.querySelector('[data-new-card-title]'), 'New card');
+  await typeTitle('Bad link then fixed');
+  const links = document.querySelector<HTMLInputElement>('[data-new-card-links]')!;
+  const typeLinks = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(links, value);
+      links.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  await typeLinks('not-a-ref');
+  refuseRefOf = 'not-a-ref';
+  await addExpectingError();
+  expect(await cardsTitled('Bad link then fixed')).toHaveLength(0);
+  // The person removes the bad link and tries again in the same dialog.
+  await typeLinks('');
+  await act(async () => addButton().click());
+  await until(() => !document.querySelector('[data-new-card-title]'), 'the dialog closed');
+  const cards = await cardsTitled('Bad link then fixed');
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.refs).toHaveLength(0);
 });
