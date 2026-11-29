@@ -420,4 +420,23 @@ describe("a connection on a crowded board", () => {
     expect(made.ok).toBe(true);
     expect(thingsOf(made.scene).find((t) => t.kind === "arrow")?.words).toBe("settles every night");
   });
+
+  test("the search has one budget for the whole --do: 20 labelled arrows on a board of 900 boxes are made within 800 ms, each with its words", () => {
+    const names = "ABCDEFGHIJKLMNOPQRST".split("");
+    let scene = applyOps(emptyScene(), names.flatMap((n, i) => [
+      { add: "box", text: `Gateway ${n}`, at: [0, i * 300] },
+      { add: "box", text: `Ledger ${n}`, at: [2000, i * 300] },
+    ]), agent).scene;
+    // One wall between every pair, so no bow is ever clear, and 900 boxes elsewhere that every piece is checked against.
+    const crowd: CanvasElement[] = [{ id: "wall0001", type: "rectangle", x: 1060, y: -1500, width: 20, height: 9000, version: 1, versionNonce: 1 }];
+    for (let i = 0; i < 30; i++) for (let j = 0; j < 30; j++) crowd.push({ id: `crowd${String(i * 30 + j).padStart(4, "0")}`, type: "rectangle", x: 6000 + i * 110, y: j * 75, width: 24, height: 18, version: 1, versionNonce: 1 });
+    scene = { ...scene, elements: [...scene.elements, ...crowd] };
+    const started = performance.now();
+    const made = applyOps(scene, names.map((n) => ({ connect: `Gateway ${n}`, to: `Ledger ${n}`, label: `settles ${n} nightly` })), agent);
+    expect(performance.now() - started).toBeLessThan(800);
+    expect(made.ok).toBe(true);
+    // Past the budget an arrow keeps straight with its words beside it: still each arrow's words.
+    const words = thingsOf(made.scene).filter((t) => t.kind === "arrow").map((t) => t.words).sort();
+    expect(words).toEqual(names.map((n) => `settles ${n} nightly`));
+  });
 });

@@ -231,8 +231,9 @@ interface DoorRoute {
    */
   carries?: "draft";
   /**
-   * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status and
-   * its `rev`; the window reads the canvas again for the rest.
+   * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status, its
+   * `rev` and an Undo's `already` and `kept_count` (no drawing, no words). A window given an answer with no canvas does
+   * not count itself at that `rev`: it reads the canvas (farSave.ts `answerRev`).
    */
   logs?: "rev";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
@@ -1348,8 +1349,12 @@ export function createInboxDevices(context: InboxDevicesContext) {
           parsed = result.answer ?? null;
         }
         if (logs === "rev") {
-          const rev = parsed && typeof parsed === "object" ? (parsed as { rev?: unknown }).rev : undefined;
-          parsed = Number.isInteger(rev) ? { rev } : {};
+          const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
+          parsed = {
+            ...(Number.isInteger(full.rev) ? { rev: full.rev } : {}),
+            ...(typeof full.already === "boolean" ? { already: full.already } : {}),
+            ...(Number.isInteger(full.kept_count) ? { kept_count: full.kept_count } : {}),
+          };
         }
         const line: CommandLine = { v: 1, at: now().toISOString(), device_id: device.id, key, method: req.method, path: doorPath, status: result.status, body: parsed };
         commandLog.append(line);

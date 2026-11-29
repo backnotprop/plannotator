@@ -4,11 +4,12 @@
  * new picture whose file cannot go yet stopping every later change from being saved; a save past the outbox's bound
  * refused for ever instead of going in parts; a held save that was refused, or whose link went, said in neutral words
  * or not at all; each short pause while a save is held rewriting the whole entry on disk; a held Undo said in fixed
- * words that do not follow that computer, or cleared by a press on the canvas while it still waits.
+ * words that do not follow that computer, or cleared by a press on the canvas while it still waits; a replayed answer
+ * with no canvas counted as drawn, so the frame that would bring the board in is skipped.
  */
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { heldWords, type OutboxView } from '../api';
-import { boardLine, FAR_PART_CHARS, farChanges, farParts, HELD_SAVE_AFTER_MS, heldEnd, joinHeld, SAVE_AFTER_MS, saveTimer, type HeldSave } from './farSave';
+import { answerRev, boardLine, FAR_PART_CHARS, farChanges, farParts, HELD_SAVE_AFTER_MS, heldEnd, joinHeld, SAVE_AFTER_MS, saveTimer, type HeldSave } from './farSave';
 
 type El = { id: string; type?: string; version: number; isDeleted?: boolean; fileId?: string; points?: number[][] };
 const sig = (el: El) => `${el.version}:${el.isDeleted ? 1 : 0}`;
@@ -111,6 +112,24 @@ describe('the pause before a save', () => {
     expect(timer.stop()).toBe(true);
     jest.advanceTimersByTime(HELD_SAVE_AFTER_MS);
     expect([saves, timer.stop()]).toEqual([2, false]);
+  });
+});
+
+describe('an answer to a save or an Undo that carries no canvas', () => {
+  test('a replay (the door keeps only the rev) leaves the board where it was drawn and has it read, so the frame at that rev is taken', () => {
+    const scene = { elements: [], files: {} };
+    // The first answer, with the canvas: drawn, so the board is at its rev.
+    expect(answerRev(4, { rev: 6, scene })).toEqual({ rev: 6, read: false });
+    // The replay of a lost answer: no canvas. The board is not at rev 6 until it has read it, and the frame or read at 6 is newer than what it counts.
+    const replay: { rev: number; already: boolean } = { rev: 6, already: true };
+    const replayed = answerRev(4, replay);
+    expect(replayed).toEqual({ rev: 4, read: true });
+    expect(6 > replayed.rev).toBe(true);
+    // Nothing newer than what is drawn, or no rev at all: nothing to read.
+    expect(answerRev(6, { rev: 6 })).toEqual({ rev: 6, read: false });
+    expect(answerRev(6, { rev: 5, scene })).toEqual({ rev: 6, read: false });
+    expect(answerRev(6, null)).toEqual({ rev: 6, read: false });
+    expect(answerRev(6, { rev: 7.5 })).toEqual({ rev: 6, read: false });
   });
 });
 

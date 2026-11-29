@@ -25,7 +25,7 @@ import boardCss from './canvas.css?inline';
 import { heldWords, InboxHeldError, type MachineView, type OutboxView } from '../api';
 import { machineOf, rememberMachine } from '../inboxUrl';
 import { CANVAS_WINDOW, canvasApi, canvasLooked, subscribeCanvasFrames, type CanvasFrame, type CanvasJob, type CanvasReply } from './canvasApi';
-import { boardLine, farChanges, farParts, heldEnd, joinHeld, saveTimer, type BoardLine, type HeldSave, type SaveState } from './farSave';
+import { answerRev, boardLine, farChanges, farParts, heldEnd, joinHeld, saveTimer, type BoardLine, type HeldSave, type SaveState } from './farSave';
 import { clearSpotView, drawnThisVisit, opensOnClearSpot, sketchPictures } from './freshVisit';
 import { cut, draw, drawPlaced, pieces, STRIP_MAX, type Drawn } from './pictures';
 
@@ -300,6 +300,8 @@ export default function CanvasBoard({ threadId, dark, agent, agentMark, received
 
   /** The revision this window holds, and each element as the Inbox last had it (what differs is the person's unsaved work). */
   const rev = useRef(0);
+  /** Read the board now (an answer that landed with no canvas in it: `answerRev`). */
+  const readBoard = useRef<() => void>(() => {});
   const synced = useRef(new Map<string, string>());
   const sentFiles = useRef(new Set<string>());
   const fetching = useRef(new Set<string>());
@@ -464,7 +466,9 @@ export default function CanvasBoard({ threadId, dark, agent, agentMark, received
       for (const id of gone) synced.current.delete(id);
       for (const [id, value] of sent) synced.current.set(id, value);
       if (answer?.scene) takeWhenFree(answer.scene);
-      if (typeof answer?.rev === 'number' && Number.isInteger(answer.rev)) rev.current = Math.max(rev.current, answer.rev);
+      const after = answerRev(rev.current, answer);
+      rev.current = after.rev;
+      if (after.read) readBoard.current();
     },
     [takeWhenFree],
   );
@@ -912,6 +916,7 @@ export default function CanvasBoard({ threadId, dark, agent, agentMark, received
       if (frame.rev <= rev.current) return;
       refresh();
     };
+    readBoard.current = refresh;
     return subscribeCanvasFrames(onFrame);
   }, [threadId, takeWhenFree, reveal, storePicture]);
 
@@ -1071,7 +1076,9 @@ export default function CanvasBoard({ threadId, dark, agent, agentMark, received
       // A fresh visit counts only its own drawing: the editor's next change says whether any is left.
       if (!fresh) setEmpty(!answer.scene.elements.some((e) => !e.isDeleted));
     }
-    if (typeof answer?.rev === 'number') rev.current = Math.max(rev.current, answer.rev);
+    const after = answerRev(rev.current, answer);
+    rev.current = after.rev;
+    if (after.read) readBoard.current();
     setNote(null);
     const kept = answer?.kept_count ?? answer?.kept?.length ?? 0;
     setNotice({ text: answer?.already ? 'Already undone' : kept > 0 ? `Undone. Yours kept: ${NUMBER.format(kept)}` : 'Undone' });

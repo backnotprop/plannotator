@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_DEVICE_COMMANDS_FILE } from "@plannotator/shared/inbox/devices";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { readCanvasScene } from "@plannotator/shared/inbox/canvas/store";
+import { commitCanvas, readCanvasScene } from "@plannotator/shared/inbox/canvas/store";
 import { createInboxCanvas } from "./inbox-canvas";
 import { createInboxDevices } from "./inbox-devices";
 
@@ -79,13 +79,36 @@ describe("a linked machine's canvas writes keep no drawing in the command log", 
     expect(JSON.stringify(saved.body.scene)).toContain(secret);
     expect(readCanvasScene(d.dataDir, THREAD).elements.some((e) => e.id === "personTx1")).toBe(true);
     expect(d.lines().map((line) => [line.path, line.status, line.body])).toEqual([
-      [`/api/inbox/device/threads/${THREAD}/canvas/undo`, 200, { rev: undone.body.rev }],
+      [`/api/inbox/device/threads/${THREAD}/canvas/undo`, 200, { rev: undone.body.rev, kept_count: 0 }],
       [`/api/inbox/device/threads/${THREAD}/canvas`, 200, { rev: saved.body.rev }],
     ]);
     expect(d.log()).not.toContain("Ada Novak");
     // A second copy under its key is answered from the log, not run again: its status and rev.
     const again = await d.post(`threads/${THREAD}/canvas/undo`, { rev: second.rev, idempotency_key: "undo-1" });
-    expect([again.status, again.replayed, again.body]).toEqual([200, "true", { rev: undone.body.rev }]);
+    expect([again.status, again.replayed, again.body]).toEqual([200, "true", { rev: undone.body.rev, kept_count: 0 }]);
     expect(d.handed.filter((path) => path.endsWith("/undo")).length).toBe(1);
+  });
+
+  test("a replayed Undo answers what the first one said (already undone, how many of the person's were kept), still with no words", async () => {
+    const d = await door();
+    const secret = "Bob Tully's payroll run";
+    const first = await d.canvas.apply(THREAD, agent, 0, [{ add: "box", text: secret }]);
+    const moved = await d.canvas.apply(THREAD, agent, first.rev, [{ move: secret, at: [600, 0] }]);
+    expect(moved.ok).toBe(true);
+    // The person moves the box again since: their place is kept by the Undo.
+    const scene = readCanvasScene(d.dataDir, THREAD);
+    for (const e of scene.elements) if (e.type === "rectangle") Object.assign(e, { x: 900, y: 300, version: (e.version ?? 1) + 1, versionNonce: 7 });
+    commitCanvas(d.dataDir, THREAD, scene, { kind: "person" }, new Date());
+    const undone = await d.post(`threads/${THREAD}/canvas/undo`, { rev: moved.rev, idempotency_key: "undo-kept" });
+    expect([undone.status, undone.body.kept_count]).toEqual([200, 1]);
+    expect(JSON.stringify(undone.body.kept)).toContain("Bob Tully");
+    const replay = await d.post(`threads/${THREAD}/canvas/undo`, { rev: moved.rev, idempotency_key: "undo-kept" });
+    expect([replay.replayed, replay.body]).toEqual(["true", { rev: undone.body.rev, kept_count: 1 }]);
+    // A second press on the same change: already undone, and so is its replay.
+    const twice = await d.post(`threads/${THREAD}/canvas/undo`, { rev: moved.rev, idempotency_key: "undo-again" });
+    expect(twice.body.already).toBe(true);
+    const twiceAgain = await d.post(`threads/${THREAD}/canvas/undo`, { rev: moved.rev, idempotency_key: "undo-again" });
+    expect([twiceAgain.replayed, twiceAgain.body]).toEqual(["true", { rev: twice.body.rev, already: true }]);
+    expect(d.log()).not.toContain("Bob Tully");
   });
 });

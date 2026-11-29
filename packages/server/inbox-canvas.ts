@@ -725,7 +725,10 @@ export function createInboxCanvas(options: {
             const made = FIELDS.filter((f) => !same(before[f], after[f]) && !(label && (f === "x" || f === "y")));
             const words = (el: CanvasElement) => el.originalText ?? el.text;
             const still = (f: string) => (held && (f === "text" || f === "width" || f === "height" || f === "x" || f === "y") ? same(words(e), words(after)) : same(e[f], after[f]));
-            const back = made.filter(still);
+            // Words that go back beside the arrow go back to their place beside it, rewritten or not: where a held label
+            // sat was the editor's (the long arrow's middle), never the person's.
+            const unheld = held && !before.containerId && made.includes("containerId") && still("containerId");
+            const back = made.filter((f) => still(f) || (unheld && (f === "x" || f === "y")));
             const loud = made.filter((f) => !QUIET.has(f) && !(label && (f === "width" || f === "height")));
             const loudBack = loud.filter((f) => back.includes(f));
             if (loud.length > 0) fate.set(e.id, loudBack.length === loud.length ? "back" : loudBack.length === 0 ? "kept" : "part");

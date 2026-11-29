@@ -356,6 +356,31 @@ describe("undo of an agent's change", () => {
     }
   });
 
+  test("an Undo of a move that put the words on the arrow brings them back beside it, to their place there, when the person rewrote them since", async () => {
+    const t = setup();
+    const made = await t.canvas.apply(THREAD, agent("a"), 0, [
+      { add: "box", text: "Client", at: [0, 0] },
+      { add: "box", text: "Payments", at: [0, 220] },
+      { connect: "Client", to: "Payments", label: "sends key" },
+    ]);
+    expect(made.ok).toBe(true);
+    const label = () => readCanvasScene(t.dir, THREAD).elements.find((e) => e.type === "text" && !e.isDeleted && /key/.test(e.originalText ?? e.text ?? ""))!;
+    const before = label();
+    expect(before.containerId ?? null).toBeNull();
+    const moved = await t.canvas.apply(THREAD, agent("a"), made.rev, [{ move: "Payments", at: [0, 1400] }]);
+    expect(moved.ok).toBe(true);
+    expect(label().containerId).toBeTruthy();
+    t.person("sends key", "sends the key (mine)");
+    const path = `/api/inbox/threads/${THREAD}/canvas/undo`;
+    const res = await t.canvas.route(new Request(`http://localhost${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rev: moved.rev }) }), path);
+    expect(res!.status).toBe(200);
+    const after = label();
+    // The person's words stay; the place goes back with the words beside the arrow, not left at the long arrow's middle.
+    expect([after.originalText, after.containerId ?? null, after.x, after.y]).toEqual(["sends the key (mine)", null, before.x, before.y]);
+    const scene = readCanvasScene(t.dir, THREAD);
+    expect(thingsOf(scene).find((x) => x.kind === "arrow")?.words).toBe("sends the key (mine)");
+  });
+
   test("a compressed save that unpacks past the cap is refused, not held in memory", async () => {
     const t = setup();
     const bomb = gzipSync(Buffer.alloc(80 * 1024 * 1024, 32));

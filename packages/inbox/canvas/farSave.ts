@@ -156,3 +156,15 @@ export function heldEnd(entry: OutboxView | undefined, machine: Pick<MachineView
   const named = machine ?? (entry.machine_name ? { name: entry.machine_name, state: 'offline' as const } : null);
   return { landed: false, words: outboxLine(entry, named)?.text ?? `Not delivered to ${named?.name ?? 'the other machine'}.` };
 }
+
+/**
+ * The rev a board counts as drawn after the answer to its save or Undo (`have`: the one it counts now). With the canvas
+ * in it, the answer's rev. Without (a replay of an answer that was lost: the door's command log keeps no drawing), the
+ * board stays at `have` and is read (`read`), so the frame or read at the answer's rev is taken, not skipped as old.
+ */
+export function answerRev(have: number, answer: { rev?: unknown; scene?: unknown } | null): { rev: number; read: boolean } {
+  const rev = answer && Number.isInteger(answer.rev) ? (answer.rev as number) : null;
+  if (rev === null || rev <= have) return { rev: have, read: false };
+  const scene = answer?.scene as { elements?: unknown } | undefined;
+  return scene && Array.isArray(scene.elements) ? { rev, read: false } : { rev: have, read: true };
+}

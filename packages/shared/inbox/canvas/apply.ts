@@ -178,6 +178,8 @@ interface Work {
   notes: string[];
   /** The things of the scene as it is now, read once and again only after a change (reading them costs time on a large canvas). */
   things: Thing[] | null;
+  /** Box tests the search for bowed routes has made in this change (`ROUTE_BUDGET`). */
+  routeSpent: number;
 }
 
 function thingsNow(work: Work): Thing[] {
@@ -671,13 +673,15 @@ function legShown(on: Partial<CanvasElement>, at: [number, number], size: { w: n
 }
 
 /**
- * The most box tests the search for a bowed route may make for one connection. Each spot it tries tests the label
- * against every thing and each of the ~128 pieces of the bow against every other thing, so on a crowded board (a large
- * mermaid import) a search that finds no spot made billions and held the Inbox for seconds per arrow. Past this it
- * stops, and the arrow keeps straight with its words beside it: what it gets when no spot is found. A board of 20
- * things spends about 3,000 a spot at most, so the nearest several hundred spots are still tried.
+ * The most box tests the search for a bowed route may make in one change (one `--do`, every connection, set and
+ * rerouted arrow in it together: `Work.routeSpent`). Each spot it tries tests the label against every thing and each of
+ * the ~128 pieces of the bow against every other thing, so on a crowded board (a large mermaid import) a search that
+ * finds no spot made billions and held the Inbox for seconds per arrow, and even a bound per arrow held it for seconds
+ * over 200 arrows. Past this it stops, checked at every test, and each arrow left keeps straight with its words beside
+ * it: what it gets when no spot is found. A board of 20 things spends about 3,000 a spot at most, so the nearest
+ * thousand or so spots are still tried, across the change.
  */
-const ROUTE_BUDGET = 2_000_000;
+const ROUTE_BUDGET = 4_000_000;
 
 interface Routed {
   on: Partial<CanvasElement>;
@@ -699,16 +703,17 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   if (!words) return { on: straight, beside: false };
   const own = labelOfArrow(work, arrow);
   const taken = obstacles(work, new Set([arrow.id, ...(own ? [own.id] : [])]));
-  // Box tests made so far by the search below (`ROUTE_BUDGET`).
-  let spent = 0;
+  // Every box test the search below makes counts against the change's budget; one past it ends the search at once (it
+  // reads as not clear, and the next spot stops it). The straight arrow's own check is not cut short.
+  const spend = () => ++work.routeSpent > ROUTE_BUDGET;
   // Does the label, as large as it will be on this route, lie clear of every thing when centred here?
-  const free = (c: [number, number], on: Partial<CanvasElement>) => {
+  const free = (c: [number, number], on: Partial<CanvasElement>, capped: boolean) => {
     const size = labelSize({ ...arrow, ...on } as CanvasElement, words);
-    return !taken.some((o) => (spent++, boxesOverlap(o, { x: c[0] - size.w / 2, y: c[1] - size.h / 2, w: size.w, h: size.h }, 8)));
+    return !taken.some((o) => (spend() && capped) || boxesOverlap(o, { x: c[0] - size.w / 2, y: c[1] - size.h / 2, w: size.w, h: size.h }, 8));
   };
   const shows = (c: [number, number], on: Partial<CanvasElement>) => legShown({ ...arrow, ...on }, c, labelReach({ ...arrow, ...on } as CanvasElement, words)) >= LEG_SHOWN;
   const mid = midOf({ ...arrow, ...straight } as CanvasElement);
-  if (free(mid, straight) && shows(mid, straight)) return { on: straight, beside: false };
+  if (free(mid, straight, false) && shows(mid, straight)) return { on: straight, beside: false };
   if (!shows(mid, straight)) return { on: straight, beside: true };
   const others = taken.filter((o) => !sameBox(o, from) && !sameBox(o, to));
   // Every spot around the middle, nearest first: the first where the label lies on nothing and the bow runs over nothing.
@@ -726,16 +731,16 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   for (let dy = -600; dy <= 600; dy += 20) for (let dx = -600; dx <= 600; dx += 20) if (dx !== 0 || dy !== 0) spots.push([dx, dy]);
   spots.sort((a, b) => beside(a) - beside(b) || Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
   for (const [dx, dy] of spots) {
-    if (spent > ROUTE_BUDGET) break;
+    if (work.routeSpent > ROUTE_BUDGET) break;
     const via: [number, number] = [mid[0] + dx, mid[1] + dy];
     const bowed = route(arrow, from, to, via);
-    if (!free(via, bowed) || !shows(via, bowed)) continue;
+    if (!free(via, bowed, true) || !shows(via, bowed)) continue;
     // The curve as drawn runs over no other thing, and never back through either of the two it joins.
     const path = drawnPath({ ...arrow, ...bowed });
     let clear = true;
     for (let i = 1; i < path.length && clear; i++) {
       const piece: Segment = [path[i - 1]![0], path[i - 1]![1], path[i]![0], path[i]![1]];
-      clear = !others.some((o) => (spent++, crosses(piece, o, 4))) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
+      clear = !others.some((o) => spend() || crosses(piece, o, 4)) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
     }
     if (clear) return { on: bowed, beside: false };
   }
@@ -1276,7 +1281,7 @@ export function mermaidTexts(ops: unknown): string[] {
 
 export function applyOps(scene: CanvasScene, ops: unknown, ctx: ApplyContext): ApplyResult {
   const copy: CanvasScene = { ...scene, elements: scene.elements.map((e) => ({ ...e })) };
-  const work: Work = { scene: copy, ctx, touched: new Set(), added: new Set(), direct: new Set(), original: new Set(scene.elements.map((e) => e.id)), rand: ctx.random ?? Math.random, notes: [], things: null };
+  const work: Work = { scene: copy, ctx, touched: new Set(), added: new Set(), direct: new Set(), original: new Set(scene.elements.map((e) => e.id)), rand: ctx.random ?? Math.random, notes: [], things: null, routeSpent: 0 };
   const done: string[] = [];
   const errors: string[] = [];
   const listed = new Set<string>();
