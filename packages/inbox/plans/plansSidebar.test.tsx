@@ -172,7 +172,7 @@ test.skipIf(!hasDom)('a window already open follows `plannotator plans` live: on
 
 test.skipIf(!hasDom)('`plannotator plans` with a window open: the show frame names the Plans page for that window, never a thread', () => {
   const heard: [string, string, string | undefined][] = [];
-  const handlers = { onRecord: () => {}, onStatus: () => {}, onShow: (thread: string, target: string, page?: 'plans') => void heard.push([thread, target, page]) };
+  const handlers = { onRecord: () => {}, onStatus: () => {}, onShow: (thread: string, target: string, page?: 'plans' | 'reviews') => void heard.push([thread, target, page]) };
   dispatchInboxFrame({ name: 'show', id: null, data: JSON.stringify({ page: 'plans', window: 'w1' }) }, handlers);
   dispatchInboxFrame({ name: 'show', id: null, data: JSON.stringify({ page: 'elsewhere', window: 'w1' }) }, handlers);
   dispatchInboxFrame({ name: 'show', id: null, data: JSON.stringify({ thread_id: 'thr_1', window: 'w1' }) }, handlers);
@@ -200,7 +200,7 @@ test.skipIf(!hasDom)('off, Plans is never kept in the cookie; the save sends the
     // Plans on: its row is part of the layout saved and of the cookie.
     setPlansOn(true);
     await writeSidebarLayout({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['copy-prompt'] });
-    expect(saved.at(-1)!.top.indexOf('plans')).toBe(saved.at(-1)!.top.indexOf('inbox') + 1);
+    expect(saved.at(-1)!.top.indexOf('plans')).toBe(INBOX_SIDEBAR_DEFAULT.top.indexOf('plans'));
     expect(cookie.get(SIDEBAR_LAYOUT_COOKIE)).toContain('plans');
   } finally {
     setPlansOn(false);
