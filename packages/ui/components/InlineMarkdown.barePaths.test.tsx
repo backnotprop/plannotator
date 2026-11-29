@@ -30,12 +30,12 @@ const wrap: BarePathWrap = {
   ),
 };
 
-async function draw(text: string, withHost: boolean, githubRepo?: string, using: BarePathWrap = wrap): Promise<HTMLElement> {
+async function draw(text: string, withHost: boolean, githubRepo?: string, pathWrap: BarePathWrap = wrap): Promise<HTMLElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(withHost ? <BarePathContext.Provider value={using}><InlineMarkdown text={text} githubRepo={githubRepo} /></BarePathContext.Provider> : <InlineMarkdown text={text} githubRepo={githubRepo} />);
+    root.render(withHost ? <BarePathContext.Provider value={pathWrap}><InlineMarkdown text={text} githubRepo={githubRepo} /></BarePathContext.Provider> : <InlineMarkdown text={text} githubRepo={githubRepo} />);
   });
   return host;
 }
