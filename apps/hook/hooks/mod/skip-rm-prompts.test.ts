@@ -484,7 +484,6 @@ describe('the debug log', () => {
       [{ settings: { hooks: { PermissionRequest: [{ matcher: 'Bash', hooks: command('notify') }] } } }, /left to the dialog: a PermissionRequest hook in the settings/],
       [{ settings: enabling('plannotator@plannotator', 'notify@tools'), env: { CLAUDE_CONFIG_DIR: world.configDir } }, /left to the dialog: the enabled plugin notify@tools has a PermissionRequest hook/],
       [{ settings: enabling('ghost@builtin'), env: { CLAUDE_CONFIG_DIR: world.configDir } }, /left to the dialog: the enabled plugin ghost@builtin is not in the plugin registry/],
-      [{ mode: 'default' }, /left to the dialog: not in bypass permissions mode/],
       [{ verdict: { ...RM_ASK, hook: 'PreToolUse' } }, /left to the dialog: not a removal-check ask alone/],
     ]
     for (const [options, expected] of cases) {
@@ -492,6 +491,17 @@ describe('the debug log', () => {
       expect(await removalPrompt({ variable: '1', ...options, env: { PLANNOTATOR_MOD_DEBUG: '1', ...options.env }, ran })).toEqual(BENEATH)
       await settle()
       expect(lines(ran).at(-1)).toMatch(expected)
+    }
+  })
+
+  // #4051: outside bypass mode the mod's Bash permission hook is never selected, so a guard has nothing of ours to
+  // report skipped there; the prompt goes to the dialog and only the call's Bash ask is logged.
+  test('a prompt outside bypass mode never reaches the mod: only its Bash ask is logged', async () => {
+    for (const mode of ['default', 'acceptEdits', 'auto']) {
+      const ran: string[] = []
+      expect(await removalPrompt({ variable: '1', mode, env: { PLANNOTATOR_MOD_DEBUG: '1' }, ran })).toEqual(BENEATH)
+      await settle()
+      expect(lines(ran).map((line) => line.includes(' removal prompt ('))).toEqual([false])
     }
   })
 })

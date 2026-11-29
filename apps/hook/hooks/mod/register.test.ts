@@ -51,14 +51,28 @@ describe('no classic hook for the session name', () => {
 // selected for. Unmatched, that was the first permission prompt of any tool in
 // every session. Matched on ExitPlanMode, the engine selects it for plan
 // approvals alone, which the approval record plan.ts writes answers; the one
-// other is matched on Bash, for the removal prompts the
+// other is matched on Bash in bypass mode, for the removal prompts the
 // CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS variable waives
-// (skip-rm-prompts.ts).
+// (skip-rm-prompts.ts). #4051: matched on Bash alone, it was selected for every
+// Bash permission prompt, the most common one, and the line came back.
 describe('classic.PermissionRequest registration', () => {
-  test('is matched on ExitPlanMode and on Bash, never on every tool', () => {
-    const hooks = registrations().filter((hook) => hook.event === 'classic.PermissionRequest')
+  const hooks = () => registrations().filter((hook) => hook.event === 'classic.PermissionRequest')
+  /** The hooks the engine selects for a prompt: those whose every matcher key equals the prompt's. */
+  const selectedFor = (prompt: Record<string, unknown>) =>
+    hooks().filter((hook) => Object.entries((hook.matcher ?? {}) as Record<string, unknown>).every(([key, want]) => prompt[key] === want))
 
-    expect(hooks.map((hook) => hook.matcher)).toEqual([{ tool_name: PLAN_TOOL }, { tool_name: 'Bash' }])
+  test('a Bash permission prompt outside bypass mode selects none of them', () => {
+    for (const permission_mode of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', undefined]) {
+      expect(selectedFor({ tool_name: 'Bash', permission_mode, tool_input: { command: 'npm test' } })).toEqual([])
+      expect(selectedFor({ tool_name: 'Read', permission_mode, tool_input: { file_path: '/work/a.ts' } })).toEqual([])
+    }
+  })
+
+  test('a plan approval selects the plan hook in every mode; a removal prompt in bypass mode selects the Bash one', () => {
+    for (const permission_mode of ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', undefined]) {
+      expect(selectedFor({ tool_name: PLAN_TOOL, permission_mode, tool_input: { plan: '# Plan' } }).map((hook) => hook.matcher)).toEqual([{ tool_name: PLAN_TOOL }])
+    }
+    expect(selectedFor({ tool_name: 'Bash', permission_mode: 'bypassPermissions', tool_input: { command: 'rm -rf logs/*' } })).toHaveLength(1)
     expect(PLAN_TOOL).toBe('ExitPlanMode')
   })
 

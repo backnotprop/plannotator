@@ -1499,7 +1499,10 @@ export function register(on: On) {
     return false
   }
 
-  on('classic.PermissionRequest', { tool_name: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
+  // Matched on bypass mode too (#4051): answerRemovalPrompt answers nothing
+  // outside it, and a hook selected for every Bash prompt brought back #2159's
+  // "its classic.PermissionRequest hook was skipped" line under a guard.
+  on('classic.PermissionRequest', { tool_name: SHELL_TOOL, permission_mode: 'bypassPermissions' }, async ($: Engine, e: any, next: Next) => {
     if (!allowed || e.tool_name !== SHELL_TOOL) return next(e)
     let why = ''
     const decision = await answerRemovalPrompt(e, removalAsks, {

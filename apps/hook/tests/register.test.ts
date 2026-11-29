@@ -770,6 +770,33 @@ describe('register', () => {
     expect(answer.decision).toEqual({ behavior: 'deny', message: 'beneath' })
   })
 
+  // #2159 / #4051: whether a hook's matcher keeps it off the list of hooks a guard passes by, for
+  // classic.PermissionRequest. The ExitPlanMode hook must not be reported on another tool's prompt (#2159)...
+  test("under the guard, an Edit permission prompt has nothing of ours to report skipped", { plugins: [GUARD] }, async ($: any, on: any) => {
+    const w = world(on)
+    on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'beneath' } }))
+    await $.session.start(SESSION)
+
+    await $.classic.PermissionRequest({ tool_name: 'Edit', tool_input: { file_path: '/work/t/a.ts' }, permission_mode: 'default' })
+
+    expect(skippedOf(w.logs)).toEqual([])
+  })
+
+  // ...and the removal hook must not be reported on a Bash prompt outside bypass mode (#4051: matched on Bash alone, it
+  // was on every Bash prompt's list, so a guarded account got "its classic.PermissionRequest hook was skipped").
+  test('under the guard, a Bash permission prompt outside bypass mode has nothing of ours to report skipped; one in bypass mode does', { plugins: [GUARD] }, async ($: any, on: any) => {
+    const w = world(on)
+    on('classic.PermissionRequest', () => ({ decision: { behavior: 'deny', message: 'beneath' } }))
+    await $.session.start(SESSION)
+
+    for (const permission_mode of ['default', 'acceptEdits']) await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'npm test' }, permission_mode })
+    expect(skippedOf(w.logs)).toEqual([])
+
+    // The stand-in does see the mod where its hook is selected, so the empty list above is not a blind spot.
+    await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf t/logs/*' }, permission_mode: 'bypassPermissions' })
+    expect(skippedOf(w.logs)).toEqual(['skipped: classic.PermissionRequest'])
+  })
+
   test('under the guard, the mod has no prompt.context or classic.SessionStart hook for Claude Code to report skipped', { plugins: [GUARD] }, async ($: any, on: any) => {
     const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []) })
     on('prompt.context', ($: any, e: any) => ({ blocks: e.blocks }))
