@@ -1005,7 +1005,8 @@ async function changedClosedReopened() {
   await closeBox();
   await closeAndOpen();
   await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
-  await waitFor(() => expect(document.activeElement).toBe(popoverBox()));
+  // A boolean, not the two elements: a failed try would print both whole trees (it waits for the box's own focus).
+  await waitFor(() => expect(document.activeElement === popoverBox()).toBe(true));
   await press(popoverBox()!);
   await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
   expect(posts.length).toBe(2);
@@ -1035,6 +1036,101 @@ test.skipIf(!hasDom)('threads side by side: another pane never takes this pane\'
     await act(async () => besideRoot.unmount());
     beside.remove();
   }
+});
+
+/** As on a touch screen: the comment boxes opened while `run` runs never take focus. */
+async function withoutFocus(run: () => Promise<void>) {
+  const proto = HTMLTextAreaElement.prototype as unknown as Record<string, unknown>;
+  const had = Object.getOwnPropertyDescriptor(proto, 'focus');
+  Object.defineProperty(proto, 'focus', { value: noop, configurable: true, writable: true });
+  try {
+    await run();
+  } finally {
+    if (had) Object.defineProperty(proto, 'focus', had);
+    else delete proto.focus;
+  }
+}
+/** A tap on the open comment box's Save (a touch: the press, then the click), its text never touched. */
+async function tapSave() {
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[data-comment-popover] button')].find((b) => /^(Save|Add)$/.test(b.textContent?.trim() ?? ''))!;
+  const Ctor = (globalThis as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent;
+  await act(async () => {
+    save.dispatchEvent(new Ctor('pointerdown', { bubbles: true, cancelable: true, button: 0, ...(Ctor !== MouseEvent ? { pointerId: 1, pointerType: 'touch' } : {}) } as MouseEventInit));
+    save.click();
+  });
+  await settle();
+  await settle();
+}
+
+test.skipIf(!hasDom)('on a touch screen: a held comment\'s own box on selected words changed, closed, opened again without focus and its Save tapped: the words replace it and one comment lands', async () => {
+  const phrase = 'Partial refunds stay out of v1.';
+  await mount();
+  await commentOnPhrase(phrase);
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await closeBox();
+  await withoutFocus(async () => {
+    await commentOnPhrase(phrase);
+    await settle();
+    expect(popoverBox()!.value).toBe(OTHER);
+    expect(document.activeElement === popoverBox()).toBe(false);
+    await tapSave();
+  });
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  await landAll();
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+});
+
+// Whether another box took focus meanwhile (before or after the landing) is not seen, so it changes nothing.
+for (const between of ['no other box', 'another box focused before it lands', 'another box focused after it lands'] as const) {
+  test.skipIf(!hasDom)(`file-level comment held, its box closed, it lands (${between}): Global comment shows its words, and pressed unchanged it is that comment written again with the same words, one comment`, async () => {
+    await mount();
+    await holdGlobal(WORDS);
+    await closeBox();
+    const another = async () => {
+      await commentOnPhrase('Partial refunds stay out of v1.');
+      await act(async () => popoverBox()!.focus());
+      await closeBox();
+    };
+    if (between === 'another box focused before it lands') await another();
+    await landAll();
+    await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+    if (between === 'another box focused after it lands') await another();
+    await openGlobal();
+    expect(popoverBox()!.value).toBe(WORDS);
+    await waitFor(() => expect(document.activeElement === popoverBox()).toBe(true));
+    online = true;
+    await press(popoverBox()!);
+    await waitFor(() => expect(popoverBox()).toBeNull());
+    expect(posts.length).toBe(2);
+    expect(idOf(1)).toBe(idOf(0));
+    expect(laptopWords()).toEqual(['Five is fine.', WORDS].sort());
+    await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  });
+}
+
+test.skipIf(!hasDom)('file-level comment held, its box closed; a box on selected words opened again holding its own other words, emptied and closed: it never took the held comment\'s place, so Global comment is still its own', async () => {
+  const phrase = 'Partial refunds stay out of v1.';
+  await mount();
+  await holdGlobal(WORDS);
+  await closeBox();
+  await commentOnPhrase(phrase);
+  await type(popoverBox()!, THIRD);
+  await closeBox();
+  await emptyKept(() => commentOnPhrase(phrase), THIRD);
+  await openGlobal();
+  expect(popoverBox()!.value).toBe(WORDS);
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
 });
 
 const EIGHT = 'Make it eight for big accounts.';

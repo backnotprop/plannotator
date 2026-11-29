@@ -64,7 +64,7 @@ import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
 import type { RowSave } from '../heldRowComment';
-import { useHeldFileComments } from '../heldFileComment';
+import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
 import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
@@ -2035,10 +2035,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
   }, []);
-  /** A comment popover box focused, typed in or pressed through the pane's own tree is the pane's. */
+  /** A comment popover box focused, typed in or pressed (its Save tapped too) through the pane's own tree is the pane's. */
   const claimBox = (event: React.SyntheticEvent) => {
-    const area = event.target;
-    if (area instanceof HTMLTextAreaElement && area.closest('[data-comment-popover], [data-diagram-composer]')) ownBoxes.current.add(area);
+    const area = claimedBox(event.target);
+    if (area) ownBoxes.current.add(area);
   };
   // Escape typed in a diagram part's box, or in a comment's edit box holding changed words, would throw the words
   // away: they wait as the file's draft instead, as every other box keeps them (its Cancel still discards).

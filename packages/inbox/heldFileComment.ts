@@ -66,6 +66,14 @@ const leftBoxes = new Map<string, { id: string; on: string; words: string }[]>()
 export function forgetLeftBoxes(): void {
   leftBoxes.clear();
 }
+/**
+ * The comment box an event in the pane's tree is in (AttachmentPane.tsx `claimBox`): a box focused or typed in, or
+ * any press inside a comment popover (a touch screen opens one without focus, and its Save is tapped straight away).
+ */
+export function claimedBox(target: EventTarget | null): HTMLTextAreaElement | null {
+  if (target instanceof HTMLTextAreaElement) return target.closest('[data-comment-popover], [data-diagram-composer]') ? target : null;
+  return (target instanceof Element ? target.closest('[data-comment-popover]')?.querySelector('textarea') : null) ?? null;
+}
 
 /** The pane's file comments on their way to another computer (AttachmentPane.tsx `save`). */
 export function useHeldFileComments(pane: Pane) {
@@ -76,7 +84,10 @@ export function useHeldFileComments(pane: Pane) {
   // own box kept as it closed unpressed (`leftBoxes`). Any other box the person opens is never one.
   const own = useRef(new Map<HTMLTextAreaElement, { id: string; on: string; file: string }>());
   const bound = useRef(new WeakSet<FileCommentDraft>());
-  /** Own boxes gone from the page unpressed (all of them: the pane goes) leave their words in `leftBoxes`; empty ones nothing. */
+  /**
+   * Own boxes gone from the page unpressed (all of them: the pane goes) leave their words in `leftBoxes`; empty ones
+   * nothing. Swept before `leftBoxes` is read (a focus, a press; the landing never reads it), so when is not seen.
+   */
   const closed = (all = false) => {
     for (const [area, of] of own.current) {
       if (area.isConnected && !all) continue;
@@ -86,8 +97,9 @@ export function useHeldFileComments(pane: Pane) {
       leftBoxes.set(of.file, words === '' ? rest : [...rest, { id: of.id, on: of.on, words }]);
     }
   };
-  // Bound as it takes focus (it focuses itself as it opens; no typing without it), once the pane has claimed it.
-  const take = (area: HTMLTextAreaElement) => {
+  // Bound as it takes focus (it focuses itself as it opens; no typing without it), once the pane has claimed it, or
+  // as it is pressed (`on`: what the press is on) when it never took focus.
+  const take = (area: HTMLTextAreaElement, on?: string) => {
     const p = live.current;
     if (own.current.has(area) || !area.matches('[data-comment-popover] textarea') || !p.ownsBox(area)) return;
     closed();
@@ -96,17 +108,17 @@ export function useHeldFileComments(pane: Pane) {
     if (words === '' || (held.length === 0 && !leftBoxes.has(p.file))) return;
     let of: { id: string; on: string } | undefined;
     for (const { draft } of p.reopening.current) {
-      const one = draft.kind === 'comment' && !bound.current.has(draft) && (draft.annotation.text ?? '').trim() === words ? held.find((kept) => draftIs(draft, kept.row)) : undefined;
+      const one = draft.kind === 'comment' && !bound.current.has(draft) && (draft.annotation.text ?? '').trim() === words ? held.find((kept) => draftIs(draft, kept.row) && (on === undefined || kept.row.on === on)) : undefined;
       if (!one) continue;
       bound.current.add(draft);
       of = { id: one.annotation.id, on: one.row.on! };
       break;
     }
-    of ??= leftBoxes.get(p.file)?.find((one) => one.words === words && (held.some((kept) => kept.annotation.id === one.id) || p.listed.some((listed) => listed.id === one.id)));
+    of ??= leftBoxes.get(p.file)?.find((one) => one.words === words && (on === undefined || one.on === on) && (held.some((kept) => kept.annotation.id === one.id) || p.listed.some((listed) => listed.id === one.id)));
     if (!of) return;
-    const { id, on } = of;
-    leftBoxes.set(p.file, (leftBoxes.get(p.file) ?? []).filter((one) => one.on !== on));
-    own.current.set(area, { id, on, file: p.file });
+    const { id, on: thing } = of;
+    leftBoxes.set(p.file, (leftBoxes.get(p.file) ?? []).filter((one) => one.on !== thing));
+    own.current.set(area, { id, on: thing, file: p.file });
   };
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
@@ -142,14 +154,12 @@ export function useHeldFileComments(pane: Pane) {
         } finally {
           p.capturing.current = null;
         }
-        // An own box closed holding exactly it is spent too (as one open is pressed above).
-        const left = leftBoxes.get(file);
-        if (left) leftBoxes.set(file, left.filter((one) => !(one.id === landed.annotation.id && one.words === landed.row.text.trim())));
         // The mark each closed box's "save" drew goes; a box on something else with the same words opens again.
         for (const draft of caught) if (draft.kind === 'comment') p.viewer.current?.removeHighlight(draft.annotation.id);
         const other = caught.filter((draft) => draft.kind !== 'row' && !draftIs(draft, landed.row));
         if (other.length > 0) p.putBack(other, true);
-        // Its own box, if it still holds other words, stays its own: their press edits the listed comment (`write`).
+        // Its own box, if it still holds other words, stays its own: their press edits the listed comment (`write`). So
+        // does one closed unpressed (`leftBoxes`), whatever its words: a box opening with them edits it while it is listed.
         if (!isEdit(landed)) p.viewer.current?.applySharedAnnotations([landed.annotation]);
       }),
     [],
@@ -171,6 +181,8 @@ export function useHeldFileComments(pane: Pane) {
       const held = fileOnes(p.file).filter((one) => one.row.on === on);
       const same = held.filter((one) => one.row.text.trim() === text.trim() && (pictures(annotation) === '' || pictures(annotation) === pictures(one.annotation))).pop();
       closed();
+      // A box of the pane's on this thing that never took focus (a touch screen opens one without it) is matched now.
+      for (const area of document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')) if (area.value.trim() === text.trim()) take(area, on);
       // The press came from a held comment's own box: the pane's one on the page that holds exactly the pressed words.
       const pressed = [...own.current].find(([one, of]) => of.on === on && one.value.trim() === text.trim() && p.ownsBox(one));
       const box = pressed?.[1];
