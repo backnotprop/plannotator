@@ -14,19 +14,16 @@ export type ParentOf = (sessionID: string) => Promise<unknown>;
 
 async function openCodeRootOff(sessionID: string | undefined, parentOf: ParentOf): Promise<"turned" | "started" | null> {
   if (!sessionID || !anyInboxSessionOff()) return null;
-  const seen = new Set<string>();
-  let current = sessionID;
-  for (let depth = 0; depth < 16 && !seen.has(current); depth++) {
+  const chain: string[] = [];
+  let current: string | undefined = sessionID;
+  while (current && chain.length < 16 && !chain.includes(current)) {
     if (isInboxSessionTurnedOff(current)) return inboxStartedOff(current) ? "started" : "turned";
-    seen.add(current);
+    chain.push(current);
     const parent = await parentOf(current).catch(() => undefined);
-    if (typeof parent !== "string" || !parent) {
-      if (inboxStartedOff(current)) return "started";
-      markInboxSessionOn(sessionID);
-      return null;
-    }
-    current = parent;
+    current = typeof parent === "string" && parent ? parent : undefined;
   }
+  if (chain.every((id) => inboxStartedOff(id))) return "started";
+  markInboxSessionOn(sessionID);
   return null;
 }
 

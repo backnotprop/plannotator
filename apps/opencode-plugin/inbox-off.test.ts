@@ -44,3 +44,15 @@ test("PLANNOTATOR_INBOX=off: every session and its subagents start off with no I
   setInboxSessionOff("ses_root", true);
   expect(await openCode1ReminderLine("ses_sub2", parentOf, () => "the reminder")).toBe(INBOX_OFF_AGENT_TEXT);
 });
+
+test("PLANNOTATOR_INBOX=off: on typed inside a subagent lifts it for that subagent and its own subagents, not for the root", async () => {
+  delete (globalThis as Record<symbol, unknown>)[START_OFF];
+  readInboxStartOff({ PLANNOTATOR_INBOX: "off" });
+  setInboxSessionOff("ses_sub1", false);
+  expect(await openCodeRootInboxOff("ses_sub1", parentOf)).toBe(false);
+  expect(await openCodeRootInboxOff("ses_sub2", parentOf)).toBe(false);
+  expect(isInboxSessionOff("ses_sub2")).toBe(false);
+  expect(await openCodeRootInboxOff("ses_root", parentOf)).toBe(true);
+  setInboxSessionOff("ses_root", true);
+  expect(await openCode1ReminderLine("ses_sub2", parentOf, () => "the reminder")).toBeNull();
+});

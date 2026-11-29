@@ -395,9 +395,9 @@ let allowed: Allowed | null = null
 /** session.start has decided whether the mod runs (`allowed`) in this module. */
 let modDecided = false
 /**
- * The Inbox tools registered as `plannotator_inbox` at the first session.start
- * (fixed for the process: the tool list is part of Claude's prompt); null: no
- * Inbox connection.
+ * The Inbox tools registered as `plannotator_inbox` at the first session.start,
+ * or at `/plannotator-inbox on` in a session started with the Inbox off
+ * (PLANNOTATOR_INBOX); null: no Inbox connection.
  */
 let inboxTools: readonly InboxToolInfo[] | null = null
 /** `mcp__<plugin server>__plannotator_inbox` as the engine registered it; null until then. */
@@ -511,9 +511,8 @@ async function noteSessionOff($: Engine, instance: PlannotatorMod, off: boolean)
 
 async function answerInboxOff($: Engine, instance: PlannotatorMod, word: 'off' | 'on'): Promise<{ text: string; context: string[] }> {
   if (inboxSilent()) {
-    if (word === 'off') return { text: INBOX_OFF_NOTICE, context: [] }
+    if (word === 'off' || !(await registerSilentInboxTool($))) return { text: INBOX_OFF_NOTICE, context: [] }
     endInboxSilence()
-    await registerSilentInboxTool($)
   }
   const sentence = word === 'off' ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT
   const state = inboxOffState()
@@ -1169,10 +1168,13 @@ async function registerInboxSpec($: Engine, spec: NonNullable<ReturnType<typeof 
   }
 }
 
-async function registerSilentInboxTool($: Engine): Promise<void> {
+async function registerSilentInboxTool($: Engine): Promise<boolean> {
   const spec = silentInboxSpec
+  if (!spec || !inboxTools) return false
+  await registerInboxSpec($, spec, inboxTools)
+  if (!inboxToolName) return false
   silentInboxSpec = null
-  if (spec && inboxTools) await registerInboxSpec($, spec, inboxTools)
+  return true
 }
 
 /** A tool call's arguments: the event minus the keys the engine reserves (and `requestMeta`, which a hook may set). */
@@ -1238,7 +1240,7 @@ export function register(on: On) {
     // A headless session keeps the `/plannotator-*` skills: their CLI waits for the decision inside the run.
     if (allowed.reviews) await registerCommands($)
     // Decided once per process, here: the tool list is part of Claude's
-    // prompt, so it never changes under a running session.
+    // prompt, so this tool never changes under a running session.
     if (allowed.agentTool) await registerTool($)
     void checkedIn.then((reloaded) => {
       if (!reloaded || !allowed) return
@@ -1344,7 +1346,7 @@ export function register(on: On) {
     // which shows the text and drops `context` (2.1.287 through 2.1.312): the
     // person gets the address, the model no briefing. The installer's skill
     // holds the name, so a queued command takes the normal path.
-    if (!isModCommand(name)) return await instance.openInbox(inboxToolName)
+    if (!isModCommand(name)) return await instance.openInbox(inboxToolName, !inboxSilent())
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
     return { text }

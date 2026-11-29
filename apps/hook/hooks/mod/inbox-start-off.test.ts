@@ -18,7 +18,7 @@ async function freshHooks(name: string) {
   return (event: string) => held.get(event)!
 }
 
-function engineOver(env: Record<string, string>) {
+function engineOver(env: Record<string, string>, options: { refuseInboxTool?: boolean } = {}) {
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
@@ -27,6 +27,7 @@ function engineOver(env: Record<string, string>) {
   const timers = new Set<{ ms: number; fn: () => void; due: number }>()
   let clock = 1_000_000
   const world = {
+    sessionId: 'sess-start-off',
     tools: [] as string[],
     envSet: new Map<string, string | undefined>(),
     polls: [] as Record<string, unknown>[],
@@ -59,7 +60,7 @@ function engineOver(env: Record<string, string>) {
         stat: async () => null,
       },
       session: {
-        id: async () => 'sess-start-off',
+        id: async () => world.sessionId,
         cwd: async () => '/home/me/src/app',
         root: async () => '/home/me/src/app',
         messages: async () => [],
@@ -82,7 +83,7 @@ function engineOver(env: Record<string, string>) {
         },
       },
       store: { get: async () => undefined, set: async () => undefined },
-      process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      process: { run: async () => ({ exitCode: 0, stdout: 'Plannotator Inbox: http://127.0.0.1:4100/\n', stderr: '' }) },
       http: {
         fetch: async (url: string, init: { body?: string }) => {
           if (url.endsWith('/api/inbox/bridge/poll')) world.polls.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>)
@@ -91,6 +92,7 @@ function engineOver(env: Record<string, string>) {
       },
       tool: {
         register: async (spec: { name: string }) => {
+          if (options.refuseInboxTool && spec.name === INBOX_TOOL) throw new Error('no tool registrar here')
           world.tools.push(spec.name)
           return { tool: `mcp__plugin_plannotator__${spec.name}` }
         },
@@ -162,6 +164,43 @@ describe('PLANNOTATOR_INBOX=off: a Claude Code session that starts with the Inbo
     await world.tick(4)
     expect(world.polls.at(-1)?.[INBOX_OFF_POLL_FIELD]).toBe(false)
     await reloaded('session.end')(world.$, {}, pass)
+  })
+
+  test('while silent: /clear keeps it silent, a bare /plannotator-inbox opens the Inbox without briefing the agent', async () => {
+    const hook = await freshHooks('start-off-clear')
+    const world = engineOver({ PLANNOTATOR_INBOX: 'off' })
+    await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    await prompt(hook, world, 'Refactor the handler.')
+    world.sessionId = 'sess-start-off-cleared'
+    await prompt(hook, world, 'Something else.')
+    await hook('session.compact')(world.$, { trigger: 'auto' }, pass)
+    const opened = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: '' }, pass)
+
+    expect(world.contexts).toEqual([null, null])
+    expect(inboxText(world.envSet.values())).toEqual([])
+    expect(opened.text).toContain('http://127.0.0.1:4100/')
+    expect(opened.context).toBeUndefined()
+    expect(world.tools).not.toContain(INBOX_TOOL)
+    await hook('session.end')(world.$, {}, pass)
+  })
+
+  test('on when the engine refuses the tool: the session stays silent and off, a later off still briefs nothing', async () => {
+    const hook = await freshHooks('start-off-refused')
+    const world = engineOver({ PLANNOTATOR_INBOX: 'off' }, { refuseInboxTool: true })
+    await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    const on = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: 'on' }, pass)
+    await prompt(hook, world, 'Go on.')
+    const off = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: 'off' }, pass)
+    world.polls.length = 0
+    await world.tick(4)
+
+    expect(on).toEqual({ text: INBOX_OFF_NOTICE, context: [] })
+    expect(off).toEqual({ text: INBOX_OFF_NOTICE, context: [] })
+    expect(world.contexts).toEqual([null])
+    expect(inboxText(world.envSet.values())).toEqual([])
+    expect(world.polls.length).toBeGreaterThan(0)
+    for (const poll of world.polls) expect(poll[INBOX_OFF_POLL_FIELD]).toBe(true)
+    await hook('session.end')(world.$, {}, pass)
   })
 
   test('without the setting the tool registers and the first prompt carries the reminder', async () => {
