@@ -315,6 +315,78 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     }
   })
 
+  // The Orca doorbell (#3869): the Inbox's mail woke the sleeping chat. The turn the chat got on a real Orca 1.4.282
+  // (`orca agent read` in the probe): Orca's banner, the body, and its reply line, which drew a Bash permission there.
+  const CHAT = '3540ecf3-47c3-4876-b825-81bf5d6b3595'
+  const DOORBELL_TURN = [
+    '──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────',
+    'Subject: Plannotator Inbox',
+    'Wake signal from the Plannotator Inbox. No reply needed.',
+    `[Reply: orca orchestration reply --id msg_c4911a551158 --from orca_session_id:${CHAT} --body "..."]`,
+    '─'.repeat(60),
+  ].join('\n')
+  /** The doorbell through the registered prompt.submit, as the chat's first event: the context the turn went in with. */
+  async function ringDoorbell(name: string, env: Record<string, string>, shared = machine()) {
+    const { hook, world } = await started(name, env, { shared })
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    await settle()
+    return { world, context }
+  }
+
+  test("Orca's doorbell: the waiting reply goes into the mail's own turn, once, with the note that the mail needs no answer through Orca", async () => {
+    const { world, context } = await ringDoorbell('orca-doorbell', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    // Last, after the conversation's first-prompt reminder.
+    const said = context.at(-1) ?? ''
+    expect(said.startsWith('The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.')).toBe(true)
+    expect(said).toContain(`Plannotator Inbox: ${REPLY.subject} (${REPLY.id})`)
+    expect(said).toContain(REPLY.body)
+    expect(said).not.toContain('End this turn now.')
+    expect(world.delivered).toEqual([REPLY.id])
+    // Never a second time as a turn of its own once the session idles.
+    await world.ticks(8)
+    expect(world.submits).toEqual([])
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  test("Orca's doorbell with nothing waiting any more (the person took it back): the note alone ends the turn, and nothing is delivered", async () => {
+    const shared = machine()
+    shared.replyWaiting = false
+    const { world, context } = await ringDoorbell('orca-doorbell-empty', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, shared)
+    expect(context.at(-1)).toBe('The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca. End this turn now.')
+    expect(context.filter((text) => text.includes('Orca mail'))).toHaveLength(1)
+    await world.ticks(8)
+    expect(world.submits).toEqual([])
+    expect(world.delivered).toEqual([])
+  })
+
+  test("Orca's doorbell the engine does not take in: the reply is given back and goes in as a turn of its own, once", async () => {
+    const { hook, world } = await started('orca-doorbell-dropped', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async () => ({ drop: 'the host has ended its input' }))
+    await settle()
+    expect(world.delivered).toEqual([])
+    await world.ticks(6)
+    expect(world.submits).toHaveLength(1)
+    expect(world.submits[0]).toContain(REPLY.body)
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  test('the same text outside an Orca chat (VS Code, no chat id) is a plain prompt: no note, and the reply goes in as a turn of its own', async () => {
+    for (const [name, env] of [
+      ['orca-doorbell-vscode', { ...PANEL, ORCA_AGENT_SESSION_ID: CHAT }],
+      ['orca-doorbell-no-chat', ORCA],
+    ] as const) {
+      const { world, context } = await ringDoorbell(name, env)
+      expect(context.some((text) => text.includes('Orca mail') || text.includes(REPLY.body))).toBe(false)
+      await world.ticks(6)
+      expect(world.submits).toHaveLength(1)
+      expect(world.delivered).toEqual([REPLY.id])
+    }
+  })
+
   // The refusals the docs list for `$.prompt.submit` in an Agent SDK session, each resolved as `{ drop }`.
   for (const reason of [
     'the host has ended its input',

@@ -25,8 +25,8 @@
  * Never the person's words on a command line: `--prompt` (Orca's CLI takes a launch prompt no other way) is only the
  * fixed ORCA_FIRST_PROMPT. The message stays in the Inbox and reaches the chat's Claude as it reaches a background
  * start: the mod in the chat polls as its own Claude Code session and names the chat (`orca_chat`); the engine then
- * moves the root to that session (`orcaChat` in inbox-launch.ts), and the mod (or, while Orca has it asleep, the Orca
- * wake) puts it in as the next turn.
+ * moves the root to that session (`orcaChat` in inbox-launch.ts), and the mod puts it in as the next turn (while Orca
+ * has the chat asleep, after the Orca wake's doorbell woke it).
  *
  * One chat per launch, however often it is started: the launch's own operation id (`--retry-launch`, minted before the
  * first call and kept in the launch's folder across restarts) makes Orca run it at most once and give its recorded
@@ -45,11 +45,12 @@ import { join } from "node:path";
 import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-orca";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchInner, InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT } from "@plannotator/shared/inbox/connection";
 import { writeAgentFileAtomic } from "./agent-files";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { noteOrcaOld, orcaKnownOld, orcaStatusVersion, orcaUnknownCommandAnswer, orcaVersionTooOld } from "./inbox-orca-version";
+import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaStatusVersion, orcaUnknownCommandAnswer, orcaVersionTooOld } from "./inbox-orca-version";
 import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResult, LaunchLive, LaunchStartAway } from "./inbox-launch-host";
 
 /** How long the run line waits for the chat's agent to reach the Inbox before it says it isn't connected (T3 Code's). */
@@ -242,7 +243,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     const status = await runOrca(found, ["status", "--json"]).catch(() => null);
     const answer = !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
     const tooOld = answer?.ok === true ? orcaVersionTooOld(orcaStatusVersion(answer.result)) : null;
-    if (tooOld !== null) noteOrcaOld(found.orca, tooOld);
+    if (tooOld !== null) noteOrcaVersion(found.orca, tooOld);
     return answer?.ok === true && (answer.result as { runtime?: { reachable?: unknown } } | null)?.runtime?.reachable === true;
   };
   /** What a call of a newer command (`agent show`, `orchestration send --body-file`) said of Orca's age. */
@@ -402,11 +403,12 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
         ctx.startLog(launch.id, `Orca terminal ${made.session}: not a chat, so the Inbox can't reach it`);
         return { ok: false as const, code: "failed" as const, text: ORCA_STARTED_IN_TERMINAL };
       }
-      // Orca kept the first prompt (`not-delivered`, agent-launch-intent.ts: "the caller still owns the text"): it goes
-      // to the chat as mail, on stdin, so its Claude starts its turn and reaches the Inbox. `unconfirmed` is never sent
-      // again. The person's message is no part of either: it stays in the Inbox for the chat's session.
+      // Orca kept the first prompt (`not-delivered`, agent-launch-intent.ts: "the caller still owns the text"): the chat
+      // gets the Inbox's doorbell mail instead (INBOX_ORCA_DOORBELL_*, as the Orca wake sends it), on stdin, so its
+      // Claude starts a turn, reaches the Inbox, and the mod hands over the message. `unconfirmed` is never sent again.
+      // The person's message is no part of either: it stays in the Inbox for the chat's session.
       if (made.chat && answer.prompt === "not-delivered") {
-        const sent = await runOrca(found, ["orchestration", "send", "--from", "plannotator-inbox", "--to", `orca_session_id:${made.session}`, "--type", "status", "--subject", "Plannotator Inbox", "--body-file", "-", "--json"], { timeoutMs: ORCA_READ_TIMEOUT_MS, stdin: ORCA_FIRST_PROMPT }).catch(() => null);
+        const sent = await runOrca(found, ["orchestration", "send", "--from", INBOX_ORCA_DOORBELL_FROM, "--to", `orca_session_id:${made.session}`, "--type", "status", "--subject", INBOX_ORCA_DOORBELL_SUBJECT, "--body-file", "-", "--json"], { timeoutMs: ORCA_READ_TIMEOUT_MS, stdin: INBOX_ORCA_DOORBELL_BODY }).catch(() => null);
         ctx.startLog(launch.id, `Orca didn't put the first prompt in; sent it as mail: ${sent ? `exit ${sent.timedOut ? "timed out" : sent.exitCode}\n${said(sent)}` : "not run"}`);
         const mailed = !sent || sent.timedOut ? null : orcaAnswerOf(sent.stdout);
         noteAnswer(found, mailed);

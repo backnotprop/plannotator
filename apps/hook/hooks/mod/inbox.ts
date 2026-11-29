@@ -2048,6 +2048,63 @@ export class InboxLink {
     await this.acknowledge(command.id)
   }
 
+  /**
+   * The Orca doorbell (#3869, `isInboxOrcaDoorbell`): the Inbox's mail woke this chat, and the oldest reply waiting
+   * here goes into that very turn as its prompt's context, under the same lease, claim, `delivered` and
+   * acknowledgement as a wake turn. Null when none waits (the person took it back), the Inbox does not answer, or a
+   * delivery is under way here: the doorbell's note then ends the turn, and what waits goes in as any reply does.
+   * `entered` says, once, whether the prompt went in; until then no other delivery starts here.
+   */
+  async takeForDoorbell(): Promise<{ words: string; entered: (ok: boolean) => Promise<void> } | null> {
+    if (this.disposed || this.delivering || this.inboxOff || !(await this.ownsSession())) return null
+    if (!(await this.host.exists(this.registryPath)) || !(await this.ensureDir()) || this.delivering) return null
+    this.delivering = true
+    let handed = false
+    try {
+      const fresh = await this.pendingNow(0)
+      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
+      if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
+      const dir = this.claimDir(command.id)
+      const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+      if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
+        this.pending.delete(command.id)
+        this.elsewhere.set(command.id, { command, since: await this.host.now() })
+        return null
+      }
+      if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) return null
+      this.submitting = command.id
+      this.held.add(command.id)
+      await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+      // A launched session's first wake carries the reminder as a wake turn does (none when this conversation had it).
+      const reminder = command.launched ? await this.launchReminderOf() : null
+      const words = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+      this.host.debug(`inbox: delivering ${command.type} ${command.id} into the Orca doorbell's turn`)
+      handed = true
+      let said = false
+      return {
+        words,
+        entered: async (ok) => {
+          if (said) return
+          said = true
+          this.submitting = null
+          try {
+            // Not entered: the claim is given back, and it goes in as any reply does.
+            if (!ok) return await this.release(command.id)
+            await reminder?.entered().catch(() => undefined)
+            await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+            this.settle(command.id)
+            this.unacked.add(command.id)
+            await this.acknowledge(command.id)
+          } finally {
+            this.delivering = false
+          }
+        },
+      }
+    } finally {
+      if (!handed) this.delivering = false
+    }
+  }
+
   /** One debug line for a reply not submitted now, at most once a minute per reason. */
   private async notDelivering(id: string, reason: string, why: string): Promise<void> {
     const now = await this.host.now()

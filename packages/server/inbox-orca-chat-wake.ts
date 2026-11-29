@@ -8,8 +8,12 @@
  * started in Orca and one the person started there. Kept in `<inbox>/orca-chats.json` so a restarted Inbox still
  * knows it. A connection that never says one (an older mod) is not an Orca chat here: everything is as before.
  *
- * One owner per reply: the mod while it polls (it puts the reply in as a turn itself); else this wake, for a chat Orca
- * says it has open. Only Orca's public CLI (Orca 1.4.281, github.com/stablyai/orca):
+ * The mod always puts the reply in itself. While the session sleeps, this wake only rings a doorbell: a mail into a
+ * chat Orca says it has open, which wakes the chat (Orca shows the mail as a turn), and the mod hands over what waits
+ * at that turn's start (INBOX_ORCA_DOORBELL_*, `isInboxOrcaDoorbell` in the mod). Orca's own mail would invite an
+ * answer through Orca (its `[Reply: orca orchestration reply …]` line, which needed a Bash permission in the probe of
+ * Orca 1.4.282), so the mail holds none of the person's words and asks for nothing. Only Orca's public CLI (Orca
+ * 1.4.281, github.com/stablyai/orca):
  *
  *   orca agent show orca_session_id:<chat> --json        { ok, result: { orcaSessionId, kind: "chat" | "terminal",
  *                                                          places: [...] } }: open in a workspace when `places` has
@@ -21,29 +25,31 @@
  *                                                          message-send-handler.ts: "send = always wakes the
  *                                                          recipient"; a chat receives the whole message)
  *
- * The wake text is the one the mod would put in as the turn (`inboxWakeText`), on stdin (`--body-file -`, Orca
- * 1.4.265 and later), never on a command line. `--from` names the Inbox: with no Orca identity (every `ORCA_` variable
- * is stripped, `orcaChildEnv`) Orca would otherwise guess a sender from the folder's terminals. Only a chat: Orca
- * types no mail into a terminal agent.
+ * The body is INBOX_ORCA_DOORBELL_BODY, on stdin (`--body-file -`, Orca 1.4.265 and later). `--type status`: in Orca's
+ * source the type only labels the header, `--priority` adds a tag to it and `--payload` a line, and the reply line is
+ * left out only for Orca's own senders, so this is the plainest mail an outside sender can send. `--from` names the
+ * Inbox: with no Orca identity (every `ORCA_` variable is stripped, `orcaChildEnv`) Orca would otherwise guess a
+ * sender from the folder's terminals. Only a chat: Orca types no mail into a terminal agent.
  *
- *  - Orca is asked about a chat only when needed: once each time its session stops polling, and before a send when a
- *    reply newly waits for that session (a store line for that session only: a delivery record or another session's
- *    write asks nothing). An answer stands for a while (`LOOK_FRESH_MS`, `LOOK_BACKOFF_MS` when the chat was not
- *    open), so a burst of writes asks once. Never on a timer.
- *  - The mod's own claim folder for the reply is made before the send, so a mod that wakes never puts it in again, and
- *    the reply is handed over (`store.handover`) as any delivery is. Orca's answer `ok` is delivered: Orca owns the
- *    turn from there, as T3 Code does with `t3 thread send`.
- *  - A refusal sent nothing: the claim is given back and the chat reads as not there, so the reply waits with today's
- *    words. No answer in time keeps the claim: it is never sent again, and the agent reads it in the thread.
- *  - Orca closed, no `orca` here, or a chat Orca no longer has: nothing is said by this wake (status null), so the
- *    session reads as ended as before.
+ *  - Orca is asked about a chat only when needed: once each time its session stops polling, and before a doorbell when
+ *    a reply newly waits for that session (a store line for that session only: a delivery record or another
+ *    session's write asks nothing). An answer stands for a while (`LOOK_FRESH_MS`, `LOOK_BACKOFF_MS` when the chat was
+ *    not open), so a burst of writes asks once. Never on a timer.
+ *  - One doorbell per quiet spell (its mod then takes all that waits), and only for a reply no doorbell was rung for:
+ *    a chat whose Claude does not take it is never rung in a loop; the reply then waits as for any session.
+ *  - Nothing is claimed or marked here: the reply reads as waiting for a session that is there until the mod takes it
+ *    and says `delivered`, as any delivery does.
+ *  - A refusal rang nothing: the chat reads as not there, so the reply waits with today's words, and a later look may
+ *    ring for it. No answer in time: not rung again for those replies.
+ *  - Orca closed, no `orca` here, a chat Orca no longer has, or one waiting on a permission in Orca's window: nothing
+ *    is said by this wake (status null), so the session reads as ended as before.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { inboxClaimDirs, inboxModClaimDir } from "@plannotator/shared/inbox/claims";
-import { inboxWakeText, parseInboxOrcaChat, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
+import { INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT, parseInboxOrcaChat } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { AgentEnvironment } from "./inbox-agents";
@@ -53,9 +59,11 @@ import { noteOrcaOld, orcaUnknownCommandAnswer } from "./inbox-orca-version";
 /** The host an Orca chat's Claude writes as: the mod's. */
 const CLAUDE = "claude-code";
 /** Who the mail is from, as Orca's chat shows it (Orca takes any handle for `--from` when no identity is injected). */
-export const ORCA_WAKE_SENDER = "plannotator-inbox";
+export const ORCA_WAKE_SENDER = INBOX_ORCA_DOORBELL_FROM;
 /** The mail's subject: fixed, so nothing of the thread is on a command line. */
-export const ORCA_WAKE_SUBJECT = "Plannotator Inbox";
+export const ORCA_WAKE_SUBJECT = INBOX_ORCA_DOORBELL_SUBJECT;
+/** The mail's body: only a doorbell; the mod hands over the reply (INBOX_ORCA_DOORBELL_BODY). */
+export const ORCA_WAKE_BODY = INBOX_ORCA_DOORBELL_BODY;
 const LOOK_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 30_000;
 /** Orca's word that a chat is open stands this long for a send (a burst of writes asks once). */
@@ -67,7 +75,7 @@ const CHATS_FILE = "orca-chats.json";
 /** The most sessions the file keeps (the newest). */
 const CHATS_MAX = 500;
 
-/** `orca orchestration send` for one chat; the wake text goes on stdin. */
+/** `orca orchestration send` for one chat; the doorbell's body (ORCA_WAKE_BODY) goes on stdin. */
 export function orcaWakeArgs(chat: string): string[] {
   return ["orchestration", "send", "--from", ORCA_WAKE_SENDER, "--to", `orca_session_id:${chat}`, "--type", "status", "--subject", ORCA_WAKE_SUBJECT, "--body-file", "-", "--json"];
 }
@@ -95,9 +103,6 @@ export interface InboxOrcaWake {
   sessionsOf(chat: string): string[];
   /** `alive` while the session no longer polls and Orca, last asked, has its chat open; null otherwise (as before). */
   status(session: string): "alive" | null;
-  /** Sent to Orca with no answer in time: never sent again. */
-  uncertain(session: string, itemId: string): boolean;
-  uncertainItems(session: string): string[];
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -105,7 +110,6 @@ export interface InboxOrcaWake {
 export function createInboxOrcaWake(options: {
   store: InboxStore;
   environment: AgentEnvironment;
-  commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** Whether the session's own connection polls now: the mod then delivers it itself. */
   polls: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
@@ -199,62 +203,44 @@ export function createInboxOrcaWake(options: {
     const asked = item.reply_to ? store.message(item.reply_to) : null;
     return asked?.author.kind === "agent" && asked.author.host === CLAUDE;
   };
-  const keyOf = (itemId: string, session: string) => `${itemId}.${session}`;
-  const uncertain = new Set<string>();
+  /** Per session, the waiting replies a doorbell was rung for (kept only while they wait): each rings once. */
+  const rung = new Map<string, Set<string>>();
+  /** The sessions rung since they last polled: one doorbell wakes the chat, and its mod then takes all that waits. */
+  const spell = new Set<string>();
   const inFlight = new Set<string>();
   const told = new Set<string>();
 
-  const deliverOne = async (item: InboxMessage, session: string, chat: string): Promise<void> => {
-    const id = store.deliveryIdOf(item, session);
-    const key = keyOf(id, session);
-    if (uncertain.has(key) || inFlight.has(key)) return;
-    // The mod has it (a process that still runs), or this wake sent it before a restart.
-    if (inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir))) return;
+  /** One doorbell for the replies that newly wait for this sleeping chat (their delivery ids). */
+  const ring = async (session: string, chat: string, ids: string[]): Promise<void> => {
+    const had = rung.get(session) ?? new Set<string>();
+    rung.set(session, new Set(ids.filter((id) => had.has(id))));
+    // Not rung for yet, and not the mod's already (a process that still runs, or one that took it before a restart).
+    const fresh = ids.filter((id) => !had.has(id) && !inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir)));
+    if (fresh.length === 0 || inFlight.has(session) || spell.has(session)) return;
     const open = await lookForSend(chat);
     if (!open || stopped || options.polls(session)) return;
-    const claim = inboxModClaimDir(store.dir, id, session);
-    if (!claim) return;
-    if (id === item.id && !store.handover.hand(item, session, "orca")) return;
-    try {
-      mkdirSync(dirname(claim), { recursive: true, mode: 0o700 });
-      mkdirSync(claim);
-    } catch {
-      // Claimed meanwhile: the mod's.
-      store.handover.giveBack(id, session);
-      return;
-    }
     const call = await orca();
-    if (!call) {
-      store.handover.giveBack(id, session);
-      rmSync(claim, { recursive: true, force: true });
-      return;
-    }
-    inFlight.add(key);
-    const said = await run(call, orcaWakeArgs(chat), options.sendTimeoutMs ?? SEND_TIMEOUT_MS, inboxWakeText(options.commandOf(item, session))).catch(() => null);
-    inFlight.delete(key);
+    if (!call) return;
+    inFlight.add(session);
+    // This quiet spell's doorbell from now: a poll while it goes (the chat woke) ends the spell.
+    spell.add(session);
+    const said = await run(call, orcaWakeArgs(chat), options.sendTimeoutMs ?? SEND_TIMEOUT_MS, ORCA_WAKE_BODY).catch(() => null);
+    inFlight.delete(session);
     const answer = said && !said.timedOut ? orcaAnswerOf(said.stdout) : null;
     noteAge(call, answer);
-    if (answer?.ok === true) {
-      try {
-        store.recordDelivery(id, { host: CLAUDE, session });
-      } catch {
-        // Gone, or no longer this session's.
-      }
-      rmSync(claim, { recursive: true, force: true });
-      return;
-    }
     if (answer?.ok === false) {
-      // Orca said no: nothing went. The chat reads as not there, so the reply waits as for any ended session.
-      store.handover.giveBack(id, session);
-      rmSync(claim, { recursive: true, force: true });
+      // Orca said no: nothing rang. The chat reads as not there, so the reply waits as for any ended session.
+      spell.delete(session);
       looks.set(chat, { open: false, at: now() });
-      if (!told.has(chat)) log(`Orca didn't take a reply for its chat ${chat} (${answer.code || "no code"}); the reply waits in the Inbox.`);
+      if (!told.has(chat)) log(`Orca didn't take the Inbox's wake for its chat ${chat} (${answer.code || "no code"}); the reply waits in the Inbox.`);
       told.add(chat);
       return;
     }
-    // Sent, and no answer that says what happened: never sent again; the agent sees it when it reads the thread.
-    uncertain.add(key);
-    log(`orca orchestration send for ${item.id} (chat ${chat}) ${said?.timedOut ? "ran out of time" : "did not say it went"}; it is not sent again.`);
+    const marked = rung.get(session) ?? new Set<string>();
+    for (const id of fresh) marked.add(id);
+    rung.set(session, marked);
+    // Rung, or no answer that says it was: not rung again for these; the mod takes them once its Claude wakes.
+    if (answer?.ok !== true) log(`orca orchestration send for chat ${chat} ${said?.timedOut ? "ran out of time" : "did not say it went"}; it is not sent again for these replies.`);
   };
 
   // ── Which sessions to sweep: each with the messages whose lines asked for it ("all": every reply waiting) ──
@@ -267,11 +253,9 @@ export function createInboxOrcaWake(options: {
       const asked = take.get(session);
       // A line for a message that no longer waits (its delivery record, a handover) asks Orca nothing.
       if (!chat || !asked || (asked !== "all" && !items.some((item) => asked.has(item.id)))) continue;
-      for (const item of items) {
-        if (stopped || options.polls(session)) break;
-        if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
-        await deliverOne(item, session, chat);
-      }
+      if (stopped || options.polls(session)) continue;
+      const ids = items.flatMap((item) => (wakesItem(item, session) && !options.skip?.(item, session) ? [store.deliveryIdOf(item, session)] : []));
+      await ring(session, chat, ids);
     }
   };
   let sweeping: Promise<void> | null = null;
@@ -335,6 +319,7 @@ export function createInboxOrcaWake(options: {
   return {
     noteChat(session, chat) {
       quiet.delete(session);
+      spell.delete(session);
       if (chat === null) {
         seen.delete(session);
         if (chats.delete(session)) save();
@@ -368,8 +353,6 @@ export function createInboxOrcaWake(options: {
       }
       return looks.get(chat)?.open ? "alive" : null;
     },
-    uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
-    uncertainItems: (session) => [...uncertain].flatMap((key) => (key.endsWith(`.${session}`) ? [key.slice(0, key.length - session.length - 1)] : [])),
     sweep,
     stop() {
       stopped = true;

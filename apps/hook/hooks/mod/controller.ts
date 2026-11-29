@@ -512,6 +512,11 @@ export class PlannotatorMod {
    * or a worktree move changes it); written only when it changed. Never
    * throws.
    */
+  /** The Orca doorbell's turn: what waits in the Inbox goes into it (`InboxLink.takeForDoorbell`), from register.ts. */
+  takeInboxForDoorbell(): Promise<{ words: string; entered: (ok: boolean) => Promise<void> } | null> {
+    return !this.inbox || this.disposed ? Promise.resolve(null) : this.inbox.takeForDoorbell()
+  }
+
   async exportSessionProject(): Promise<void> {
     if (!this.host.setSessionProject || this.disposed) return
     try {

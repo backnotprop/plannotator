@@ -154,7 +154,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { inboxTurnedOnHere } from './inbox-turned-on'
@@ -920,6 +920,29 @@ async function orcaChatOf($: Engine): Promise<string | null> {
   })
 }
 
+/** How long the Orca doorbell's prompt waits for what the Inbox has for it; past that its note goes in alone. */
+const ORCA_DOORBELL_WAIT_MS = 2_500
+
+type DoorbellTake = { words: string; entered: (ok: boolean) => Promise<void> }
+
+/**
+ * The Orca doorbell (#3869, `isInboxOrcaDoorbell`): in Orca's own chat session, the Inbox's mail woke the chat, and
+ * the reply waiting here goes into the mail's own turn (`InboxLink.takeForDoorbell`). Null: this prompt is not the
+ * doorbell. `take` null: nothing in hand (none waits, the Inbox did not answer in time). A take that lands after the
+ * wait is given back, so it goes in as any reply does.
+ */
+async function orcaDoorbellOf($: Engine, text: unknown): Promise<{ take: DoorbellTake | null } | null> {
+  if (!isInboxOrcaDoorbell(text)) return null
+  if (!modDecided) await reminderGateDecided($)
+  if (!allowed?.panel || allowed.entrypoint !== 'orca' || !(await orcaChatOf($).catch(() => null))) return null
+  const instance = await currentMod($).catch(() => null)
+  if (!instance) return { take: null }
+  const taking = instance.takeInboxForDoorbell().catch(() => null)
+  const take = await withinMs($, ORCA_DOORBELL_WAIT_MS, () => taking)
+  if (!take) void taking.then((late) => late?.entered(false))
+  return { take }
+}
+
 /**
  * The variables `resolveShell` reads. Each is named as a literal: Claude Code
  * refuses to load a hooks module whose `$.env.get` takes anything else
@@ -1607,15 +1630,20 @@ export function register(on: On) {
         recordFor = null
       }
     }
-    const added = [...offTexts, ...reminderTexts]
+    // The Orca doorbell: the reply waiting here goes in with it, and the note says the mail needs no answer.
+    const doorbell = !ref.fromUs && e.isMeta !== true && !e.command ? await orcaDoorbellOf($, e.text) : null
+    const added = [...offTexts, ...reminderTexts, ...(doorbell ? [inboxOrcaDoorbellContext(doorbell.take?.words ?? null)] : [])]
     if (added.length > 0) entering = { ...e, context: [...(Array.isArray(e.context) ? e.context : []), ...added] }
     let result
     try {
       result = await next(entering)
     } catch (error) {
+      await doorbell?.take?.entered(false)
       if (live) instance.onPromptDropped(ref)
       throw error
     }
+    // Not awaited: the turn never waits on the Inbox's acknowledgement.
+    void doorbell?.take?.entered(!!result && typeof result.text === 'string')
     // Entered: the conversation has its first prompt's context now (a dropped prompt does not), or, resumed with no open thread, needs none.
     if (offTexts.length > 0 && result && typeof result.text === 'string') {
       if (owedSent && offNow.owed === owedSent) offNow.owed = null

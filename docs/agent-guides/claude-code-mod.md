@@ -167,6 +167,36 @@ field; an older mod never sends it, and the session ends as before. Tests:
 `inbox-orca-chat.test.ts` (the poll, the rule), `register-vscode.test.ts`
 ("Orca's chat: every poll names the chat").
 
+**The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with Orca mail
+that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the Plannotator
+Inbox. No reply needed."); Orca shows it as a turn inside its banner with a
+`[Reply: orca orchestration reply …]` line. In Orca's own chat session
+(`panel`, entrypoint `orca`, a chat id) `prompt.submit` knows that turn by its
+fixed strings (`isInboxOrcaDoorbell`: the `(plannotator-inbox)` sender, the
+`Subject: Plannotator Inbox` line and the body line; not ours, not `isMeta`,
+not a slash command) and, before the hooks beneath run, takes the oldest reply
+waiting here into that very turn (`InboxLink.takeForDoorbell`): the same
+gates, poll (`waitMs` 0), lease, claim and `alive` as a wake turn, and the
+launched reminder when it is a launched session's first. The turn's
+`prompt.submit` `context` gets one entry, last (`inboxOrcaDoorbellContext`):
+`The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.`,
+a blank line, then the reply's usual wake text (`inboxWakeText`). Context, not
+the append Send now uses: the reply is then in the turn's first model request,
+while an appended row is read only at a next request, which a short turn may
+never make. Once the prompt entered, `delivered` is written and acknowledged
+(not awaited by the hook); a prompt the engine drops gives the claim back, and
+the reply goes in as any reply does. Until then no other delivery starts in
+this process. Nothing in hand (the person took the reply back, the Inbox did
+not answer within 2.5 s, `ORCA_DOORBELL_WAIT_MS`, or a delivery is under way
+here): the entry is the note and ` End this turn now.`, and anything that
+still waits goes in at the next idle as today (a take that lands after the
+wait is given back). The prompt text itself is never changed. Version skew: an
+older mod sees only Orca's mail, whose body asks for nothing, and delivers the
+reply at the next idle while its Claude is awake. Tests:
+`register-vscode.test.ts` ("Orca's doorbell …": the reply in the doorbell's
+context and delivered once, nothing waiting, a dropped prompt, the same text
+outside an Orca chat).
+
 **The Claude desktop app's Code tab (#3239).** The desktop app runs a Code
 tab's Claude Code through the Agent SDK with `CLAUDE_CODE_ENTRYPOINT`
 `claude-desktop` (`claude-desktop-3p` with a third-party inference provider),

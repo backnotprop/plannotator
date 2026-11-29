@@ -1848,6 +1848,32 @@ export function inboxOrcaChatFromEnv(env: { CLAUDE_CODE_ENTRYPOINT?: string | un
   return env.CLAUDE_CODE_ENTRYPOINT === 'orca' ? parseInboxOrcaChat(env.ORCA_AGENT_SESSION_ID) : null
 }
 
+/**
+ * The Orca doorbell (#3869): the mail the Inbox sends into an Orca chat whose Claude sleeps
+ * (`orca orchestration send`, packages/server/inbox-orca-chat-wake.ts) only wakes the chat. It carries none of the
+ * person's words and asks for nothing. Orca shows it as a turn under its own header
+ * (`──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`, then `Subject: Plannotator Inbox`) and adds a
+ * `[Reply: orca orchestration reply …]` line for any sender of ours (Orca's message-formatting.ts). The Claude Code
+ * mod knows that turn by these fixed strings (`isInboxOrcaDoorbell`) and, at its start, hands over what waits in the
+ * Inbox with the note that the mail needs no answer (`inboxOrcaDoorbellContext`).
+ */
+export const INBOX_ORCA_DOORBELL_FROM = 'plannotator-inbox'
+export const INBOX_ORCA_DOORBELL_SUBJECT = 'Plannotator Inbox'
+export const INBOX_ORCA_DOORBELL_BODY = 'Wake signal from the Plannotator Inbox. No reply needed.'
+export const INBOX_ORCA_DOORBELL_NOTE = 'The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.'
+
+/** Whether a prompt is the doorbell as Orca shows it: its sender's handle, its subject line and its body line. */
+export function isInboxOrcaDoorbell(text: unknown): boolean {
+  if (typeof text !== 'string' || !text.includes(`(${INBOX_ORCA_DOORBELL_FROM})`)) return false
+  const lines = text.split('\n').map((line) => line.trim())
+  return lines.includes(`Subject: ${INBOX_ORCA_DOORBELL_SUBJECT}`) && lines.includes(INBOX_ORCA_DOORBELL_BODY)
+}
+
+/** The doorbell turn's context: the note, then the wake turn of what waits; with nothing in hand, the note and the end of the turn. */
+export function inboxOrcaDoorbellContext(wake: string | null): string {
+  return wake ? `${INBOX_ORCA_DOORBELL_NOTE}\n\n${wake}` : `${INBOX_ORCA_DOORBELL_NOTE} End this turn now.`
+}
+
 /** Kept apart from `label`: only list rows show a generated title. Empty or absent clears it. */
 export const INBOX_TITLE_POLL_FIELD = 'title'
 

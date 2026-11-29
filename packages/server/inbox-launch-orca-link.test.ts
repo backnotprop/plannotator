@@ -13,8 +13,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { realpathSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_ORCA_CHAT_POLL_FIELD, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_ORCA_CHAT_POLL_FIELD, INBOX_ORCA_DOORBELL_BODY } from "@plannotator/shared/inbox/connection";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createInboxOrcaWake, type InboxOrcaWake } from "./inbox-orca-chat-wake";
@@ -27,8 +26,6 @@ afterEach(async () => {
   for (const undo of cleanup.splice(0).reverse()) await undo();
 });
 
-const commandOf = (item: InboxMessage): InboxReplyCommand => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: "Checkout copy", body: item.body, url: "http://127.0.0.1/#thread" });
-
 function world(orca: Partial<FakeOrcaState>, extra: { orcaStartTimeoutMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-link-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -36,7 +33,7 @@ function world(orca: Partial<FakeOrcaState>, extra: { orcaStartTimeoutMs?: numbe
   const linked: { wake: InboxOrcaWake | null } = { wake: null };
   const t = t3LaunchSetup(cleanup, { startIn: "orca", t3: false, pathFirst: fake.binDir, ...extra, orcaSessionsOf: (chat) => linked.wake?.sessionsOf(chat) ?? [] });
   const asleep = { now: false };
-  const wake = createInboxOrcaWake({ store: t.store, environment: t.environment, commandOf, polls: () => !asleep.now });
+  const wake = createInboxOrcaWake({ store: t.store, environment: t.environment, polls: () => !asleep.now });
   linked.wake = wake;
   cleanup.push(() => wake.stop());
   // inbox.ts's `onOrcaChat`: the wake keeps the chat, and the engine links a launch that has it.
@@ -71,12 +68,14 @@ describe("the chat's Claude Code polled before the start settled, and sleeps", (
     const early = w.t.store.sendReply(root.id, { words: "Also the tax line.", questions: [], idempotency_key: "early" } as never).reply!;
 
     await w.t.route(w.t.store.message(root.id)!.launch!.id, "retry");
-    // Settled on that chat and linked at once: the root and the early reply are the session's, and the wake puts them in.
-    expect(await until("the root delivered", () => w.t.store.message(root.id)!.delivery?.session)).toBe(CLAUDE);
-    expect(w.t.store.message(root.id)!.to).toEqual({ host: "claude-code", session: CLAUDE });
-    expect(await until("the early reply delivered", () => w.t.store.message(early.id)!.delivery?.session)).toBe(CLAUDE);
-    expect(w.fake.mail().map((m) => m.to)).toEqual([`orca_session_id:${FAKE_ORCA_SESSION}`, `orca_session_id:${FAKE_ORCA_SESSION}`]);
-    expect(w.fake.mail()[0]!.body).toContain("Fix the checkout total.");
+    // Settled on that chat and linked at once: the root and the early reply are the session's, and the wake rings the
+    // chat once for both (its mod hands them over when it wakes; nothing is marked delivered by the mail).
+    expect(await until("the root is the session's", () => w.t.store.message(root.id)!.to?.session === CLAUDE)).toBe(true);
+    expect(await until("the doorbell", () => w.fake.mail().length > 0)).toBe(true);
+    await Bun.sleep(200);
+    expect(w.fake.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, body: INBOX_ORCA_DOORBELL_BODY })]);
+    expect(w.t.store.message(root.id)!.delivery).toBeUndefined();
+    expect(w.t.store.message(early.id)!.delivery).toBeUndefined();
     // One chat for the one message.
     expect(Object.keys(w.fake.state().chats ?? {})).toEqual([FAKE_ORCA_SESSION]);
     expect(new Set(w.launches().map((c) => c.argv[c.argv.indexOf("--retry-launch") + 1])).size).toBe(1);
@@ -87,7 +86,8 @@ describe("the chat's Claude Code polled before the start settled, and sleeps", (
     const w = world({ chats: { [FAKE_ORCA_SESSION]: { kind: "chat", open: true } } });
     await w.pollThenSleep();
     const root = await w.t.send("Fix the checkout total.", "claude-code", "Checkout copy");
-    expect(await until("the root delivered", () => w.t.store.message(root.id)!.delivery?.session)).toBe(CLAUDE);
-    expect(w.fake.mail()).toHaveLength(1);
+    expect(await until("the root is the session's", () => w.t.store.message(root.id)!.to?.session === CLAUDE)).toBe(true);
+    expect(await until("the doorbell", () => w.fake.mail().length > 0)).toBe(true);
+    expect(w.fake.mail()).toEqual([expect.objectContaining({ body: INBOX_ORCA_DOORBELL_BODY })]);
   });
 });

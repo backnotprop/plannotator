@@ -5229,7 +5229,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...orcaWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -5334,14 +5334,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     liveMs: INBOX_SESSION_LIVE_MS,
     probeMs: INBOX_T3_PROBE_MS,
   });
-  // The Orca wake: a Claude Code session in an Orca chat that Orca put to sleep gets its replies through Orca's own
-  // `orca orchestration send`, once each, while the mod does not poll (inbox-orca-chat-wake.ts, #3869).
+  // The Orca wake: a Claude Code session in an Orca chat that Orca put to sleep is woken by a doorbell mail through
+  // Orca's own `orca orchestration send`, once per waiting reply, while the mod does not poll; the mod then hands the
+  // reply over itself (inbox-orca-chat-wake.ts, #3869).
   const orcaWake = createInboxOrcaWake({
     store,
     environment: agentEnvironment,
     // The `orca` a start in Orca runs, with the launch's env (the login PATH; a sandbox's fakes), once the launch is up.
     orcaCall: async () => (orcaCallOfLaunch ? orcaCallOfLaunch() : null),
-    commandOf: wakeCommandOf,
     polls: (session) => live.pollsNow("claude-code", session),
     skip: (item) => withdrawnTidy(item),
     ...options.orcaWake,
@@ -5443,7 +5443,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || orcaWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,

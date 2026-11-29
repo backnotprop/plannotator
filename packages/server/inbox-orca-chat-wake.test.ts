@@ -1,18 +1,19 @@
 /**
  * The Orca wake (inbox-orca-chat-wake.ts, #3869) against the Orca stand-in (tests/helpers/fake-orca.ts: an `orca` that
  * answers `agent show` and `orchestration send` as Orca 1.4.281's CLI does), with a store in a temp folder. What can
- * regress: a reply to a Claude Code session whose Orca chat sleeps waiting for a resume that never comes; a second
- * send of one reply (by this wake, or by the mod once its Claude wakes); the reply's words on a command line; a send
- * while the mod still polls; a chat Orca closed, Orca closed, or a session that never named a chat (an older mod)
- * read as there; the chat forgotten by a restarted Inbox. No Inbox server, no Orca, no agent.
+ * regress: a reply to a Claude Code session whose Orca chat sleeps waiting for a resume that never comes; a mail that
+ * carries the reply or anything to act on (Orca's reply line drew a Bash permission on a real Orca); a reply marked
+ * delivered before the mod took it; a chat rung in a loop; a mail while the mod still polls; a chat Orca closed, Orca
+ * closed, or a session that never named a chat (an older mod) read as there; the chat forgotten by a restarted Inbox.
+ * No Inbox server, no Orca, no agent.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
-import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -29,8 +30,6 @@ const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
 });
-
-const commandOf = (item: InboxMessage): InboxReplyCommand => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: "Ship it?", body: item.body, url: "http://127.0.0.1/#thread" });
 
 /** A Claude Code session that asked in a thread, an Orca stand-in on PATH (`orca-ide`, Linux's name), and the wake. */
 function world(orca: Partial<FakeOrcaState> = {}, env: { PATH?: string } = {}) {
@@ -50,7 +49,7 @@ function world(orca: Partial<FakeOrcaState> = {}, env: { PATH?: string } = {}) {
   const logs: string[] = [];
   const wakes: InboxOrcaWake[] = [];
   const start = (polls: (session: string) => boolean = () => state.polls, extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall"> = {}) => {
-    const wake = createInboxOrcaWake({ store, environment, commandOf, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line), ...extra });
+    const wake = createInboxOrcaWake({ store, environment, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line), ...extra });
     wakes.push(wake);
     cleanup.push(() => wake.stop());
     return wake;
@@ -69,29 +68,50 @@ const waitFor = async (check: () => boolean, ms = 4000) => {
 };
 
 describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
-  test("goes into the chat through exactly one `orca orchestration send` to its id, the words on stdin only, and is delivered", async () => {
+  test("rings the chat with exactly one doorbell mail: the fixed argv and body, none of the reply, nothing claimed or marked", async () => {
     const w = world();
     const wake = w.start();
     wake.noteChat(SESSION, CHAT);
     const sent = w.reply();
-    expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
-    expect(w.store.message(sent.id)!.delivery).toMatchObject({ state: "delivered", host: "claude-code", session: SESSION });
+    expect(await waitFor(() => w.fake.mail().length > 0)).toBe(true);
 
     const [call, ...more] = w.sends();
     expect(more).toHaveLength(0);
     expect(call!.argv).toEqual(["orchestration", "send", "--from", "plannotator-inbox", "--to", `orca_session_id:${CHAT}`, "--type", "status", "--subject", "Plannotator Inbox", "--body-file", "-", "--json"]);
-    expect(call!.argv.join(" ")).not.toContain("freeze");
     // Never as the chat that started the Inbox: no Orca identity reaches the command.
     expect(call!.env.filter((name) => name.startsWith("ORCA_"))).toEqual([]);
     const [mail] = w.fake.mail();
-    expect(mail!.body).toContain(`(${sent.id})`);
-    expect(mail!.body).toContain(WORDS);
+    // Only the doorbell: no command, nothing of the reply or its thread; the mod knows it as Orca shows it.
+    expect(mail!.body).toBe(INBOX_ORCA_DOORBELL_BODY);
+    expect(isInboxOrcaDoorbell(mail!.turn)).toBe(true);
+    for (const text of [mail!.body!, mail!.subject!]) {
+      for (const not of [WORDS, sent.id, w.asked.id, "plannotator_inbox", "orca orchestration"]) expect(text).not.toContain(not);
+    }
 
-    // Swept again (another reply elsewhere, a restart of the sweep): never a second send.
+    // The mod takes it: until then the reply waits for a session that is there, unmarked and unclaimed.
     await wake.sweep();
     expect(w.sends()).toHaveLength(1);
-    // The mod's claim folder is gone again once delivered: nothing is left that reads as a delivery in progress.
+    expect(w.store.message(sent.id)!.delivery).toBeUndefined();
     expect(existsSync(inboxModClaimDir(w.store.dir, sent.id, SESSION)!)).toBe(false);
+    expect(wake.status(SESSION)).toBe("alive");
+  });
+
+  test("one doorbell per waiting reply: a chat whose Claude never takes it is not rung again when it sleeps again; a new reply rings", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    // It woke (a poll), then slept again with the reply still waiting: asked again, never rung for that reply.
+    wake.noteChat(SESSION, CHAT);
+    w.clock.ahead = LOOK_FRESH_MS + 1;
+    wake.status(SESSION);
+    await waitFor(() => w.shows().length === 2);
+    await wake.sweep();
+    await Bun.sleep(50);
+    expect(w.sends()).toHaveLength(1);
+    w.reply("And the docs.");
+    expect(await waitFor(() => w.sends().length === 2)).toBe(true);
   });
 
   test("reads as there (`alive`) while Orca has the chat open, once Orca was asked; Orca is asked once per quiet spell", async () => {
@@ -156,7 +176,7 @@ describe("as before: the session reads as ended and the reply waits", () => {
     });
   }
 
-  test("Orca refuses the send: nothing is marked, the claim is given back, and the chat no longer reads as there", async () => {
+  test("Orca refuses the send: nothing is marked or claimed, and the chat no longer reads as there", async () => {
     const w = world({ refuseSend: "send_failed" });
     const wake = w.start();
     wake.noteChat(SESSION, CHAT);
@@ -221,7 +241,7 @@ describe("what asks Orca: only a reply newly waiting for a sleeping chat, once p
   });
 
   for (const open of [true, false]) {
-    test(`a burst of replies for one sleeping chat asks Orca once (its chat ${open ? "open" : "not open"})`, async () => {
+    test(`a burst of replies for one sleeping chat asks Orca once and rings it at most once (its chat ${open ? "open" : "not open"})`, async () => {
       const w = world({ chats: { [CHAT]: { kind: "chat", open }, [OTHER_CHAT]: { kind: "chat", open: false } } });
       const wake = w.start();
       wake.noteChat(SESSION, CHAT);
@@ -236,11 +256,12 @@ describe("what asks Orca: only a reply newly waiting for a sleeping chat, once p
       const sent = [w.reply("One."), w.reply("Two."), w.reply("Three.")];
       await Bun.sleep(30);
       sent.push(w.reply("Four."), w.reply("Five."));
-      await waitFor(() => (open ? sent.every((m) => !!w.store.message(m.id)?.delivery) : false), open ? 4000 : 300);
-      // The burst asks about its own chat once, and never about the other one.
+      await waitFor(() => (open ? w.sends().length > 0 : false), open ? 4000 : 300);
+      await Bun.sleep(300);
+      // The burst asks about its own chat once, and never about the other one; one doorbell wakes it for all five.
       expect(w.shows(CHAT)).toHaveLength(1);
       expect(w.shows(OTHER_CHAT)).toHaveLength(1);
-      expect(w.sends()).toHaveLength(open ? 5 : 0);
+      expect(w.sends()).toHaveLength(open ? 1 : 0);
     });
   }
 });
@@ -264,17 +285,16 @@ test("several sessions named one chat: the one that polls now comes first, else 
   expect(wake.sessionsOf(OTHER_CHAT)).toEqual([]);
 });
 
-test("a sweep with nothing to do leaves the wake working: a reply written after it still goes in", async () => {
+test("a sweep with nothing to do leaves the wake working: a reply written after it still rings", async () => {
   const w = world();
   const wake = w.start();
   await wake.sweep();
   wake.noteChat(SESSION, CHAT);
-  const sent = w.reply();
-  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
-  expect(w.sends()).toHaveLength(1);
+  w.reply();
+  expect(await waitFor(() => w.sends().length === 1)).toBe(true);
 });
 
-test("a restarted Inbox still knows the chat, and the reply that waited goes in", async () => {
+test("a restarted Inbox still knows the chat, and the reply that waited rings it", async () => {
   const w = world({ running: false });
   const first = w.start();
   first.noteChat(SESSION, CHAT);
@@ -285,8 +305,8 @@ test("a restarted Inbox still knows the chat, and the reply that waited goes in"
   w.fake.set({ running: true });
   const second = w.start();
   expect(second.chatOf(SESSION)).toBe(CHAT);
-  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
-  expect(w.sends()).toHaveLength(1);
+  expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+  expect(w.store.message(sent.id)!.delivery).toBeUndefined();
 });
 
 // The prep report: a sandboxed Inbox's wake searched its own empty PATH, and a real one its own PATH only, while a start
@@ -295,9 +315,8 @@ test("the wake runs the `orca` a start in Orca runs, though its own PATH has non
   const w = world({}, { PATH: "" });
   const wake = w.start(undefined, { orcaCall: async () => ({ command: w.fake.bin, env: { HOME: w.home, PATH: "/usr/bin:/bin" } }) });
   wake.noteChat(SESSION, CHAT);
-  const sent = w.reply();
-  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
-  expect(w.sends()).toHaveLength(1);
+  w.reply();
+  expect(await waitFor(() => w.sends().length === 1)).toBe(true);
 });
 
 // The probe: a chat whose place is `blocked` (a permission waits in Orca's window) is still listed with its place.
@@ -323,10 +342,10 @@ test("an Orca too old for `agent show`: nothing is sent, the reply waits, and th
   expect(wake.status(SESSION)).toBeNull();
   expect(w.sends()).toHaveLength(0);
   expect(w.store.message(sent.id)!.delivery).toBeUndefined();
-  // Orca updated in place (the same file here): its next answer clears it, and the reply goes in.
+  // Orca updated in place (the same file here): its next answer clears it, and the chat is rung.
   w.fake.set({ old: undefined });
   w.clock.ahead = LOOK_BACKOFF_MS + 1;
   w.reply("And the docs.");
-  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+  expect(await waitFor(() => w.sends().length === 1)).toBe(true);
   expect(orcaKnownOld(w.fake.bin)).toBe(false);
 });

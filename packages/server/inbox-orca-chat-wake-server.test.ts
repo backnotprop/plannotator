@@ -4,7 +4,8 @@
  * (tests/helpers/fake-orca.ts, as Orca 1.4.281's CLI answers) as the only `orca` its agent environment finds; no Orca
  * and no agent run. What can regress: the sessions route calling such a session ended (the window's "This Claude Code
  * session has ended" and "Saved for Claude Code. That session has ended; …") while Orca can still wake its chat; a
- * reply to it waiting instead of going in through one `orca orchestration send` to that chat and being delivered;
+ * reply to it waiting instead of ringing that chat with one doorbell `orca orchestration send`, or being marked
+ * delivered before the chat's mod took it;
  * and, when Orca can't (the chat gone, Orca closed, an older mod that names no chat), anything but today's ended state.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -13,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxThread } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_POLL_PATH, INBOX_ORCA_CHAT_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_ORCA_CHAT_POLL_FIELD, INBOX_ORCA_DOORBELL_BODY, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -50,12 +51,22 @@ async function setup(orca: Partial<FakeOrcaState> = {}) {
     arguments: { subject: "Ship it?", body: "Ship the worker today?", project_path: project, agent_session: SESSION, agent_host: "claude-code", agent_name: "Claude Code" },
     _meta: { [INBOX_WAKES_META_KEY]: true },
   })).structuredContent as { message_id: string; thread_id: string };
-  /** One poll from the mod (`chat`: the Orca chat it names; null: an older mod). */
-  const poll = async (chat: string | null) => {
+  /** One poll from the mod (`chat`: the Orca chat it names; null: an older mod): the ids it was handed. */
+  const poll = async (chat: string | null): Promise<string[]> => {
     const response = await fetch(`${base}${INBOX_BRIDGE_POLL_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
       body: JSON.stringify({ session: SESSION, host: "claude-code", project_path: project, waitMs: 0, ...(chat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: chat } : {}) }),
+    });
+    expect(response.status).toBe(200);
+    return (((await response.json()) as { commands?: { id: string }[] }).commands ?? []).map((command) => command.id);
+  };
+  /** The mod says it put one in (its `delivered` event). */
+  const delivered = async (id: string) => {
+    const response = await fetch(`${base}${INBOX_BRIDGE_EVENT_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ session: SESSION, host: "claude-code", type: "delivered", id }),
     });
     expect(response.status).toBe(200);
   };
@@ -75,7 +86,7 @@ async function setup(orca: Partial<FakeOrcaState> = {}) {
     clock.now += 15 * 60_000;
   };
   const sends = () => fake.calls().filter((call) => call.argv[0] === "orchestration" && call.argv[1] === "send");
-  return { fake, poll, asker, reply, thread, sleep, sends, asked };
+  return { fake, poll, delivered, asker, reply, thread, sleep, sends, asked };
 }
 
 const waitFor = async (check: () => boolean | Promise<boolean>, ms = 5000) => {
@@ -85,20 +96,24 @@ const waitFor = async (check: () => boolean | Promise<boolean>, ms = 5000) => {
 };
 
 describe("a Claude Code session in an Orca chat that Orca put to sleep", () => {
-  test("is still there while Orca has its chat, and a reply goes in through one `orca orchestration send` and is delivered", async () => {
+  test("is still there while Orca has its chat; a reply rings it with one doorbell mail, and is delivered only once the mod took it", async () => {
     const w = await setup();
     await w.poll(CHAT);
     w.sleep();
     expect(await waitFor(async () => (await w.asker()).live === true)).toBe(true);
 
     const sent = await w.reply("Yes, after the freeze.");
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    expect(w.sends()[0]!.argv).toContain(`orca_session_id:${CHAT}`);
+    // Only the doorbell: none of the reply's words; the reply is not marked delivered by the mail.
+    expect(w.fake.mail()[0]!.body).toBe(INBOX_ORCA_DOORBELL_BODY);
+    await Bun.sleep(200);
+    expect((await w.thread()).messages.find((m) => m.id === sent.id)!.delivery).toBeUndefined();
+    // The chat woke: its mod's poll is handed the reply, and its `delivered` marks it; no second mail.
+    expect(await w.poll(CHAT)).toContain(sent.id);
+    await w.delivered(sent.id);
     expect(await waitFor(async () => !!(await w.thread()).messages.find((m) => m.id === sent.id)?.delivery)).toBe(true);
     expect((await w.thread()).messages.find((m) => m.id === sent.id)!.delivery).toMatchObject({ host: "claude-code", session: SESSION });
-    expect(w.sends()).toHaveLength(1);
-    expect(w.sends()[0]!.argv).toContain(`orca_session_id:${CHAT}`);
-    expect(w.fake.mail()[0]!.body).toContain("Yes, after the freeze.");
-    // The mod wakes in Orca with it: its poll is handed nothing more.
-    await w.poll(CHAT);
     await Bun.sleep(200);
     expect(w.sends()).toHaveLength(1);
   });

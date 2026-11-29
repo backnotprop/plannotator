@@ -13,11 +13,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_ORCA_TOO_OLD, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
-import { orcaVersionTooOld } from "./inbox-orca-version";
+import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -113,12 +114,14 @@ describe("Start new agents in Orca", () => {
   }
 
   // Finding 3: Orca kept the first prompt ("not-delivered"): the chat would sit there and its Claude never start.
-  test("Orca didn't put the first prompt in: it goes to the chat as mail on stdin, and the message is never marked delivered", async () => {
+  test("Orca didn't put the first prompt in: the chat gets the Inbox's doorbell mail on stdin (nothing of the message), and the message is never marked delivered", async () => {
     const t = setup({ promptOutcome: "not-delivered" });
     const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
     await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
     await until("the mail", () => t.orca!.mail().length > 0);
-    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: ORCA_FIRST_PROMPT })]);
+    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", subject: "Plannotator Inbox", body: INBOX_ORCA_DOORBELL_BODY })]);
+    // As Orca shows it, the chat's mod knows it for the doorbell.
+    expect(isInboxOrcaDoorbell(t.orca!.mail()[0]!.turn)).toBe(true);
     expect(t.store.message(root.id)!.delivery).toBeUndefined();
   });
 
@@ -422,6 +425,21 @@ describe("the orca command", () => {
     expect(orcaVersionTooOld("2.0.0")).toBe(false);
     expect(orcaVersionTooOld("dev")).toBeNull();
     expect(orcaVersionTooOld(undefined)).toBeNull();
+  });
+
+  // Real Orca 1.4.282 reports `result.runtime.appVersion`: a refusal of some other flag must not read it as old.
+  test("the version `orca status` reports stands over a refusal; without one, a refusal says old and an answer clears it", () => {
+    const command = `/no/such/orca-${Math.random()}`;
+    noteOrcaOld(command, true);
+    expect(orcaKnownOld(command)).toBe(true);
+    noteOrcaOld(command, false);
+    expect(orcaKnownOld(command)).toBe(false);
+    noteOrcaVersion(command, false);
+    noteOrcaOld(command, true);
+    expect(orcaKnownOld(command)).toBe(false);
+    noteOrcaVersion(command, true);
+    noteOrcaOld(command, false);
+    expect(orcaKnownOld(command)).toBe(true);
   });
 
   test("on Linux only `orca-ide` is Orca's: a bare `orca` there is GNOME's screen reader", () => {
