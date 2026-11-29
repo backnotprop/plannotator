@@ -24,6 +24,7 @@ import { useRefRepo } from '../links';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
+import { decisionCardFiles } from './cardFiles';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -156,8 +157,10 @@ export function DecisionCard(props: DecisionCardProps) {
   const author = decision.message.author;
   const name = agentName(author);
   const badge = q.stopped !== null ? <span className="ib-badge ib-b-stop">Stopped</span> : q.holds_up.length > 0 ? <span className="ib-badge ib-b-hold">Holds up {formatCount(q.holds_up.length)}</span> : null;
-  const images = decision.pictures.attachments.filter((f) => f.kind === 'image');
-  const files = decision.pictures.attachments.filter((f) => f.kind !== 'image');
+  // Its own message's files, each once, less what the question draws in place (cardFiles.ts).
+  const own = decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path });
+  const images = own.filter((f) => f.kind === 'image');
+  const files = own.filter((f) => f.kind !== 'image');
   const pictures: CardPicture[] = images.map((f) => ({ name: f.name, src: attachmentPictureUrl(f.attachment_id) }));
 
   return (
