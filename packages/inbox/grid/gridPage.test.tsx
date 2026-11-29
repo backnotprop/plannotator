@@ -600,6 +600,8 @@ test.skipIf(!hasDom)('phone: a tap opens the readout under the line, with Open t
   const { host } = mount({ on: true, phone: true, opened });
   await settle();
   const line = () => host.querySelector('[data-grid-line="msg_page"]')!;
+  // The PR's mark and number sit in the agent's row, where they fit: the number is never left out.
+  expect(host.querySelector('[data-grid-line="msg_rate"] .ib-grid-sub [data-grid-pr]')!.textContent).toBe('#418');
   expect(line().querySelector('[data-grid-readout]')).toBeNull();
   expect(line().querySelector('[data-grid-hide]')).toBeNull();
   act(() => line().querySelector<HTMLButtonElement>('.ib-grid-name')!.click());

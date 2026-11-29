@@ -14,6 +14,7 @@ import { HostMark, Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { PullsMarkIcon } from '../threadPulls/ThreadPulls';
 import { pullsMarkWords } from '../threadPulls/model';
+import { gridBreakable } from './gridBreak';
 
 export interface GridClock {
   now: number;
@@ -75,13 +76,16 @@ function Readout({ line, clock, computer }: { line: Line; clock: GridClock; comp
   );
 }
 
-/** The line's PRs as the list row draws them: the state mark (the count over its corner for several), then the number. */
-function Pr({ line, phone }: { line: Line; phone: boolean }) {
+/**
+ * The line's PRs as the list row draws them: the state mark (the count over its corner for several), then the number,
+ * never cut. On a phone (and a narrow or zoomed window, which lays out as one) it sits in the agent's row.
+ */
+function Pr({ line }: { line: Line }) {
   if (!line.pull) return <span className="ib-grid-pr" />;
   return (
     <span className="ib-grid-pr" data-grid-pr={line.pull.state} data-several={line.pull.count > 1 ? '' : undefined}>
       <PullsMarkIcon summary={{ count: line.pull.count, headline: { key: line.id, state: line.pull.state } }} size={14} />
-      {line.pr && !phone && <span className="ib-grid-pn">{line.pr}</span>}
+      {line.pr && <span className="ib-grid-pn">{line.pr}</span>}
     </span>
   );
 }
@@ -182,15 +186,21 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
           {line.name}
         </span>
       </button>
-      <Pr line={line} phone={phone} />
       {phone ? (
         <span className="ib-grid-sub" aria-hidden="true">
           {who}
           {who && <i className="ib-grid-dot">·</i>}
+          {line.pull && (
+            <>
+              <Pr line={line} />
+              <i className="ib-grid-dot">·</i>
+            </>
+          )}
           <Waited line={line} clock={clock} />
         </span>
       ) : (
         <>
+          <Pr line={line} />
           {who ?? <span />}
           <span aria-hidden="true" className="ib-grid-wc">
             <Waited line={line} clock={clock} title={readout ?? undefined} />
@@ -198,9 +208,10 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
         </>
       )}
       {line.ask && (
-        // Two lines at most; the whole question in its tooltip, and in full when a tap opens the line.
-        <span className="ib-grid-q" aria-hidden="true" dir="auto" title={line.ask}>
-          {line.ask}
+        // Two lines at most; the whole question in its tooltip, and in full when a tap opens the line. Its direction
+        // comes from its own words (grid.css), its edge from the page's, like every other line's.
+        <span className="ib-grid-q" aria-hidden="true" title={line.ask}>
+          {gridBreakable(line.ask)}
         </span>
       )}
       {tap ? (

@@ -64,10 +64,13 @@
 .ib-grid-mk { display: inline-flex; flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--muted); align-items: center; justify-content: center; overflow: hidden; }
 .ib-grid-mk > * { transform: scale(0.62); }
 .ib-grid-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What it asks: under the name, in the name's column only (never under the PR, the agent or the length), two lines
-   at most; a link or a branch name breaks where it must. The whole question is its tooltip, and shows when a tap
-   opens the line. */
-.ib-grid-q { grid-column: 1; margin: -3px 0 5px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 600; color: var(--ib-grid-amber); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; }
+/* What it asks: under the name and the PR's column (empty on its row), never under the agent or the length; two lines
+   at most; a link or a branch name breaks after its slashes (gridBreak.tsx), else where it must. Its words set their
+   own direction (an Arabic question reads right to left, its "؟" at its end) while it starts at the page's edge, like
+   its name and every other line. The whole question is its tooltip, and shows when a tap opens the line. */
+.ib-grid-q { grid-column: 1 / 3; margin: -3px 0 5px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 600; color: var(--ib-grid-amber); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; unicode-bidi: plaintext; text-align: left; }
+/* (`start` and `match-parent` follow each paragraph's own direction under plaintext, so the edge is named.) */
+.ib-grid-ln:dir(rtl) .ib-grid-q { text-align: right; }
 .ib-grid-ln[data-open] .ib-grid-q { display: block; -webkit-line-clamp: unset; line-clamp: none; }
 .ib-grid-wc { min-width: 0; }
 
@@ -114,12 +117,16 @@
 .ib-grid[data-phone] .ib-grid-since { font-size: var(--ib-fs-13, 13px); }
 .ib-grid[data-phone] .ib-grid-gh { font-size: var(--ib-fs-13, 13px); }
 .ib-grid[data-phone] .ib-grid-ln { grid-template-columns: minmax(0, 1fr) auto; padding: 7px 8px; row-gap: 3px; column-gap: 12px; font-size: var(--ib-fs-15, 15px); }
-.ib-grid[data-phone] .ib-grid-name { grid-column: 1; grid-row: 1; }
-.ib-grid[data-phone] .ib-grid-pr { grid-column: 2; grid-row: 1; }
+.ib-grid[data-phone] .ib-grid-name { grid-column: 1 / 3; grid-row: 1; }
+/* The agent's row: agent · PR mark and number · how long. The number never gives way; a long agent name gives way
+   first, then the length's words. */
 .ib-grid[data-phone] .ib-grid-sub { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; min-width: 0; font-size: var(--ib-fs-13, 13px); line-height: 1.55; color: var(--ib-grid-mut); }
-.ib-grid[data-phone] .ib-grid-sub .ib-grid-who { flex: none; max-width: 50%; font-size: inherit; }
-.ib-grid[data-phone] .ib-grid-sub .ib-grid-dot { margin: 0 6px; }
-.ib-grid[data-phone] .ib-grid-sub .ib-grid-w { font-size: inherit; min-width: 0; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-who { flex: 0 1 auto; min-width: 24px; font-size: inherit; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-pr { flex: none; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-pn { font-size: inherit; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-dot { flex: none; margin: 0 6px; }
+/* The length keeps its words (it gives way only past 60% of the row: a long check or drop reason). */
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-w { flex: none; max-width: 60%; font-size: inherit; }
 .ib-grid[data-phone] .ib-grid-q { grid-column: 1 / 3; grid-row: 3; margin: 1px 0 2px; font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-grid[data-phone] .ib-grid-ans { margin-left: 0; clip-path: none; }
 /* The readout opens in the line itself, on the page's own ground: no panel. */
