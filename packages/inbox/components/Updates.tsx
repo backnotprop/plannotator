@@ -1061,7 +1061,9 @@ export function GeneralUpdateRow({
 /**
  * Settings → About (design of record `.product/approved/inbox-settings-tabs/`):
  * the version with its status, Check now, Update now when a release is
- * available, the two update switches, and where things are on this computer.
+ * available, the update switches (with whether Claude Code and Pi sessions
+ * reload an update by themselves, config.json `autoReload`), and where things
+ * are on this computer.
  */
 export function AboutBlock({
   version,
@@ -1094,7 +1096,7 @@ export function AboutBlock({
   checking: boolean;
   error: string | null;
   onCheckNow: () => void;
-  onToggle: (change: { update_check?: boolean; auto_update?: boolean }) => void;
+  onToggle: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) => void;
   /** The sidebar's update state: Update now while a release is available, ready or failed. */
   update?: InboxHealth['update'];
   onUpdate?: () => void;
@@ -1113,10 +1115,11 @@ export function AboutBlock({
   const checked = version === 'dev' ? 'not checked' : checkStatusWords(details, status !== '');
   const checks = switches?.update_check;
   const auto = switches?.auto_update;
+  const reload = switches?.auto_reload;
   const autoSupported = details?.auto_update.supported ?? false;
   const available = update?.version ?? (latest && newerThan(latest.version, version) ? latest.version : null);
   const updateLabel = update?.state === 'ready' ? 'Restart to update' : update?.state === 'failed' ? 'Update failed…' : 'Update now';
-  const locked = (checks?.env !== null && checks?.env !== undefined) || (auto?.env !== null && auto?.env !== undefined);
+  const locked = [checks, auto, reload].some((sw) => sw?.env !== null && sw?.env !== undefined);
   // The running release's notes; a development build has none to name.
   const running = whatsNewRunning && onWhatsNew && STABLE.test(version) ? version : null;
   if (!updates) {
@@ -1233,13 +1236,34 @@ export function AboutBlock({
               />
             </span>
           </div>
+          <div className="ib-prow">
+            <span className="ib-txt">
+              <span className="ib-l" id="ib-upd-reload">
+                Reload sessions after an update
+              </span>
+              <span className="ib-desc">Idle Claude Code and Pi sessions reload by themselves. Off: you get a note and reload when you choose. Applies to new sessions.</span>
+            </span>
+            <span className="ib-ctl">
+              <button
+                type="button"
+                role="switch"
+                className="ib-sw"
+                aria-checked={reload?.on ?? true}
+                aria-labelledby="ib-upd-reload"
+                disabled={!reload || reload.env !== null}
+                onClick={() => onToggle({ auto_reload: !(reload?.on ?? true) })}
+              />
+            </span>
+          </div>
         </div>
         <div className="ib-note">
           <Icon name="info" />
           {locked
             ? checks?.env !== null && checks?.env !== undefined
               ? `PLANNOTATOR_UPDATE_CHECK is set in this Inbox's environment, so update checks are ${checks.env ? 'on' : 'off'}. Restart the Inbox without it to change that.${checks.env ? '' : ' Check now and Update still work.'}`
-              : `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto?.env ? 'on' : 'off'}.`
+              : auto?.env !== null && auto?.env !== undefined
+                ? `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto.env ? 'on' : 'off'}.`
+                : `PLANNOTATOR_AUTO_RELOAD is set in this Inbox's environment, so reloading after an update is ${reload?.env ? 'on' : 'off'}.`
             : 'Off makes no request to GitHub at all. Check now always asks.'}
         </div>
         {failing && details && <CheckFailingCommand command={details.command} />}

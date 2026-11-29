@@ -24317,6 +24317,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-setting-auto-reload",
+      "title": "setting:auto_reload",
+      "surface": [
+        "setting:auto_reload"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

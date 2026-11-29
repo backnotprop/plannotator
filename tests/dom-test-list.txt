@@ -738,6 +738,7 @@ packages/inbox/linearKeySettings.test.tsx
 packages/ui/components/RenderedMarkdown.softLineBreaks.test.tsx
 packages/inbox/personLineBreaks.test.tsx
 packages/inbox/aboutPrivacy.test.tsx
+packages/inbox/aboutAutoReload.test.tsx
 packages/inbox/snoozeIntroDialog.test.tsx
 packages/inbox/priorityIntro.test.tsx
 packages/inbox/boardReveal.test.tsx

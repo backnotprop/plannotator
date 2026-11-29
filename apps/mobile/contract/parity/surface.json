@@ -1841,6 +1841,7 @@
     ],
     "setting": [
       "agent_status",
+      "auto_reload",
       "auto_update",
       "board",
       "bro",
