@@ -40,13 +40,14 @@ export function ackPillLine(
   if (ack.not_sent === 'wrote_again') return { state: 'not-sent', text: `not sent: ${agent} wrote again` };
   const you = `You, ${time(ack.at)} · `;
   if (ack.settled_seq == null) return { state: 'pending', text: `${you}goes to ${agent} in a few seconds` };
-  // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read.
-  if (wakes && ack.note_id) {
+  // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read. An agy conversation
+  // not linked yet does not wake (`wakes` false), but its connection says what links it: that line, with the command.
+  if ((wakes || connection?.link_command) && ack.note_id) {
     const line = deliveryLine({
       name: agent,
       deliveredAt: null,
       time,
-      wakes: true,
+      wakes,
       sendingNow: !!ack.deliver_now_at,
       connection,
       // It waits on a busy session: "Undelivered N min"; a 👍 waits for the turn to end (INBOX_AUTO_SEND_ACK_NOTES), no countdown.

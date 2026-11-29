@@ -126,18 +126,35 @@ function expectLinkLine(line: Element | null) {
   expect(line!.querySelector(`button[aria-label="${INBOX_LINK_COMMAND_COPY.label}"]`)).not.toBeNull();
 }
 
-test.skipIf(!hasDom)('the reply\'s line: saved, what links it, the command and its Copy', async () => {
+/**
+ * Take back is drawn with the command and its Copy, one unit after the words: it wraps with them, never onto a row
+ * of its own (the real render: Take back alone under the line, and Copy alone under the owner's line).
+ */
+function expectTakeBackWithCopy(line: Element | null) {
+  const copy = line!.querySelector(`button[aria-label="${INBOX_LINK_COMMAND_COPY.label}"]`)!;
+  const takeBack = line!.querySelector('[data-take-back]');
+  expect(takeBack).not.toBeNull();
+  const unit = copy.closest('.ib-dl-tail');
+  expect(unit).not.toBeNull();
+  expect(unit!.contains(takeBack)).toBe(true);
+  expect(unit!.querySelector('code')?.textContent).toBe(INBOX_ANTIGRAVITY_LINK_COMMAND);
+}
+
+test.skipIf(!hasDom)('the reply\'s line: saved, what links it, the command and its Copy, Take back with them', async () => {
   connections[AGY] = LINK;
   const el = await render(thread());
   expectLinkLine(el.querySelector('.ib-delivered'));
+  expectTakeBackWithCopy(el.querySelector('.ib-delivered'));
 });
 
 test.skipIf(!hasDom)('a reply that tags agents: the owner\'s line and a tagged agy session\'s line each end with the command and its Copy', async () => {
   connections[AGY] = LINK;
   connections[AGY_TAGGED] = LINK;
-  const el = await render(thread([{ host: 'antigravity', session: AGY_TAGGED, label: 'Antigravity', wakes: true }]));
+  // As the picker tags an agy session that has not handed over: it does not wake (`wakes` false).
+  const el = await render(thread([{ host: 'antigravity', session: AGY_TAGGED, label: 'Antigravity', wakes: false }]));
   expect(el.querySelectorAll('[data-tag-lines] > li')).toHaveLength(2);
   expectLinkLine(el.querySelector('[data-tag-line][data-owner]'));
+  expectTakeBackWithCopy(el.querySelector('[data-tag-line][data-owner]'));
   expectLinkLine(el.querySelector(`[data-tag-line="${AGY_TAGGED}"]`));
 });
 
