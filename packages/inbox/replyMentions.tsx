@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { SkillReferenceToken } from '@plannotator/ui/utils/skillReferences';
+import { replaceUndoably } from '@plannotator/ui/utils/undoableEdit';
 import type { InboxReplyMention } from '@plannotator/core/inbox-types';
 import { useInboxQueryClient } from './data/client';
 import { knownMentionRef, resolveMentionRef } from './data/threadMentionRefs';
@@ -169,11 +170,13 @@ export interface ReplyMentionsHost {
   voiceLive: boolean;
   /** A field that takes no mentions (New message, compose, a comment): nothing here runs. */
   off?: boolean;
+  /** False: the field takes typed and pasted mentions only, and is no target for the row menu, a drop or a phone's last reply (a floating draft). */
+  taker?: boolean;
 }
 
 const NO_MENTIONS: readonly InboxReplyMention[] = [];
 
-export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, off = false }: ReplyMentionsHost) {
+export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, off = false, taker = true }: ReplyMentionsHost) {
   const client = useInboxQueryClient();
   const version = useSyncExternalStore(subscribeReplyMentions, replyMentionsVersion, replyMentionsVersion);
   // The mentions standing in the words on screen: the same ones the Send writes (threadMentions.ts `mentionsFor`).
@@ -269,7 +272,9 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
         ? withMentionsAt(`${now.slice(0, over.from)}${now.slice(over.to)}`, over.from, labels, true)
         : withMentionsAt(now, besideMentions(now, snapToWordEnd(now, spot), mentionsFor(threadId, now)), labels);
       // Typed in first (the field's onChange moves the mentions already there), then the new ones join at their ranges.
-      typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
+      // A typed pick is the browser's own edit wherever it can be (touch screens too: ui's `replaceUndoably`, as the `#`
+      // picker writes its tag), so ⌘Z takes it back to the typed `[[query`; else as a drop is typed in.
+      if (!over || !replaceUndoably(field, over.from, over.to, put.insert)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
       if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
       noteReplyThread(threadId);
       requestAnimationFrame(() => flash(fresh.map((ref) => ref.id)));
@@ -292,20 +297,20 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
 
   // The reply the person writes in is the one a phone's Mention in reply goes to, until they empty it.
   useEffect(() => {
-    if (off || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
+    if (off || !taker || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
     if (text.trim() !== '') noteReplyThread(threadId);
     else forgetReplyThread(threadId);
-  }, [off, text, threadId, fieldRef]);
+  }, [off, taker, text, threadId, fieldRef]);
 
   // The way in from outside: the row menu's Mention in reply, a phone's sheet.
-  useEffect(() => (off ? undefined : registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null))), [threadId, off]);
+  useEffect(() => (off || !taker ? undefined : registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null))), [threadId, off, taker]);
 
   // The drop target: the whole reply box (or full screen's card), only while a thread is carried.
   const [look, setLook] = useState<DropLook>(NO_LOOK);
   const boxOf = useCallback(() => wrapRef.current?.closest<HTMLElement>('.ib-rbox, .ib-fcomp') ?? wrapRef.current ?? null, [wrapRef]);
   useEffect(
     () =>
-      off ? undefined : registerThreadDropTarget({
+      off || !taker ? undefined : registerThreadDropTarget({
         element: boxOf,
         layer: THREAD_DROP_LAYER.reply,
         what: 'Mention',
@@ -346,7 +351,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
           putInRef.current(refs, at ?? (field ? field.value.length : null));
         },
       }),
-    [boxOf, client, fieldRef, threadId, wrapRef, off],
+    [boxOf, client, fieldRef, threadId, wrapRef, off, taker],
   );
 
   /** Backspace right after a mention takes it whole (an ordinary Backspace otherwise). True: it took the key. */

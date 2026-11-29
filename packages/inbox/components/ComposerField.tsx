@@ -120,6 +120,12 @@ export interface InboxComposerFieldProps {
    */
   mentionThread?: string;
   /**
+   * With `mentionThread`: whether this field is where the row menu's Mention in reply and a dragged row's drop land
+   * for its thread (`registerMentionTaker`). Absent: yes, the thread's own reply box. A floating draft says no: it
+   * takes typed `[[` mentions and pasted links in its words, and the row menu keeps opening the thread, as before.
+   */
+  mentionTaker?: boolean;
+  /**
    * Drawn at the start of the field's first line, the words flowing after it (`FieldLead`): the reply box's recipient
    * chip in a thread with several agents. Absent: the field as ever.
    */
@@ -157,6 +163,7 @@ export function InboxComposerField({
   skillFilter: ownSkillFilter,
   commands,
   mentionThread,
+  mentionTaker = true,
   lead,
   onFocus,
   rows = 2,
@@ -181,7 +188,7 @@ export function InboxComposerField({
   const voiceLive = voice ? voiceHidesCaret(voice.view) : false;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
-  const threadMentions = useReplyMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined });
+  const threadMentions = useReplyMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, taker: mentionTaker });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {
@@ -341,7 +348,6 @@ export function InboxComposerField({
           host={host}
           caret={caretMenu ?? null}
           onShown={setThreadShown}
-          left={(box) => hashtagMenuLeft(textarea, threadMenu.start, box.left, box.width)}
         >
           {(boundary, maxListHeight) => (
             <ThreadPickerMenu id={threadListboxId} menu={threadMenu} onSelect={threadPicker.select} boundary={boundary} prefer={caretMenu?.prefer ?? 'above'} maxListHeight={maxListHeight} />

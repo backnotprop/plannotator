@@ -30,7 +30,7 @@ import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { landInReplyDraft, replySendStarts, useReplyDraft, type ReplyBoxTook } from '../replyDraft';
 import { lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
 import { tookOverReply, wordsMessage } from '../sendTargets';
-import { useFloatingReplyWords } from '../threadMentions';
+import { replyWordsWithMentions, useFloatingReplyWords } from '../threadMentions';
 import { inboxThreadShortcuts } from '../shortcuts';
 import { useShortcutAria } from '../shortcuts/hint';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -296,7 +296,8 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       if (sendKey.current?.content !== content) sendKey.current = { key: crypto.randomUUID(), content };
       const answer = await inboxApi.reply(target.id, {
         idempotency_key: sendKey.current.key,
-        words,
+        // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
+        words: replyWordsWithMentions(threadId, words),
         questions: [],
         ...(feedback ? { feedback } : {}),
         ...(uploads.length > 0 ? { uploads } : {}),
@@ -475,6 +476,10 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
             ariaDescribedBy={draft.conflict !== null ? conflictId : undefined}
             destination="your reply"
             skillFilter={skillFilter}
+            // Typed `[[` mentions and pasted thread links in its words; the row menu's Mention in reply keeps opening
+            // the thread (useFloatingReplyWords), so this field takes no mention from outside.
+            mentionThread={threadId}
+            mentionTaker={false}
           />
           {files.files.length > 0 && (
             <div className="ib-rfiles">

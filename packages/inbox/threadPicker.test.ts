@@ -61,6 +61,7 @@ const thread = (id: string, title: string, over: Partial<PickableThread> = {}): 
   id,
   title,
   project: 'web',
+  projectId: 'prj_web',
   archived: false,
   at: '2026-11-20T10:00:00.000Z',
   ...over,
@@ -69,12 +70,12 @@ const thread = (id: string, title: string, over: Partial<PickableThread> = {}): 
 test('this project first, then other projects, then archived; best match first in each, newer first on a tie', () => {
   const rows = [
     thread('msg_a', 'Shipping notes', { archived: true }),
-    thread('msg_b', 'Shipping plan', { project: 'api' }),
+    thread('msg_b', 'Shipping plan', { project: 'api', projectId: 'prj_api' }),
     thread('msg_c', 'Shipping plan', { at: '2026-11-25T10:00:00.000Z' }),
     thread('msg_d', 'Shipping plan', { at: '2026-11-21T10:00:00.000Z' }),
     thread('msg_e', 'Fix the membership hip', {}),
   ];
-  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProject: 'web', mentioned: new Set() });
+  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProjectId: 'prj_web', mentioned: new Set() });
   expect(picked.map((p) => [p.thread.id, p.group])).toEqual([
     ['msg_c', 'here'],
     ['msg_d', 'here'],
@@ -86,18 +87,27 @@ test('this project first, then other projects, then archived; best match first i
 
 test('a tie goes to the newer thread by its time, however a machine wrote it', () => {
   const rows = [thread('msg_old', 'Ship', { at: '2026-11-20T10:00:00.000Z' }), thread('msg_new', 'Ship', { at: '2026-11-21T09:00:00+01:00' })];
-  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProject: 'web', mentioned: new Set() });
+  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProjectId: 'prj_web', mentioned: new Set() });
   expect(picked.map((p) => p.thread.id)).toEqual(['msg_new', 'msg_old']);
 });
 
 test('the thread replied in and the threads already mentioned are never offered; a row named twice shows once', () => {
   const rows = [thread('msg_reply', 'Ship it'), thread('msg_x', 'Ship docs'), thread('msg_y', 'Ship tests'), thread('msg_y', 'Ship tests')];
-  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProject: 'web', mentioned: new Set(['msg_x']) });
+  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProjectId: 'prj_web', mentioned: new Set(['msg_x']) });
   expect(picked.map((p) => p.thread.id)).toEqual(['msg_y']);
 });
 
 test('a reply with no known project puts every open thread in one group', () => {
-  const rows = [thread('msg_a', 'Ship', { project: 'api' }), thread('msg_b', 'Ship', { project: null })];
-  const picked = pickableThreads(rows, { query: 's', replyThread: 'msg_reply', replyProject: null, mentioned: new Set() });
+  const rows = [thread('msg_a', 'Ship', { project: 'api', projectId: 'prj_api' }), thread('msg_b', 'Ship', { project: null, projectId: null })];
+  const picked = pickableThreads(rows, { query: 's', replyThread: 'msg_reply', replyProjectId: null, mentioned: new Set() });
   expect(new Set(picked.map((p) => p.group))).toEqual(new Set(['elsewhere']));
+});
+
+test('two projects that share a name are told apart by their id: only the reply\'s own is "this project"', () => {
+  const rows = [thread('msg_mine', 'Ship notes'), thread('msg_other', 'Ship notes too', { projectId: 'prj_web_elsewhere' })];
+  const picked = pickableThreads(rows, { query: 'ship', replyThread: 'msg_reply', replyProjectId: 'prj_web', mentioned: new Set() });
+  expect(picked.map((p) => [p.thread.id, p.group])).toEqual([
+    ['msg_mine', 'here'],
+    ['msg_other', 'elsewhere'],
+  ]);
 });

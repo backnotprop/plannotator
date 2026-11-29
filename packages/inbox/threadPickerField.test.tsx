@@ -16,7 +16,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxComposerField } = (hasDom ? await import('./components/ComposerField') : {}) as typeof import('./components/ComposerField');
-const { mentionsFor, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
+const { addReplyMentions, mentionAt, mentionsFor, mentionTakerOpen, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
 const { resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
 const { inboxKeys } = (hasDom ? await import('./data/keys') : {}) as typeof import('./data/keys');
@@ -79,26 +79,38 @@ afterEach(() => {
   resetMachineRoutes();
 });
 
-/** A reply box; `reply: false` is a field that takes no thread mentions (New message, a comment). */
-function Box({ reply = true }: { reply?: boolean }) {
+/**
+ * A reply box; `reply: false` is a field that takes no thread mentions (New message, a comment); `floating` is a
+ * floating draft's field (FloaterBox): typed mentions, and no mention from the row menu.
+ */
+function Box({ reply = true, floating = false }: { reply?: boolean; floating?: boolean }) {
   const [value, setValue] = useState('');
   words = value;
   return (
     <QueryClientProvider client={client}>
       <div className="pn-inbox">
         <div className="ib-rbox">
-          <InboxComposerField value={value} onChange={setValue} placeholder="Write a reply" ariaLabel="Reply" destination="your reply" mentionThread={reply ? HERE : undefined} textareaRef={{ current: null }} />
+          <InboxComposerField
+            value={value}
+            onChange={setValue}
+            placeholder="Write a reply"
+            ariaLabel="Reply"
+            destination="your reply"
+            mentionThread={reply ? HERE : undefined}
+            mentionTaker={!floating}
+            textareaRef={{ current: null }}
+          />
         </div>
       </div>
     </QueryClientProvider>
   );
 }
 
-function draw(reply = true) {
+function draw(reply = true, floating = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Box reply={reply} />));
+  act(() => root!.render(<Box reply={reply} floating={floating} />));
 }
 
 const field = () => document.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -207,6 +219,56 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     key('Enter');
     expect(tokens()).toEqual([[`ib-mention:${NIGHTLY}`, 'Nightly build on the mini']]);
     expect(mentionsFor(HERE, words).map((m) => m.machine)).toEqual([FAR]);
+  });
+
+  test("a floating draft's field takes a typed pick, and is no target for the row menu's Mention in reply", async () => {
+    draw(true, true);
+    expect(mentionTakerOpen(HERE)).toBe(false);
+    await type('Same as [[rate');
+    key('ArrowDown');
+    key('Enter');
+    expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
+  });
+
+  test("a `[[` inside a mention's own label opens nothing, whatever is typed after it", async () => {
+    client.setQueryData(inboxKeys.list(), {
+      sections: [{ threads: [row(HERE, 'Retry worker', 'web'), row(RATE, 'Review [[Rate draft', 'web')] }],
+    });
+    draw();
+    await type('See [[rev');
+    key('ArrowDown');
+    key('Enter');
+    expect(words).toBe('See Review [[Rate draft ');
+    await type(`${words}x`);
+    expect(list()).toBeNull();
+  });
+
+  test('a reply that holds the most mentions a reply keeps opens no list', async () => {
+    draw();
+    // 40 mentions standing in the words, as 40 picks would leave them.
+    const labels = Array.from({ length: 40 }, (_, i) => `Thread ${i}`);
+    const text = `${labels.join(', ')} `;
+    let at = 0;
+    const mentions = labels.map((label, i) => {
+      const m = mentionAt({ id: idOf(`01JD5M${String(i).padStart(2, '0')}`), title: label, project: null }, label, at);
+      at += label.length + 2;
+      return m;
+    });
+    await type(text);
+    act(() => addReplyMentions(HERE, text, mentions));
+    expect(mentionsFor(HERE, text)).toHaveLength(40);
+    await type(`${text}and [[rate`);
+    expect(list()).toBeNull();
+  });
+
+  test('a touch on a row picks only as a tap: a pointer press alone (a swipe starting) picks nothing', async () => {
+    draw();
+    await type('Same as [[rate');
+    const row = document.querySelector<HTMLElement>(`[data-thread-pick="${RATE}"]`)!;
+    act(() => void row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch' })));
+    expect(words).toBe('Same as [[rate');
+    act(() => void row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
   });
 
   test('Escape closes the list and keeps the words; it opens on no digit, no space and never inside a word', async () => {

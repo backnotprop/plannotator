@@ -15,7 +15,9 @@ import { inboxApi } from './api';
 import { useInboxQueryClient } from './data/client';
 import { heldList } from './data/queries/list';
 import { selfMachineId } from './inboxUrl';
-import { knownMentionRef, mentionRefOf, noteMentionRefs } from './data/threadMentionRefs';
+import { mentionRefOf, noteMentionRefs } from './data/threadMentionRefs';
+import { heldThread } from './data/queries/thread';
+import { INBOX_REPLY_MENTIONS_MAX } from '@plannotator/core/inbox-thread-mention';
 import { mentionsFor, type MentionRef } from './threadMentions';
 import { findThreadTrigger, pickableThreads, type PickableThread, type ThreadPick } from './threadPicker';
 
@@ -23,14 +25,15 @@ import { findThreadTrigger, pickableThreads, type PickableThread, type ThreadPic
 export const THREAD_PICKER_ARCHIVED = 200;
 /** The picker's own archived read, apart from the Archived group's (which reads only while that group is open). */
 const THREAD_PICKER_ARCHIVED_KEY = ['inbox', 'thread-picker', 'archived'] as const;
+const NO_ROWS: { byId: ReadonlyMap<string, InboxListRow>; threads: readonly PickableThread[] } = { byId: new Map(), threads: [] };
 
 export interface ThreadPickerMenuState {
   picks: readonly ThreadPick[];
   /** Each pick's list row, for its mark and time. */
   rows: ReadonlyMap<string, InboxListRow>;
   activeIndex: number | null;
-  /** The reply's project: a row names its project only when it is another. */
-  replyProject: string | null;
+  /** The reply's project id: a row names its project only when it is another. */
+  replyProjectId: string | null;
   /** Index of the `[[` the list is open on. */
   start: number;
 }
@@ -42,6 +45,7 @@ function toPickableThread(row: InboxListRow, archived: boolean): PickableThread 
     id: ref.id,
     title: ref.title,
     project: ref.project ?? null,
+    projectId: row.project?.id ?? null,
     ...(ref.machine && ref.machine !== selfMachineId() ? { machine: ref.machine } : {}),
     archived,
     at: row.last_at,
@@ -59,9 +63,21 @@ export function useThreadPicker(options: {
   const { text, fieldRef, replyThread, replace } = options;
   const client = useInboxQueryClient();
   const [caret, setCaret] = useState<number | null>(null);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // The row arrowed onto, by thread: a list that changes under it (a read landing) never moves the pick to another.
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
-  const trigger = useMemo(() => (replyThread !== undefined && caret !== null ? findThreadTrigger(text, caret) : null), [replyThread, text, caret]);
+  const trigger = useMemo(() => {
+    if (replyThread === undefined || caret === null) return null;
+    const found = findThreadTrigger(text, caret);
+    if (!found) return null;
+    const standing = mentionsFor(replyThread, text);
+    // A reply keeps at most INBOX_REPLY_MENTIONS_MAX mentions (core): past that a pick could not stand, so no list.
+    if (standing.length >= INBOX_REPLY_MENTIONS_MAX) return null;
+    // A `[[` inside a mention's label (a title can hold one) is that mention's words, never a query.
+    const end = found.start + 2 + found.query.length;
+    if (standing.some((m) => found.start < m.at + m.label.length && end > m.at)) return null;
+    return found;
+  }, [replyThread, text, caret]);
   const triggered = trigger !== null;
   // The list as the window holds it, read only while a `[[` is typed: an idle field holds no list subscription and
   // does no per-row work. Every keystroke renders the field, so the list read here is the window's latest.
@@ -88,6 +104,8 @@ export function useThreadPicker(options: {
   }, [triggerStartAt]);
 
   const rows = useMemo(() => {
+    // Nothing for an idle field, though the archived read is in the cache it shares with every other field.
+    if (!triggered) return NO_ROWS;
     const byId = new Map<string, InboxListRow>();
     const threads: PickableThread[] = [];
     const add = (row: InboxListRow, isArchived: boolean) => {
@@ -99,19 +117,20 @@ export function useThreadPicker(options: {
     for (const row of list?.snoozed ?? []) add(row, false);
     for (const row of archived.data?.threads ?? []) add(row, true);
     return { byId, threads };
-  }, [list, archived.data]);
+  }, [triggered, list, archived.data]);
 
-  // The reply's own thread as the window holds it (the list, else the open thread's own read); a new list read can
-  // name its project, hence `list`.
-  const replyProject = useMemo(
-    () => (triggered && replyThread !== undefined ? (knownMentionRef(client, replyThread)?.project ?? null) : null),
-    [client, list, replyThread, triggered],
-  );
+  // The reply's own project, by id (two projects can share a name): its row in the list, else the open thread's own
+  // read. A new list read can bring it, hence `rows`.
+  const replyProjectId = useMemo(() => {
+    if (!triggered || replyThread === undefined) return null;
+    const held = heldThread(client, replyThread);
+    return rows.byId.get(replyThread)?.project?.id ?? held?.row?.project?.id ?? held?.thread.project?.id ?? null;
+  }, [client, rows, replyThread, triggered]);
   const picks = useMemo(() => {
     if (!trigger || replyThread === undefined) return [];
     const mentioned = new Set(mentionsFor(replyThread, text).map((m) => m.thread_id));
-    return pickableThreads(rows.threads, { query: trigger.query, replyThread, replyProject, mentioned });
-  }, [replyProject, replyThread, rows.threads, text, trigger]);
+    return pickableThreads(rows.threads, { query: trigger.query, replyThread, replyProjectId, mentioned });
+  }, [replyProjectId, replyThread, rows.threads, text, trigger]);
 
   const open = trigger !== null && picks.length > 0 && trigger.start !== dismissedStart;
   const lastStart = useRef<number | null>(null);
@@ -124,8 +143,10 @@ export function useThreadPicker(options: {
   }, [trigger]);
   const triggerStart = trigger?.start ?? null;
   const triggerQuery = trigger?.query ?? null;
-  useEffect(() => setActiveIndex(null), [triggerStart, triggerQuery]);
-  const active = activeIndex !== null && activeIndex < picks.length ? activeIndex : null;
+  useEffect(() => setActiveId(null), [triggerStart, triggerQuery]);
+  // The arrowed thread's place now; gone from the list (archived, or another read): nothing is active.
+  const activeAt = activeId === null ? -1 : picks.findIndex((p) => p.thread.id === activeId);
+  const active = activeAt >= 0 ? activeAt : null;
 
   const readCaret = useCallback(() => {
     const el = fieldRef.current;
@@ -140,7 +161,7 @@ export function useThreadPicker(options: {
       const ref = mentionRefOf(row);
       // An archived row is in no list read: noted, so the draft's mention keeps its title and state.
       if (picked.thread.archived) noteMentionRefs([ref]);
-      setActiveIndex(null);
+      setActiveId(null);
       setDismissedStart(trigger.start);
       replace(ref, trigger.start, trigger.start + 2 + trigger.query.length);
       readCaret();
@@ -156,8 +177,10 @@ export function useThreadPicker(options: {
         case 'ArrowDown':
         case 'ArrowUp':
           e.preventDefault();
-          if (e.key === 'ArrowDown') setActiveIndex(active === null ? 0 : (active + 1) % picks.length);
-          else setActiveIndex(active === null ? picks.length - 1 : (active - 1 + picks.length) % picks.length);
+          {
+            const next = e.key === 'ArrowDown' ? (active === null ? 0 : (active + 1) % picks.length) : active === null ? picks.length - 1 : (active - 1 + picks.length) % picks.length;
+            setActiveId(picks[next]?.thread.id ?? null);
+          }
           return true;
         case 'Enter':
         case 'Tab':
@@ -169,16 +192,16 @@ export function useThreadPicker(options: {
           // Never a bare `[[`: the list opens on a letter, so Escape always has a list to close.
           e.preventDefault();
           e.stopPropagation();
-          setActiveIndex(null);
+          setActiveId(null);
           setDismissedStart(trigger.start);
           return true;
         default:
           return false;
       }
     },
-    [active, open, picks.length, select, trigger],
+    [active, open, picks, select, trigger],
   );
 
-  const menu: ThreadPickerMenuState | null = open ? { picks, rows: rows.byId, activeIndex: active, replyProject, start: trigger.start } : null;
+  const menu: ThreadPickerMenuState | null = open ? { picks, rows: rows.byId, activeIndex: active, replyProjectId, start: trigger.start } : null;
   return { menu, onKeyDown, onSelect: readCaret, select };
 }

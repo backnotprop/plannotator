@@ -31,9 +31,9 @@ export const THREAD_PICK_GROUP_HEADINGS: Record<ThreadPickGroup, string> = {
 const MAX_LIST_HEIGHT = 256;
 
 /** Where a pick is, in the row's quiet words: what the title alone does not say. */
-export function threadPickWhere(pick: ThreadPick, replyProject: string | null): string {
+export function threadPickWhere(pick: ThreadPick, replyProjectId: string | null): string {
   const parts: string[] = [];
-  if (pick.thread.project && pick.thread.project !== replyProject) parts.push(pick.thread.project);
+  if (pick.thread.project && pick.thread.projectId !== replyProjectId) parts.push(pick.thread.project);
   if (pick.thread.machine) parts.push(linkedMachineFacts(pick.thread.machine)?.name ?? 'Another computer');
   if (pick.thread.archived) parts.push('Archived');
   return parts.join(' · ');
@@ -138,7 +138,7 @@ export function ThreadPickerMenu({
                 )}
                 {items.map(({ pick, index }) => {
                   const row = menu.rows.get(pick.thread.id);
-                  const where = threadPickWhere(pick, menu.replyProject);
+                  const where = threadPickWhere(pick, menu.replyProjectId);
                   return (
                     <button
                       key={pick.thread.id}
@@ -150,8 +150,10 @@ export function ThreadPickerMenu({
                       data-skill-item={pick.thread.id}
                       data-thread-pick={pick.thread.id}
                       data-skill-item-active={index === menu.activeIndex ? 'true' : undefined}
-                      // Picked on pointerdown, so the field never loses focus (the skill list's rule).
-                      onPointerDown={(e) => {
+                      // Picked on mousedown, as the `@` list picks (TagPicker): before the field could lose focus, and
+                      // on a touch screen only after a tap (a browser sends no mousedown for a swipe), so scrolling the
+                      // list never picks the row the finger landed on.
+                      onMouseDown={(e) => {
                         e.preventDefault();
                         onSelect(index);
                       }}

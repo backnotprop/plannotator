@@ -86,7 +86,10 @@ function matchFrom(t: readonly string[], q: readonly string[], from: number): nu
 export interface PickableThread {
   id: string;
   title: string;
+  /** The project's name, for the row's words. */
   project: string | null;
+  /** The project's id: what "this project" is grouped by (two projects can share a name). */
+  projectId: string | null;
   /** The linked machine whose Inbox holds it; absent for this machine's own. */
   machine?: string;
   archived: boolean;
@@ -116,7 +119,7 @@ export const THREAD_PICKS_MAX = 50;
  */
 export function pickableThreads(
   threads: readonly PickableThread[],
-  options: { query: string; replyThread: string; replyProject: string | null; mentioned: ReadonlySet<string> },
+  options: { query: string; replyThread: string; replyProjectId: string | null; mentioned: ReadonlySet<string> },
 ): ThreadPick[] {
   const seen = new Set<string>();
   const picks: ThreadPick[] = [];
@@ -125,7 +128,7 @@ export function pickableThreads(
     seen.add(thread.id);
     const score = fuzzyTitleScore(thread.title, options.query);
     if (score === null) continue;
-    const group: ThreadPickGroup = thread.archived ? 'archived' : options.replyProject !== null && thread.project === options.replyProject ? 'here' : 'elsewhere';
+    const group: ThreadPickGroup = thread.archived ? 'archived' : options.replyProjectId !== null && thread.projectId === options.replyProjectId ? 'here' : 'elsewhere';
     picks.push({ thread, group, score });
   }
   picks.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || b.score - a.score || timeOf(b.thread) - timeOf(a.thread));
