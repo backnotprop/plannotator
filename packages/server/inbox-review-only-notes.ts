@@ -32,7 +32,7 @@ import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { INBOX_NOTE_AGENT_IDS, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { addInboxNote, agentNoteFiles, inboxNotesDisabled, isOwnNoteBlock, noteHolderIds, removeInboxNote, type NoteChange } from "./inbox-agent-notes";
+import { addInboxNote, agentNoteFiles, inboxNotesDisabled, isOwnNoteBlock, noteHolderIds, refreshInboxNotes, removeInboxNote, type NoteChange } from "./inbox-agent-notes";
 import { agentHomeAllowed, agentSpec, type AgentEnvironment } from "./inbox-agents";
 
 type NotesState = NonNullable<PlannotatorConfig["inboxReviewOnlyNotes"]>;
@@ -116,7 +116,9 @@ export function createAgentNotes(host: AgentNotesHost) {
     for (let i = 0; i < TRIES; i++) {
       const change: NoteChange = removeInboxNote(agent, host.dataDir, e, undefined, {
         auto: true,
-        removable: (block, file) => isOwnNoteBlock(block) || now.edited?.[file] === block,
+        // Plannotator's note with the person's rules in it is its own too (no version list holds it): it comes out as
+        // the plain note does and goes back with the rules of the day, never kept as the person's edit.
+        removable: (block, file) => isOwnNoteBlock(block, { file, dataDir: host.dataDir, config: host.load() }) || now.edited?.[file] === block,
       });
       if (change.ok) return true;
       // Not an edited section, or one saved already that still did not come out (the file changed meanwhile).
@@ -328,6 +330,19 @@ export function createAgentNotes(host: AgentNotesHost) {
           keep({ ...now, back, out: now.out.filter((id) => id !== agent), edited }, aside);
         }
         return change;
+      }),
+    /**
+     * The person's rules changed (Settings → Prompts), in the queue: every note Plannotator wrote, untouched, is
+     * brought to them (refreshInboxNotes; while code review only it writes none of them, noteRulesConfig). Never fails.
+     */
+    refresh: (): Promise<void> =>
+      queued(() => {
+        if (!writable()) return;
+        try {
+          refreshInboxNotes(host.dataDir, e);
+        } catch {
+          // Never fails a save: the next start tries again.
+        }
       }),
     /** Resolves once every write queued so far is done. */
     idle: (): Promise<void> => queued(() => undefined),
