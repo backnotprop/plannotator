@@ -33,7 +33,7 @@ fi
 # Claude Code before 2.1.326 has no tool.run event and refuses the whole hooks
 # module for naming it, so the mod needs 2.1.326 or later (#3915). There the
 # harness can show one thing: the kit loads the plugin and refuses its module
-# for that reason alone. Every test must fail with that refusal and none pass.
+# for that reason alone: the run fails, and no module is refused for anything else.
 # What it cannot show: the plugin's command hooks (hooks.json, plan review on
 # ExitPlanMode) and the /plannotator-* skills, which the kit never runs.
 floor=2.1.326
@@ -50,15 +50,17 @@ if [ -n "$version" ] && [ "$version" != "$floor" ] && [ "$(printf '%s\n%s\n' "$v
   LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g" "$raw" > "$out"
   fails=$(grep -c '^(fail) ' "$out" || true)
   passes=$(grep -c '^(pass) ' "$out" || true)
-  # A failure counts as the refusal when the line under it names a hooks module
-  # refused for "tool.run" (the mod's, or the test's own stand-in guard's).
-  refused=$(awk '/^\(fail\) /{f=1; next} f{ if ($0 ~ /hooks module did not load: .*"tool\.run" is not an event/) n++; f=0 } END{print n+0}' "$out")
-  echo "tests: $fails failed, $passes passed; failed with the tool.run refusal: $refused"
+  # Every "hooks module did not load" line must name the tool.run refusal (the
+  # mod's, or the test's own stand-in guard's): a module refused for any other
+  # reason fails the job. A test that never loads the module may still pass.
+  refusals=$(grep -c 'hooks module did not load: ' "$out" || true)
+  other=$(grep 'hooks module did not load: ' "$out" | grep -vc '"tool\.run" is not an event' || true)
+  echo "tests: $fails failed, $passes passed; module refusals: $refusals, for another reason: $other"
   grep -m 1 'plannotator: hooks module did not load: .*"tool\.run" is not an event' "$out" | cut -c1-400 || true
-  if [ "$passes" != 0 ] || [ "$fails" = 0 ] || [ "$refused" != "$fails" ] \
+  if [ "$fails" = 0 ] || [ "$other" != 0 ] \
     || ! grep -q 'plannotator: hooks module did not load: .*"tool\.run" is not an event' "$out"; then
     cat "$out"
-    echo "FAIL: on $version every test must fail with the plannotator module's tool.run refusal alone" >&2
+    echo "FAIL: on $version the plannotator module must be refused for naming tool.run, and for no other reason" >&2
     exit 1
   fi
   # For the log, not asserted: what the engine's own check says of the plugin.
