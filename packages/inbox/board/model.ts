@@ -296,12 +296,12 @@ export function boardLookOf(card: Pick<InboxCardWire, 'machine'>, visitLook: num
 
 /**
  * The Board's one name per project (`projectNames`), told apart within each machine: a linked machine's project
- * carries that machine's name the way a list row does ("web · Mac-mini"). `machineNames`: the linked machines only.
+ * carries that machine's name the way a list row does ("web · Mac-mini"), only while another project reads the
+ * same name (`projectMachineLabels`). `machineNames`: the linked machines only.
  */
 export function boardProjectNames(
   projects: readonly (Parameters<typeof projectNames>[0][number] & { machine?: string })[],
   machineNames: ReadonlyMap<string, string>,
-  hideMachineNames = false,
 ): Map<string, string> {
   if (machineNames.size === 0) return projectNames(projects);
   const groups = new Map<string, (typeof projects)[number][]>();
@@ -312,7 +312,7 @@ export function boardProjectNames(
   return projectMachineLabels([...groups].map(([owner, group]) => ({
     names: projectNames(group),
     machine: machineNames.get(owner),
-  })), hideMachineNames);
+  })));
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */

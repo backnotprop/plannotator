@@ -35,11 +35,12 @@ export function windowProjectNames(input: {
   return names;
 }
 
-/** Project labels across machines, keeping suffixes where a bare name would be ambiguous. */
-export function projectMachineLabels(
-  groups: readonly { names: ReadonlyMap<string, string>; machine?: string }[],
-  hideMachineNames = false,
-): Map<string, string> {
+/**
+ * Project labels across machines (owner's pick: no setting): a project reads its bare name unless another
+ * project on screen reads the same name, on any machine; then each of another machine's carries that machine
+ * ("fern-api · Laptop"). Names compare as core's clash rule compares folders: case and Unicode form aside.
+ */
+export function projectMachineLabels(groups: readonly { names: ReadonlyMap<string, string>; machine?: string }[]): Map<string, string> {
   const counts = new Map<string, number>();
   const key = (name: string) => name.normalize('NFC').toLocaleLowerCase();
   for (const { names } of groups) {
@@ -48,7 +49,7 @@ export function projectMachineLabels(
   const out = new Map<string, string>();
   for (const { names, machine } of groups) {
     for (const [id, name] of names) {
-      const showMachine = machine && (!hideMachineNames || (counts.get(key(name)) ?? 0) > 1);
+      const showMachine = machine && (counts.get(key(name)) ?? 0) > 1;
       out.set(id, showMachine ? `${name} · ${machine}` : name);
     }
   }

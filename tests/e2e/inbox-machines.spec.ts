@@ -14,8 +14,9 @@
  * What is proved, in order:
  *  1. Never linked: no machine label, no machine in the sidebar, no away line and
  *     no "Hide offline machines"; Settings → Machines says none is linked.
- *  2. Linked: the merged list labels another machine's rows like the project
- *     label ("billing-svc · MacBook"), this machine's not; Machines in the
+ *  2. Linked: the merged list labels another machine's row with its machine
+ *     when this machine has a project of that name ("billing-svc · MacBook"),
+ *     this machine's not, and a name only one project has bare; Machines in the
  *     sidebar; a thread from another machine says "On MacBook". A fresh load
  *     of that thread (a reload, a new tab) opens it; after a restart with
  *     MacBook asleep, it waits for MacBook's list (never "deleted") and
@@ -287,7 +288,8 @@ test('2b. the merged list labels another machine\'s rows like the project label;
   // The same folder name on two machines is two machines, not a clash.
   await expect(label(ownThread)).toHaveText('billing-svc');
   await expect(label(macThread)).toHaveText('billing-svc · MacBook');
-  await expect(label(miniThread)).toHaveText('infra · Mini');
+  // A name no other project has reads bare: the machine is only named to tell two apart.
+  await expect(label(miniThread)).toHaveText('infra');
   const machinesSection = page.locator('[data-agents-section]');
   await expect(machinesSection.locator('[data-machine] .ib-name')).toHaveText(['Studio', 'MacBook', 'Mini']);
   await shot('01-merged-list');
@@ -564,7 +566,8 @@ test("7. the sidebar's machine captions go with the last link: unlinked from the
   // Agents stays; its machine captions are what go, and it is one flat list again.
   const section = page.locator('[data-agents-section] [data-machine]').first();
   await page.goto(studio.url);
-  await expect(label(macWaiting)).toHaveText('stripe-sync · MacBook');
+  // MacBook's row: no other project is named stripe-sync, so no machine is named beside it.
+  await expect(label(macWaiting)).toHaveText('stripe-sync');
   await expect(section).toBeVisible();
 
   // MacBook unlinks Studio on its own side: Studio's window drops the section and MacBook's rows, no reload.
@@ -579,7 +582,7 @@ test("7. the sidebar's machine captions go with the last link: unlinked from the
   // Linked again, then the last link unlinked here in Settings: the section goes again, with every label.
   link(studio, macbook);
   await expect(section).toBeVisible({ timeout: 15_000 });
-  await expect(label(macWaiting)).toHaveText('stripe-sync · MacBook', { timeout: 15_000 });
+  await expect(label(macWaiting)).toHaveText('stripe-sync', { timeout: 15_000 });
   await page.goto(`${studio.url}#settings/machines`);
   const macRow = page.locator(`[data-machine-row="${macbook.id}"]`);
   await macRow.locator('.ib-del-l').click();

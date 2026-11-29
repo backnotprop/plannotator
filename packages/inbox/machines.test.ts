@@ -87,19 +87,56 @@ describe('linked', () => {
     expect(machineProjectNames({ projects, sidebar: projects, sections: [] }, model, false).get('prj_mac')).toBe('billing-svc');
   });
 
-  test('hiding machine names keeps custom names intact and retains suffixes for ambiguous projects', () => {
+  test("a name only one project has reads bare, a renamed one too; one two projects share keeps each other machine's name", () => {
     const projects = [
       { id: 'prj_own', root: '/work/api', name: 'api' },
       { id: 'prj_mac', root: '/work/api', name: 'api', machine: MAC },
       { id: 'prj_named', root: '/work/tools', name: 'tools', display_name: 'Build tools', machine: MINI },
+      { id: 'prj_fern', root: '/work/fern-api', name: 'fern-api', machine: MAC },
     ];
-    const input = { projects, sidebar: projects, sections: [] };
-    const hidden = machineProjectNames(input, model, true, true);
-    expect(hidden.get('prj_named')).toBe('Build tools');
-    expect(hidden.get('prj_own')).toBe('api');
-    expect(hidden.get('prj_mac')).toBe('api · MacBook');
-    expect(machineProjectNames(input, model, true).get('prj_named')).toBe('Build tools · Mini');
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true);
+    expect(names.get('prj_named')).toBe('Build tools');
+    expect(names.get('prj_fern')).toBe('fern-api');
+    expect(names.get('prj_own')).toBe('api');
+    expect(names.get('prj_mac')).toBe('api · MacBook');
     expect(projects[2]!.machine).toBe(MINI);
+  });
+
+  test('one name on two other machines: both keep their machine', () => {
+    const projects = [
+      { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+      { id: 'prj_mini', root: '/srv/fern-api', name: 'fern-api', machine: MINI },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true);
+    expect([names.get('prj_mac'), names.get('prj_mini')]).toEqual(['fern-api · MacBook', 'fern-api · Mini']);
+  });
+
+  test('one name in two folders of one machine reads its parent folders, as before, and no machine', () => {
+    const projects = [
+      { id: 'prj_work', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+  });
+
+  test('one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {
+    const one = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'Laptop', 'online')]);
+    const theirs = { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC };
+    const ours = { id: 'prj_own', root: '/code/fern-api', name: 'fern-api' };
+    // Ours is known but not on screen (no sidebar entry, no row): no clash yet.
+    expect(machineProjectNames({ projects: [theirs, ours], sidebar: [theirs], sections: [] }, one, true).get('prj_mac')).toBe('fern-api');
+    const later = machineProjectNames({ projects: [theirs, ours], sidebar: [theirs, ours], sections: [] }, one, true);
+    expect([later.get('prj_mac'), later.get('prj_own')]).toEqual(['fern-api · Laptop', 'fern-api']);
+  });
+
+  test('names that differ only in case are the same name, as a folder clash reads them', () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/fern-api', name: 'fern-api' },
+      { id: 'prj_mac', root: '/work/Fern-API', name: 'Fern-API', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true);
+    expect([names.get('prj_own'), names.get('prj_mac')]).toEqual(['fern-api', 'Fern-API · MacBook']);
   });
 
   test('a machine filter keeps its rows (this machine: rows with no machine); Hide offline machines drops only the away ones', () => {
