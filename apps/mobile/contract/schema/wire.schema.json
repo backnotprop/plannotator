@@ -1785,6 +1785,10 @@
             "t3": {
               "type": "boolean",
               "const": true
+            },
+            "adopted": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -3724,6 +3728,9 @@
           "$ref": "#/$defs/InboxLaunchInner"
         },
         "primary_agent": {
+          "type": "string"
+        },
+        "adopted_session": {
           "type": "string"
         },
         "error": {

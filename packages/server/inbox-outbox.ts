@@ -343,6 +343,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/ack": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
+  // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
+  "POST messages/:id/resume": "set",
   "POST messages/:id/reask": "append",
   "POST messages/:id/handoff/undo": "set",
   // Remove an agent from a thread and its Undo (approval "inbox-remove-agent-from-thread"): a mark on the thread's
