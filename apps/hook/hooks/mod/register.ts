@@ -1179,6 +1179,32 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
   return true
 }
 
+// EXPERIMENT (#3915): the run hook's body, at the top level so a hook literal may hand it `$`. The first
+// registration to hear a call owns it; the others pass it on.
+const runHeardBy = new Map<string, string>()
+async function runAt(pattern: string, $: Engine, e: any, next: Next) {
+  if (next?.event !== RUN_EVENT) return next(e)
+  const callId = typeof e.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (callId) {
+    if (runHeardBy.has(callId)) return next(e)
+    runHeardBy.set(callId, pattern)
+    if (runHeardBy.size > 256) runHeardBy.delete(runHeardBy.keys().next().value as string)
+  }
+  noteRunHeard(pattern, e.tool)
+  if (allowed?.debugPath) hostOf($, allowed.debugPath).debug(`${RUN_EVENT} heard through ${pattern} (${e.tool})`)
+  // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
+  if (allowed && mod && !mod.isDisposed && callId) mod.onToolRan(callId)
+  if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
+  if (allowed?.reviews && e.tool === SHELL_TOOL) {
+    const input = shellTakeOver(e.command, !!e.agentId)
+    if (!input) return next(e)
+    const instance = await currentMod($)
+    if (!instance) return next(e)
+    return answerAtRun(await answerShellCall(instance, input))
+  }
+  return next(e)
+}
+
 export function register(on: On) {
   on('session.start', async ($: Engine, e: any, next: Next) => {
     const result = await next(e)
@@ -1431,30 +1457,8 @@ export function register(on: On) {
   // that could select it without naming it (`*`, a negation, `tool.*`), first
   // outermost. The first registration to hear a call owns it; the others pass
   // it on, so an engine where several hear it still opens it once.
-  const runHeardBy = new Map<string, string>()
-  const runAt = async (pattern: string, $: Engine, e: any, next: Next) => {
-    if (next?.event !== RUN_EVENT) return next(e)
-    const callId = typeof e.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
-    if (callId) {
-      if (runHeardBy.has(callId)) return next(e)
-      runHeardBy.set(callId, pattern)
-      if (runHeardBy.size > 256) runHeardBy.delete(runHeardBy.keys().next().value as string)
-    }
-    noteRunHeard(pattern, e.tool)
-    if (allowed?.debugPath) hostOf($, allowed.debugPath).debug(`${RUN_EVENT} heard through ${pattern} (${e.tool})`)
-    // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
-    if (allowed && mod && !mod.isDisposed && callId) mod.onToolRan(callId)
-    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-    if (allowed?.reviews && e.tool === SHELL_TOOL) {
-      const input = shellTakeOver(e.command, !!e.agentId)
-      if (!input) return next(e)
-      const instance = await currentMod($)
-      if (!instance) return next(e)
-      return answerAtRun(await answerShellCall(instance, input))
-    }
-    return next(e)
-  }
-  // Function literals: the engine reads the source and takes nothing else as a hook.
+  // Function literals: the engine reads the source and takes nothing else as a hook; `$` goes only to a function
+  // declared at the top of this file (runAt, below register's own helpers).
   on('*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('*', $, e, next))
   on('!engine.create', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('!engine.create', $, e, next))
   on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('tool.*', $, e, next))
