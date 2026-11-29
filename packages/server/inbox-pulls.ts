@@ -2463,14 +2463,19 @@ export function startedThreadPullKey(details: string, byKey: ReadonlyMap<string,
   return pull.key;
 }
 
+/** How much of a message (after its code fences) `previewOf` reads, so its time stays small on any text. */
+const PREVIEW_READ_CHARS = 8192;
+
 /**
  * An agent message's words as one line for the stack view: Markdown's own markers out (code fences, images, link
  * targets, headings, quotes, list bullets, emphasis and code ticks), the words and code inside them kept as written
  * (`settle_batch()` stays `settle_batch()`, "from `main`." stays "from main."), cut at 240 characters.
  */
 export function previewOf(body: string): string {
+  // Code fences out of the whole body (one pass); the rest reads only a head far longer than the 240 shown.
   const text = body
     .replace(/```[\s\S]*?```/g, " ")
+    .slice(0, PREVIEW_READ_CHARS)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
