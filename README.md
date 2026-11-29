@@ -2,6 +2,10 @@
   <img src=".github/assets/banner.webp" alt="Plannotator" width="640" />
 </p>
 
+<p align="center">
+  <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
 
 
 <p align="center">
