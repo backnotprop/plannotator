@@ -5,12 +5,15 @@ import { actionForBlock } from '../actions';
 import { ActionChecklist } from '../components/ActionChecklist';
 import { hasRunBlocks, runBlockFor } from './RunBlocks/RunBlock';
 import { ReplacedQuestionCard, ReplacesLine, type Replacement } from '../components/ReplacedQuestion';
+import { AnsweredInReplyCard } from '../components/AnsweredInReplyCard';
+import { reopenAnswered, reopensAnswered } from '../data/answeredApi';
 import type { ActionRow } from '../components/ReplyAnswers';
 import type { SentAnswerGroup } from '../sentReply';
 import { MessageBody } from './MessageBody/MessageBody';
 import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
+import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 
 export type MessageBodyData = {
   message: InboxMessageWire;
@@ -44,13 +47,13 @@ export type MessageBodyData = {
 
 export function drawMessageBody(d: MessageBodyData) {
   const { acts } = d;
-  const message = farChangeMessage(d.message, d.farMachine);
+  // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
+  const far = farChangeMessage(d.message, d.farMachine);
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
   const id = message.id;
   const isAgent = message.author.kind === 'agent';
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
-  // A skill emoji's reply is drawn as its head line alone ("You 😵‍💫 /bro"): its words and skills block are not shown.
-  if (message.skill_reaction) return null;
   return (
     <>
       {message.review_anchor && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
@@ -80,6 +83,9 @@ export function drawMessageBody(d: MessageBodyData) {
           const i = at(key);
           const q = questions[i];
           const shown = d.replaced[i];
+          if (q?.state === 'answered_in_reply' && q.answered_in_reply) {
+            return <AnsweredInReplyCard question={q} number={number} total={questions.length} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
+          }
           if (!q || !shown?.[0]) return undefined;
           return <ReplacedQuestionCard question={q} number={number} total={questions.length} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
         }}

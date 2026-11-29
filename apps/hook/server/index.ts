@@ -159,6 +159,7 @@ import {
 import { readHostMessages, takeHostMessagesPath } from "./host-messages";
 import { exitOnPortInUse } from "./port-in-use";
 import { exitWhenParentGone } from "./orphan-plan-review";
+import { cliReviewAgentWatch, endReviewWhenAgentGone, noTabMsFromEnv } from "./review-agent-watch";
 import { parseModPlanInput, readModPlanRevision, writeModPlanRevisionAck } from "./claude-mod-plan";
 import { INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 import { isInboxSessionId } from "@plannotator/core/inbox-types";
@@ -275,6 +276,7 @@ import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
 import { runFeedbackCommand } from "./feedback-command";
 import { formatInboxHelp } from "./inbox-help";
+import { inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -413,9 +415,17 @@ const rawArgs = process.argv.slice(2);
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        dataDir: callDataDir,
         ensureRunning: () => ensureInboxRunning(callDataDir),
       }),
     );
+  }
+}
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "off" || args[1] === "on")) {
+    const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+    process.exit(await runInboxOffCommand(args[1], args.slice(2), inboxOffDeps()));
   }
 }
 // `plannotator inbox antigravity`: an Antigravity CLI conversation hands its agent API to the Inbox (inbox-antigravity-command.ts).
@@ -956,7 +966,7 @@ if (helpSubcommand) {
   // `inbox --help` is the Plannotator Inbox guide for agents (inbox-help.ts).
   const help =
     helpSubcommand === "inbox"
-      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), canvas: canvasOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true })
+      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), canvas: canvasOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true, words: inboxAgentWords(loadConfig({ quiet: true })) })
       : formatSubcommandHelp(helpSubcommand);
   await writeWholeToStdout(`${help}\n`);
   process.exit(0);
@@ -1801,7 +1811,12 @@ if (args[0] === "sessions") {
 
   // Start review server (even if empty - user can switch diff types in local mode)
   const liveSession = reviewLiveSessionOf(process.env);
+  // Who reads the decision, and whether they are gone (review-agent-watch.ts).
+  // A review the Inbox opened from a live thread answers into that thread:
+  // no agent to lose.
+  const agentWatch = liveSession ? null : cliReviewAgentWatch();
   const server = await startReviewServer({
+    agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
     liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
     rawPatch,
@@ -1865,8 +1880,17 @@ if (args[0] === "sessions") {
     ...(reviewTarget ? { target: reviewTarget } : {}),
   });
 
+  // Once its agent is gone the page says so and keeps every comment; a local
+  // review ends when no tab has had it open for a while, keeping its draft.
+  // A PR review never ends that way: it can still post to GitHub/GitLab.
+  const stopAgentWatch = agentWatch
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    : () => {};
+
   // Wait for user feedback
   const result = await server.waitForDecision();
+  // A decision was taken: it is delivered below, whatever the agent does now.
+  stopAgentWatch();
 
   // Give browser time to receive response and update UI
   await Bun.sleep(1500);
@@ -2879,7 +2903,10 @@ if (args[0] === "sessions") {
   });
   setServerReadyTarget(reviewTarget);
 
+  // The OpenCode plugin reads the decision off this process's stdout.
+  const agentWatch = cliReviewAgentWatch();
   const server = await startReviewServer({
+    agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     rawPatch,
     gitRef,
     error: diffError,
@@ -2934,7 +2961,12 @@ if (args[0] === "sessions") {
     ...(reviewTarget ? { target: reviewTarget } : {}),
   });
 
+  const stopAgentWatch = agentWatch
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    : () => {};
+
   const result = await server.waitForDecision();
+  stopAgentWatch();
   await Bun.sleep(1500);
   server.stop();
 

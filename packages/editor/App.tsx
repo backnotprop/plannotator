@@ -76,6 +76,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { configStore, useConfigValue } from '@plannotator/ui/config';
 import { CompletionOverlay } from '@plannotator/ui/components/CompletionOverlay';
 import { useStarAskDoneScreen } from '@plannotator/ui/components/StarAskDoneScreen';
+import { useLaunchAnnouncement } from '@plannotator/ui/components/LaunchAnnouncement';
 import { useUpdateCheck } from '@plannotator/ui/hooks/useUpdateCheck';
 import { useUpdateToast } from '@plannotator/ui/hooks/useUpdateToast';
 import { useUpdateCheckSetting } from '@plannotator/ui/hooks/useUpdateCheckSetting';
@@ -165,6 +166,10 @@ import {
 import { useScrollKeyRouting } from '@plannotator/ui/hooks/useScrollKeyRouting';
 import { useOverlayViewport } from '@plannotator/ui/hooks/useOverlayViewport';
 import { useCompactTouchLayout, useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
+import { useEdgeSwipe } from '@plannotator/ui/hooks/useEdgeSwipe';
+import { usePanelDrag } from '@plannotator/ui/hooks/usePanelDrag';
+import { usePanelPresence } from '@plannotator/ui/hooks/usePanelPresence';
+import { usePanelScrollLock } from '@plannotator/ui/hooks/usePanelScrollLock';
 import { useViewportEnvironment } from '@plannotator/ui/hooks/useViewportEnvironment';
 import {
   getPermissionModeSettings,
@@ -380,6 +385,7 @@ import {
 import { pickRestoredSingleFileDraftToDisplay } from './draftRestoreSelection';
 import { scrollableEditSurface } from './editScroll';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 // Plannotator's own plan review and annotate: the selection toolbar's Copy
 // copies rich text, and on a touch screen the toolbar sits below the selection
@@ -963,6 +969,7 @@ const App: React.FC = () => {
   const [compactPlanSurface, setCompactPlanSurface] = useState<CompactPlanSurface>(COMPACT_PLAN_ARTIFACT);
   const compactPlanSurfaceTriggerRef = useRef<HTMLElement | null>(null);
   const [compactNavigatorTab, setCompactNavigatorTab] = useState<SidebarTab>('toc');
+  const navigationScrollPositions = useRef(new Map<string, number>());
   const [compactPendingFilePath, setCompactPendingFilePath] = useState<string | null>(null);
   const compactPendingFileRef = useRef<string | null>(null);
   const isCompactNavigatorOpen = isCompactTouchLayout && compactPlanSurface.type === 'navigator';
@@ -973,6 +980,17 @@ const App: React.FC = () => {
   const isCompactAnnotationsOpen = isCompactTouchLayout && compactPlanSurface.type === 'annotations';
   const isCompactAIOpen = isCompactTouchLayout && compactPlanSurface.type === 'ai';
   const isCompactReviewOpen = isCompactTouchLayout && compactPlanSurface.type === 'review';
+  const navigatorSelector = '#pn-compact-plan-navigator';
+  const navigatorDrag = usePanelDrag({
+    selector: navigatorSelector,
+    onClose: () => closeCompactNavigator(),
+  });
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const annotationsPresence = usePanelPresence(isCompactAnnotationsOpen, isCompactTouchLayout);
+  const aiPresence = usePanelPresence(isCompactAIOpen, isCompactTouchLayout);
+  usePanelScrollLock(isCompactTouchLayout && (
+    navigatorPresence.present || annotationsPresence.present || aiPresence.present || isCompactReviewOpen
+  ));
   const effectivePanelOpen = shouldPresentDesktopPlanPanel(isCompactTouchLayout, isPanelOpen);
 
   // Resolved high, not at render time, because `isRightPanelVisible` is what
@@ -1462,7 +1480,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!isPlanDiffActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !isImeCompositionKey(e)) {
         setIsPlanDiffActive(false);
       }
     };
@@ -7183,6 +7201,17 @@ const App: React.FC = () => {
     !isSharedSession &&
     !goalSetupMode &&
     !showPermissionModeSetup;
+  // The launch dialog (the launch switch; LaunchAnnouncement.tsx): FIRST on the load it is due, as the page opens and
+  // before the reader starts working, ahead of every announcement below and the star ask, which yield on that load
+  // (`launch.holds`). It waits behind the look-and-feel chooser and the two setup flows, as they do. Never on a
+  // shared, archive or read-only page, or the share portal; the VS Code panel shows it too.
+  const launch = useLaunchAnnouncement({
+    ready: !isLoading,
+    eligible:
+      isApiMode && !isSharedSession && !archive.archiveMode
+      && !goalSetupMode && !showPermissionModeSetup && !shouldShowLookAndFeelAnnouncement,
+    firstRunWindow: true,
+  });
   // LAST in this app's first-run sequence: it asks for no decision, so it waits
   // behind the look-and-feel chooser and the two setup flows. Archive browsing
   // and a read-only shared plan have no one to address, so it is deferred there
@@ -7197,7 +7226,7 @@ const App: React.FC = () => {
     readOnlySession: isSharedSession || archive.archiveMode || !isApiMode,
     compact: isCompactTouchLayout,
     otherFirstRunDialogVisible:
-      shouldShowLookAndFeelAnnouncement || goalSetupMode || showPermissionModeSetup,
+      shouldShowLookAndFeelAnnouncement || goalSetupMode || showPermissionModeSetup || launch.holds,
   });
   const terminalToolsShownThisLoad = useLatchedTrue(shouldShowTerminalToolsAnnouncement);
   // The Plannotator Inbox announcement: after the terminal-tools one (never on
@@ -7214,7 +7243,8 @@ const App: React.FC = () => {
       shouldShowLookAndFeelAnnouncement
       || goalSetupMode
       || showPermissionModeSetup
-      || shouldShowTerminalToolsAnnouncement,
+      || shouldShowTerminalToolsAnnouncement
+      || launch.holds,
     earlierAnnouncementTakesThisLoad:
       terminalToolsShownThisLoad || (terminalToolsIntroPending && !isCompactTouchLayout),
   });
@@ -7243,7 +7273,8 @@ const App: React.FC = () => {
       || goalSetupMode
       || showPermissionModeSetup
       || shouldShowTerminalToolsAnnouncement
-      || inboxTakesThisLoad,
+      || inboxTakesThisLoad
+      || launch.holds,
   });
   const showAskSessionAnnouncement = useFirstRunAnnouncementWindow({
     pending: askSessionIntroPending,
@@ -7272,7 +7303,8 @@ const App: React.FC = () => {
         || showPermissionModeSetup
         || shouldShowTerminalToolsAnnouncement
         || showInboxAnnouncement
-        || showAskSessionAnnouncement,
+        || showAskSessionAnnouncement
+        || launch.holds,
       earlierAnnouncementMayShow:
         inboxTakesThisLoad
         || askSessionShownThisLoad
@@ -7291,18 +7323,19 @@ const App: React.FC = () => {
       || shouldShowTerminalToolsAnnouncement
       || showInboxAnnouncement
       || showAskSessionAnnouncement
-      || showAgentToolAnnouncement,
+      || showAgentToolAnnouncement
+      || launch.open,
     autoUpdateActive,
     suppressed: openedWithHash || isSharedSession || archive.archiveMode || !isApiMode,
   });
   // The "Star the repo" ask (approval "star-ask"): claimed once the page loads (the server stops on the decision),
   // shown on the done screen only, once a decision was sent (approved, feedback, done; never a closed session or goal
   // setup's answers), with the announcements' gates (never a shared, archive or read-only page, the share portal, or
-  // the VS Code webview). The server decides the rest.
+  // the VS Code webview), and never on a load that showed the launch dialog. The server decides the rest.
   const starAskFooter = useStarAskDoneScreen({
     ready: !isLoading,
     decided: (submitted === 'approved' || submitted === 'denied' || submitted === 'done') && !goalSetupMode,
-    eligible: isApiMode && !goalSetupMode && !isSharedSession && !archive.archiveMode && !isVSCodeWebview(),
+    eligible: isApiMode && !goalSetupMode && !isSharedSession && !archive.archiveMode && !isVSCodeWebview() && !launch.shownThisLoad,
   });
   // Read from the host alone, not agentToolOfferApplies: once "Turn it on"
   // succeeds the setting is on, and the open offer must stay to say so.
@@ -7320,6 +7353,17 @@ const App: React.FC = () => {
   const effectiveCompactNavigatorTab = compactNavigatorTabs.includes(compactNavigatorTab)
     ? compactNavigatorTab
     : (compactNavigatorTabs[0] ?? 'toc');
+
+  useEdgeSwipe({
+    enabled: isCompactTouchLayout && (compactNavigatorAvailable || isCompactAnnotationsOpen || isCompactAIOpen)
+      && compactPlanSurface.type !== 'review' && !goalSetupMode,
+    drag: { left: navigatorDrag.gesture },
+    panel: isCompactNavigatorOpen ? {
+      side: 'left', selector: navigatorSelector, onClose: closeCompactNavigator, trackDrag: true,
+    } : isCompactAnnotationsOpen || isCompactAIOpen ? {
+      side: 'right', selector: `#pn-compact-plan-${compactPlanSurface.type}`, onClose: closeCompactPlanSurface,
+    } : undefined,
+  });
 
   useEffect(() => {
     if (isCompactNavigatorOpen && !compactNavigatorAvailable) {
@@ -7392,6 +7436,8 @@ const App: React.FC = () => {
     return (
       <SidebarContainer
         presentation={presentation}
+        closing={compact && navigatorPresence.closing}
+        scrollPositions={compact ? navigationScrollPositions.current : undefined}
         activeTab={compact ? effectiveCompactNavigatorTab : sidebar.activeTab}
         onTabChange={handleNavigatorTabChange}
         onClose={compact ? closeCompactNavigator : sidebar.close}
@@ -7582,6 +7628,7 @@ const App: React.FC = () => {
         data-print-region="root"
         data-pn-browser-canvas={browserCanvas}
         data-pn-compact-touch-layout={usesDocumentScroll ? 'true' : undefined}
+        data-pn-swipe-surface={usesDocumentScroll || undefined}
         data-pn-document-scroll={usesDocumentScroll ? 'true' : undefined}
         className={`pn-app-viewport flex flex-col ${usesDocumentScroll ? 'overflow-visible' : 'overflow-hidden'} ${browserCanvas === 'card' ? 'bg-card' : 'bg-background'}`}
       >
@@ -7685,11 +7732,12 @@ const App: React.FC = () => {
             viewport, which makes every "jump to heading" tap a silent no-op. */}
         <ScrollViewportProvider viewport={scrollViewport}>
 
-        {isCompactNavigatorOpen && compactNavigatorAvailable && renderPlanSidebar('overlay')}
+        {navigatorPresence.present && compactNavigatorAvailable && renderPlanSidebar('overlay')}
 
-        {isCompactAnnotationsOpen && (
+        {annotationsPresence.present && (
           <CompactPlanStage
             id="pn-compact-plan-annotations"
+            closing={annotationsPresence.closing}
             title="Annotations"
             subtitle={compactDocumentTitle}
             count={feedbackAnnotationCount}
@@ -7701,9 +7749,10 @@ const App: React.FC = () => {
           </CompactPlanStage>
         )}
 
-        {isCompactAIOpen && canUseAskAI && (
+        {aiPresence.present && canUseAskAI && (
           <CompactPlanStage
             id="pn-compact-plan-ai"
+            closing={aiPresence.closing}
             title="Ask AI"
             subtitle={compactDocumentTitle}
             count={visibleAIMessages.length}
@@ -7718,6 +7767,7 @@ const App: React.FC = () => {
         {isCompactReviewOpen && compactReviewActions.length > 0 && (
           <CompactPlanStage
             id="pn-compact-plan-review"
+            animated={false}
             title="Review"
             subtitle={compactDocumentTitle}
             onClose={closeCompactPlanSurface}
@@ -8532,6 +8582,9 @@ const App: React.FC = () => {
           onToggleGrid={(v) => configStore.set('gridEnabled', v)}
           onDismiss={dismissLookAndFeelAnnouncement}
         />
+
+        {/* The launch dialog: first on the load it is due; the others yield. */}
+        {launch.dialog}
 
         {/* One-time Plannotator TUI + Herdr Annotate announcement, shared with
             the code review editor. Renders only once the look-and-feel chooser

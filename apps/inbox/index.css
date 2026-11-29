@@ -7,6 +7,8 @@
 /* Tell Tailwind where to scan for classes */
 @source "../../packages/ui/components/**/*.tsx";
 @source "../../packages/ui/hooks/**/*.ts";
+/* Comments beside the text has no host in this app, so its classes stay out of this stylesheet (components/comments). */
+@source not "../../packages/ui/components/comments/**";
 @source "../../packages/inbox/**/*.tsx";
 /* The guided review: the guide chain and the read-only diff renderer it draws with (packages/inbox/guide). */
 @source "../../packages/guide-viewer/**/*.tsx";
@@ -69,6 +71,7 @@
 @import "../../packages/inbox/pulls/ship.css";
 /* Plans (packages/inbox/plans/). */
 @import "../../packages/inbox/plans/plans.css";
+@import "../../packages/inbox/plans/planHeader.css";
 @import "../../packages/inbox/grid/grid.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
@@ -89,6 +92,8 @@
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
+/* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
+@import "../../packages/inbox/recentView.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */

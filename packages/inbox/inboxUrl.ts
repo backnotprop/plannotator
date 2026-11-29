@@ -11,6 +11,7 @@
  * learned from what that machine sent (its list rows, its projects, its
  * thread reads): every id is a ULID, so an id names one machine's record.
  */
+import { inboxMarksHave, type InboxLinkedMark } from '@plannotator/core/inbox-types';
 
 /** This Inbox's own machine id (`ibx_…`), from the merged list; null before it (or from an Inbox that cannot link). */
 let selfMachine: string | null = null;
@@ -102,6 +103,17 @@ export function linkedMachineFacts(id: string): LinkedMachineFacts | null {
   return linkedFacts.get(id) ?? null;
 }
 
+/**
+ * Whether a machine takes `mark`: this Inbox itself always does (null, its own id, or no machine at all); a linked one
+ * (its id, or its view) when its list says so; one not heard of yet, or an older one, does not.
+ */
+export function hasMachineMark(machineOrId: string | { id: string; marks?: readonly string[] } | null | undefined, mark: InboxLinkedMark): boolean {
+  if (!machineOrId) return true;
+  const id = typeof machineOrId === 'string' ? machineOrId : machineOrId.id;
+  if (id === selfMachine) return true;
+  return inboxMarksHave(typeof machineOrId === 'string' ? linkedFacts.get(id)?.marks : machineOrId.marks, mark);
+}
+
 /** Every linked machine the merged list last named that can be read (not one too old to link, nor revoked), by id. */
 export function linkedMachineIds(): string[] {
   return [...linkedFacts].filter(([, facts]) => facts.state !== 'needs_update' && facts.state !== 'revoked').map(([id]) => id).sort();
@@ -163,6 +175,21 @@ export function rememberArtifactMachines<T extends { pins?: readonly ArtifactIds
     if (!entry || typeof entry.machine !== 'string' || !entry.machine || typeof entry.key !== 'string' || typeof entry.thread_id !== 'string') continue;
     const file = entry.key.startsWith('guide:') || entry.key.startsWith('html:') ? '' : entry.key;
     rememberMachine([entry.thread_id, entry.message_id ?? '', entry.project?.id ?? '', entry.attachment?.id ?? '', file], entry.machine);
+  }
+  return model;
+}
+
+type DecisionIds = { machine?: string; message?: { id?: string }; thread?: { id?: string; project?: { id?: string } }; pictures?: { inline?: readonly { attachment_id?: string }[]; attachments?: readonly { attachment_id?: string }[] } };
+
+/**
+ * The merged decisions of another machine (`machine`, inbox-decisions-merged.ts in the server): their thread, message,
+ * project and files are that machine's, so a card's pictures and files load there and its answers go there.
+ */
+export function rememberDecisionMachines<T extends { decisions?: readonly DecisionIds[] }>(model: T): T {
+  for (const d of Array.isArray(model?.decisions) ? model.decisions : []) {
+    if (!d || typeof d.machine !== 'string' || !d.machine) continue;
+    const files = [...(d.pictures?.inline ?? []), ...(d.pictures?.attachments ?? [])].map((f) => f?.attachment_id ?? '');
+    rememberMachine([d.thread?.id ?? '', d.message?.id ?? '', d.thread?.project?.id ?? '', ...files], d.machine);
   }
   return model;
 }

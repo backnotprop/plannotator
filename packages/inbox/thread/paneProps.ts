@@ -29,6 +29,8 @@ export interface ThreadPaneProps {
   onMachineUpdate?: (machineId: string) => void;
   onNewMessageWith?: (source: ReuseSource) => void;
   outbox?: readonly OutboxView[];
+  /** The window's whole outbox, by key: the foot's line follows a write it held for this thread's machine until that settles. */
+  outboxAll?: ReadonlyMap<string, OutboxView>;
   onDismissOutbox?: (key: string) => void;
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
@@ -43,7 +45,7 @@ export interface ThreadPaneProps {
   filesSignal?: Signal | null;
   onClose: () => void;
   file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null;
-  onOpenFile: (file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null, options?: { replace?: boolean; back?: boolean; move?: FrameMove }) => void;
+  onOpenFile: (file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null, options?: { replace?: boolean; back?: boolean; move?: FrameMove; closes?: boolean }) => void;
   fullFromSide?: boolean;
   fullExitFile?: string | null;
   onOpenGuide: (messageId: string, at?: { path: string; line: number; side?: 'old' }) => void;
@@ -86,6 +88,7 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   backLabel?: string;
+  fileBackLabel?: string;
   cardChip?: ReactNode;
   threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: { title: string; onOpen: () => void } | null } | null;
   codeReview?: boolean;

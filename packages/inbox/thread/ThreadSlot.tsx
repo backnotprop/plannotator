@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { useThreadCanvas } from '../canvas/useThreadCanvas';
-import { closeTo } from '../app/focus';
+import { closeByPerson } from '../app/focus';
+import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
@@ -13,6 +14,8 @@ import { useHeldThread } from '../data/queries/thread';
 import type { HeldThread } from '../data/apply/record';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
+import { threadStepsRead } from '../linkedReads';
+import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
 import { MAIN_PANE, type PaneId } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
@@ -78,6 +81,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
     reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
+  const stepsRead = thread ? threadStepsRead(thread.thread_id, settings?.steps) : null;
+  useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
   // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
   const canvas = useThreadCanvas(thread, host);
@@ -149,9 +154,10 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           reviewView={host.reviewView}
           onInReviews={host.pullsShown && !route.reviews ? () => go({ page: 'inbox', reviews: { project: null, view: 'all' }, project: null, thread: thread.thread_id }) : undefined}
           threadSteps={
-            settings?.steps
+            // The thread's own machine's Steps switch decides (a linked machine's thread: its answer's `on`).
+            stepsRead !== null
               ? {
-                  on: settings.steps.on,
+                  on: stepsRead,
                   subscribe: host.stepsBus.subscribe,
                   // The checklist head's Board icon (part 4): the card that links this thread, while the Board is on.
                   boardCard: (() => {
@@ -199,6 +205,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onAgentFilter={(agentId) => leave({ page: 'inbox', project: null, machine: null, agent: agentId, thread: route.page === 'inbox' ? route.thread : null })}
           onMachineUpdate={pageOffersUpdates(settings) ? (id) => host.setMachineUpdateOpen({ id, snooze: false }) : undefined}
           outbox={threadOutbox(host.outbox, thread)}
+          outboxAll={host.outbox}
           onDismissOutbox={host.dismissOutbox}
           replyRequest={host.replyFor}
           draftSignal={host.draftSignals.of(thread.thread_id)}
@@ -262,6 +269,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             reportScreen();
           }}
           backLabel={backLabel}
+          fileBackLabel={openedFromWall() ? 'Artifacts' : undefined}
           cardChip={fromCard ? <CardChip card={host.cards?.cards.find((c) => c.id === fromCard) ?? null} onOpen={host.backToCard} /> : undefined}
           phone={phone}
           stacked={stack.thread || !!fromCard}
@@ -280,7 +288,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             // ‹ Inbox beside a file opened from full screen ends full screen too: the list comes back.
             host.setThreadFull(false);
             host.backFromFile.current = { thread: thread.thread_id, name: fileName, label: listTitle };
-            closeTo({ ...routeRef.current, file: null });
+            closeByPerson({ ...routeRef.current, file: null });
           }}
         />
       )}

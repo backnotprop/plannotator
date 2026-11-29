@@ -35,8 +35,8 @@ import { join } from "node:path";
 import { INBOX_CONTRACT_EXAMPLE, INBOX_MCP_TOOLS, INBOX_TRADEOFFS_EXAMPLE, inboxServedTools } from "@plannotator/server/inbox-mcp";
 import { INBOX_BODY_CUT_BYTES, INBOX_HEADER_CHOICES_CHARS, INBOX_HEADER_PROMPT_CHARS, INBOX_LINE_MAX_CHARS, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, INBOX_UNREAD_LINES, sizeText } from "@plannotator/server/inbox-mcp-read";
 import { INBOX_AGENT_SEARCH_LIMIT } from "@plannotator/server/inbox-mcp-search";
-import { INBOX_TOOL_DEFAULTS, INBOX_TOOL_HOSTS } from "@plannotator/shared/config";
-import { INBOX_PRIORITY_FIELD_DESCRIPTION, INBOX_PULLS_FIELD_DESCRIPTION, INBOX_SETUP_COMMAND, INBOX_STEPS_LEAD, INBOX_STEPS_START_WAKE_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_TOOL_DEFAULTS, INBOX_TOOL_HOSTS, INBOX_TOOL_OMP_DEFAULT } from "@plannotator/shared/config";
+import { inboxAgentWords, INBOX_PRIORITY_FIELD_DESCRIPTION, INBOX_PULLS_FIELD_DESCRIPTION, INBOX_SETUP_COMMAND, INBOX_STEPS_LEAD, INBOX_STEPS_START_WAKE_LINE, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { INBOX_REVIEW_FIELD_DESCRIPTION, INBOX_WALKTHROUGH_FIELD_DESCRIPTION } from "@plannotator/core/inbox-review";
 import { INBOX_BRANCH_FIELD_DESCRIPTION } from "@plannotator/core/inbox-branch-reports";
 import { INBOX_CAPABILITY_AGENT_IDS } from "@plannotator/core/inbox-types";
@@ -126,7 +126,7 @@ export const INBOX_HELP_CODE_EXAMPLES = ["run.sh", "build.mjs", "app.ts", "main.
 /** One block per MCP tool, in INBOX_MCP_TOOLS order. */
 export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   send_message: {
-    args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "attachments", "pulls", "priority", "idempotency_key"],
+    args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "answered_in_reply", "attachments", "pulls", "priority", "idempotency_key"],
     lines: [
       "Post a markdown message to the person. `body` is required; question blocks in it render as answerable cards (see \"Asking the reviewer questions\").",
       "- `subject`: used when the message starts a thread; one line of plain text (a line break or leaked tool-call text such as `</subject>` is refused with `validation_error`). Default: the first question's prompt, else the first line.",
@@ -134,10 +134,11 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- Name a thread the person started: on your reply into it (`reply_to`), pass `thread` with a few words saying what it is about. The first name you give sets it, once; later ones are ignored. Only the session the thread is addressed to may name it (or, once the person sent it to another session, also the first agent that replied). Until then read_thread says `name_this_thread: true`, and a reply without a name says so in its result. The result's `named_thread` is the name set, or null while the thread stays unnamed. A name another open thread of the project already has is refused (`naming_refused: \"thread_name_taken\"`, an invalid one `\"invalid_thread_name\"`): pick another name and reply again with it.",
       "- `supersedes`: earlier questions of the thread this message lands in that no longer apply, so the person can no longer answer them: `\"<message id>/<key>\"` for one question (read_thread gives each question's `key`) or `\"<message id>\"` for every open question of that message. With exactly one question in this message, it replaces them; otherwise they read \"No longer applies\". To name the replacement exactly, write a `Replaces:` line in the new block instead (see \"Only in the Inbox\"). A pick the person saved on a superseded question is never sent. An id that names no question of the thread refuses the whole send with `invalid_supersedes: …`, which lists the thread's open questions. One that names a question no longer open is left as it is: the message is sent and the result says so. The result's `superseded` lists what it superseded. Withdraw your own questions that are still open (read_thread state `open` or `picked`; a sent, skipped or closed one is left as it is, and the result says so) this way as the thread moves on, so they stop keeping the thread at the top of the person's list. " + INBOX_MOVED_TO_RULE,
       "- `done`: your own action items (`:::action` blocks, see \"Action items only the person can do\") in the thread this message lands in that you saw done yourself, e.g. the deployment you were watching is Ready: `\"<message id>/<key>\"` (the key starts with `a-`; read_thread gives it) or `\"<message id>\"` for every open action item of that message. The card then says you saw it done; nothing is sent to the person. An id that names no open action item of the thread refuses the whole send with `invalid_done: …`, which lists the thread's open action items. The result's `done` lists what it marked. Never mark done what you did not see happen.",
+      "- `answered_in_reply`: your own open questions the person answered in their reply's words instead of on the card: `[{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]`; give `\"quote\"` or `\"reply\"` (a message id) when more than one of their replies reached you since you asked. The card shows their words, never yours; they can reopen it, and a note tells you.",
       `- \`attachments\`: files to show the person beside your message, e.g. \`["docs/plan.md", "proto/admin.html", "/tmp/demo.mp4"]\`: absolute (anywhere you can read) or relative to \`project_path\`. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, of any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time, \`At 1:42 (102.4 s of 7:41)\`, and the path of the paused frame, which you can read); source code, scripts (${INBOX_HELP_CODE_EXAMPLES.map(code).join(", ")} and the like) and any other text open as code with line comments (text over 16 MB is offered as a download); PDFs and every other file are offered as a download. The kind is read from the bytes, so an image, video or PDF needs no particular name. Folders and \`.env\` files are refused, and one refused file refuses the whole send. The Inbox keeps the version you sent and shows the file as it is now; the person's annotations, including comments on images and code lines, come back in their reply. Each attachment in the result has a \`kind\` (\`markdown\`, \`text\`, \`html\`, \`mermaid\`, \`graphviz\`, \`code\`, \`image\`, \`video\`, \`pdf\`, \`file\`); treat a kind you do not know as \`file\`.`,
       `- \`pulls\`: ${INBOX_PULLS_FIELD_DESCRIPTION}`,
       `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`,
-      "- `idempotency_key`: any unique string. Sending again with the same key returns the first message instead of posting twice; the same key with another body, thread, `reply_to`, `supersedes` or `done` is refused.",
+      "- `idempotency_key`: any unique string. Sending again with the same key returns the first message instead of posting twice; the same key with another body, thread, `reply_to`, `supersedes`, `done` or `answered_in_reply` is refused.",
       `- ${INBOX_SHOWING_RULE}`,
       `- Pictures: ${INBOX_PICTURES_RULE}`,
       `- Before and after: ${INBOX_CHANGE_RULE}`,
@@ -166,6 +167,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     args: ["query", "all_projects", "limit"],
     lines: [
       `Find messages by words, read-only: your messages, other agents' and the person's, in this project unless \`all_projects\`. It is the search the person runs in the window (⌘K): every word must match (the last may be the start of a word), and a question's prompt, choices and answer count as its message's text. Up to \`limit\` results (default ${INBOX_AGENT_SEARCH_LIMIT}, at most 50), best first, each one line: \`thread_id\`, \`message_id\`, \`author\` (\"person\" or the agent's name), \`at\`, the thread's \`subject\`, a \`snippet\` around the match, and \`question\` (its key) when the match is in a question. The result says how many matched in all. Searching writes nothing and marks nothing read: a folder the Inbox has never seen gets no results (with a note), never a new project. Then read_thread with that \`thread_id\` and \`message_id\` shows the message in full. ${INBOX_SEARCH_FIRST_RULE}`,
+      '- Words in double quotes are an exact phrase: `"file viewer"` finds those words side by side, in that order; a quoted word matches only that whole word.',
     ],
   },
   resolve_message: {
@@ -332,6 +334,8 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
+  /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
+  words?: InboxAgentWords;
 }
 
 export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform): ConnectContext["platform"] {
@@ -363,11 +367,13 @@ export const INBOX_ROUTINE_COMMAND_LINE = "  plannotator routine --help      Rou
 export const INBOX_CANVAS_COMMAND_LINE = "  plannotator inbox canvas --help  A thread's canvas, the drawing the person sketches on: read it, picture it, change it.";
 
 export function formatInboxHelp(options: InboxHelpOptions): string {
-  const board = INBOX_CARD_ACTION_ON && options.board === true;
-  const steps = options.steps === true;
+  // This computer's agent words (inboxAgentWords): code review only lists no card or steps, keeps Code review on, and adds its one line.
+  const agentWords = options.words ?? inboxAgentWords(null);
+  const board = INBOX_CARD_ACTION_ON && options.board === true && agentWords.action("card");
+  const steps = options.steps === true && agentWords.action("steps");
   const scheduled = options.scheduled === true;
   const canvas = options.canvas === true;
-  const codeReview = options.codeReview === true;
+  const codeReview = options.codeReview === true || agentWords.reviewOnly;
   const branchReviews = codeReview && options.branchReviews === true;
   const mcpCommand = [...options.command, "inbox", "mcp"];
   const mcp = shellLine(mcpCommand);
@@ -385,8 +391,9 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     if (target.reason) return `- ${INBOX_AGENT_LABELS[id]} (\`${id}\`): none. ${target.reason}`;
     return `- ${INBOX_AGENT_LABELS[id]} (\`${id}\`): ${code(shown ?? "")}, ${target.create ? "creates the file" : "adds a marked section"}.`;
   });
-  const on = INBOX_TOOL_HOSTS.filter((host) => INBOX_TOOL_DEFAULTS[host]).map(hostLabel);
-  const off = INBOX_TOOL_HOSTS.filter((host) => !INBOX_TOOL_DEFAULTS[host]).map(hostLabel);
+  // Oh My Pi runs Pi's extension with its own default (resolvePiInboxTool), named beside the hosts.
+  const on = [...INBOX_TOOL_HOSTS.filter((host) => INBOX_TOOL_DEFAULTS[host]).map(hostLabel), ...(INBOX_TOOL_OMP_DEFAULT ? ["Oh My Pi"] : [])];
+  const off = [...INBOX_TOOL_HOSTS.filter((host) => !INBOX_TOOL_DEFAULTS[host]).map(hostLabel), ...(INBOX_TOOL_OMP_DEFAULT ? [] : ["Oh My Pi"])];
   const words = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(""));
   const defaults = [on.length ? `on by default in ${words(on)}` : "", off.length ? `off by default in ${words(off)}` : ""]
     .filter(Boolean)
@@ -403,6 +410,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "## When to use it",
     "",
+    ...(agentWords.helpLine ? [agentWords.helpLine, ""] : []),
     "Use it for:",
     "",
     "- A question you cannot settle from the code or the conversation, which can wait for an answer.",
@@ -450,6 +458,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     `- **Claude Code** with the Plannotator plugin: nothing else to do. Check \`claude plugin list\` for \`plannotator@plannotator\`; if it is missing, run \`claude plugin marketplace add backnotprop/plannotator\` and \`claude plugin install plannotator@plannotator\`. The \`${INBOX_TOOL_NAME}\` tool appears after Claude Code restarts (\`claude --continue\` returns to this conversation). It needs Claude Code 2.1.287 or later. In \`claude -p\` and other scripted runs you have the tool, but a reply does not wake the run: read the thread later with read_thread.`,
     `- **Pi** with the Plannotator extension (\`pi install npm:@plannotator/pi-extension\` if it is missing), or **OpenCode** with the Plannotator plugin (\`@plannotator/opencode@latest\` in opencode.json: \`"plugin": [...]\` on OpenCode 1, \`"plugins": [{ "package": ... }]\` on OpenCode 2): the inbox tool is off by default there. Turn it on for your host by merging ${code(`{ "inboxTool": { "pi": true } }`)} (or \`"opencode"\`) into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. Then start a new Pi session (or \`/reload\`), or restart OpenCode. Pi and OpenCode send the tool with every request: ${inboxToolCostText("pi")} each (the size measured on both; the token count depends on the model).`,
+    `- **Oh My Pi** with the Plannotator extension, which the Plannotator installer and the Inbox install by themselves (\`omp plugin install @plannotator/pi-extension\` when Oh My Pi's plugin folder does not have it; a version pinned in Oh My Pi is left as is): the inbox tool is on by default there. A running Oh My Pi session loads the extension after \`/restart\`. Oh My Pi reads Pi's \`inboxTool\` key, so ${code(`{ "inboxTool": { "pi": false } }`)} turns it off in both.`,
     `- **DeepSeek Harness** with Plannotator's plugin (\`dsh plugin --profile <profile> add @plannotator/dsh\` if it is missing; the person runs it): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "dsh": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. The tool appears only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. It applies when DeepSeek Harness next starts, never in a running one, so tell the person to restart it. DeepSeek Harness sends the tool with every request too. Over MCP the Inbox cannot tell DeepSeek Harness sessions apart, so use the plugin, not the stdio server.`,
     `- **Cline** with Plannotator's plugin (\`cline plugin install npm:@plannotator/cline\` if it is missing; the person runs it): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "cline": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. The tool appears only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. It applies to Cline sessions started after that, never to a running one. Cline sends the tool with every request too. The plugin works in the Cline CLI, Kanban, the desktop app and the VS Code extension's new version; the extension's Legacy version loads no plugins, so there register the stdio server.`,
     `- **Hermes Agent** with Plannotator's plugin (\`${HERMES_PLUGIN_INSTALL}\` if \`hermes plugins list\` does not show \`plannotator\`): the inbox tool is off by default. Turn it on by merging ${code(`{ "inboxTool": { "hermes": true } }`)} into ${code(configPath)}, keeping its other keys, or with the switch in the Inbox's Settings. For the person's replies to come back into the session that asked, Hermes must let the plugin start a turn: \`${HERMES_WAKE_GRANT_LINE}\`. The tool appears in new Hermes sessions, never in a running one, and only once the person has turned the Inbox on for this computer; if they have not, they run ${code(setupCommand)} once. Hermes sends the tool with every request too. It works only in the person's own sessions: the terminal, the TUI, the Desktop app and their own direct messages to the bot; in any other chat the tool refuses.`,
@@ -594,7 +603,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     ...HARNESSES.map((harness) => harnessHelpLine(harness, ctx)),
     "",
-    `Once the person has turned the Inbox on here, the \`${INBOX_TOOL_NAME}\` tool is ${defaults}. \`PLANNOTATOR_INBOX_TOOL=1\` or \`0\` turns it on or off everywhere, and config.json \`inboxTool\` takes \`true\`, \`false\` or one per host (\`{ "pi": true }\`); the environment variable wins. A host decides once, at start (Claude Code, OpenCode and DeepSeek Harness when the process starts, Pi per session or \`/reload\`), and registers the tool only if the person has turned the Inbox on for this machine by then (their own \`plannotator inbox\`), Claude Code included. So the tool appears in sessions started after that, never in one already running. Once the Inbox is on here, a session with the tool also gets one line at its start saying when to use the Inbox; config.json \`inboxReminder\` (\`false\`, or one per host) turns that line off.`,
+    `Once the person has turned the Inbox on here, the \`${INBOX_TOOL_NAME}\` tool is ${defaults}. \`PLANNOTATOR_INBOX_TOOL=1\` or \`0\` turns it on or off everywhere, and config.json \`inboxTool\` takes \`true\`, \`false\` or one per host (\`{ "pi": true }\`); the environment variable wins. Oh My Pi reads Pi's key (\`{ "pi": false }\` turns it off in both). A host decides once, at start (Claude Code, OpenCode and DeepSeek Harness when the process starts, Pi per session or \`/reload\`, Oh My Pi per session or \`/restart\`), and registers the tool only if the person has turned the Inbox on for this machine by then (their own \`plannotator inbox\`), Claude Code included. So the tool appears in sessions started after that, never in one already running. Once the Inbox is on here, a session with the tool also gets one line at its start saying when to use the Inbox; config.json \`inboxReminder\` (\`false\`, or one per host) turns that line off.`,
     "",
     "## A note in each agent's instructions",
     "",

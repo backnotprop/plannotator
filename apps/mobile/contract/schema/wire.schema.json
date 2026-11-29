@@ -1775,7 +1775,18 @@
                 }
               ]
             },
+            "inner": {
+              "$ref": "#/$defs/InboxLaunchInner"
+            },
             "rex": {
+              "type": "boolean",
+              "const": true
+            },
+            "t3": {
+              "type": "boolean",
+              "const": true
+            },
+            "adopted": {
               "type": "boolean",
               "const": true
             }
@@ -1864,6 +1875,10 @@
             "working"
           ],
           "x-open": true
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         },
         "waiting": {
           "type": "number"
@@ -2172,6 +2187,50 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
+    },
+    "InboxAnsweredInReply": {
+      "type": "object",
+      "properties": {
+        "reply_id": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id",
+        "quote",
+        "message_id",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAnsweredInReplyRequest": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxAttachment": {
       "type": "object",
@@ -2698,6 +2757,10 @@
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2760,6 +2823,7 @@
         "ended",
         "handed",
         "idle",
+        "inbox_off",
         "next_turn",
         "reads",
         "sending_now",
@@ -3630,6 +3694,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchInner": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "agent"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3692,7 +3777,13 @@
         "effort": {
           "type": "string"
         },
+        "inner": {
+          "$ref": "#/$defs/InboxLaunchInner"
+        },
         "primary_agent": {
+          "type": "string"
+        },
+        "adopted_session": {
           "type": "string"
         },
         "error": {
@@ -3713,6 +3804,9 @@
         },
         "rex": {
           "$ref": "#/$defs/InboxLaunchRex"
+        },
+        "t3": {
+          "$ref": "#/$defs/InboxLaunchT3"
         }
       },
       "required": [
@@ -3752,6 +3846,35 @@
           "type": "string"
         },
         "block": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxLaunchT3": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "no_model",
+            "project"
+          ],
+          "x-open": true
+        },
+        "declined": {
+          "type": "string"
+        },
+        "declined_effort": {
           "type": "string"
         }
       },
@@ -4522,6 +4645,12 @@
             "type": "string"
           }
         },
+        "not_marked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "ack_of": {
           "type": "string"
         },
@@ -4835,6 +4964,12 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "answered_in_reply": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAnsweredInReplyRequest"
           }
         },
         "action_report": {
@@ -5508,6 +5643,16 @@
             }
           ]
         },
+        "answered_in_reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxAnsweredInReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "set_aside_at": {
           "anyOf": [
             {
@@ -5822,6 +5967,7 @@
     "InboxQuestionState": {
       "type": "string",
       "enum": [
+        "answered_in_reply",
         "closed",
         "open",
         "picked",
@@ -6682,6 +6828,10 @@
           "type": "boolean",
           "const": true
         },
+        "no_retry": {
+          "type": "boolean",
+          "const": true
+        },
         "home_folder": {
           "type": "boolean",
           "const": true
@@ -6884,6 +7034,38 @@
           "required": [
             "line"
           ],
+          "additionalProperties": true
+        },
+        "t3": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "why": {
+              "type": "string",
+              "enum": [
+                "no_model",
+                "project"
+              ],
+              "x-open": true
+            },
+            "declined": {
+              "type": "string"
+            },
+            "declined_effort": {
+              "type": "string"
+            }
+          },
           "additionalProperties": true
         }
       },
@@ -8217,6 +8399,9 @@
         "waiting": {
           "type": "number"
         },
+        "drafts_held": {
+          "type": "number"
+        },
         "list_cursor": {
           "anyOf": [
             {
@@ -8389,6 +8574,29 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewed": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "viewed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "viewed"
+              ],
+              "additionalProperties": true
             },
             {
               "type": "null"

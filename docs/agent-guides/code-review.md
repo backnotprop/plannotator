@@ -21,6 +21,138 @@ Approve → approved prompt sent to agent session (with the note/annotations whe
 Local Perforce reviews open the default changelist when it has files. Otherwise
 they open the first numbered changelist with files in the provider's list.
 
+### When the agent that asked for a review is gone
+
+A local code review's server used to stay until its tab closed or the machine
+restarted, even after the agent that asked for it quit, and Send then
+"succeeded": the draft was deleted and the feedback archived with nobody to
+receive it. Now Send never reports success when nobody can receive it, the
+page says so as soon as it knows and keeps every comment on screen and in its
+draft, and the review's program quits only once its agent is surely gone AND
+no tab has had it open for 2 minutes; the comments come back when a review of
+the same changes is opened again. Ending a review under a live agent, or under
+an open tab, is the outcome that must never happen, so every doubt keeps the
+review. Every word a person reads here is in
+`packages/shared/review-agent-gone-words.ts` (the owner approves them).
+
+- **Send never pretends (both runtimes).** `startReviewServer` takes
+  `agentPresence?: () => "here" | "gone" | "away" | "no-session"` (Bun
+  `packages/server/review.ts`, Pi `apps/pi-extension/server/serverReview.ts`;
+  the shared rule is `agentRefusal` in `packages/shared/review-agent-gone.ts`).
+  `/api/feedback` asks it on every Send, before archiving or settling: "gone"
+  answers `410 agent_gone`, "away" `409 agent_away` (Retry stays: a session may
+  be back a moment later), "no-session" `410 no_session`; each archives,
+  decides and deletes nothing. A probe that throws is "here". The platform
+  path's status post (`platform: true`) is never refused: the review went to
+  GitHub, GitLab, Bitbucket or Forgejo. Without the probe nothing changes.
+- **How each launch path knows (`apps/hook/server/review-agent-watch.ts`).**
+  Each watch has `presence()` (Send, asked live) and `ended()` (the 10 s
+  timer). Neither is latched for a mod launch, whose agent comes back with a
+  resume; the stdout reader's EPIPE is final.
+  - A host result file under `claude-code-mod/`: the mod's lease
+    (`watcher.json` beside it, `{ owner, at, touchedAt, pid }`). Gone only when
+    its stamp has not changed for 2 minutes of the CLI's own clock (no clock is
+    compared across processes; a gap over 30 s between looks, a sleep, starts
+    the count again) AND the Claude Code pid the lease names no longer runs.
+    Send (`presence()`) does not wait for those 2 minutes: it answers "gone"
+    as soon as that pid no longer runs and nobody holds the lease (`owner`
+    null, released at session end; or its stamp unchanged for 20 s of the
+    CLI's clock, `MOD_LEASE_STALE_MS`, the mod's own `LEASE_STALE_MS`). A
+    fresh lease or a running pid is "here", and a resume that takes the lease
+    again is "here" at the next Send. No lease file, or no pid in it (an older
+    mod; Git Bash, where `$PPID` is not a Windows pid), is never gone.
+  - Else, stdout on a pipe with a real parent (an agent's shell, the OpenCode
+    CLI bridge): a changed parent (reparented; on Windows, a parent pid that
+    no longer exists) is only a suspicion, since `plannotator review &`, nohup,
+    setsid, `start /b` or an agent's background shell reparents at once. The
+    reader is gone only when a write to stdout fails with EPIPE (SIGPIPE
+    ignored; `probeStdoutReader`). On macOS the probe is a zero-length
+    write, which adds nothing to the output. Linux answers a zero-length
+    write to a pipe with success whatever the reader does, so there (and on
+    Windows) the probe writes one newline: the reader gets a blank line per
+    probe, which a line-counting reader counts. With `plannotator review |
+    head -n 5 &`, `head` exits after five probes (about 3 minutes) and the
+    next probe ends the review. The probe runs only under suspicion, every
+    10 s doubling to 60 s, and at once on Send. EPIPE means nobody reads the
+    pipe, not that the agent process quit: a harness that closes a
+    background command's stdout while the agent lives ends the review too
+    (and its words say the agent is gone), though nothing could have reached
+    the agent through stdout any more.
+  - Else nothing (a terminal, a file, a T3 or DeepSeek Harness result file,
+    a review the Inbox opened from a live thread): the review runs as before.
+  - **When the watch is off** (always the safe side: the review stays open
+    as before): stdout to a file (an agent harness that writes a background
+    command's output to a file, a skill run redirected to a log); stdout to a
+    terminal; a parent that was already pid 1 at start; a mod lease with no
+    pid (Git Bash on Windows; an older mod; a `host-pid` run that failed or
+    disagreed, which the instance does not ask again).
+  - **How long it takes to know:** the parent watch looks every 10 s and its
+    probe backs off to 60 s, so the page hears it up to about 70 s after its
+    reader went; a mod review 2 minutes after the lease stopped moving, at the
+    next 10 s look once its Claude Code process is gone. Send asks at once:
+    the parent watch probes stdout on every Send while its parent looks
+    changed (skipping the back-off), and a mod launch refuses as
+    soon as its Claude Code process is gone and the lease is released or 20 s
+    stale. The one window left: a Claude Code process that crashed without
+    releasing the lease can still take a Send in the first 20 s; it is
+    delivered if that session is resumed.
+- **While the agent is gone (Bun CLI, `endReviewWhenAgentGone`).** Once
+  `ended()`, the CLI calls the server's `setAgentGone(true)`: every open
+  event stream gets `{ type: "agent-gone", gone: true }`, and so does every
+  stream opened later, right after its snapshot (a reload, a tab opened from
+  the URL). The server stays up: the draft keeps saving and a reload shows
+  every comment. When the agent comes back (a mod launch's lease taken again
+  by a resumed session), `setAgentGone(false)` sends `gone: false` and Send
+  goes through again.
+- **The end.** Once the agent is gone and no tab has held the event stream
+  (`openTabs()`, the external-annotations subscribers) for
+  `AGENT_GONE_NO_TAB_MS` (2 minutes, counted in looks so a machine that slept
+  does not end it before its tab reconnects; a spec in the test sandbox sets
+  `PLANNOTATOR_TEST_REVIEW_NO_TAB_MS`), the CLI prints its one stderr line,
+  stops the server and exits 3 (not 0: a mod launch that exits 0 with no
+  record is read as an old CLI's printed decision). A decision taken first
+  always wins: the watch is stopped as soon as `waitForDecision` resolves, and
+  `setAgentGone` answers false (no end) once the review was decided.
+- **PR reviews stay.** A review of a PR/MR URL (`isPRMode`, from the URL
+  argument) is never ended, since it can still post to the platform; its page
+  still hears `agent-gone`, and Send to the agent is still refused.
+- **Pi and OpenCode's own server** run inside the agent's process and die with
+  it. Pi: "here" while the opening session's context is alive or Pi has a
+  current session (feedback goes to that session), else "away" (between two
+  sessions). OpenCode's in-process review: "no-session" when the command had
+  no session to prompt into, else no probe.
+- **The page** (`packages/review-editor/components/AgentGoneNotice.tsx`). On
+  `agent-gone` with `gone: true` the review editor changes nothing on the page
+  (no cover, no done screen, nothing closes the tab) and shows a notice at the
+  bottom, the send-failure toast's place: `AGENT_GONE_REASON` with Copy feedback
+  (what Send would send, read when clicked). It stays until dismissed, the
+  agent is back (`gone: false`), or a Send is refused as agent-gone, whose
+  toast ("Feedback not sent" / "Approval not sent", the same reason, Copy
+  feedback, no Retry) then says it. A Send that finds the server stopped
+  after the page heard the agent is gone also reads as agent-gone
+  (`sendErrorAfterAgentGone`). A send refused before the page heard it shows
+  the same toast (`packages/ui/utils/sendFailure.ts`): agent-gone and
+  no-session have no Retry; away keeps it. The draft comes back in a new
+  review only for the same changes (the same draft key: a different diff type
+  or patch opens another draft).
+- Tests: `apps/hook/server/review-agent-watch.test.ts` (each watch: a
+  backgrounded reader kept, EPIPE ends; the lease with a live or dead pid, a
+  foreign clock, a sleep, a resume bringing the agent back; the mod's real
+  lease and pid; staying open while a tab has it, through a reload, ending
+  once none has, the agent back, a decision stopping it),
+  `apps/hook/server/review-agent-gone-cli.test.ts` (the real process tree: a
+  backgrounded review still read lives past a look and delivers; its reader
+  killed, Send is refused, the tab hears it and the review stays for it and
+  for a reload, then exits once the tab is closed keeping the draft, the
+  reopened review restores it and a live Send settles it; a Bitbucket PR
+  review stays, its tab hears it, and it posts; the probe on a real pipe
+  writes no byte on macOS),
+  `apps/hook/hooks/mod/review-agent-gone.test.ts` (the mod's side,
+  see `claude-code-mod.md`), `packages/server/review-agent-gone.test.ts` (Send
+  refused keeping the draft; open and later tabs hear gone and back) and its
+  Pi mirror, `packages/ui/utils/sendFailure.agentGone.test.ts`,
+  `AgentGoneNotice.dom.test.tsx`, `App.agentGone.test.tsx`.
+
 ### Color-free VCS output (#1661)
 
 Every git command the review servers parse goes through `prepareGitCommand`
@@ -562,7 +694,7 @@ The review server sends candidate code snippets to OpenAI after setup, and local
 
 **Where the list lives** (owner, 2026-11-15: "what we had before was fine"): the left panel's **Semantic diff** row (with the number of changes) opens the list as its own centre tab, "Semantic diff" (`REVIEW_SEMANTIC_DIFF_PANEL_ID`, `dock/panels/ReviewSemanticDiffPanel.tsx`, registered in `reviewPanelComponents.ts`), as on main. Its rows keep what the right panel's former Sem tab added: a row click lands on the change in All changes (`revealInAllChanges`), the hover preview's lines are clickable and its Open file opens the whole file, a power-up link can be rejected, and the summary counts each kind. Each file header with semantic changes carries one **sem N** chip (`components/SemanticFileBadge.tsx`; the Lens and this chip open the header's action cluster, left of Open in, so their arrival never moves Viewed or Comment; owner, 2026-11-19: "Only the chip, switch inside the list"): hovering, clicking, tapping or Enter opens a popover listing that file's changes, and a row lands on the change (in All changes when the header is there, else the file's diff at those lines). Where the view draws the file semantically (All changes, the Inbox), the popover's top row holds a "Show in the diff" switch (`role="switch"`) that flips the file between semantic and plain without closing; the chip's count is the file's changes in the list (the engine's count with no list) and stays that number in every state; it is filled while the file is drawn semantic and outlined while it is plain (switched off, or a result waiting). Its title and `aria-label` name the kinds the switch hides from one source ("7 semantic changes; 1 moved not shown in the diff", or "1 moved, not shown in the diff" with no list); with no list (the Inbox) the popover shows them instead of rows. The single-file diff has no switch. All of it is off, the engine included, while Settings › Reviews › "Semantic changes" (`semanticDiffEnabled`, config.json `reviewAnalysis.semanticDiff`, default on) is off (`App.semanticSwitch.test.tsx`). Whenever semantic diffs are usable every file header keeps the same 68 px (4.25rem) slot for it, so Viewed, Comment and Open in sit at one x on every header and never slide: a file the list already has changes for keeps its count and opens while its own result is worked out; greyed "sem –" while the engine runs and the list has nothing for the file, greyed "sem 0" for a file without changes. The right panel holds Comments, AI and Agents only. Both read the one cached engine run (`loadReviewSemanticDiff`; App keeps its `changes` in review state as `semanticChanges`).
 
-The Semantic diff list and the moved/renamed labels come from the npm package `@plannotator/sem-jiff` (its own repo, github.com/plannotator/sem-jiff), pinned exactly in `packages/shared`, `packages/review-editor` and `apps/review` (and `apps/pi-extension` devDependencies, for `vendor.sh`); no engine code lives in this repo. The page's worker runs it; `@plannotator/sem-jiff/grammars` is the wasm file list (`packages/shared/sem-diff-assets.ts`, `apps/hook/server/sem-diff.ts`, whose embed list `sem-diff.test.ts` keeps equal to it); the review build copies the files with the package's `sem-jiff-copy-wasm`. An engine change is a new package version, bumped here on purpose. The licences of the grammars and web-tree-sitter the package ships are in its `THIRD-PARTY-NOTICES` file (`node_modules/@plannotator/sem-jiff/THIRD-PARTY-NOTICES`).
+The Semantic diff list and the moved/renamed labels come from the npm package `@plannotator/sem-jiff` (its own repo, github.com/plannotator/sem-jiff), pinned exactly in `packages/shared`, `packages/review-editor` and `apps/review` (and `apps/pi-extension` devDependencies, for `vendor.sh`); no engine code lives in this repo. The page's workers run it: a small pool (`semDiff/semDiffWorkerPool.ts`, the same in the Inbox; the pool says it is one, `semDiffPool`, and the client then leaves timing to it) of min(`MAX_SEM_DIFF_WORKERS` = 4, half the cores − 1) workers (the highlighting pool and the page need the rest), one on a touch screen, with 4 GB or less, or on 4 cores or fewer (`semDiffPoolSize.ts`), each loading the engine once and holding at most two files, so the next file is already there when one ends. It starts with one worker and adds the others only once the first has answered, three or more files are waiting and not every worker is fetching a grammar, so a small review stays on one; extra workers stop after 45 s with nothing to do and come back by the same rule. Files on screen go before the Semantic diff list's background files (`background` on the request), and a list file then asked for on screen is moved to the front (`{ promote }`). The pool times each worker's current file (3 s once that worker has answered for the language, 30 s cold, Power Up 30 s): a timeout fails that file only and replaces that worker only, the file queued behind it goes to another, and a file that never started is never timed out; when a worker's first file waits for its grammar, the file running behind it has the deadline, and files the client gives up on because their grammar never came (90 s) are dropped from the pool (`{ forget }`). A worker that dies fails the file it was on; one that fails to load is tried once more, then the pool keeps the workers it has, and with none it fails every file as a single worker that cannot load did. While every worker is fetching a grammar a new file joins one of them, as before. Tests: `semDiffWorkerPool.test.ts`, and `tests/e2e/review-semantic-pool.spec.ts` (the same 24-file review as a 4-core and an 8-core machine, by `navigator.hardwareConcurrency`, counts the same changes with three workers as with one, and each of the three answered a file); `@plannotator/sem-jiff/grammars` is the wasm file list (`packages/shared/sem-diff-assets.ts`, `apps/hook/server/sem-diff.ts`, whose embed list `sem-diff.test.ts` keeps equal to it); the review build copies the files with the package's `sem-jiff-copy-wasm`. An engine change is a new package version, bumped here on purpose. The licences of the grammars and web-tree-sitter the package ships are in its `THIRD-PARTY-NOTICES` file (`node_modules/@plannotator/sem-jiff/THIRD-PARTY-NOTICES`).
 
 **In the Inbox** (the owner's decision, 2026-11-17): the PR page and a thread's guided review (one reader, `GuideReader`) draw semantic diffs as code review does, on by default, under the same setting (`diffSemantic`, config.json `diffOptions.semantic`, `semantic` on the Inbox's `diff_options` wire). The Inbox window builds on the fork (`vendor/pierre-diffs/FORK.md`), serves the wasm itself (`/assets/sem-diff/`, `GET /api/inbox/sem-diff`, `server-and-storage.md`) and waits for that advert before a reader mounts (`ReaderPart`, `packages/inbox/semDiffAdvert.ts`), so the client never arrives late and resets the files. Settings › Analysis › "Semantic changes" (`semanticDiffEnabled`, config.json `reviewAnalysis.semanticDiff`) holds in the Inbox on every address: the window reads it from `GET /api/inbox/settings` `review_analysis: { semantic_diff }` (null while never chosen; `packages/inbox/reviewAnalysis.ts`, `packages/server/inbox-review-analysis.ts`) and writes a change back through `POST` `review_analysis` (`inboxServerSync`), and a reader waits for the page's first settings read as it waits for the advert (at most 5 s, `READ_WAIT_MS`), so a switch that is off in config.json never starts the engine on an address whose cookie says nothing (`packages/inbox/reviewAnalysis.test.tsx`). `packages/inbox/guide/useSemDiffClient.ts` makes the client while the advert, `semanticDiffEnabled` and the switch allow it (once on, it stays for that reader, so turning the switch off redraws plain without a remount; while the switch is off nothing more is read for it). With a client, `AllFilesCodeView` reads both sides of a modified or renamed file the engine supports through the host's `fetchFileContent`, once per file as it first draws (two such reads at a time per reader, `BACKGROUND_READS_AT_ONCE` in `packages/inbox/guide/wholeFileReader.ts`; an arrow's read never waits behind them; one that has not answered in 30 s, `BACKGROUND_READ_MS`, gives up its place), keeps the text for the expand arrows, and runs the engine when the text fits the patch (when an arrow's read got there first, the result waits behind the header's note, one click away, so the lines the person opened do not move; a moved block holding a comment, a line note or the selection draws open); with no client (guides.show, the VS Code viewer) a host reader is read only by an arrow. The file header's sem chip says what was found (its popover reads "1 moved, 2 renamed" and holds the switch); there is no Semantic diff list in the Inbox. **Power Up in the Inbox**: the Inbox server answers code review's own `/api/sem-diff/opinion` and `/api/sem-diff/opinion/settings` (`packages/server/inbox-power-up.ts`, through the shared `answerSemDiffOpinionRequest` over this computer's data dir, so the key saved in code review's Settings › Semantic diffs is the one used; another site's page is refused, a key write must look like the window's and is refused through the Cloudflare door (`local_only`), and the device door gets a 404), so the worker needs no fork. The settings read and the `PowerUpConfig` are one hook for both apps (`packages/review-editor/semDiff/usePowerUpConfig.ts`: code review's App passes its own turned-down links, the Inbox reads them once). `packages/inbox/guide/usePowerUp.ts` gives each file view's `AllFilesCodeView` that config while `diffSemantic`, `diffPowerUp` (config.json `diffOptions.powerUp`, on the Inbox's `diff_options` wire as `power_up`, so Power Up turned off in code review is off here on any address) and a key allow it, and only once the page's first settings read is in (the diff options are adopted with it, `waitForReviewAnalysis`), so a slow read never asks from the cookie's value; each drawn view reports its own status under its own key (`usePowerUpReport`) and takes it back when it goes (another chapter), and the reader sums what is drawn. A key from `PLANNOTATOR_OPINION_API_KEY` makes the card say so instead of pointing at code review's Settings. Every keyed provider call is made with `redirect: "error"` (`withoutRedirects` in `packages/shared/sem-diff-opinion.ts`, both runtimes), so a provider's redirect fails the call rather than carrying the key to another host. `guide/PowerUpMark.tsx` draws code review's `PowerUpStatusSlot` beside Global comment: in the PR page's bar and in the review's heading row; on a phone only the face (`compact`, a 28 px button like the row's others), whose press opens a card titled with the bar's words, with Retry, that a press anywhere else closes, in the PR page's row under the bar (`powerUpHost`) or the review's heading row. The Inbox has no provider form yet, so the card says where the key is set instead of a settings link. A failed or refused ask leaves the engine's diff and the mark says why, with Retry. Jev, Custom and Clef answers are kept in memory per candidate by the server's asker (sem-jiff's `remember`, at most 2,000 answers, the oldest dropped first, one asker per server), so a PR opened again asks them nothing new; OpenAI Decisions has no such memory, and the Inbox adds no cache of its own. Tests: `packages/server/inbox-power-up.test.ts`, the Power Up case in `packages/server/inbox.test.ts`, the DOM test `packages/inbox/guide/usePowerUp.test.tsx`, Retry asking again in `AllFilesCodeView.hostSemantic.test.tsx`, and the redirect case in `packages/shared/sem-diff-opinion.test.ts`. The Diff display popover shows "Show moved & renamed code" (`semanticOption`) while the Inbox has the engine. A phone has no popover and follows the saved setting. Nothing to say, no grammar, a worker error, a failed read or text that does not fit the patch leaves the plain diff. For a PR with no local clone each such read is the forge's (`inbox-pulls.ts` `file`): the file at the head and at the merge base, two contents reads per file as it first draws, plus the PR's one merge-base lookup the arrows share; the server reads at most 6 files at a time (`INBOX_PULL_FILE_READS_AT_ONCE`), checks each against the PR's diff it already holds for the head the page drew (shared while one is being read, kept at any age for that head), and keeps the texts while it runs, so the arrows and a reload read nothing more. None for an added, deleted or unsupported file.
 

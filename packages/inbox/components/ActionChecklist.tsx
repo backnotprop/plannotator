@@ -33,6 +33,7 @@ import { registerActionFlush, trackActionSave } from '../actionSaves';
 import { registerReloadFlush } from '../stalePage';
 import { inboxApi } from '../api';
 import { useLineToggle } from './actionLineToggle';
+import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** A Done, Can't do it or Skip as the window marks it: always into the reply draft (`staged` on the wire). */
 export interface ActionMark {
@@ -84,7 +85,7 @@ const CROSS_REPO_REF_GLOBAL = new RegExp(CROSS_REPO_REF_PATTERN.source, 'g');
  * The task, on its row's toggle line (a click on it opens the row): inline
  * markdown as a question's prompt draws it (bold, `code`), but never a link,
  * which would fight that click: `[label](url)` keeps its label, and a bare or `<…>` URL reads as
- * code. An `owner/repo#123` ref stays plain text (its `#` escaped). The row's
+ * code. An `owner/repo#123` or `group/project!45` ref stays plain text (its `#` or `!` escaped). The row's
  * Open button carries a `Where:` link.
  */
 export function taskMarkdown(prompt: string): string {
@@ -94,7 +95,7 @@ export function taskMarkdown(prompt: string): string {
     .replace(/(^|[^`\w])(https?:\/\/[^\s`]+)/g, '$1`$2`')
     // Outside code spans only (an escape inside one would show).
     .split(/(`[^`]*`)/)
-    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace('#', '\\#'))))
+    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace(/[#!](?=\d+$)/, '\\$&'))))
     .join('');
 }
 
@@ -507,6 +508,7 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
               rows={2}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
+                if (holdsImeEscape(event)) return;
                 if (event.key === 'Escape') {
                   event.preventDefault();
                   event.stopPropagation();

@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/pi-extension",
-  "version": "0.29.4",
+  "version": "0.29.8",
   "type": "module",
   "description": "Plannotator Pi extension - interactive plan review with annotations, annotate agent messages, and review code/PRs",
   "author": "backnotprop",
@@ -25,6 +25,12 @@
   "pi": {
     "extensions": [
       "./"
+    ]
+  },
+  "//plannotator": "What this extension does that the Plannotator Inbox reads from the installed package (packages/server/inbox-agents.ts ompExtension): omp-inbox-tool-default, its plannotator_inbox tool is on in Oh My Pi with nothing configured.",
+  "plannotator": {
+    "features": [
+      "omp-inbox-tool-default"
     ]
   },
   "files": [

@@ -19,6 +19,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
+import { linkEnd } from "@plannotator/core";
 import {
   inboxAgentName,
   inboxThreadPullText,
@@ -52,10 +53,10 @@ export const INBOX_NOT_IN_THREAD_TEXT = "Only the person or an agent in this thr
 /** send_message's `pulls` field (the approved words). */
 export const PULLS_FIELD = z.array(z.string()).describe(INBOX_PULLS_FIELD_DESCRIPTION);
 
-/** What the tools need of the state reader: what it knows now (checks), and a read of the PRs just added. */
+/** What the tools need of the state reader: what it knows now (checks), and a read of the PRs just added or read. */
 export interface InboxPullsMcpLive {
   live(key: string): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null } | undefined;
-  refresh(pulls: readonly InboxThreadPull[]): Promise<void>;
+  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean }): Promise<void>;
 }
 
 export interface InboxPullsMcpContext {
@@ -116,6 +117,12 @@ function stateWords(pull: InboxThreadPull, live: InboxPullsMcpContext["pulls"]):
  * one line per PR (its ref, state and who added it), then each PR removed in
  * the last 7 days that is not back, with who removed it. Empty for a thread
  * that never had one.
+ *
+ * Then, behind the answer, the PRs still in play are read as the window's
+ * thread list reads them (never read or older than 5 min, merged never, a
+ * failure held 1 min), so a PR no window looks at still gets read, and an
+ * agent polling many threads adds no reads a list would not. Never waited
+ * on: the text says what is stored now.
  */
 export function threadPullsText(context: InboxPullsMcpContext, threadId: string, reader: string | null): string[] {
   const { store } = context;
@@ -126,6 +133,9 @@ export function threadPullsText(context: InboxPullsMcpContext, threadId: string,
   const out = [live.length > 0 ? `PRs (${live.length}):` : "PRs: none on this thread now."];
   for (const pull of live) out.push(`- ${inboxThreadPullText(pull)} ${stateWords(pull, context.pulls)} · added by ${who(pull.added_by, reader, pull.added_at, false, context.sessionName)}`);
   for (const pull of removed) out.push(`Removed by ${who(pull.removed_by!, reader, pull.removed_at!, false, context.sessionName)}: ${inboxThreadPullText(pull)}`);
+  // After the caller's answer is built (a sandbox's stand-in states land at once): the structured list says the same.
+  const pulls = context.pulls;
+  if (live.length > 0 && pulls) void Promise.resolve().then(() => pulls.refresh(live)).catch(() => undefined);
   return out;
 }
 
@@ -167,12 +177,13 @@ export async function changePullsAsAgent(
 
 /** One line of what a change did, for a tool's answer: "Added …. Removed …. Not on this thread: …." */
 export function pullsChangeText(change: Pick<InboxThreadPullsChange, "added" | "already" | "removed" | "missing">): string {
-  const refs = (pulls: readonly { pull: string; url: string }[]) => pulls.map((pull) => inboxThreadPullText(pull)).join(", ");
+  // A PR on another host reads as its URL: `linkEnd` keeps the comma or full stop after it out of the link.
+  const refs = (pulls: readonly { pull: string; url: string }[]) => pulls.map((pull) => linkEnd(inboxThreadPullText(pull))).join(", ");
   return [
     change.added.length > 0 ? `Added ${refs(change.added)}.` : "",
     change.already.length > 0 ? `Already on this thread: ${refs(change.already)}.` : "",
     change.removed.length > 0 ? `Removed ${refs(change.removed)}.` : "",
-    change.missing.length > 0 ? `Not on this thread: ${change.missing.map((ref) => inboxThreadPullText({ pull: ref.key, url: ref.url })).join(", ")}.` : "",
+    change.missing.length > 0 ? `Not on this thread: ${refs(change.missing.map((ref) => ({ pull: ref.key, url: ref.url })))}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -229,7 +240,7 @@ export function registerInboxThreadPullsTool(server: McpServer, context: InboxPu
         const logged = !input.ship
           ? ""
           : shipped && "ship" in shipped
-            ? ` Logged in the ship log of ${shipped.ship.url}.`
+            ? ` Logged in the ship log of ${shipped.ship.url}`
             : shipped && "stopped" in shipped
               ? ` ${shipStopLine(shipped.stopped)}`
               : shipped
