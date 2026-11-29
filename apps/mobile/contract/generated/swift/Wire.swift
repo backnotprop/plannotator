@@ -5528,14 +5528,16 @@ public struct InboxLaunchInner: Codable, Hashable, Sendable {
 public struct InboxLaunchOrca: Codable, Hashable, Sendable {
   public var unavailable: Bool?
   public var refused: Bool?
+  public var missing: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["unavailable", "refused"]
+  static let knownKeys: Set<String> = ["unavailable", "refused", "missing"]
 
-  public init(unavailable: Bool? = nil, refused: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(unavailable: Bool? = nil, refused: Bool? = nil, missing: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.unavailable = unavailable
     self.refused = refused
+    self.missing = missing
     self.unknownFields = unknownFields
   }
 
@@ -5543,6 +5545,7 @@ public struct InboxLaunchOrca: Codable, Hashable, Sendable {
     let c = try decoder.container(keyedBy: WireKey.self)
     self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
     self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -5550,6 +5553,7 @@ public struct InboxLaunchOrca: Codable, Hashable, Sendable {
     var c = encoder.container(keyedBy: WireKey.self)
     try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
     try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -9703,15 +9707,17 @@ public struct InboxRunOrca: Codable, Hashable, Sendable {
   public var started: Bool?
   public var unavailable: Bool?
   public var refused: Bool?
+  public var missing: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["started", "unavailable", "refused"]
+  static let knownKeys: Set<String> = ["started", "unavailable", "refused", "missing"]
 
-  public init(started: Bool? = nil, unavailable: Bool? = nil, refused: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(started: Bool? = nil, unavailable: Bool? = nil, refused: Bool? = nil, missing: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.started = started
     self.unavailable = unavailable
     self.refused = refused
+    self.missing = missing
     self.unknownFields = unknownFields
   }
 
@@ -9720,6 +9726,7 @@ public struct InboxRunOrca: Codable, Hashable, Sendable {
     self.started = try c.decodeIfPresent(Bool.self, forKey: WireKey("started"))
     self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
     self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -9728,6 +9735,7 @@ public struct InboxRunOrca: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.started, forKey: WireKey("started"))
     try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
     try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
     try WireKey.write(unknownFields, to: &c)
   }
 }

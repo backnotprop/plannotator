@@ -3730,6 +3730,10 @@
         "refused": {
           "type": "boolean",
           "const": true
+        },
+        "missing": {
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": true,
@@ -7103,6 +7107,10 @@
               "const": true
             },
             "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "missing": {
               "type": "boolean",
               "const": true
             }

@@ -261,6 +261,8 @@ describe("Start new agents in Orca", () => {
     const root = await t.send("Six.", "claude-code", "Six");
     await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.refused);
     expect(t.store.message(root.id)!.launch!.orca?.unavailable).toBeUndefined();
+    // Orca was never asked: the line says it isn't on this computer (`missing`), not that it didn't start a chat.
+    expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true, missing: true });
     const settings = await t.settings();
     expect(settings).toMatchObject({ orca_here: false, orca_agents: ["claude-code"] });
     // Not known, so not said: "Orca isn't open on this computer now" needs `orca_open: false`.
@@ -285,6 +287,7 @@ describe("Start new agents in Orca", () => {
     const root = await t.send("Seven.", "claude-code", "Seven");
     await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.refused);
     expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true });
+    expect(t.launch.runOfMessage(root.id)?.orca?.missing).toBeUndefined();
   });
 
   // Every call carries `--retry-launch`, so Orca answers its host's refusal of the request's form as "unknown".

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
-import { INBOX_ORCA_STARTED, inboxOrcaFallbackWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
@@ -404,6 +404,10 @@ export function RunLine({
             <b>{name} opened in Rex but hasn't connected to the Inbox.</b>
           ) : inT3 && run.cause === INBOX_RUN_T3_NOT_CONNECTED ? (
             <b>{name} opened in T3 Code but hasn't connected to the Inbox.</b>
+          ) : inOrca && run.cause === INBOX_ORCA_IN_TERMINAL ? (
+            <b>{inboxOrcaInTerminalWords(name)}</b>
+          ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
+            <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
             <b>{name} didn't start.</b>
           )} {run.cause ?? ''} Your message is kept.

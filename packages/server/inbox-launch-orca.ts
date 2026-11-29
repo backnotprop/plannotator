@@ -42,7 +42,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
+import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchInner, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT } from "@plannotator/shared/inbox/connection";
@@ -73,8 +73,8 @@ export const ORCA_FIRST_PROMPT = "The person's Plannotator Inbox message comes a
 
 /** The run line's cause for a start that may have made the chat (its Try again asks Orca again: never a second chat). */
 export const ORCA_START_UNCONFIRMED = "Orca didn't confirm the chat. Look at Orca: it may have started the chat.";
-/** The run line's cause for a start Orca ran in a terminal, not a chat (new words: for the owner). */
-export const ORCA_STARTED_IN_TERMINAL = "Orca opened it in a terminal, not a chat, and the Inbox can't reach it there. Look at Orca.";
+/** The run line's cause for a start Orca ran in a terminal, not a chat (its words: INBOX_ORCA_IN_TERMINAL). */
+export const ORCA_STARTED_IN_TERMINAL = INBOX_ORCA_IN_TERMINAL;
 /** The run line's cause for a start the Inbox closed during (T3 Code's words with Orca's). */
 export const ORCA_LAUNCH_INTERRUPTED = "The Inbox closed while Orca was starting. Try again: if Orca made the chat, the Inbox picks it up.";
 
@@ -356,14 +356,14 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
 
     /**
      * Start `launch.agent` as an Orca chat in exactly `launch.folder`. `away`: nothing started there, so the engine
-     * starts it in the background (`absent`: Orca isn't open here, or its command is not; `refused`: Orca said no
-     * before making anything). A start that may have made the chat fails with no `away`, so no second agent runs on
+     * starts it in the background (`absent`: Orca isn't open here; `missing`: its command is not here; `refused`:
+     * Orca said no before making anything). A start that may have made the chat fails with no `away`, so no second agent runs on
      * the message; its Try again asks Orca again under the same id, which gives back the chat it made.
      */
     async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }) {
       const found = await command();
-      // No `orca` here: Orca made nothing, and "isn't open" would not be true (the line says it didn't start a chat).
-      if (!found) return away("refused", `${ORCA_LAUNCH_MISSING}.`);
+      // No `orca` here: Orca was never asked, and "isn't open" would not be true (the line says Orca isn't on this computer).
+      if (!found) return away("missing", `${ORCA_LAUNCH_MISSING}.`);
       const agent = INBOX_ORCA_AGENTS[launch.agent];
       if (!agent) return away("refused", `Orca doesn't run ${launch.agent} for the Inbox.`);
       if (!(await open(found))) return away("absent", "Orca isn't open on this computer.");

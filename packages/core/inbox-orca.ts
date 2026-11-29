@@ -18,6 +18,8 @@ export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-cod
 
 /** Settings → Agents, with Orca chosen while it is closed (T3 Code's sentence with Orca's name). */
 export const INBOX_ORCA_NOT_HERE_SETTINGS = "Orca isn't open on this computer now, so new agents start in the background until it is.";
+/** Settings → Agents, with Orca chosen while its command is not on this computer (new words: for the owner). */
+export const INBOX_ORCA_MISSING_SETTINGS = "Orca isn't on this computer, so new agents start in the background.";
 
 /** The oldest Orca whose command line has `agent show` and `orchestration send --body-file` (1.4.265, stablyai/orca). */
 export const INBOX_ORCA_MIN_VERSION = "1.4.265";
@@ -37,11 +39,22 @@ export const INBOX_RUN_IN_ORCA_AGAIN = "This agent runs in Orca. Look at its cha
 export const inboxOrcaStartingWords = (agent: string): string => `Starting ${agent} in Orca…`;
 export const INBOX_ORCA_STARTED = "Started in Orca";
 
+/**
+ * The failed run line of a start Orca ran in a terminal, not a chat: the launch's cause, and the words the line opens
+ * with in place of "<agent> didn't start." (new words: for the owner).
+ */
+export const INBOX_ORCA_IN_TERMINAL = "Look at Orca.";
+export const inboxOrcaInTerminalWords = (agent: string): string => `Orca opened ${agent} in a terminal, not a chat, so the Inbox can't reach it.`;
+/** The failed run line of a chat whose first prompt Orca left undelivered on an Orca too old to send it (cause: INBOX_ORCA_TOO_OLD). */
+export const inboxOrcaNotPassedWords = (agent: string): string => `Orca didn't pass your message to ${agent}.`;
+
 /** The run line of an agent Orca couldn't take, started in the background instead (T3 Code's words with Orca's name). */
 export const INBOX_ORCA_AWAY = "Orca isn't open on this computer, so it started in the background.";
 export const INBOX_ORCA_REFUSED = "Orca didn't start a chat for it, so it started in the background.";
+/** Orca was the choice, but its command is not on this computer: Orca was never asked (new words: for the owner). */
+export const INBOX_ORCA_MISSING = "Orca isn't on this computer, so it started in the background.";
 
 /** The run line's words for a launch that asked for Orca and started in the background instead; null otherwise. */
-export function inboxOrcaFallbackWords(orca: { unavailable?: true; refused?: true } | null | undefined): string | null {
-  return orca?.unavailable ? INBOX_ORCA_AWAY : orca?.refused ? INBOX_ORCA_REFUSED : null;
+export function inboxOrcaFallbackWords(orca: { unavailable?: true; refused?: true; missing?: true } | null | undefined): string | null {
+  return orca?.unavailable ? INBOX_ORCA_AWAY : orca?.missing ? INBOX_ORCA_MISSING : orca?.refused ? INBOX_ORCA_REFUSED : null;
 }

@@ -146,9 +146,10 @@ export type LaunchStartFailure = { code: InboxLaunchError["code"]; text: string 
 
 /**
  * Why a start in T3 Code made nothing, so the agent starts in the background instead: `absent`, T3 Code isn't open on
- * this computer (or its `t3` is not here); `refused`, T3 said no (no model for that agent, a refused start).
+ * this computer (or its `t3` is not here); `refused`, T3 said no (no model for that agent, a refused start); `missing`
+ * (Orca's only), its command is not on this computer, so it was never asked.
  */
-export type LaunchStartAway = "absent" | "refused";
+export type LaunchStartAway = "absent" | "refused" | "missing";
 
 /**
  * T3 Code only, what it refused (the run line says it): `no_model`, it has no model for that agent; `project`, it didn't

@@ -25,7 +25,7 @@ import { codexAccountLine } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
-import { INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
 /** The agents New message starts, as Settings names them in "Start new agents in". */
 const REX_LAUNCH_AGENTS = ['claude-code', 'pi', 'codex', 'opencode'];
@@ -350,6 +350,7 @@ export function Row({
   na,
   off,
   data,
+  states,
 }: {
   k: string;
   v: ReactNode;
@@ -360,6 +361,8 @@ export function Row({
   /** The off line: what this switch being off means, shown only while it is off. */
   off?: { kind: OffKind; text: string } | null;
   data?: Record<`data-${string}`, string>;
+  /** States to act on, each a warning line of its own under `sub` (the data attribute is on its words). */
+  states?: { text: ReactNode; data: Record<`data-${string}`, string> }[];
 }) {
   return (
     <div className={`ib-agrow${na ? ' ib-agna' : ''}`} {...data}>
@@ -378,6 +381,12 @@ export function Row({
           <span>{sub}</span>
         </span>
       )}
+      {states?.map((state) => (
+        <span key={Object.keys(state.data)[0]} className="ib-agsub ib-agwarn ib-agstate">
+          <Icon name="warn" />
+          <span {...state.data}>{state.text}</span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -788,18 +797,14 @@ export function AgentsSettings({
                 {notOrcaNames.length > 0 ? `; ${listWords(notOrcaNames)} always ${notOrcaNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
               </span>
             )}
-            {inOrca && launchState.orca_open === false && (
-              <span className="block" data-launch-orca-away="">
-                {INBOX_ORCA_NOT_HERE_SETTINGS}
-              </span>
-            )}
-            {inOrca && launchState.orca_old && (
-              <span className="block" data-launch-orca-old="">
-                {INBOX_ORCA_TOO_OLD}
-              </span>
-            )}
           </>
         }
+        // Orca's states to act on: each its own warning line (closed, not on this computer, too old).
+        states={[
+          ...(inOrca && launchState.orca_open === false ? [{ text: INBOX_ORCA_NOT_HERE_SETTINGS, data: { 'data-launch-orca-away': '' } }] : []),
+          ...(inOrca && launchState.orca_here === false ? [{ text: INBOX_ORCA_MISSING_SETTINGS, data: { 'data-launch-orca-missing': '' } }] : []),
+          ...(inOrca && launchState.orca_old ? [{ text: INBOX_ORCA_TOO_OLD, data: { 'data-launch-orca-old': '' } }] : []),
+        ]}
         data={{ 'data-launch-start-in-row': launchState.start_in ?? 'inbox' }}
       />
     ) : null;

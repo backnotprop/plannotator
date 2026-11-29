@@ -1438,8 +1438,9 @@ export interface InboxLaunchRecord {
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
-   * falls back. `unavailable`: Orca was not open on this computer at the start; `refused`: Orca said no. Either way it
-   * started in the background as usual.
+   * falls back. `unavailable`: Orca was not open on this computer at the start; `refused`: Orca said no (with
+   * `missing`: Orca's command is not on this computer, so Orca was never asked). Either way it started in the background
+   * as usual.
    */
   orca?: InboxLaunchOrca;
 }
@@ -1448,6 +1449,7 @@ export interface InboxLaunchRecord {
 export interface InboxLaunchOrca {
   unavailable?: true;
   refused?: true;
+  missing?: true;
 }
 
 /** The launch runs (or starts) as an Orca chat: it asked for Orca and didn't fall back to the background. */
@@ -1614,9 +1616,10 @@ export interface InboxRun {
   t3?: { started?: true; unavailable?: true; refused?: true; why?: "no_model" | "project"; declined?: string; declined_effort?: string };
   /**
    * Started in Orca (`InboxLaunchRecord.orca`): `{}` while Orca is asked, `started` once it made the chat;
-   * `unavailable` / `refused`: it started in the background instead. Absent: not an Orca start. Additive.
+   * `unavailable` / `refused`: it started in the background instead (`missing` with `refused`: Orca's command is not on
+   * this computer). Absent: not an Orca start. Additive.
    */
-  orca?: { started?: true; unavailable?: true; refused?: true };
+  orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
