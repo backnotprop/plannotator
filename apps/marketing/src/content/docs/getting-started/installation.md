@@ -262,7 +262,7 @@ Every release includes SHA256 checksums (verified automatically) and optional [S
 
 Restart Claude Code after installing for hooks to take effect. To update the plugin later, see [Updating](#updating).
 
-On Claude Code 2.1.287 or newer, the plugin also runs the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod), which is on by default: Claude does not wait while you review, and your decision arrives later as a message. Set `PLANNOTATOR_CLAUDE_MOD=0` to turn it off.
+On Claude Code 2.1.326 or newer, the plugin also runs the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod), which is on by default: Claude does not wait while you review, and your decision arrives later as a message. Set `PLANNOTATOR_CLAUDE_MOD=0` to turn it off.
 
 The plugin does not include the `plannotator` binary. To get the binary and the `/plannotator-*` slash commands you must run the [install script](#prerequisites). It installs the commands as Claude Code skills in `~/.claude/skills` (see [Slash commands](#slash-commands) below).
 
@@ -371,7 +371,7 @@ To install the extension by hand from a Plannotator checkout: `qwen extensions i
 
 ## T3 Code
 
-Claude threads in T3 Code get the Inbox from the [Claude Code plugin](#claude-code), with nothing to set up in T3 (Plannotator 0.28.65 or newer, Claude Code 2.1.287 or newer). While T3 keeps a thread's Claude running, your reply arrives in that thread as a new turn. T3 stops an idle Claude after about 30 minutes. To deliver replies after that, sign Plannotator in to T3 once:
+Claude threads in T3 Code get the Inbox from the [Claude Code plugin](#claude-code), with nothing to set up in T3 (Plannotator 0.28.65 or newer, Claude Code 2.1.326 or newer). While T3 keeps a thread's Claude running, your reply arrives in that thread as a new turn. T3 stops an idle Claude after about 30 minutes. To deliver replies after that, sign Plannotator in to T3 once:
 
 ```bash
 plannotator t3 login --url <T3 MCP URL>
@@ -379,7 +379,7 @@ plannotator t3 login --url <T3 MCP URL>
 
 For the MCP URL, open T3 **Settings → Environments**, open the environment's menu and choose **Copy MCP URL**. On T3's sign-in page, choose Supervised or higher, at least the mode your threads run in: Read only cannot send replies. A reply that waits for the sign-in says so in the Inbox. Codex threads in T3 get replies too when T3 runs on the same computer as the Inbox (not on Windows), with no sign-in. Other agents in T3, and Codex threads when T3 runs on another computer, read the reply when they next check the Inbox.
 
-With the Claude Code mod off, or a Claude Code older than 2.1.287, the plugin adds no tool. Sign in as above and add the server for T3 threads instead: `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3` (it shows its tools only inside T3 threads). `plannotator t3 --help` has the details.
+With the Claude Code mod off, or a Claude Code older than 2.1.326, the plugin adds no tool. Sign in as above and add the server for T3 threads instead: `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3` (it shows its tools only inside T3 threads). `plannotator t3 --help` has the details.
 
 ## Kilo Code
 
