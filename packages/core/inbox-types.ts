@@ -39,6 +39,7 @@ import { INBOX_T3_HOST, isT3ThreadId, type InboxT3Status, type InboxT3WaitReason
 // reach the Inbox through this published entry, so core's export map is unchanged.
 export * from "./inbox-attachments";
 export * from "./inbox-open-in";
+export * from "./inbox-file-missing-words";
 export * from "./inbox-delivery";
 export * from "./inbox-codex";
 export * from "./inbox-qwen";
@@ -52,6 +53,9 @@ export * from "./inbox-steps";
 // The Board's initiatives (approval "board-initiatives"), the same way.
 export * from "./inbox-initiatives";
 export * from "./inbox-tag-colours";
+// Removing an agent from a thread (approval "inbox-remove-agent-from-thread"), the same way.
+export * from "./inbox-removed";
+import type { InboxRemoval } from "./inbox-removed";
 // The surface bridge's messages (the phone, PLAN step S1), the same way.
 export * from "./inbox-surface-bridge";
 // Tidy (the list header's and the Board's ⋮ menu), the same way.
@@ -78,7 +82,7 @@ export const INBOX_RECORD_VERSION = 1 as const;
 
 // ─────────────────────────────── Ids ───────────────────────────────
 
-// The id clock lives in ./ulid (Shape uses it too, without the Inbox types).
+// The id clock lives in ./ulid.
 export { ulid } from "./ulid";
 import { ulid } from "./ulid";
 
@@ -314,7 +318,22 @@ export type InboxAuthor =
       session: string | null;
       /** A display name the agent gave itself. */
       name: string | null;
+      /**
+       * A session on another linked computer that wrote here (tagged into this thread from there): that computer's
+       * Inbox id (`ibx_…`) and the name this computer knew it by when the message was written. Absent for this
+       * computer's own sessions.
+       */
+      machine?: string;
+      machine_name?: string;
     };
+
+/**
+ * A saved reply's Resume that has not taken yet (starting, or it failed): the reply is still only saved for the ended
+ * session, so it moves, is taken back and is drawn as the saved reply it was; a move or a take-back drops this launch.
+ */
+export function inboxSavedResume(launch: { adopted_session?: string; session_ref?: string | null } | null | undefined): boolean {
+  return !!launch?.adopted_session && !launch.session_ref;
+}
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
@@ -331,16 +350,20 @@ export function isInboxNote(message: {
   set_aside?: readonly string[] | null;
   moved_note?: { thread_id: string } | null;
   reopened?: readonly string[] | null;
+  not_marked?: readonly string[] | null;
   ack_of?: string | null;
   tidy?: InboxTidyMark | null;
   scheduled_run?: { run?: number } | null;
+  ship_note?: { ship: string } | null;
 }): boolean {
   return (
     message.author.kind === "person" &&
     ((message.set_aside?.length ?? 0) > 0 ||
+      !!message.ship_note ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
       (message.reopened?.length ?? 0) > 0 ||
+      (message.not_marked?.length ?? 0) > 0 ||
       (typeof message.ack_of === "string" && message.ack_of !== "") ||
       (typeof message.tidy === "object" && message.tidy !== null))
   );
@@ -360,6 +383,7 @@ export function inboxPersonAnsweredSince(
     ack?: { at: string } | null;
     set_aside?: readonly string[] | null;
     reopened?: readonly string[] | null;
+    not_marked?: readonly string[] | null;
     ack_of?: string | null;
     tidy?: InboxTidyMark | null;
   }[],
@@ -447,6 +471,8 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   claude: "Claude Code",
   pi: "Pi",
+  // Not a host of its own: a Pi connection inside Oh My Pi (`INBOX_OH_MY_PI_RUNTIME`), and a session the Inbox starts there.
+  "oh-my-pi": "Oh My Pi",
   opencode: "OpenCode",
   codex: "Codex",
   cursor: "Cursor",
@@ -460,6 +486,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   muse: "Muse Code",
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
+  orca: "Orca",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
   "cloud-grok": "Grok Bot",
@@ -467,6 +494,39 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-hermes": "Hermes Agent server",
   "cloud-openclaw": "OpenClaw server",
 };
+
+/**
+ * The app a session runs in when it is not its host's own (`runtime` on a compose session, an agent and a thread's
+ * live session; additive): Oh My Pi, which loads Plannotator's Pi extension, so its sessions poll as host `pi` and say
+ * `plugin.host: "oh-my-pi"`. An older Inbox, or an extension older than that field, sends none: such a session is Pi.
+ */
+export const INBOX_OH_MY_PI_RUNTIME = "oh-my-pi";
+export type InboxAgentRuntime = typeof INBOX_OH_MY_PI_RUNTIME;
+
+/** A session's `runtime` from its host and the `plugin.host` its connection sent; undefined when it runs in its host's own app. */
+export function inboxAgentRuntimeOf(host: string | null | undefined, pluginHost: unknown): InboxAgentRuntime | undefined {
+  return host === "pi" && pluginHost === INBOX_OH_MY_PI_RUNTIME ? INBOX_OH_MY_PI_RUNTIME : undefined;
+}
+
+/**
+ * The one place an agent's host (and the app it runs in, `runtime`) becomes the name the person sees: "Oh My Pi" for
+ * a Pi session that runs in Oh My Pi, else INBOX_HOST_NAMES, else the host as it is. A `runtime` another machine sent
+ * counts only as the one value it can be.
+ */
+export function inboxHostName(host: string, runtime?: unknown): string {
+  const id = inboxAgentRuntimeOf(host, runtime) ?? host;
+  return INBOX_HOST_NAMES[id] ?? host;
+}
+
+/** An agent's own name that its host alone would not give ("Oh My Pi" on a `pi` session): the window shows that name. */
+export function inboxRuntimeNamed(host: string | null | undefined, name: string | null | undefined): boolean {
+  return host === "pi" && name === INBOX_HOST_NAMES[INBOX_OH_MY_PI_RUNTIME];
+}
+
+/** The name an agent's own connection gave (`agent_name`) when the app it runs in has a name of its own: Oh My Pi's "Pi" becomes "Oh My Pi". */
+export function inboxRuntimeAgentName(host: unknown, name: unknown, runtime: InboxAgentRuntime | undefined): string | null {
+  return runtime && host === "pi" && (name === undefined || name === null || name === INBOX_HOST_NAMES.pi) ? INBOX_HOST_NAMES[runtime]! : null;
+}
 
 /**
  * The agent hosts a person's reply wakes as a new turn by itself: Claude Code,
@@ -577,6 +637,12 @@ export interface InboxMessage {
    * links to it. Dropped by Unarchive. Absent otherwise and on older records. Additive.
    */
   moved_to?: InboxMovedTo | null;
+  /**
+   * On a root: each press of Remove on one of the thread's agents (approval "inbox-remove-agent-from-thread",
+   * `inboxRemovedNow`): the agent is out of the thread until the person writes to it again. The Undo of a press
+   * drops its entry. Absent on every other message and on older records. Additive.
+   */
+  removed?: InboxRemoval[] | null;
   /** The sender's idempotency key, when one was given. */
   idempotency_key: string | null;
   /**
@@ -611,6 +677,11 @@ export interface InboxMessage {
    */
   set_aside?: string[];
   /**
+   * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
+   * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
+   */
+  ship_note?: { ship: string; kind: "watch" | "stop" };
+  /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
    * quietly"): the thread they went to and the questions it names. A person
@@ -623,6 +694,11 @@ export interface InboxMessage {
    * again after a set-aside note had named them. Absent on every other message.
    */
   reopened?: string[];
+  /**
+   * On a person's note: the questions a linked computer's held message asked to mark answered in the
+   * person's reply that could no longer be marked when it arrived. Absent on every other message.
+   */
+  not_marked?: string[];
   /**
    * On the note that carries a 👍 Looks good to the agent (amended
    * 2026-10-16): the agent message the person marked. Written once the
@@ -682,6 +758,8 @@ export interface InboxMessage {
    * captured, the first time its thread is read (each record then marked
    * `captured: "on_open"`). Present (possibly empty) once capture ran; absent
    * on a message whose body shows no local image, and on older records.
+   * A read's capture adds the sounds and videos the body plays in place
+   * (kind `video` / `audio`, `captured: "on_open"`), never the send's.
    */
   inline_images?: InboxInlineImage[];
   /**
@@ -841,6 +919,7 @@ export interface InboxMessage {
    * (`action_result` with `by: "agent"`). Absent otherwise and on older records.
    */
   done?: string[];
+  answered_in_reply?: InboxAnsweredInReplyRequest[];
   /**
    * On a person's reply that reports action items (Done, Can't do it): the action items
    * it reports (`<message id>/<key>`), sent once the Undo window passed.
@@ -964,6 +1043,20 @@ export interface InboxMessage {
   review_anchor?: InboxReviewAnchor;
   review_batch?: InboxReviewBatch;
   review_resolved?: InboxReviewResolved | null;
+  /**
+   * On a person's reply sent by pressing a skill emoji in the reaction tray (approval
+   * "inbox-reactions-every-message"): the emoji and its skill, so the window reads the reply's words as
+   * "🦃 /bro" (inbox-skill-reaction.ts). The reply's
+   * body is what a typed `/<skill>` reply sends (the window composes it). Absent on every other message; agents
+   * never see it (they read the body).
+   */
+  skill_reaction?: InboxSkillReaction;
+}
+
+/** A skill emoji's reply (`InboxMessage.skill_reaction`): one emoji (`isInboxReactionEmoji`) and a skill name (`isInboxReactionSkill`). */
+export interface InboxSkillReaction {
+  emoji: string;
+  skill: string;
 }
 
 /** A hand-off a person's reply carries (`InboxMessage.handoff`). */
@@ -1015,8 +1108,9 @@ export interface InboxTag {
   read_at?: string | null;
   /**
    * "Add instead" (approval "inbox-tag-handoff", A2): the person added this
-   * session to the thread. It works alongside the owner, and every later
-   * reply of the person's in the thread goes to it too (the store tags it
+   * session to the thread. It works alongside the owner and stays a member
+   * (the reply box offers it); a later reply reaches it only when the box
+   * names it (through 0.29.3 the store tagged every later reply to it
    * again). Absent: an Ask, today's tag (this one message only).
    */
   joined?: boolean;
@@ -1026,6 +1120,11 @@ export interface InboxTag {
    * every other tag.
    */
   handed_away?: boolean;
+  /**
+   * A session on another linked computer (inbox-far-tags.ts): that computer's Inbox id. This computer pushes the
+   * wake there, and takes that session's answer from there only. Absent for this computer's own sessions.
+   */
+  machine?: string;
 }
 
 /** How many sessions one reply may tag: any number (through 0.28.61, at most 8, for no stated reason). Kept so an importer still builds. */
@@ -1123,6 +1222,14 @@ export interface InboxAck {
   reaction?: InboxReaction | null;
   /** The Mark read this ack stands on (the root's `person_read_seq`): Move back on that read withdraws the ack. */
   read_seq: number | null;
+  /**
+   * A reaction on its own (approval "inbox-reactions-every-message"): on an agent message that is not the thread's
+   * latest, or that the person wrote after (none while a question or action item in the thread waits). It made no
+   * Mark read (`read_seq` null, `made_read` false), Move back never withdraws it, and it is sent when its Undo window
+   * ends, unless the agent asked a question inside it (`not_sent: "wrote_again"`). Absent on a 👍 that stands on its
+   * Mark read.
+   */
+  standalone?: boolean;
   /** This ack made that Mark read (the thread was not read before), so its Undo undoes the read too. */
   made_read?: boolean;
   /**
@@ -1176,17 +1283,33 @@ export interface InboxSupersededBy {
   key: string | null;
 }
 
+export interface InboxAnsweredInReply {
+  reply_id: string;
+  quote: string;
+  message_id: string;
+  at: string;
+}
+
+export interface InboxAnsweredInReplyRequest {
+  question: string;
+  reply?: string;
+  quote?: string;
+}
+
 /** The agent session a person's New message is addressed to (`InboxMessage.to`). */
 export interface InboxAddressee {
   /** The connection's host, e.g. `claude-code`. */
   host: string;
   session: string;
+  /** A session on another linked computer (a hand-off to it): that computer's Inbox id. Absent for this computer's. */
+  machine?: string;
 }
 
 /**
  * Launch (start an agent from compose): the agents the Inbox can start a
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Codex
- * (`codex app-server`, owned by the Inbox).
+ * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox). Each can also start
+ * in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
@@ -1267,8 +1390,16 @@ export interface InboxLaunchRecord {
   /** Fixed at Send, so Try again and every restart start the same. */
   model?: string;
   effort?: string;
+  /** Started in T3 Code: the agent and model T3 runs its thread on (T3's own pick, not `model`). Absent otherwise. */
+  inner?: InboxLaunchInner;
   /** OpenCode's own primary agent the session started as (build, plan, …); absent: its default. */
   primary_agent?: string;
+  /**
+   * The saved line's Resume (packages/server/inbox-resume-saved.ts): the ended session a saved reply answers, one the
+   * person started outside the Inbox, resumed as itself. The start resumes this session (the host's `resume`), never
+   * makes one. Until it took (`session_ref`), the reply is still the saved reply it was (`inboxSavedResume`).
+   */
+  adopted_session?: string;
   error?: InboxLaunchError | null;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
@@ -1282,6 +1413,33 @@ export interface InboxLaunchRecord {
    * started in the background as usual. Empty until the start.
    */
   rex?: InboxLaunchRex;
+  /**
+   * Settings → Agents' "Start new agents in" said T3 Code when it was made (fixed at Send): the agent runs as a thread
+   * of T3 Code (t3.codes) instead of in the background, and T3 owns it (its turns, its prompts, its Stop). Empty from
+   * Send on: it is a T3 Code start until it falls back. `unavailable`: T3 Code was not open on this computer at the
+   * start, so it started in the background as usual; `refused`: T3 Code said no (no model for that agent, a refused
+   * token or start), so it started in the background as usual.
+   */
+  t3?: InboxLaunchT3;
+}
+
+/**
+ * `InboxLaunchRecord.t3`. With `refused`, what T3 refused, for the run line: `why` "no_model" (no model for that agent),
+ * "project" (it didn't add the folder); `declined`, the model it didn't take; `declined_effort`, the effort it didn't
+ * take. Started (no `refused`) with either: T3 didn't take the person's model (or effort), so the thread runs on
+ * T3's own.
+ */
+export interface InboxLaunchT3 {
+  unavailable?: true;
+  refused?: true;
+  why?: "no_model" | "project";
+  declined?: string;
+  declined_effort?: string;
+}
+
+/** The launch runs (or starts) as a T3 Code thread: it asked for T3 Code and didn't fall back to the background. */
+export function inboxLaunchInT3(launch: Pick<InboxLaunchRecord, "t3">): boolean {
+  return !!launch.t3 && !launch.t3.unavailable && !launch.t3.refused;
 }
 
 /** `InboxLaunchRecord.rex`. `session` and `block`: the Rex session and the pane Rex made for it (Stop closes that pane). */
@@ -1329,6 +1487,13 @@ export interface InboxLaunchClone {
   ended_at?: string;
 }
 
+/** What an agent started in T3 Code runs on there: T3's provider instance (`claudeAgent`), its model (`opus`) and the agent in words ("Claude Code"). */
+export interface InboxLaunchInner {
+  provider: string;
+  model: string;
+  agent: string;
+}
+
 /** The linked machine a launch was started from: its Inbox id (`ibx_…`) and its name as this Inbox knows it. */
 export interface InboxLaunchFrom {
   machine: string;
@@ -1342,14 +1507,20 @@ export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting
  * Whether Stop is offered for a launch: it started (the host gave it a session) and it runs, at rest (no line) or
  * starting, working or at a prompt in Terminal. A prompt in the window has its own Stop on the permission card.
  * `rex`: it runs in Rex and the Inbox has no pane of it to close (`inboxLaunchRexUnstoppable`), so no Stop.
+ * `t3`: it runs in T3 Code (`inboxLaunchInT3`), which has no Stop from outside, so no Stop.
  */
-export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false): boolean {
-  return !rex && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting");
+export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false, t3 = false): boolean {
+  return !rex && !t3 && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting");
 }
 
 /** A launch in Rex the Inbox cannot stop: it never learned the pane Rex made for it (`InboxLaunchRex.block`). */
 export function inboxLaunchRexUnstoppable(launch: Pick<InboxLaunchRecord, "rex" | "session_ref">): boolean {
   return inboxLaunchInRex(launch) && !launch.rex?.block;
+}
+
+/** A run line's launch runs as a T3 Code thread (`InboxRun.t3`, not one that started in the background instead). */
+export function inboxRunInT3(run: Pick<InboxRun, "t3"> | null | undefined): boolean {
+  return !!run?.t3 && !run.t3.unavailable && !run.t3.refused;
 }
 
 /** A run line's launch runs in a Rex tab (`InboxRun.rex`, not one that started in the background instead). */
@@ -1377,6 +1548,8 @@ export interface InboxRun {
   untrusted: boolean;
   /** `failed` because the session's last turn ended in an error (its note is in the thread): Try again sends the message again. */
   turn_error?: true;
+  /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
+  no_retry?: true;
   /** With `untrusted`: the folder is the home folder, which is never trusted (the how-to says to start inside it). */
   home_folder?: true;
   /** With `untrusted`: trust here would cover home (a repo rooted there) or the folder is `/`; the how-to says to start in a project with its own repo. Wins over `home_folder`, which home in such a repo carries too, for a window that predates this. */
@@ -1401,6 +1574,12 @@ export interface InboxRun {
    * pane, so Stop closes it (or, run on in a pane the Inbox did not open, ends just its process).
    */
   rex?: { line: string | null; unavailable?: true; why?: "server" | "shared"; refused?: true; waiting?: "permission" | "question" | "auth" | "other"; held?: "may_run" | "still_runs"; stops?: true };
+  /**
+   * Started in T3 Code (`InboxLaunchRecord.t3`): `{}` while T3 Code is asked, `started` once it made the thread;
+   * `unavailable`: T3 Code was not open here, so it started in the background; `refused`: T3 Code said no, so it started
+   * in the background. Absent: not a T3 Code start. Additive.
+   */
+  t3?: { started?: true; unavailable?: true; refused?: true; why?: "no_model" | "project"; declined?: string; declined_effort?: string };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -1605,6 +1784,7 @@ export interface InboxQuestionRecord {
    * it stands. Added for replaced questions: older records lack it.
    */
   superseded_by?: InboxSupersededBy | null;
+  answered_in_reply?: InboxAnsweredInReply | null;
   /**
    * The person's Mark read closed this question unanswered: it reads as
    * `closed` with a skip for its answer. `previous`
@@ -1688,8 +1868,8 @@ export interface InboxActionResult {
   /**
    * The person's Done or Can't do it waits in their reply draft and goes with
    * their next Send, never on a timer (approval "inbox-action-items-in-reply").
-   * Absent: marked through the timed path (decision mode, the phone door, an
-   * older window), sent once the Undo window passes.
+   * Decision mode stages its marks too. Absent: marked through the timed path
+   * (the phone door, an older window), sent once the Undo window passes.
    */
   staged?: boolean;
   /**
@@ -1746,7 +1926,7 @@ export interface InboxQuestionSetAside {
  * card still says what replaced it. `closed`: the thread is archived, or the
  * person's Mark read closed the question (`set_aside_at`).
  */
-export type InboxQuestionState = "open" | "picked" | "sent" | "closed" | "superseded";
+export type InboxQuestionState = "open" | "picked" | "sent" | "closed" | "superseded" | "answered_in_reply";
 
 /**
  * A question as the window and the agents read it: Workspaces' `Question`
@@ -1777,6 +1957,7 @@ export interface InboxQuestion extends InboxQuestionContract {
   message_id: string;
   /** What superseded it (`state: "superseded"`), or null. */
   superseded_by: InboxSupersededBy | null;
+  answered_in_reply?: InboxAnsweredInReply | null;
   /**
    * When the person's Mark read closed it unanswered (`state: "closed"`,
    * answer a skip), or null. Absent from an older Inbox.
@@ -1791,7 +1972,8 @@ export interface InboxQuestion extends InboxQuestionContract {
 }
 
 /**
- * Decision mode (approval "inbox-decision-mode", experimental): one open or
+ * Decision mode (approval "inbox-decision-mode"; on unless Settings →
+ * Capabilities turns it off): one open or
  * picked question or action item, with what a card needs to be answered
  * without opening its thread. `GET /api/inbox/decisions` lists them; a
  * read-only projection over the store (no record of its own).
@@ -1828,6 +2010,8 @@ export interface InboxDecision {
    * no session, which is a reply of its own).
    */
   session: { key: string; host: string | null; session: string | null; name: string | null; wakes: boolean };
+  /** The linked machine the thread lives on (`?machines=1`, inbox-decisions-merged.ts); absent for this Inbox's own. */
+  machine?: string;
 }
 
 export interface InboxDecisionsModel {
@@ -1904,21 +2088,68 @@ export interface InboxThreadSummary {
   waiting_on_person: boolean;
 }
 
-/** The list's sections, in the approved order (Workspaces' inbox model). */
-export type InboxSectionId = "stopped" | "holding" | "waiting" | "new" | "sent" | "quiet";
+/**
+ * The list's sections, in the approved order (Workspaces' inbox model). `tagged` ("Tagged you", the owner's ruling
+ * for Spaces, 2026-11-25: fourth, after Waiting on you) is drawn only when a server sends it: the hosted Spaces
+ * server, where one person tags another. This computer's Inbox has one person and never places a row there
+ * (shared/inbox/list.ts `inboxSectionOf`).
+ */
+export type InboxSectionId = "stopped" | "holding" | "waiting" | "tagged" | "new" | "sent" | "quiet";
 
 export const INBOX_SECTIONS: readonly { readonly id: InboxSectionId; readonly label: string }[] = [
   { id: "stopped", label: "Stopped on you" },
   { id: "holding", label: "Holding up work" },
   { id: "waiting", label: "Waiting on you" },
+  { id: "tagged", label: "Tagged you" },
   { id: "new", label: "New since you looked" },
   // Sent waits on the agent, not on the person: below what is new to them.
   { id: "sent", label: "Sent" },
   { id: "quiet", label: "Quiet" },
 ];
 
-/** How far back the list filter's "Recent activity" reaches (`acted_at`), and how long acted.json keeps a time. */
-export const INBOX_RECENT_ACTIVITY_DAYS = 30;
+/** The sections this computer's Inbox places rows in and sends, in order: every one but Tagged you (one person, no one to tag them). */
+export const INBOX_LOCAL_SECTIONS: readonly { readonly id: Exclude<InboxSectionId, "tagged">; readonly label: string }[] = INBOX_SECTIONS.filter(
+  (section): section is { readonly id: Exclude<InboxSectionId, "tagged">; readonly label: string } => section.id !== "tagged",
+);
+
+/** A section id this code does not know is a type error here; at run time (a newer server's id) it waits on no one. */
+function unknownSection(id: never): false {
+  void id;
+  return false;
+}
+
+/**
+ * The sections whose rows wait on the person: Stopped, Holding up work, Waiting on you, and Tagged you (the owner's
+ * decision, 2026-11-25: "A · It counts"; a thread where someone tagged you counts like one waiting on you). Every
+ * count and rule of what waits on the person reads this: the sidebar's Inbox, project, machine and tag counts, the
+ * phone's badge, Mark read, the Agents view, the board, a pinned row's calm.
+ */
+export function inboxSectionWaitsOnPerson(id: InboxSectionId): boolean {
+  switch (id) {
+    case "stopped":
+    case "holding":
+    case "waiting":
+    case "tagged":
+      return true;
+    case "new":
+    case "sent":
+    case "quiet":
+      return false;
+    default:
+      return unknownSection(id);
+  }
+}
+
+/** A list group (a section, Priority, Snoozed, Archived, or none) whose rows wait on the person (`inboxSectionWaitsOnPerson`). */
+export function inboxGroupWaitsOnPerson(id: string | null | undefined): boolean {
+  const section = INBOX_SECTIONS.find((s) => s.id === id);
+  return section ? inboxSectionWaitsOnPerson(section.id) : false;
+}
+
+/** How far back the list's "Recent activity" view reaches (`acted_at`), in hours. */
+export const INBOX_RECENT_ACTIVITY_HOURS = 3;
+/** How long acted.json keeps a time: longer than the view shows, so the view's reach can change without losing the record. */
+export const INBOX_ACTED_KEPT_DAYS = 30;
 
 /**
  * One row of the list: a thread (owner ruling 2026-10-07, "a row is a
@@ -2025,6 +2256,19 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   pulls?: InboxThreadPullsSummary;
   /**
+   * Grid (approval "inbox-agent-grid"): the person's last look at this thread's line on Grid, kept on the thread's
+   * own machine (server inbox-grid-seen.ts), so a look on a phone or a linked computer counts everywhere. `through`:
+   * the line's last landing or drop (ms, that machine's clock) the look showed; `at`: when the look was (ms). Absent
+   * until a line of it was shown, and from an older Inbox.
+   */
+  grid_seen?: { through: number; at: number };
+  /**
+   * The thread's checklist as Grid reads it (approval "inbox-agent-grid": "checklist steps may show"): the latest
+   * list's steps done and counted (a dropped step not counted), the step in progress, and when a step last changed.
+   * Only while that machine's Checklist switch is on; a linked machine's rows carry their own. Absent otherwise.
+   */
+  steps_progress?: { done: number; total: number; doing: string | null; at: string };
+  /**
    * The thread's open PRs that are not hidden (keys; the server's inbox-pull-hidden.ts): the row menu's and the picks'
    * "Hide pull request". Only on this Inbox's own rows of the list the window and the phone read; absent when none.
    * A thread whose open PRs are all hidden is left out of that list (it stays in search and in Reviews' Hidden).
@@ -2066,7 +2310,9 @@ export interface InboxListRow extends InboxThreadSummary {
   /**
    * When more than one agent session is in the thread (it wrote there or the
    * person tagged it): all of them, the thread's first agent first, for the
-   * overlapping marks. Absent with one session and from an older Inbox.
+   * overlapping marks. Absent with one session and from an older Inbox, except in a thread a script's post started
+   * (`inboxSessionlessSend`, no session of its own): there one session is listed too, so the row draws the session
+   * that took it over, not the script.
    */
   participants?: InboxParticipant[];
   /**
@@ -2077,8 +2323,8 @@ export interface InboxListRow extends InboxThreadSummary {
   last_agent_at?: string | null;
   /**
    * Who wrote the latest agent message, when more than one agent is in the thread (`participants`): the window's
-   * held line names the agent that wrote ("Codex replied in …"). Absent with one agent (that is the row's own agent)
-   * and from an older Inbox.
+   * held line names the agent that wrote ("Codex replied in …"). Absent with one agent (that is the row's own agent),
+   * unless its name is not its host's (`inboxRuntimeNamed`: "Oh My Pi" on a `pi` session), and from an older Inbox.
    */
   last_agent?: { host: string | null; name?: string | null };
   /** A message in the thread carries a guided review: the row's "Guided review" mark. */
@@ -2098,6 +2344,12 @@ export interface InboxListRow extends InboxThreadSummary {
    * older Inbox.
    */
   run?: "starting" | "working" | "cloning" | null;
+  /**
+   * A routine's run is going in this thread (inbox-launch.ts `decorate`): the row is in New at least while it goes
+   * (shared/inbox/list.ts `inboxSectionWhileRoutineRuns`), and a window brings it into its held list at once
+   * (packages/inbox/held.ts `routineRunsEnter`). It counts nothing and notifies nothing. Absent otherwise and from an older Inbox.
+   */
+  scheduled_running?: true;
   /**
    * The window's own drawing (approval "inbox-multi-select"): the thread is in a Combine still waiting for its new
    * thread, so the row says "Combining…". No server sends it.
@@ -2188,6 +2440,16 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  */
 export type InboxListGroupId = InboxSectionId | "snoozed" | "priority" | "archived";
 
+/**
+ * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
+ * order list can leave a section out by accident. Returns the list as given.
+ */
+export function inboxEverySection<const L extends readonly InboxListGroupId[]>(
+  list: L & ([Exclude<InboxSectionId, L[number]>] extends [never] ? unknown : { readonly missingSection: Exclude<InboxSectionId, L[number]> }),
+): L {
+  return list;
+}
+
 /** Why a row is in Priority (`InboxListRow.priority`). */
 export interface InboxRowPriority {
   person: boolean;
@@ -2229,12 +2491,7 @@ export interface InboxListSection {
 
 /** Something in the thread waits on the person: a question, or news they have not looked at. */
 export function inboxRowWaitsOnPerson(row: Pick<InboxListRow, "section" | "unseen" | "answered_not_sent">): boolean {
-  return (
-    row.section === "stopped" ||
-    row.section === "holding" ||
-    row.section === "waiting" ||
-    (row.section === "new" && (row.unseen > 0 || row.answered_not_sent))
-  );
+  return inboxSectionWaitsOnPerson(row.section) || (row.section === "new" && (row.unseen > 0 || row.answered_not_sent));
 }
 
 /**
@@ -2516,6 +2773,24 @@ export interface InboxReaction {
   emoji: string;
   /** The person's name for it ("Ship it"); absent when they gave none. */
   label?: string;
+  /**
+   * A saved emoji's skill (approval "inbox-reactions-every-message"): pressing it sends a reply of `/<skill>`
+   * (the window composes it, as a typed `/<skill>` reply). Only on a saved emoji (`parseInboxSavedReactions`),
+   * never on an ack's reaction (`parseInboxReaction` drops it). Absent: a plain reaction.
+   */
+  skill?: string;
+}
+
+/** The longest skill name a reaction carries, in characters. */
+export const INBOX_REACTION_SKILL_MAX = 64;
+
+/**
+ * A skill name a reaction may carry: what the composer reads as a `/name` reference
+ * (`[A-Za-z0-9][A-Za-z0-9._-]*`, packages/ui/utils/skillReferences.ts), at most INBOX_REACTION_SKILL_MAX characters,
+ * and not ending in a dot (the composer reads a final dot as punctuation, so `/name.` would not name it).
+ */
+export function isInboxReactionSkill(value: unknown): value is string {
+  return typeof value === "string" && value.length <= INBOX_REACTION_SKILL_MAX && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/.test(value);
 }
 
 /** How many emoji the tray saves: there is always one free + until this many are saved. */
@@ -2549,7 +2824,8 @@ export function inboxReactionLabel(value: unknown): string {
 /**
  * A reaction from the wire, or null when it is not one (no emoji, or not an
  * emoji). A long name is cut to its limit, not refused. 👍 with no name is null
- * too: that is 👍 Looks good, the ack with no reaction.
+ * too: that is 👍 Looks good, the ack with no reaction. It never carries a `skill`
+ * (a skill emoji sends a reply, not an ack).
  */
 export function parseInboxReaction(value: unknown): InboxReaction | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -2562,18 +2838,18 @@ export function parseInboxReaction(value: unknown): InboxReaction | null {
 
 /**
  * The saved emoji from config.json or the wire: up to INBOX_SAVED_REACTIONS_MAX,
- * in the order saved, each emoji once. Lenient: an entry that is not a reaction
- * is dropped. Null when `value` is not a list.
+ * in the order saved, each emoji once, each with its `skill` when it has one. Lenient: an entry that is not a
+ * reaction is dropped, and a skill that is not a skill name is dropped from its entry. Null when `value` is not a list.
  */
 export function parseInboxSavedReactions(value: unknown): InboxReaction[] | null {
   if (!Array.isArray(value)) return null;
   const out: InboxReaction[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const { emoji, label } = entry as { emoji?: unknown; label?: unknown };
+    const { emoji, label, skill } = entry as { emoji?: unknown; label?: unknown; skill?: unknown };
     if (!isInboxReactionEmoji(emoji) || out.some((r) => r.emoji === emoji)) continue;
     const name = inboxReactionLabel(label);
-    out.push(name ? { emoji, label: name } : { emoji });
+    out.push({ emoji, ...(name ? { label: name } : {}), ...(isInboxReactionSkill(skill) ? { skill } : {}) });
     if (out.length === INBOX_SAVED_REACTIONS_MAX) break;
   }
   return out;
@@ -2583,23 +2859,31 @@ export function parseInboxSavedReactions(value: unknown): InboxReaction[] | null
  * One change to the saved emoji (POST /api/inbox/settings `reaction_change`), named by its emoji, not its place,
  * so the server applies it to the list as it is now: a change made in another window meanwhile is kept, not
  * written over. `add` saves an emoji at the end; `name` names one ('' takes the name away); `change` puts another
- * emoji in its place, keeping its name; `remove` takes it out. 👍 is never saved (it is the tray's first).
+ * emoji in its place, keeping its name and skill; `skill` gives one a skill ('' takes the skill away); `remove`
+ * takes it out. `name` keeps the skill, `skill` keeps the name. 👍 is never saved (it is the tray's first).
  */
 export type InboxReactionChange =
   | { op: "add"; emoji: string }
   | { op: "name"; emoji: string; label: string }
   | { op: "change"; emoji: string; to: string }
+  | { op: "skill"; emoji: string; skill: string }
   | { op: "remove"; emoji: string };
 
 /** A change from the wire, or null when it is not one. A long name is cut, not refused. */
 export function parseInboxReactionChange(value: unknown): InboxReactionChange | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { op, emoji, label, to } = value as { op?: unknown; emoji?: unknown; label?: unknown; to?: unknown };
+  const { op, emoji, label, to, skill } = value as { op?: unknown; emoji?: unknown; label?: unknown; to?: unknown; skill?: unknown };
   if (!isInboxReactionEmoji(emoji) || emoji === "👍") return null;
   if (op === "add" || op === "remove") return { op, emoji };
   if (op === "name") return typeof label === "string" ? { op, emoji, label: inboxReactionLabel(label) } : null;
   if (op === "change") return isInboxReactionEmoji(to) && to !== "👍" ? { op, emoji, to } : null;
+  if (op === "skill") return skill === "" || isInboxReactionSkill(skill) ? { op, emoji, skill: skill as string } : null;
   return null;
+}
+
+/** A saved emoji with only the parts it has: `{ emoji, label?, skill? }`. */
+function savedReaction(emoji: string, label: string | undefined, skill: string | undefined): InboxReaction {
+  return { emoji, ...(label ? { label } : {}), ...(skill ? { skill } : {}) };
 }
 
 /**
@@ -2616,12 +2900,17 @@ export function applyInboxReactionChange(list: readonly InboxReaction[], change:
     case "name": {
       if (!was) return [...list];
       const label = inboxReactionLabel(change.label);
-      return list.map((r, i) => (i === at ? (label ? { emoji: r.emoji, label } : { emoji: r.emoji }) : r));
+      return list.map((r, i) => (i === at ? savedReaction(r.emoji, label, r.skill) : r));
     }
     case "change": {
       if (!was || change.to === change.emoji) return [...list];
-      const moved = was.label ? { emoji: change.to, label: was.label } : { emoji: change.to };
+      const moved = savedReaction(change.to, was.label, was.skill);
       return list.flatMap((r, i) => (i === at ? [moved] : r.emoji === change.to ? [] : [r]));
+    }
+    case "skill": {
+      if (!was) return [...list];
+      const skill = isInboxReactionSkill(change.skill) ? change.skill : undefined;
+      return list.map((r, i) => (i === at ? savedReaction(r.emoji, r.label, skill) : r));
     }
     case "remove":
       return list.filter((_, i) => i !== at);
@@ -2764,6 +3053,7 @@ export type InboxAgentId =
   | "cline"
   | "kiro"
   | "pi"
+  | "oh-my-pi"
   | "opencode"
   | "dsh"
   | "muse"
@@ -2783,6 +3073,7 @@ export const INBOX_AGENT_IDS: readonly InboxAgentId[] = [
   "cline",
   "kiro",
   "pi",
+  "oh-my-pi",
   "opencode",
   "dsh",
   "muse",
@@ -2803,6 +3094,7 @@ export const INBOX_AGENT_LABELS: Readonly<Record<InboxAgentId, string>> = {
   cline: "Cline",
   kiro: "Kiro",
   pi: "Pi",
+  "oh-my-pi": "Oh My Pi",
   opencode: "OpenCode",
   dsh: "DeepSeek Harness",
   muse: "Muse Code",
@@ -2825,6 +3117,12 @@ export function inboxElsewhereText(moved: { agent: InboxAgentId; path: string | 
   const why = `${moved.agent === "qwen" ? "this Inbox has another QWEN_HOME, so it" : "this Inbox"} looks in ${moved.now ?? "another file"}`;
   return `${label} is connected in ${moved.path ?? "another file"}, but ${why}. Plannotator left both as they are; Settings → Agents shows it off here, and turning it on moves it.`;
 }
+
+/**
+ * Settings' line for an Oh My Pi whose Plannotator extension is a local build (a `link:`, `file:`, path, git or
+ * workspace spec in OMP's plugin manifest): the Inbox and the installers never install or upgrade over it.
+ */
+export const OMP_LOCAL_BUILD_REASON = "A local build is installed in Oh My Pi, left as is.";
 
 export function inboxGrantText(grant: { agent: InboxAgentId; setting: string; undo: string }): string {
   return `Plannotator turned on ${INBOX_AGENT_LABELS[grant.agent]}'s ${grant.setting}, so your replies can start a turn in the session that asked. To turn it off: ${grant.undo}`;
@@ -2868,6 +3166,21 @@ export interface InboxConnectReport {
   granted?: { agent: InboxAgentId; setting: string; undo: string }[];
   /** Why registering as a trusted sender failed this run, said once per reason. */
   trust_failed?: { agent: InboxAgentId; reason: string }[];
+  /** Agents whose Plannotator extension this run started installing in the background (Oh My Pi): said in the terminal. */
+  installing?: InboxAgentId[];
+  /** Agents whose Plannotator extension the Inbox installed (Oh My Pi): open sessions load it after a restart. */
+  installed?: InboxAgentId[];
+}
+
+/** After the Inbox installed an agent's extension: what loads it in open sessions. */
+export function inboxInstalledText(agent: InboxAgentId): string {
+  const label = INBOX_AGENT_LABELS[agent];
+  return `Installed Plannotator's extension in ${label}. Type /restart in each open ${label} session to load it.`;
+}
+
+/** While the Inbox installs an agent's extension in the background. */
+export function inboxInstallingText(agent: InboxAgentId): string {
+  return `Installing Plannotator's extension in ${INBOX_AGENT_LABELS[agent]} in the background; the Inbox says when it is done.`;
 }
 
 /** The agents whose own instructions file can carry the Inbox note (packages/server/inbox-agent-notes.ts). */
@@ -3064,8 +3377,10 @@ export interface InboxAgentsModel {
   notes_offered: boolean;
   /** The agents the note question was asked about: each is asked once (absent from an Inbox of 0.28.18 or older, which asked once in all). */
   notes_asked?: InboxNoteAgentId[];
-  /** The exact block a note writes, markers included. */
+  /** The exact block a note writes, markers included (with the person's rules for all agents: Cursor's copy too). */
   note_text: string;
+  /** An agent whose block differs (its own rules): that block. Absent from an older Inbox. */
+  note_texts?: Partial<Record<InboxNoteAgentId, string>>;
   /** Notes Plannotator wrote by itself that the window has not said yet (one quiet line; POST /api/inbox/agents/seen clears it). Absent from older Inboxes. */
   notes_auto?: InboxNoteAutoAdd[];
   /** A switch's refusal, after POST /api/inbox/agents. */
@@ -3383,10 +3698,24 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * the entry's bytes per token (3.7), +142. The `moved_to` field's next draft words: +24 more (15,221 → 15,245 on the
  * same build), +6 tokens, Board on the same. The rule's last sentence (pass the answers on, 2026-11-21): +80 more
  * (15,245 → 15,325), +22 tokens; the description stays 1,948 (2,039 with steps and the Board on).
+ * Ship's `ship` field on `thread_pulls` (approval "inbox-ship-mode", its shorter draft words): CI measured the entry on
+ * Pi at 16,318 bytes with the longer draft (7.7% over 15,151; main alone was 3.6% over by then); the shorter words take
+ * 131 bytes off. Re-measured on the entry as the tool builds it from the default tool list (Pi's request shape), with
+ * main as of 2026-11-24: 16,141 bytes; tokens scaled at the entry's bytes per token (3.7), 4,342. Board on: the
+ * `card` action's measured share (1,929 bytes) on top, 18,070, tokens scaled at its own ratio, 4,932.
+ * The `ship` field's words out of the schema (the owner: ship starts only from the window, so the ship instruction and
+ * `--help` teach the field; it keeps its shape and carries only the "(thread_pulls)" tag every field gets): the entry
+ * as the tool builds it from the default tool list (Pi's request shape), 16,141 → 15,890 bytes (−251). Not measured on
+ * the real Pi (that test starts an Inbox and Pi; CI runs it). Board on the same −251, 17,819. Tokens scaled at each
+ * entry's own bytes per token, −68: 4,275 and 4,864.
+ * The `routine` action's line out of the description (INBOX_AGENT_ACTIONS_NO_LINE, the owner 2026-11-24): `routine`
+ * is listed only while Routines are on, so the default entry and the Board's are unchanged by it (re-measured the same
+ * way before the `ship` change, 16,141 bytes either way); with the Board, the Checklist and Routines on it took
+ * 20,601 → 20,439 bytes and the description 2,200 → 2,039 characters.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 15151, tokens: 4076 };
+const INBOX_TOOL_COST_NOW = { bytes: 15890, tokens: 4275 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 17080, tokens: 4662 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 17819, tokens: 4864 } as const;
 /**
  * What thread steps add to the entry when the person turns them on (the
  * `steps` action and send_message's `steps` field; approval
@@ -3604,10 +3933,38 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `agent-search`: they search and list this Inbox's threads too (`agent-search`, `agent-threads`; inbox-far-find.ts).
  * `combine-across` (approval "inbox-combine-across-computers"): a Combine here takes picked threads of a linked
  * machine too (read there, archived there through the outbox), so a linked machine's window offers this Inbox's
- * agents for picks on both.
+ * agents for picks on both. `remove-agent` (approval "inbox-remove-agent-from-thread"): an agent of one of its threads
+ * is removed there and put back with Undo (`threads/:id/remove-agent`), so a linked machine's list offers Remove.
+ * `artifact-pins` (approval "inbox-artifact-stars"): its threads' artifacts are pinned from
+ * a linked machine's window and kept here (`POST artifact-pins` through its door); its list carries its pins to a
+ * linked machine (`artifact_pins`), and its Artifacts wall is read through its door (`GET artifacts`).
+ * `routines`: its routines are listed, made, changed and run from a linked machine's window through its door
+ * (`scheduled…`; inbox-scheduled-machines.ts in the server). `capabilities`: its Settings → Capabilities switches are
+ * read and turned from there (`capabilities`; core inbox-capability-switches.ts). `capability-note`: a switch an agent
+ * there turns carries `capability_note` (the agent's name), and this Inbox posts its own line for it
+ * (inbox-capability-note.ts in the server). `capability-set`: its Capabilities switches are one set with a linked
+ * machine's, the newer flip winning on both (its list's `capability_set`; inbox-capability-set.ts in the server); an
+ * Inbox without it keeps its own, and `capabilities` and `capability-note` stay for such an older machine's window.
+ * `ships` (approval "inbox-ship-mode"): its ships are read, started and stopped through its door (`ships`, `ships/log`,
+ * `ships/stop`), so a linked machine's Reviews draws them and offers its agents in Ship's list.
+ * `link-through`: its list names the computers it is linked to (`link_through`), and its door brokers, makes the
+ * link code for, and takes, a link between two computers linked to one (core inbox-link-through.ts).
+ * `linked-reads`: its door serves a linked machine's window a thread's steps, a guided review's whole files, image
+ * sides, package changes and Viewed ticks, a referenced file's hover text and file check, and a search with a Tag
+ * filter (by any machine's id of the tag), so that window shows them on this Inbox's threads as on its own.
+ * `reply-drafts`: a reply draft of one of its threads is kept there, written from a linked machine's window through
+ * its door (`threads/:id/draft`, `threads/:id/draft/delete`), and its stream says when one changes (`drafts=1`), so
+ * every window of either machine shows the same draft.
+ * `decisions`: decision mode works on its threads from a linked machine's window: its door gives the decisions waiting
+ * there (`GET decisions`; inbox-decisions-merged.ts in the server). A Can't do it's reason stays the window's own
+ * Inbox's comment draft, named by that machine (no door route). A machine without it is never asked: its threads offer no "Decide these N".
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
+/** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
+export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
+/** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
+export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 
 /**
  * A thread pinned to the window's sidebar (approval "inbox-pinned-threads"):
@@ -3693,8 +4050,11 @@ export interface InboxComposeSession {
   root?: string;
   /** Its title as its host keeps it (a poll's `label`, cleaned): the To picker's name for it, display only. Absent when it has none. Additive. */
   label?: string;
+  /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
+  runtime?: InboxAgentRuntime;
   /** Where it lives, as Rex confirmed it for this answer (`InboxAgentPlace`, never with `show`). Additive. */
   place?: InboxAgentPlace;
+  inbox_off?: true;
 }
 
 /**
@@ -3747,11 +4107,14 @@ export interface InboxAgent {
   /**
    * Set when the Inbox launched it: the launch's id and its thread; whether the host started it (`started`), its
    * run line's state (`run`, null: no line) and the name of the scratch folder its Delete removes (`scratch`, null in
-   * a project), absent from an older Inbox.
+   * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
+   * it did not start: no Delete for it, as for an agent it did not launch. Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; rex?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
+  /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
+  runtime?: InboxAgentRuntime;
   /** Its title as its connection last said it (the To picker's name). Absent when none. */
   label?: string;
   /**
@@ -3772,6 +4135,7 @@ export interface InboxAgent {
    * else `working` (a turn runs, or a launch is starting), `idle` (live, or a launch that is stopped), `ended`.
    */
   state: "waiting" | "working" | "idle" | "ended";
+  inbox_off?: true;
   /** How many of its threads wait on the person (0 when none). */
   waiting: number;
   /** Its session is live now (polls, or a launch that a reply starts again); false for an ended one. */
@@ -3949,8 +4313,9 @@ export interface InboxComposeLaunch {
    * `scratch_trusted: false`: the agent does not trust the scratch root yet. `untrusted`: only for the owner's window,
    * the folders the agent does not trust and the owner can trust from here, by project id, the scratch root under
    * `INBOX_SCRATCH_PICK`. No entry for a trusted folder, the home folder, the root or a folder above home.
+   * `adopts` (additive): it resumes a session this Inbox never started, so a reply to one that ended offers Resume.
    */
-  agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices }[];
+  agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices; adopts?: true }[];
   /** `slow`: the project is on a network drive that isn't answering now (approval "inbox-launch-any-folder"). */
   projects: { id: string; name: string; root: string; exists: boolean; slow?: true }[];
   /**
@@ -4101,6 +4466,16 @@ export interface InboxPromptsSettings {
     room: { shared: number; runtimes: Record<InboxPromptHost, number> };
     dropped: InboxPromptHost[];
     /**
+     * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
+     * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
+     * and its reminder off); `edited`, a note the person edited (left as it is); `stale`, a note
+     * Plannotator could not bring up to date. `fix`: Settings → Agents can put it right. Agents
+     * nothing true can be said about are left out (Cursor's copy by hand, an agent the person said no
+     * to), and an agent connected through MCP while the MCP instructions carry the shared rules (they fit
+     * its room). Absent from an older Inbox, or when the Inbox could not tell.
+     */
+    unsent?: InboxRulesUnsent[];
+    /**
      * Agents that reach the Inbox over MCP (T3 Code, Codex, any MCP client): they get the shared
      * ("All agents") rules and reminder in the MCP server's instructions, sized to what each kind of
      * client keeps (`InboxMcpTier`). `room`: the count the editor shows, current Claude Code's (the
@@ -4110,6 +4485,13 @@ export interface InboxPromptsSettings {
      */
     mcp?: { room: number; rooms: Record<InboxMcpTier, number>; dropped: InboxMcpTier[]; reminder_dropped: InboxMcpTier[] };
   };
+}
+
+export interface InboxRulesUnsent {
+  agent: InboxNoteAgentId;
+  slot: "shared" | InboxPromptHost;
+  why: "none" | "edited" | "stale";
+  fix: boolean;
 }
 
 /**
@@ -4245,7 +4627,14 @@ export type InboxOwnFace = `own:${string}`;
  * Plannotator drops these entries when it reads the file, as it does `own:` ones, and the file stays `v: 1`.
  */
 export type InboxSetFace = `set:${string}/${string}`;
-export type InboxAgentFace = InboxBuiltInFace | InboxOwnFace | InboxSetFace;
+/**
+ * Another host's mark: `mark:<host>`, the host as `InboxAuthor.host` names it (`mark:codex`), for an agent whose own
+ * host is an app that runs another's sessions (an Orca chat running Codex draws Codex's mark). Set through
+ * `POST /api/inbox/agent-faces`; the picker offers none. A host this window has no mark for draws the neutral mark;
+ * an older Plannotator drops these entries when it reads the file, as it does `own:` ones, and the file stays `v: 1`.
+ */
+export type InboxMarkFace = `mark:${string}`;
+export type InboxAgentFace = InboxBuiltInFace | InboxOwnFace | InboxSetFace | InboxMarkFace;
 /**
  * A tile choice beside the face `agent` (approval "inbox-generated-agent-icons"; an entry's `tile`): `project`, a solid
  * tile with its project's letters and the agent's own mark on its corner ("From the project name" in the picker), and
@@ -4276,8 +4665,14 @@ export function inboxSetFaceParts(face: InboxSetFace): { set: string; icon: stri
   return { set: match?.[1] ?? "", icon: match?.[2] ?? "" };
 }
 
+/** Another host's mark as a face id: `mark:` and the host's id (lowercase letters, digits and dashes). */
+export const INBOX_MARK_FACE = /^mark:([a-z0-9][a-z0-9-]{0,39})$/;
+export const isInboxMarkFace = (value: unknown): value is InboxMarkFace => typeof value === "string" && INBOX_MARK_FACE.test(value);
+/** The host whose mark a `mark:` face draws. */
+export const inboxMarkFaceHost = (face: InboxMarkFace): string => face.slice(5);
+
 export const isInboxAgentFace = (value: unknown): value is InboxAgentFace =>
-  typeof value === "string" && ((INBOX_AGENT_FACES as readonly string[]).includes(value) || INBOX_OWN_FACE.test(value) || INBOX_SET_FACE.test(value));
+  typeof value === "string" && ((INBOX_AGENT_FACES as readonly string[]).includes(value) || INBOX_OWN_FACE.test(value) || INBOX_SET_FACE.test(value) || INBOX_MARK_FACE.test(value));
 
 /**
  * A set of icons for agents ("Sets" in the face picker), as `GET /api/inbox/icon-sets` lists it: a built-in one
@@ -4301,7 +4696,7 @@ export interface InboxIconSet {
   credits?: boolean;
   licence?: string;
   /** A fetchable set's download: none yet, under way, done, or stopped short (`have` of `count` kept). */
-  get?: { state: "none" | "getting" | "done" | "failed"; have: number };
+  get?: { state: "none" | "getting" | "done" | "failed"; have: number; /** Failed because the link was down (not an icon or the set missing, or the size cap). */ unreachable?: true };
 }
 
 /** One icon of a set: its id (the face's `set:<set>/<id>`), its number in the grid, its name and extra search words. */
@@ -4416,3 +4811,7 @@ export function readInboxAgentFaces(value: unknown): Record<string, InboxAgentFa
 
 /** Whether `id` is a key or session an agent face entry may name. */
 export const isInboxAgentFaceId = isId;
+
+// Settings → Capabilities' switches, for a linked computer's window and `plannotator inbox capability`. Exported here,
+// not as a subpath of its own: a new subpath needs a core release before the UI package publishes.
+export * from "./inbox-capability-switches";

@@ -220,12 +220,11 @@ describe('review entry assets', () => {
           ? entry.name === 'node_modules' ? [] : walk(`${dir}/${entry.name}`)
           : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [`${dir}/${entry.name}`] : [],
       );
-    // Shape's board (its Code view is a guided review) is the same kind of lazy module: `#shape-board`. So is the
-    // Post to GitHub/GitLab dialog of a pull request's review (the review app's own): `#platform-post`. The PR page's
+    // The Post to GitHub/GitLab dialog of a pull request's review (the review app's own) is a lazy module too: `#platform-post`. The PR page's
     // All files (the review app's tree and file view) rides the reader's chunk, re-exported by GuideReader.tsx. So do
     // the rendered Markdown files (renderedFiles.tsx), which only GuideReader.tsx imports, and the review app's keys on
-    // a review (ReviewKeys.tsx, with reviewWalk.ts).
-    const readers = ['packages/inbox/guide/GuideReader.tsx', 'packages/inbox/guide/SurfaceGuideReader.tsx', 'packages/inbox/shape/ShapeBoard.tsx', 'packages/inbox/guide/PlatformPost.tsx', 'packages/inbox/guide/PullRepoParts.tsx', 'packages/inbox/guide/PullChangesTree.tsx', 'packages/inbox/guide/useSemDiffClient.ts', 'packages/inbox/guide/renderedFiles.tsx', 'packages/inbox/guide/ReviewKeys.tsx', 'packages/inbox/guide/reviewWalk.ts'];
+    // a review (ReviewKeys.tsx, with reviewWalk.ts), and Power Up's hook and mark (usePowerUp.ts, PowerUpMark.tsx).
+    const readers = ['packages/inbox/guide/GuideReader.tsx', 'packages/inbox/guide/SurfaceGuideReader.tsx','packages/inbox/guide/PlatformPost.tsx', 'packages/inbox/guide/PullRepoParts.tsx', 'packages/inbox/guide/PullChangesTree.tsx', 'packages/inbox/guide/useSemDiffClient.ts', 'packages/inbox/guide/renderedFiles.tsx', 'packages/inbox/guide/ReviewKeys.tsx', 'packages/inbox/guide/reviewWalk.ts', 'packages/inbox/guide/usePowerUp.ts', 'packages/inbox/guide/PowerUpMark.tsx'];
     const eager = walk('packages/inbox').filter((path) => !readers.includes(path) && heavy.test(read(path)));
     expect(eager).toEqual([]);
     // The window's parts (lazyParts.tsx): fetched in idle time, each through its dynamic import only.
@@ -233,14 +232,10 @@ describe('review entry assets', () => {
     // The surface's reader (one section per screen) and its diagram engine wait the same way.
     expect(read('packages/inbox/surface/SurfaceGuide.tsx')).toContain("lazy(() => import('#surface-guide-reader'))");
     expect(read('packages/inbox/surface/SurfaceDocument.tsx')).toContain("lazy(() => import('./SurfaceDiagram'))");
-    expect(read('packages/inbox/lazyParts.tsx')).toContain("lazyPart(() => import('#shape-board'))");
     // The posting dialog waits for the review's ending, and nothing else imports it.
     expect(read('packages/inbox/lazyParts.tsx')).toContain("lazyPart(() => import('#platform-post'))");
     const post = /^import\s+(?!type\b)[^;]*from\s+['"](?:#platform-post|[^'"]*guide\/PlatformPost(?:\.tsx)?)['"]/m;
     expect(walk('packages/inbox').filter((path) => post.test(read(path)))).toEqual([]);
-    // The board itself (ShapeSurface, through the shape index) reaches the window only through #shape-board.
-    const board = /^import\s+(?!type\b)[^;]*from\s+['"]@plannotator\/ui\/components\/shape(?:\/ShapeSurface)?['"]/m;
-    expect(walk('packages/inbox').filter((path) => path !== 'packages/inbox/shape/ShapeBoard.tsx' && board.test(read(path)))).toEqual([]);
   });
 
   // Inbox search's palette (the approved "inbox-search" design: "the palette
@@ -260,6 +255,23 @@ describe('review entry assets', () => {
     expect(eager).toEqual([]);
     expect(read('packages/inbox/lazyParts.tsx')).toContain("lazyPart(() => import('#search-palette'))");
     expect(read('packages/inbox/package.json')).toContain('"#search-palette": "./search/SearchPalette.tsx"');
+  });
+
+  // Settings → Reviews (packages/inbox/reviewSettings/) is code review's own page, hosted through its seams. It
+  // reaches the window only through lazyParts.tsx's dynamic import of `#reviews-settings`, so neither it nor the shared
+  // page it draws rides the window's first chunk. A type-only import is erased.
+  test('the Inbox window mounts Settings → Reviews only through its dynamic import', () => {
+    const page = /^import\s+(?!type\b)[^;]*from\s+['"](?:#reviews-settings|[^'"]*reviewSettings\/ReviewsSettings(?:\.tsx)?|@plannotator\/ui\/components\/settings\/ReviewSettingsPage(?:\.tsx)?)['"]/m;
+    const walk = (dir: string): string[] =>
+      readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? entry.name === 'node_modules' ? [] : walk(`${dir}/${entry.name}`)
+          : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [`${dir}/${entry.name}`] : [],
+      );
+    const eager = [...walk('packages/inbox'), ...walk('apps/inbox')].filter((path) => path !== 'packages/inbox/reviewSettings/ReviewsSettings.tsx' && page.test(read(path)));
+    expect(eager).toEqual([]);
+    expect(read('packages/inbox/lazyParts.tsx')).toContain("lazyPart(() => import('#reviews-settings'))");
+    expect(read('packages/inbox/package.json')).toContain('"#reviews-settings": "./reviewSettings/ReviewsSettings.tsx"');
   });
 
   // Built-artifact check: a lost eager import would still type-check and pass
@@ -291,9 +303,16 @@ describe('review entry assets', () => {
   //
   // dist/ is gitignored, so this is skipped on an unbuilt checkout; the CI job
   // that builds the bundles runs it right after.
+  //
+  // Mermaid's presence marker is a name on Mermaid's public API object, so it
+  // survives minification. It is not `flowchart-v2`: Pele 1.13 names that
+  // diagram id in its own detect table, so a bundle carrying Pele has it
+  // without any Mermaid. (`flowchart-v2` still serves as an ABSENT marker for
+  // the review page, which carries neither Pele nor Mermaid.)
+  const MERMAID_RUNTIME_MARKER = 'registerExternalDiagrams';
   const REGISTRATION_MARKERS = ['plannotator-math-eager', 'uniqueUsernameGenerator'];
   const markerExpectations: Array<[bundle: string, present: string[], absent: string[]]> = [
-    ['apps/hook/dist/index.html', [...REGISTRATION_MARKERS, 'katex-display', 'flowchart-v2', 'viz_set_y_invert', '__plannotatorLiveConfig'], ['plannotator-mermaid-eager']],
+    ['apps/hook/dist/index.html', [...REGISTRATION_MARKERS, 'katex-display', MERMAID_RUNTIME_MARKER, 'viz_set_y_invert', '__plannotatorLiveConfig'], ['plannotator-mermaid-eager']],
     ['apps/review/dist/index.html', [...REGISTRATION_MARKERS, 'katex-display', '__plannotatorLiveConfig'], ['plannotator-mermaid-eager', 'flowchart-v2', 'viz_set_y_invert']],
   ];
   for (const [path, present, absent] of markerExpectations) {
@@ -311,6 +330,8 @@ describe('review entry assets', () => {
   // Each runtime lives in its own file, the engine carries neither, and the
   // engine brings no React of its own: every module it shares with the page
   // is read from the host the page installs (no bare import survives).
+  // `mermaidRuntime` below asserts MERMAID_RUNTIME_MARKER in mermaid.js, so it
+  // would find Mermaid if Mermaid were bundled into the engine.
   const ENGINE_DIRS = ['apps/review/dist/diagram-engine', 'apps/hook/dist/diagram-engine'];
   for (const dir of ENGINE_DIRS) {
     test.skipIf(!existsSync(resolve(root, dir)))(`${dir} holds the engine and both runtimes, apart`, () => {
@@ -320,13 +341,13 @@ describe('review entry assets', () => {
       const graphviz = file('graphviz');
       const facts = {
         dir,
-        engineHasMermaid: engine.includes('flowchart-v2'),
+        engineHasMermaid: engine.includes(MERMAID_RUNTIME_MARKER),
         engineHasGraphviz: engine.includes('viz_set_y_invert'),
         engineReadsHost: engine.includes('__plannotatorDiagramEngineHost'),
         // Every import the engine names (statements and literal dynamic
         // imports); the runtimes are imported by URL from the host, never by name.
         engineImports: new Bun.Transpiler({ loader: 'js' }).scanImports(engine).map((entry) => entry.path),
-        mermaidRuntime: mermaid.includes('flowchart-v2'),
+        mermaidRuntime: mermaid.includes(MERMAID_RUNTIME_MARKER),
         graphvizRuntime: graphviz.includes('viz_set_y_invert'),
         mermaidCarriesKatex: mermaid.includes('katex-display'),
       };
@@ -395,7 +416,7 @@ describe('review entry assets', () => {
   // dist/ is gitignored, so this skips cleanly on an unbuilt checkout. The CI
   // job that builds the bundles runs this file right after the build so the
   // assertion is not silently optional there.
-  const bundles = ['apps/review/dist/index.html', 'apps/hook/dist/index.html', 'apps/hook/dist/inbox.html', 'apps/hook/dist/surface.html', 'apps/hook/dist/shape.html'];
+  const bundles = ['apps/review/dist/index.html', 'apps/hook/dist/index.html', 'apps/hook/dist/inbox.html', 'apps/hook/dist/surface.html'];
   for (const path of bundles) {
     test.skipIf(!existsSync(resolve(root, path)))(`${path} ships no inlined WebAssembly`, () => {
       // Asserted on a boolean, not the string: these bundles are ~20MB and a
@@ -412,7 +433,7 @@ describe('review entry assets', () => {
   // (`inlineDynamicImports`, vite-plugin-singlefile) builds and passes
   // everything else while quietly restoring the ~25 MB first load over a
   // tailnet or tunnel, so this reads the ARTIFACT.
-  const forkBundles = { 'apps/hook/dist/inbox.html': true, 'apps/hook/dist/surface.html': false, 'apps/hook/dist/shape.html': false };
+  const forkBundles = { 'apps/hook/dist/inbox.html': true, 'apps/hook/dist/surface.html': false };
   for (const [path, fork] of Object.entries(forkBundles)) {
     test.skipIf(!existsSync(resolve(root, path)))(`${path} draws diffs with ${fork ? 'the vendored fork' : 'the stock'} @pierre/diffs`, () => {
       const onFork = readFileSync(resolve(root, path), 'utf8').includes('data-connector-level');
@@ -461,7 +482,7 @@ describe('review entry assets', () => {
   // neither: its diagrams come from the engine file, which holds Pele (and
   // fetches the Mermaid runtime file only for a fence that falls back).
   const PELE_CORE_MARKER = 'PeleError';
-  const MERMAID_MARKER = 'flowchart-v2';
+  const MERMAID_MARKER = MERMAID_RUNTIME_MARKER;
   const packedScripts = async (path: string): Promise<{ upFront: Map<string, string>; all: Map<string, string> }> => {
     const bundle = readFileSync(resolve(root, path), 'utf8');
     const app = openPackedApp(bundle);
@@ -513,7 +534,7 @@ describe('review entry assets', () => {
 
   // While the switch is 'mermaid' no built file carries any of Pele's
   // library: not the single-file builds that inline every dynamic import
-  // (the Inbox surface, the Shape page, code review's diagram engine), and no
+  // (the Inbox surface, code review's diagram engine), and no
   // never-loaded lazy chunk in a packed app either. These markers are class
   // names only Pele's own svg writer prints (Plannotator's finder reads
   // `pele-edge`, `pele-node`, `pele-marker`, never these). The last two are
@@ -529,11 +550,9 @@ describe('review entry assets', () => {
     'apps/hook/dist/review.html',
     'apps/hook/dist/inbox.html',
     'apps/hook/dist/surface.html',
-    'apps/hook/dist/shape.html',
     'apps/hook/dist/diagram-engine/engine.js',
     'apps/inbox/dist/index.html',
     'apps/inbox/dist/surface.html',
-    'apps/inbox/dist/shape.html',
     'apps/opencode-plugin/plannotator.html',
     'apps/opencode-plugin/review-editor.html',
     'apps/opencode-plugin/diagram-engine/engine.js',
@@ -546,11 +565,9 @@ describe('review entry assets', () => {
     });
   }
 
-  // The phone's surface and the Shape page stay one self-contained page each
-  // (vite-plugin-singlefile): a native shell loads the surface with no server
-  // and no network behind it, and the Shape page's server serves it whole, with
-  // no asset route behind it.
-  for (const path of ['apps/hook/dist/surface.html', 'apps/hook/dist/shape.html']) {
+  // The phone's surface stays one self-contained page (vite-plugin-singlefile):
+  // a native shell loads it with no server and no network behind it.
+  for (const path of ['apps/hook/dist/surface.html']) {
     test.skipIf(!existsSync(resolve(root, path)))(`${path} stays single-file`, () => {
       const html = readFileSync(resolve(root, path), 'utf8');
       const facts = { path, packed: html.includes(PACKED_ASSETS_MARKER), linksAssets: /(?:src|href)="\/assets\//.test(html) };
@@ -570,11 +587,13 @@ describe('review entry assets', () => {
   const INBOX_LAZY_MARKERS: Record<string, string> = {
     'guide viewer (#guide-reader)': 'data-guide-code-view-mounted',
     'Shiki TypeScript grammar': '"scopeName":"source.ts"',
-    Mermaid: 'flowchart-v2',
+    Mermaid: MERMAID_RUNTIME_MARKER,
     Graphviz: 'viz_set_y_invert',
     // KaTeX's own error text: its class names are also in Plannotator's
     // label code (`utils/pele-labels.ts` reads `katex-display`).
     KaTeX: 'KaTeX parse error',
+    // Settings → Reviews (#reviews-settings): the shared page's section mark.
+    'Settings → Reviews (#reviews-settings)': 'data-review-settings-section',
     // Pele is in no build while the engine switch is 'mermaid' (checked
     // above); on, it is a lazy part like Mermaid.
     ...(DIAGRAM_ENGINE_MODE === 'mermaid' ? {} : { Pele: 'pele-shape-' }),

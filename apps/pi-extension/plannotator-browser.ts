@@ -25,6 +25,7 @@ import {
 	unstageFile,
 } from "./server.ts";
 import { BROWSER_SESSION_STOPPED } from "./browser-session-error.ts";
+import { hasCurrentPiSession, isCtxAlive } from "./current-pi-session.ts";
 import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 import type { HostControl } from "./generated/host-control.ts";
 import type { AnnotateBundleFile } from "./generated/annotate-bundle.ts";
@@ -371,7 +372,7 @@ export function startBrowserDecisionSession<T>(
 		// opening) is an uncaught error that kills the whole pi process.
 		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true).catch((err: unknown) => {
 			console.error(
-				`Plannotator: could not announce the browser URL ${server.url}: ${err instanceof Error ? err.message : String(err)}`,
+				`Plannotator: could not announce the browser URL ${server.url} (${err instanceof Error ? err.message : String(err)})`,
 			);
 		});
 	}
@@ -424,6 +425,8 @@ export async function startPlanReviewBrowserSession(
 		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
 		sessionBridge: options.sessionBridge,
 		planRevisions: options.planRevisions,
+		// The session's folder, not the one Pi was started in (#2438).
+		agentCwd: ctx.cwd,
 		// Pi delivers an approval's notes (deliverPlanDecision's approved-with-
 		// notes prompt; the event API's review result carries `feedback`).
 		approvalNotesSupported: true,
@@ -832,6 +835,12 @@ async function createCodeReviewBrowserSession(
 
 	const server = await startServerWithSelfPreemption(() => startReviewServer({
 		sessionBridge: options.sessionBridge,
+		// The decision goes to the session that opened the review, or to the
+		// one Pi switched to since (index.ts). With neither (the moment between
+		// two sessions) Send is refused as "away" and the draft kept; sending
+		// again a moment later works. The server lives in Pi's process, so it
+		// never outlives Pi itself.
+		agentPresence: () => (isCtxAlive(ctx) || hasCurrentPiSession() ? "here" : "away"),
 		liveReviewAgent: piLiveReviewAgent(ctx),
 		rawPatch,
 		gitRef,

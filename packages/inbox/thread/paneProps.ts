@@ -10,7 +10,6 @@ import type { ActionMark } from '../components/ActionChecklist';
 import type { OpenQuestionsDecide } from '../components/OpenQuestions';
 import type { StepsSubscribe } from '../steps/useThreadSteps';
 import type { Signal } from '../signal';
-import type { ShapeReplyPart } from '../shape/addToReply';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
 
@@ -29,6 +28,8 @@ export interface ThreadPaneProps {
   onMachineUpdate?: (machineId: string) => void;
   onNewMessageWith?: (source: ReuseSource) => void;
   outbox?: readonly OutboxView[];
+  /** The window's whole outbox, by key: the foot's line follows a write it held for this thread's machine until that settles. */
+  outboxAll?: ReadonlyMap<string, OutboxView>;
   onDismissOutbox?: (key: string) => void;
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
@@ -43,7 +44,7 @@ export interface ThreadPaneProps {
   filesSignal?: Signal | null;
   onClose: () => void;
   file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null;
-  onOpenFile: (file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null, options?: { replace?: boolean; back?: boolean; move?: FrameMove }) => void;
+  onOpenFile: (file: { id: string; version: 'current' | 'sent'; focus: string | null; linked?: string | null; view?: 'full' | 'side' | null; set?: string | null } | null, options?: { replace?: boolean; back?: boolean; move?: FrameMove; closes?: boolean }) => void;
   fullFromSide?: boolean;
   fullExitFile?: string | null;
   onOpenGuide: (messageId: string, at?: { path: string; line: number; side?: 'old' }) => void;
@@ -73,16 +74,12 @@ export interface ThreadPaneProps {
   onUnsnooze?: () => void;
   replyRequest?: string | null;
   onReplyOpened?: () => void;
-  shapeButton?: ReactNode;
-  /** The thread's open board (ThreadShapeLayer): it takes the messages' and the reply's place under the header. */
-  board?: ReactNode;
   onSide?: (selected: string, source?: string) => void;
   onSideWords?: (words: string, taken?: () => void) => void;
   replyWords?: string | null;
   onReplyWordsTaken?: () => void;
-  replyPart?: ShapeReplyPart | null;
-  onReplyPartTaken?: () => void;
   backLabel?: string;
+  fileBackLabel?: string;
   cardChip?: ReactNode;
   threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: { title: string; onOpen: () => void } | null } | null;
   codeReview?: boolean;
@@ -97,7 +94,6 @@ export interface ThreadPaneProps {
   remote?: boolean | null;
   onBackToList?: (fileName: string | null) => void;
   onToast?: (toast: Omit<InboxToastModel, 'id'>) => void;
-  onToastGone?: (onUndo: () => void) => void;
   linkOf?: (messageId?: string) => string;
   onInboxLink?: (href: string) => (() => void) | null;
   landing?: { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;

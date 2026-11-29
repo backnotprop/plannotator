@@ -14,12 +14,13 @@
  * are not constants yet: add a constant to the product first, then a row here.
  */
 import { INBOX_ACTION_LABEL } from '../../packages/core/inbox-actions';
-import { INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
+import { INBOX_OFF_LABEL, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, TURN_ENDED_TEXT, autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
 import { INBOX_TURN_FAILED_WORDS } from '../../packages/core/inbox-run-line';
 import { INBOX_SNOOZED_BAND } from '../../packages/core/inbox-snooze';
 import { INBOX_ACK_LABEL, INBOX_AGENT_LABELS, INBOX_HOST_NAMES, INBOX_PRIORITY_GROUP, INBOX_SECTIONS, INBOX_UPLOAD_MAX_BYTES } from '../../packages/core/inbox-types';
 import { ATTACHMENT_FEEDBACK_HEADING, SENT_VERSION_SUFFIX } from '../../packages/inbox/attachments';
 import { MARKUP_ONLY_TEXT } from '../../packages/inbox/markup';
+import { EMOJI } from '../../packages/inbox/components/emojiData';
 import { OUT, cli, jsonText, type Output } from './lib';
 import { readFileSync } from 'node:fs';
 
@@ -50,6 +51,8 @@ export function buildWords(): Record<string, Word> {
   words['label.ack'] = fixed(INBOX_ACK_LABEL, 'packages/core/inbox-types.ts INBOX_ACK_LABEL');
   words['label.action_item'] = fixed(INBOX_ACTION_LABEL, 'packages/core/inbox-actions.ts INBOX_ACTION_LABEL');
   words['delivery.stopped_reply'] = fixed(INBOX_STOPPED_REPLY_TEXT, `${DELIVERY} INBOX_STOPPED_REPLY_TEXT`);
+  words['delivery.inbox_off_reply'] = fixed(INBOX_OFF_REPLY_TEXT, `${DELIVERY} INBOX_OFF_REPLY_TEXT`);
+  words['label.inbox_off'] = fixed(INBOX_OFF_LABEL, `${DELIVERY} INBOX_OFF_LABEL`);
   words['delivery.turn_ended'] = fixed(TURN_ENDED_TEXT, `${DELIVERY} TURN_ENDED_TEXT`);
   words['delivery.auto_after'] = template(`${DELIVERY} autoAfterText(minutes)`, ['minutes'], (m) => autoAfterText(m as unknown as number));
   words['delivery.sent_queued'] = template(`${DELIVERY} sentRowLine(name, true)`, ['name'], (n) => sentRowLine(n!, true));
@@ -79,6 +82,26 @@ function uploadNotReceived(): string {
   const found = /new InboxError\("upload_refused", "([^"]+)", \{ field: "body" \}\)/.exec(source);
   if (!found) throw new Error('words.ts: the upload_refused body refusal moved in packages/shared/inbox/uploads.ts');
   return found[1]!;
+}
+
+/**
+ * Each emoji's name as the window says it (`emojiRow` in packages/inbox/components/EmojiPicker.tsx: the first row of
+ * the reaction tray's list that has the emoji; an emoji the list does not have is "emoji"), one `<emoji>\t<name>`
+ * line each, in the list's order. VoiceOver reads a reaction by it, as the window's screen reader words do
+ * (`reactionSpeech`).
+ */
+export function emojiNameLines(): string[] {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const category of EMOJI) {
+    for (const [emoji, name] of category.emoji) {
+      if (seen.has(emoji)) continue;
+      seen.add(emoji);
+      if (/[\t\n\r\\"]/.test(emoji + name) || !emoji || !name) throw new Error(`words.ts: the emoji row ${JSON.stringify([emoji, name])} cannot be one line of the table`);
+      lines.push(`${emoji}\t${name}`);
+    }
+  }
+  return lines;
 }
 
 /** `section.stopped` → `sectionStopped`, `agent.claude-code` → `agentClaudeCode`. */
@@ -119,6 +142,14 @@ export function swiftWords(words: Record<string, Word>): string {
   table('section.', 'sections', 'A section\'s name by its id (InboxSectionId\'s raw value).');
   table('agent.', 'agents', 'An agent\'s name by its id.');
   table('host.', 'hosts', 'A host\'s name by its id, as a quoting reply\'s lead names it (INBOX_HOST_NAMES).');
+  lines.push(
+    '',
+    '  /// packages/inbox/components/emojiData.ts EMOJI, as `emojiRow` reads it: one `<emoji>\\t<name>` line per emoji, the',
+    '  /// first row of each. An emoji with no line is named "emoji".',
+    '  public static let emojiNameLines = """',
+    ...emojiNameLines().map((line) => `    ${line.replace('\t', '\\t')}`),
+    '    """',
+  );
   lines.push('}', '');
   return lines.join('\n');
 }
