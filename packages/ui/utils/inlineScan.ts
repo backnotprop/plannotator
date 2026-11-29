@@ -2,8 +2,8 @@
  * The closer searches of InlineMarkdown's loop, over one whole text and at absolute positions. The loop tries each
  * construct at every opener it stops at; a search that ran to the end of the text from every opener made the time
  * grow with the square of the text's length. Here each search remembers its last answer (the loop only moves
- * forward), and the bracket and parenthesis matches are worked out once for the whole text, so a whole render is
- * one forward scan: time grows with the text's length.
+ * forward), and the bracket and parenthesis matches and where HTML tags end are worked out once for the whole text,
+ * so a whole render is one forward scan: time grows with the text's length.
  *
  * Every function answers exactly as the anchored pattern or scan it replaces did at that position (each one names
  * it); `inlineScan.test.ts` compares them with those on many texts.
@@ -36,8 +36,13 @@ export interface InlineScan {
   urlAutolink(at: number): RegExpMatchArray | null;
   /** `/^<([^@>\s]+@[^>\s]+)>/` at `at`. */
   emailAutolink(at: number): RegExpMatchArray | null;
-  /** Whether a `>` comes at or after `from` (a tag can only end at one). */
-  hasTagEnd(from: number): boolean;
+  /**
+   * `/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)(\/?)>/` at `at`: an HTML tag as
+   * utils/inlineHtmlTags reads one (its `TAG_RE`).
+   */
+  htmlTag(at: number): RegExpMatchArray | null;
+  /** `/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i` at `at`. */
+  imgTag(at: number): RegExpMatchArray | null;
   /** `/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/` at `at`. */
   wikiLink(at: number): RegExpMatchArray | null;
   /** `/^!\[([^\]]*)\]\(([^)]+)\)/` at `at`. */
@@ -65,7 +70,6 @@ export function inlineScan(text: string): InlineScan {
   // One finder per call site, so each is asked at positions that only move forward.
   const commentClose = nextOf("-->");
   const autolinkClose = nextOf(">");
-  const tagEnd = nextOf(">");
   const imageAltEnd = nextOf("]");
   const wikiLabelEnd = nextOf("]");
   const parenClose = nextOf(")");
@@ -143,6 +147,30 @@ export function inlineScan(text: string): InlineScan {
     return links;
   };
 
+  // A tag's attributes, read from a position, end at the first `>` outside a quoted value ("…" or '…'), or fail at a
+  // quote that never closes. Where they end depends only on that position, so one backward pass gives it for every
+  // position at once (n: none). Built on the first tag.
+  let tagEnds: Int32Array | null = null;
+  const tagEndTable = (): Int32Array => {
+    if (tagEnds) return tagEnds;
+    const end = new Int32Array(n + 1);
+    end[n] = -1;
+    let nextDouble = -1;
+    let nextSingle = -1;
+    for (let i = n - 1; i >= 0; i--) {
+      const ch = text[i];
+      if (ch === ">") end[i] = i;
+      else if (ch === '"' || ch === "'") {
+        const close = ch === '"' ? nextDouble : nextSingle;
+        end[i] = close < 0 ? -1 : end[close + 1]!;
+        if (ch === '"') nextDouble = i;
+        else nextSingle = i;
+      } else end[i] = end[i + 1]!;
+    }
+    tagEnds = end;
+    return end;
+  };
+
   return {
     comment(at) {
       if (!text.startsWith("<!--", at)) return null;
@@ -164,8 +192,27 @@ export function inlineScan(text: string): InlineScan {
       if (close <= atSign + 1 || text[close] !== ">") return null;
       return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
     },
-    hasTagEnd(from) {
-      return tagEnd(from) >= 0;
+    htmlTag(at) {
+      if (text[at] !== "<") return null;
+      const slash = text[at + 1] === "/" ? "/" : "";
+      const nameStart = at + 1 + slash.length;
+      if (!/[a-zA-Z]/.test(text[nameStart] ?? "")) return null;
+      let nameEnd = nameStart + 1;
+      while (nameEnd < n && /[a-zA-Z0-9]/.test(text[nameEnd]!)) nameEnd++;
+      const name = text.slice(nameStart, nameEnd);
+      // Attributes start with one white space character; a shorter name never helps, as the next character is a letter or digit.
+      if (nameEnd < n && /\s/.test(text[nameEnd]!)) {
+        const close = tagEndTable()[nameEnd + 1]!;
+        return close < 0 ? null : asMatch([text.slice(at, close + 1), slash, name, text.slice(nameEnd, close), ""]);
+      }
+      if (text[nameEnd] === ">") return asMatch([text.slice(at, nameEnd + 1), slash, name, "", ""]);
+      if (text[nameEnd] === "/" && text[nameEnd + 1] === ">") return asMatch([text.slice(at, nameEnd + 2), slash, name, "", "/"]);
+      return null;
+    },
+    imgTag(at) {
+      if (text[at] !== "<" || text.slice(at + 1, at + 4).toLowerCase() !== "img" || /\w/.test(text[at + 4] ?? "")) return null;
+      const close = tagEndTable()[at + 4]!;
+      return close < 0 ? null : asMatch([text.slice(at, close + 1)]);
     },
     wikiLink(at) {
       if (!text.startsWith("[[", at)) return null;

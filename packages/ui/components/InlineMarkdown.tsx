@@ -307,14 +307,23 @@ function bareUrlRunningPast(text: string, end: number): number {
   return -1;
 }
 
+// How far past a place the host's path finder (BarePathContext) is given words
+// with no white space. A path in a message is far shorter (macOS caps a whole
+// path at 1024 bytes), so paths are found as before; a longer run is read only
+// this far, so time grows with the text's length.
+const BARE_PATH_READ_CHARS = 1024;
+
 // Index of the first host-found bare path (BarePathContext) that starts after
 // index 0 and before `end` AND runs past `end`, or -1: `_`, `@` and `#` end a
 // plain-text chunk, so a path holding one (`src/file_refs.ts`) would be cut
 // there. Stop the chunk where the path starts instead, so the loop's own
-// bare-path check takes it whole. Reads to the next white space only.
+// bare-path check takes it whole. Reads to the next white space, and at most
+// BARE_PATH_READ_CHARS past `end`, so a long run with no white space is not
+// read again by every chunk in it.
 function barePathRunningPast(text: string, end: number, barePaths: BarePathWrap): number {
-  const rest = text.slice(end).search(/\s/);
-  const window = rest === -1 ? text : text.slice(0, end + rest);
+  const after = text.slice(end, end + BARE_PATH_READ_CHARS);
+  const rest = after.search(/\s/);
+  const window = text.slice(0, end + (rest === -1 ? after.length : rest));
   for (const span of barePaths.find(window)) {
     if (span.start > 0 && span.start < end && span.end > end && !/\w/.test(window[span.start - 1]!)) return span.start;
   }
@@ -768,7 +777,7 @@ export const InlineMarkdown: React.FC<{
     // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
     // draws nothing, its words kept where they are prose. A bare `<iframe>`
     // mention stays text. Never markup: React elements and text only.
-    const html = remaining[0] === '<' && !sourceLike && scan.hasTagEnd(at + 1) ? matchInlineHtml(remaining) : null;
+    const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
       if (html.kind !== 'drop') {
         const inner = (
@@ -957,8 +966,9 @@ export const InlineMarkdown: React.FC<{
     // `_` or `@` inside it does not cut it. Never where markdown starts (`*`,
     // `_`, `[`, a backtick), and a code path ui links itself stays ui's.
     if (barePaths && !linkLabel && !/\w/.test(previousChar) && /^[A-Za-z0-9./~]/.test(remaining)) {
-      const space = remaining.search(/\s/);
-      const word = space === -1 ? remaining : remaining.slice(0, space);
+      const head = remaining.slice(0, BARE_PATH_READ_CHARS);
+      const space = head.search(/\s/);
+      const word = space === -1 ? head : head.slice(0, space);
       const found = barePaths.find(word).find((span) => span.start === 0 && span.end > 0 && span.end <= word.length);
       if (found && !(onOpenCodeFile && isCodeFilePathStrict(word.slice(0, found.end)))) {
         const value = word.slice(0, found.end);
@@ -1340,7 +1350,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = inlineImageTags && resolveImage && remaining[0] === '<' && scan.hasTagEnd(at + 1) ? remaining.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i) : null;
+    match = inlineImageTags && resolveImage && remaining[0] === '<' ? scan.imgTag(at) : null;
     if (match) {
       const tag = imgTagAttributes(match[0]);
       const resolved = tag.src ? resolveImage!(tag.src) : null;
