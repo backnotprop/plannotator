@@ -2504,7 +2504,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view.ib-fullview:not(.ib-phone):has([data-full-view-changed]) .ib-docarea:has(> .ib-toolstrip):has(.ib-contents-open) > :is(.ib-view-error, .ib-view-held) { top: 142px; }
 /* Over a code file, on the same card under its top row (Copy file, how to comment: 4 px padding, the 24 px button,
    a 1 px rule), so both read. Under full screen's changed note the row grows by a measured amount: as before there. */
-.ib-docarea:has(> .ib-codeview) > :is(.ib-view-error, .ib-view-held) { top: 37px; right: auto; width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 6px 10px; border-radius: 9px; background: var(--card); box-shadow: var(--card-shadow); }
+.ib-view:not(.ib-refview) .ib-docarea:has(> .ib-codeview) > :is(.ib-view-error, .ib-view-held) { top: 37px; right: auto; width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 6px 10px; border-radius: 9px; background: var(--card); box-shadow: var(--card-shadow); }
 .ib-view.ib-fullview:has([data-full-view-changed]) .ib-docarea:has(> .ib-codeview) > :is(.ib-view-error, .ib-view-held) { top: 12px; }
 /* The bar under the open file (stepping design record, v2): a row of the pane's
    grid, never over the file. The stepper at its left; in full screen the
@@ -4028,7 +4028,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
     .ib-view.ib-fullview.ib-phone:has([data-full-view-changed]) .ib-docarea:has(> .ib-toolstrip) > :is(.ib-view-error, .ib-view-held) { top: 172px; }
   }
   /* A code file's: under its top row (no padding here, the 44 px Copy file, its 1 px rule). */
-  .ib-docarea:has(> .ib-codeview) > :is(.ib-view-error, .ib-view-held) { top: 49px; }
+  .ib-view:not(.ib-refview) .ib-docarea:has(> .ib-codeview) > :is(.ib-view-error, .ib-view-held) { top: 49px; }
   /* the viewer's Global comment and Copy float right on a desktop; on a phone they sit on their own line, so the file keeps the width */
   .ib-phone [data-sticky-actions] { float: none; justify-content: flex-end; margin: 0 -4px 6px 0; }
   .ib-imgstage { padding: 12px; }
