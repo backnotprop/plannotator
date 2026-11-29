@@ -968,6 +968,11 @@ export class InboxStore {
    */
   private readonly replyDraftKeys = new Map<string, string>();
   /**
+   * Per thread, the `updated_at` of the last reply draft written, kept after a Discard: a draft made again later is
+   * stamped strictly after it, so a Discard sent again naming the thrown-away version never matches the new words.
+   */
+  private readonly replyDraftLastStamps = new Map<string, string>();
+  /**
    * The threads pinned to the window's sidebar, in pin order (pins.ts,
    * approval "inbox-pinned-threads"): a file outside the event log, read at
    * load. Read by nothing that routes, lists or answers an agent.
@@ -7062,7 +7067,12 @@ export class InboxStore {
   ): InboxReplyDraft {
     // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart. The
     // quote (approval "inbox-reply-quote") and the mentions (approval "inbox-drag-threads") as `projectReplyDraft` says.
-    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions }, this.stamp());
+    // After a Discard too (no `existing`): strictly later than the draft thrown away.
+    const now = this.stamp();
+    const last = this.replyDraftLastStamps.get(threadId);
+    const at = last !== undefined && now <= last ? new Date(Date.parse(last) + 1).toISOString() : now;
+    const draft = projectReplyDraft(threadId, existing, { body, files, recipients, quote, mentions }, at);
+    this.replyDraftLastStamps.set(threadId, draft.updated_at);
     writeInboxReplyDraft(this.dir, draft, key);
     this.replyDrafts.set(threadId, draft);
     if (key) this.replyDraftKeys.set(threadId, key);

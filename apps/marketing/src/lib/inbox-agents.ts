@@ -352,7 +352,7 @@ export const AGENTS: Agent[] = [
       {
         do: 'Quit Claude Code and start it again. `claude --continue` brings back the conversation you were in.',
         code: 'claude --continue',
-        see: 'Claude has a `plannotator_inbox` tool. It needs Claude Code 2.1.287 or newer.',
+        see: 'Claude has a `plannotator_inbox` tool. It needs Claude Code 2.1.326 or newer.',
         prompt: 'after',
       },
     ],
@@ -381,7 +381,7 @@ export const AGENTS: Agent[] = [
     trouble: [
       {
         symptom: 'Claude has no `plannotator_inbox` tool',
-        fix: 'Check that `claude plugin list` shows `plannotator@plannotator` and restart Claude Code. The tool needs Claude Code 2.1.287 or newer. In `claude -p` and SDK runs it needs Plannotator 0.28.65 or newer.',
+        fix: 'Check that `claude plugin list` shows `plannotator@plannotator` and restart Claude Code. The tool needs Claude Code 2.1.326 or newer. In `claude -p` and SDK runs it needs Plannotator 0.28.65 or newer.',
         code: 'claude plugin list',
         src: 'HELP:383; IB:204; docs/agent-guides/claude-code-mod.md (What the mod does by session, headless)',
       },
@@ -1049,7 +1049,7 @@ export const AGENTS: Agent[] = [
         prompt: 'before',
       },
       openInbox('The Inbox opens in your browser.'),
-      { do: 'Start a new Claude thread in T3.', see: 'Claude in the thread has a `plannotator_inbox` tool. It needs Claude Code 2.1.287 or newer.', prompt: 'after' },
+      { do: 'Start a new Claude thread in T3.', see: 'Claude in the thread has a `plannotator_inbox` tool. It needs Claude Code 2.1.326 or newer.', prompt: 'after' },
       { do: 'So your replies still arrive after T3 stops an idle Claude, sign Plannotator in to T3 once. In T3 open Settings → Environments. Open the environment’s menu and choose Copy MCP URL.' },
       {
         do: 'Sign in with that URL. On T3’s sign-in page choose Supervised or higher.',
@@ -1061,7 +1061,7 @@ export const AGENTS: Agent[] = [
       { title: 'The review hook', steps: [{ do: 'Install with the T3 hook. Then a `plannotator review` that Claude runs as a Bash command sends your comments back to the thread. macOS and Linux.', code: 'curl -fsSL https://plannotator.ai/install.sh | bash -s -- --with-t3' }] },
       {
         title: 'Without the Claude Code mod',
-        steps: [{ do: 'When the mod is off or Claude Code is older than 2.1.287 the plugin adds no tool. Sign in to T3 and connect the Inbox through MCP instead.', code: 'claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3' }],
+        steps: [{ do: 'When the mod is off or Claude Code is older than 2.1.326 the plugin adds no tool. Sign in to T3 and connect the Inbox through MCP instead.', code: 'claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3' }],
       },
       { title: 'All the details', steps: [{ do: 'The T3 help lists every step and option.', code: 'plannotator t3 --help' }] },
     ],
