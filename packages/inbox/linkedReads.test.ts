@@ -125,14 +125,18 @@ test("before a machine's list is read its marks are unknown: nothing new is aske
   expect(machineServesReads(null)).toBe(true);
 });
 
-test("another machine's steps line reads that thread's checklist again, as this Inbox's own does; its PR line still does not", () => {
+test("another machine's steps line reads that thread's checklist again, and its PR line that thread's PRs, as this Inbox's own do", () => {
   const records: unknown[] = [];
   const machines: unknown[] = [];
   const steps: string[] = [];
-  const handlers = { onRecord: (event: unknown) => void records.push(event), onStatus: () => {}, onMachine: (frame: unknown) => void machines.push(frame), onSteps: (threadId: string) => void steps.push(threadId) };
+  const pulls: string[][] = [];
+  const handlers = { onRecord: (event: unknown) => void records.push(event), onStatus: () => {}, onMachine: (frame: unknown) => void machines.push(frame), onSteps: (threadId: string) => void steps.push(threadId), onThreadPulls: (threadIds: string[]) => void pulls.push(threadIds) };
   dispatchInboxFrame({ name: 'machine', id: null, data: JSON.stringify({ machine: NEW, seq: 7, live: true, record: { seq: 7, kind: 'steps', id: 'stp_1', thread_id: NEW_THREAD } }) }, handlers);
   dispatchInboxFrame({ name: 'machine', id: null, data: JSON.stringify({ machine: NEW, seq: 8, live: true, record: { seq: 8, kind: 'thread_pull', thread_id: NEW_THREAD } }) }, handlers);
+  // A PR line that names no thread reads nothing.
+  dispatchInboxFrame({ name: 'machine', id: null, data: JSON.stringify({ machine: NEW, seq: 9, live: true, record: { seq: 9, kind: 'thread_pull' } }) }, handlers);
   expect(steps).toEqual([NEW_THREAD]);
+  expect(pulls).toEqual([[NEW_THREAD]]);
   // Never a record (a list or thread read) nor a machine line.
   expect(records).toEqual([]);
   expect(machines).toEqual([]);

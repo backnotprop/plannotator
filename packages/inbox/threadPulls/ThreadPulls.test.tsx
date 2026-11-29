@@ -742,3 +742,119 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     }
   });
 });
+
+describe.skipIf(!hasDom)("a linked computer's thread: the button's state", () => {
+  const STUDIO = `ibx_01K${'0'.repeat(22)}S`;
+  const LAPTOP = `ibx_01K${'0'.repeat(22)}N`;
+  /** The forge's card as this computer reads it: `state`, or a failure; each read counted. */
+  let cardReads = 0;
+  const cardSays = async (state: 'merged' | 'closed' | 'open' | null) => {
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(async (href) => {
+      cardReads += 1;
+      if (!state) return { ok: false, error: 'signed_out', fetchedAt: Date.now() };
+      return {
+        ok: true,
+        fetchedAt: Date.now(),
+        data: { platform: 'github', kind: 'pull', repo: 'harbor/fern-api', number: 7, url: href, title: 'Fern from the forge', state, author: null, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', closedAt: null, labels: [], assignees: [], comments: 0, body: '', bodyCut: false, lastComment: null, linked: [] },
+      };
+    });
+  };
+  const onLaptop = async () => {
+    const { rememberMachine, setSelfMachine } = await import('../inboxUrl');
+    setSelfMachine(STUDIO, [
+      { id: STUDIO, self: true, name: 'Studio' },
+      { id: LAPTOP, name: 'Laptop', marks: ['tags', 'linked-reads'], list_cursor: 3, state: 'online' },
+    ]);
+    rememberMachine([THREAD], LAPTOP);
+  };
+  const button = () => host!.querySelector<HTMLElement>('[data-pr-button]')!;
+
+  beforeEach(async () => {
+    cardReads = 0;
+    const { resetLivePullStates } = await import('./liveState');
+    resetLivePullStates();
+  });
+  afterEach(async () => {
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(null);
+    const { resetMachineRoutes } = await import('../inboxUrl');
+    resetMachineRoutes();
+  });
+
+  test("the row's summary comes with another state for the PR: the thread's PRs are read again and the button follows", async () => {
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a')]);
+    const key = answer.pulls[0]!.pull;
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key, state: 'open' } }} />);
+    await settle();
+    expect(reads).toHaveLength(1);
+    answer = answerOf([pull('harbor/fern-api#7', 'merged', 'main', 'a')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key, state: 'merged' } }} />);
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(button().getAttribute('data-pr-button')).toBe('merged');
+  });
+
+  test("the owning computer could not read the PR; this computer's card read says merged: the button shows merged", async () => {
+    await onLaptop();
+    await cardSays('merged');
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key: answer.pulls[0]!.pull, state: 'unknown' } }} />);
+    await settle();
+    expect(reads[0]).toContain(`/api/inbox/m/${LAPTOP}/`);
+    expect(button().getAttribute('data-pr-button')).toBe('merged');
+    expect(button().querySelector('[data-state]')!.getAttribute('data-state')).toBe('merged');
+    expect(button().getAttribute('aria-label')).toContain('merged');
+    // Opening the card asks the forge no second time.
+    await click(button());
+    expect(popover()!.textContent).toContain('Fern from the forge');
+    expect(cardReads).toBe(1);
+  });
+
+  test('a problem on the owning computer, with a stale state: the state read here shows', async () => {
+    await onLaptop();
+    await cardSays('closed');
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a', { problem: toolProblem('signed_out', { cli: 'gh', host: 'github.com', kind: 'pull' }) })]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('closed');
+  });
+
+  test('unknown on the owning computer and no state read here (no forge here, or its read failed): the plain glyph stays', async () => {
+    await onLaptop();
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    act(() => root!.render(null));
+    await cardSays(null);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(cardReads).toBe(1);
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    expect(button().getAttribute('aria-label')).not.toContain('merged');
+  });
+
+  test("a state the owning computer knows wins, and is not read again here; this computer's own thread is unchanged", async () => {
+    await onLaptop();
+    await cardSays('merged');
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('open');
+    expect(cardReads).toBe(0);
+    act(() => root!.render(null));
+    const { resetMachineRoutes } = await import('../inboxUrl');
+    resetMachineRoutes();
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    expect(cardReads).toBe(0);
+    // Even after its card was read here: its button shows what this Inbox stored, as before.
+    await click(button());
+    expect(cardReads).toBe(1);
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+  });
+});
