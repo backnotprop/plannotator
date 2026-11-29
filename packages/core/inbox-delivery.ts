@@ -49,7 +49,9 @@ export type InboxDeliveryState = "delivered" | "undelivered" | "saved" | "queued
  * not poll now), `next_turn` (queued: the Inbox does not know the session's
  * state), `ack_pending` (a 👍 inside its Undo window), `stopped` (queued:
  * Claude Code refused it after the person stopped that session, and holds it
- * until they type there; #2780, approval "inbox-stopped-reply").
+ * until they type there; #2780, approval "inbox-stopped-reply"), `link`
+ * (saved: an agy CLI conversation that has not handed its agent API over yet,
+ * so nothing wakes it until its agent runs the connection's `link_command`).
  */
 export type InboxDeliveryReason =
   | "delivered"
@@ -65,7 +67,8 @@ export type InboxDeliveryReason =
   | "ack_pending"
   | "stopped"
   | "inbox_off"
-  | "handed";
+  | "handed"
+  | "link";
 
 /** How the session the item goes to is connected now: the fields the rule reads. */
 export interface InboxDeliveryConnection {
@@ -77,6 +80,8 @@ export interface InboxDeliveryConnection {
   held?: boolean;
   inbox_off?: boolean;
   polls?: boolean;
+  /** An agy CLI conversation not handed over yet: the command its agent runs once (`plannotator inbox antigravity`). Absent: none. */
+  link_command?: string;
 }
 
 export interface InboxDeliveryInput {
@@ -157,6 +162,8 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   // Queued, never "Sending": the thread's line and the row then say it waits on T3 (approval "inbox-t3-reply-waiting-line").
   if (input.waitsOnT3) return { state: "queued", reason: "next_turn", ...no };
   if (input.askerEnded) return { state: "saved", reason: "ended", ...no };
+  // Nothing wakes it until its agent hands over, whatever the item said when it was sent: it waits, saved.
+  if (input.connection?.link_command) return { state: "saved", reason: "link", ...no };
   if (!input.wakes || input.connection?.polls === true) return { state: "saved", reason: "reads", ...no };
   const connection = input.connection;
   // Its session does not poll now: it waits for the session to come back, whatever was pressed before.

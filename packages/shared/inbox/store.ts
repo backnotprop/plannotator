@@ -67,6 +67,7 @@ import {
   type InboxLaunchInner,
   type InboxLaunchError,
   type InboxLaunchRecord,
+  type InboxReplySketch,
   type InboxReplyViewing,
   type InboxSentFrom,
   type InboxAuthor,
@@ -402,6 +403,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
+  sketch?: InboxReplySketch;
   /**
    * The person chose another live session to take this reply, because the
    * session that asked has ended (the window's choice at Send). Absent: the
@@ -2798,7 +2801,7 @@ export class InboxStore {
     const connectionOf = (session: string): InboxDeliveryConnection | null | undefined => {
       if (!presence) return undefined;
       const connection = presence.connection(session);
-      return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}) } : null;
+      return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}), ...(connection.link_command ? { link_command: connection.link_command } : {}) } : null;
     };
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
     const uncertain = (session: string | null, itemId: string): boolean => !!session && presence?.uncertain?.(session, itemId) === true;
@@ -5772,6 +5775,7 @@ export class InboxStore {
       ...(verdict ? { review_verdict: verdict } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),

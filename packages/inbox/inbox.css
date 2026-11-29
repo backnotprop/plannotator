@@ -6229,8 +6229,13 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* The pinned card's Copy, right after the value it copies. */
 .ib-rl-inline-copy { display: inline-flex; vertical-align: middle; font-weight: 400; }
 /* A long OpenCode command or spec breaks rather than overflow a phone. */
-.ib-rl-line code.ib-rl-wrap, .pn-inbox .ib-undl .ib-m-why code.ib-rl-wrap, .ib-delivered[data-t3-wait] code.ib-rl-wrap { white-space: normal; overflow-wrap: anywhere; }
-.ib-rl-line code, .ib-delivered[data-t3-wait] code { font-family: var(--font-mono); font-size: 0.93em; font-weight: 600; padding: 1px 5px; border-radius: 5px; background: color-mix(in oklch, var(--foreground) 8%, transparent); white-space: nowrap; }
+.ib-rl-line code.ib-rl-wrap, .pn-inbox .ib-undl .ib-m-why code.ib-rl-wrap, .ib-delivered[data-t3-wait] code.ib-rl-wrap, .ib-dl-tail > code.ib-dl-cmd.ib-rl-wrap { white-space: normal; overflow-wrap: anywhere; }
+/* An agy line's command, its Copy and the line's buttons (Take back, Send now): one unit after the words, on their
+   row when it fits, else on the next; on a narrow phone the command, then Copy with the buttons. Never one alone. */
+.ib-dl-tail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle; }
+.ib-dl-btns { display: inline-flex; align-items: center; gap: 6px; }
+.pn-inbox .ib-dl-btns .ib-sendnow { margin-left: 0; }
+.ib-rl-line code, .ib-delivered[data-t3-wait] code, .ib-dl-tail > code.ib-dl-cmd { font-family: var(--font-mono); font-size: 0.93em; font-weight: 600; padding: 1px 5px; border-radius: 5px; background: color-mix(in oklch, var(--foreground) 8%, transparent); white-space: nowrap; }
 ol.ib-rl-two { padding: 0 0 0 20px; list-style: decimal; display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; }
 ol.ib-rl-two > li { min-width: 0; }
 ol.ib-rl-two > li::marker { color: var(--muted-foreground); }
@@ -11569,6 +11574,19 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .pn-inbox .ib-ricon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; padding: 0; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .pn-inbox .ib-ricon:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-ricon:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The reply box's + (compose/ReplyPlusMenu.tsx): open, it is pressed and its + turns a quarter into ×; its menu rises from it. */
+.pn-inbox .ib-rplus[data-open] { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-rplus .ib-ic { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.pn-inbox .ib-rplus[data-open] .ib-ic { transform: rotate(45deg); }
+.ib-rplus-pm { min-width: 196px; transform-origin: var(--transform-origin, bottom left); animation: ib-rplus-rise 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes ib-rplus-rise { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+.ib-rplus-pos[data-rplus-phone] .ib-rplus-pm { min-width: 220px; padding: 6px; border-radius: var(--ib-sheet-corner, 12px); }
+/* A phone's rows, as the Inbox's other phone menus (`.ib-pm-pos[data-phone] .ib-pmi`): inside the phone query (phone.ts PHONE_QUERY), as the 16 px token must be. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-rplus-pos[data-rplus-phone] .ib-pmi { height: 48px; font-size: var(--ib-fs-16-in, 16px); padding: 0 12px; gap: 12px; border-radius: 8px; }
+}
+.ib-rplus-pos[data-rplus-phone] .ib-pmi .ib-ic { width: 18px; height: 18px; }
+@media (prefers-reduced-motion: reduce) { .ib-rplus-pm { animation: none; } .pn-inbox .ib-rplus .ib-ic { transition: none; } }
 .pn-inbox .ib-rdiscard:hover { color: var(--destructive, var(--foreground)); }
 .ib-rrow > .ib-rdiscard { margin-left: 2px; }
 /* The middle cell: what goes with the reply and who gets it, or, while voice runs, its status in exactly that place. */

@@ -8,8 +8,9 @@
  *
  * The state reader, kept cheap and safe like the Board's lane marks
  * (inbox-card-marks.ts), whose rules it follows:
- * - GitHub: one `gh api graphql` query per repository for all its coupled
- *   PRs being read (aliases `n<number>: pullRequest(number: <number>)`), asking
+ * - GitHub: one `gh api graphql` query per repository for up to
+ *   THREAD_PULLS_BATCH (6) of its coupled PRs being read (aliases
+ *   `n<number>: pullRequest(number: <number>)`), asking
  *   for the state, title, base and head (stacks are found from those), the
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
@@ -24,7 +25,9 @@
  * - Cache per PR: an answer is fresh for 5 min, a failure for 1 min, and the
  *   window's read of one thread (it opened, or got its focus back) reads what
  *   is older than 30 s. At most 2 forge calls at once, one query per batch at
- *   a time, and a rate-limit answer holds that host: 60 s, doubling with each
+ *   a time, so a slow GitHub times out one batch, not every PR of a repository;
+ *   a failed PR is read again on the first view a minute after. A rate-limit
+ *   answer holds that host: 60 s, doubling with each
  *   rate-limit answer in a row up to 15 min, back to 60 s after a read gets
  *   through (Try again reads through the hold).
  * - Why a PR is not read is logged (inbox.log) once when it appears, changes
@@ -70,7 +73,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_BATCH, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
+import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
 import type { ProblemDiag } from "@plannotator/core/problem";
 import { createToolStatus, type ToolStatus } from "@plannotator/shared/tool-state";
@@ -444,7 +447,7 @@ export function createThreadPullStates(options: {
         }
       }
       for (const batch of githubBatches.values()) {
-        for (let i = 0; i < batch.items.length; i += CARD_MARKS_BATCH) jobs.push(readGithub(batch.host, batch.owner, batch.repo, batch.items.slice(i, i + CARD_MARKS_BATCH), retry));
+        for (let i = 0; i < batch.items.length; i += THREAD_PULLS_BATCH) jobs.push(readGithub(batch.host, batch.owner, batch.repo, batch.items.slice(i, i + THREAD_PULLS_BATCH), retry));
       }
       await Promise.all(jobs.map((job) => job.catch(() => undefined)));
     },
@@ -471,6 +474,13 @@ function copyKnown(store: InboxStore, pull: InboxThreadPull, known: InboxThreadP
     return null;
   }
 }
+
+/**
+ * The most PRs one `gh api graphql` asks about. Each asks for the head commit's checks, which GitHub is slow to
+ * answer for many PRs at once: one query for every PR of a repository (up to 50) could pass the runner's 8 s
+ * deadline as one, fail them all together, and fail them together again on every next try.
+ */
+export const THREAD_PULLS_BATCH = 6;
 
 /** The longest a rate-limit answer holds a host for the thread-pulls reader (60 s at first, doubling while they come in a row). */
 export const THREAD_PULLS_RATE_LIMIT_MAX_MS = 15 * 60_000;

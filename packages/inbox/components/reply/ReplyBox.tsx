@@ -10,7 +10,8 @@
  * skip's spoken line, and the live-session choice or the error line under it.
  */
 import type { ClipboardEvent, ComponentProps, ReactNode, RefObject } from 'react';
-import { AttachFilesButton, ComposeFileTiles, type ComposeFile, type useFileDrop } from '../../compose/ComposeFiles';
+import { ComposeFileTiles, type ComposeFile, type useFileDrop } from '../../compose/ComposeFiles';
+import { ReplyPlusMenu } from '../../compose/ReplyPlusMenu';
 import { plural } from '../../format';
 import { Icon } from '../../icons';
 import { ReplyTextField } from '../../parts/ReplyTextField';
@@ -87,6 +88,8 @@ export interface ReplyBoxProps {
   onPutBackFile: (key: string, field: HTMLTextAreaElement | null) => void;
   /** The paperclip's files. Absent: no paperclip. */
   onAttachFiles?: (list: FileList) => void;
+  /** The + menu's Canvas (canvas/useThreadCanvas.tsx); null where the thread can have none (Attach a file alone). */
+  onCanvas?: (() => void) | null;
   onShowFiles: () => void;
   // What goes with the reply.
   draftAnswers: readonly DraftAnswer[];
@@ -153,6 +156,7 @@ export function ReplyBox({
   onRemoveFile,
   onPutBackFile,
   onAttachFiles,
+  onCanvas = null,
   onShowFiles,
   draftAnswers,
   draftActions,
@@ -285,7 +289,7 @@ export function ReplyBox({
               </button>
             )
           }
-          clip={onAttachFiles ? <AttachFilesButton className="ib-rclip" iconSize={phone ? 20 : 16} phone={phone} inputData="data-reply-attach" onFiles={onAttachFiles} /> : null}
+          clip={onAttachFiles ? <ReplyPlusMenu iconSize={phone ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} /> : null}
           skills={
             skills ? (
               <Tip content="Skills (or type / in the reply)">
