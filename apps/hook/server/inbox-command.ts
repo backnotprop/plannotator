@@ -778,6 +778,16 @@ export interface InboxCommandAssets {
   json?: boolean;
 }
 
+const OPEN_FLAGS = new Set(["--background", "--no-open", "--tailscale", "--notes"]);
+
+export function inboxOpenTarget(words: readonly string[]): { off: "off" | "on" } | { thread: string } | null {
+  const first = words.join(" ").trim().split(/\s+/)[0] ?? "";
+  const off = inboxOffArgument(first);
+  if (off) return { off };
+  const thread = first ? inboxThreadRef(first) : null;
+  return thread?.startsWith("msg_") ? { thread } : null;
+}
+
 export async function runInboxCommand(args: readonly string[], assets: InboxCommandAssets = {}): Promise<never> {
   const dataDir = getPlannotatorDataDir();
   // A launched Claude Code session's PermissionRequest hook (inbox-permission-hook.ts): never starts or connects anything.
@@ -916,13 +926,15 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--open") {
       open = true;
       const words: string[] = [];
-      while (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) words.push(args[++i]!);
-      const word = words.length === 1 ? inboxOffArgument(words[0]) : null;
-      if (word) {
-        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
-        process.exit(await runInboxOffCommand(word, [], inboxOffDeps()));
+      if (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) {
+        while (args[i + 1] !== undefined && !OPEN_FLAGS.has(args[i + 1]!)) words.push(args[++i]!);
       }
-      if (words.length === 1) thread = inboxThreadRef(words[0]!);
+      const target = inboxOpenTarget(words);
+      if (target && "off" in target) {
+        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+        process.exit(await runInboxOffCommand(target.off, [], inboxOffDeps()));
+      }
+      if (target) thread = target.thread;
     }
     else if (arg === "--tailscale") tailscale = true;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");
