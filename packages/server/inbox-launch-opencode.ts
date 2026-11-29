@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, constants as fsConstants } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, constants as fsConstants } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { inboxLaunchTokenOk, OPENCODE_LIST_RUN_MS, openCodeSessionModel, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from "@plannotator/core/inbox-launch-choice";
@@ -8,12 +8,13 @@ import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, openCodeSessionIdOk } from "@plannotator/shared/inbox/opencode-launch";
 import { stripJsonComments } from "./agent-files";
-import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
+import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, type AgentEnvironment } from "./inbox-agents";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
+import { readOpenCodeListsOnServer, type OpenCodeListAnswers } from "./inbox-opencode-list-server";
 import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
 import { loginEnvCredentials, redactSecrets } from "./inbox-secrets";
 import { openCodeConfigFiles } from "./inbox-restart";
@@ -324,14 +325,6 @@ export function openCodeUnread(why: InboxLaunchChoicesUnread): Omit<InboxLaunchC
 /** The lists while they are being read (a read longer than the offer's wait): the menu has Default and says so. */
 export const OPENCODE_CHOICES_READING: Omit<InboxLaunchChoices, "last"> = { models: [], efforts: [], effort_word: "Variant", reading: true };
 
-/** Why a model list run failed, or null when it ran. Never its output: a code only. */
-export function openCodeListFailure(ran: AgentRunResult | null): InboxLaunchChoicesUnread | null {
-  if (!ran) return "not_started";
-  if (ran.timedOut) return "timeout";
-  if (ran.exitCode === 127) return "not_started";
-  if (ran.exitCode !== 0) return "exit";
-  return null;
-}
 
 export function openCodeTurnErrorNote(error: string): string {
   const shown = launchNoteText(error, NOTE_ERROR_MAX);
@@ -673,6 +666,13 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
   /** The source `choices` keyed its read on, so the read runs with the env its key came from. */
   let listFrom: LaunchEnv | null = null;
+  /** The key `choices` asked the lists with, so the default read beside them is kept for it (`noteDefault`). */
+  let listKeyAsked: string | null = null;
+  /**
+   * OpenCode's own default (`GET /api/model/default`) for a list key: read beside the lists (`choiceLists`), or by a
+   * read of its own when that one brought none (`homeDefaultOf`).
+   */
+  let homeDefault: { key: string; model: string | null; reading: boolean; at: number; times: number } | null = null;
   /**
    * The list reads (the models with the agents, then the default) run one at a time, in the order asked: each is a
    * whole OpenCode start with the person's plugins, and several at once can slow each other past their limit. Each
@@ -685,72 +685,81 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return turn;
   };
   /**
-   * `opencode2 --standalone api GET <route>` in the home folder, for `listMs`. Its stdout goes to a file of its own in
-   * the Inbox's launch folder (removed once read): a long list written just before OpenCode exits can lose its end
-   * through a pipe. Null when it could not run.
+   * OpenCode's three lists (its models, its agents, its default) from one short-lived `opencode2 serve` in the home
+   * folder, for `listMs` (`readOpenCodeListsOnServer`). The Inbox closing ends it (`close`). The first read also
+   * sweeps the list files an older Inbox's reads (`--standalone api` into a file) left behind.
    */
   let listSwept = false;
-  const listRead = (e: AgentEnvironment, bin: string, route: string, env: LaunchEnv): Promise<AgentRunResult | null> => {
-    let stdoutFile: string | undefined;
-    try {
-      const dir = join(inboxDir(ctx.dataDir), "launch");
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (!listSwept) {
-        listSwept = true;
-        sweepOpenCodeListLeftovers(dir);
-      }
-      stdoutFile = join(dir, `.opencode-list-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
-    } catch {
-      stdoutFile = undefined;
+  const listReads = new Set<AbortController>();
+  const listRead = async (e: AgentEnvironment, bin: string, env: LaunchEnv): Promise<OpenCodeListAnswers> => {
+    if (!listSwept) {
+      listSwept = true;
+      sweepOpenCodeListLeftovers(join(inboxDir(ctx.dataDir), "launch"));
     }
-    return e.run([bin, "--standalone", "api", "GET", route], { timeoutMs: listMs, cwd: ctx.homeDir, env, cleanEnv: true, outputCap: OPENCODE_LIST_OUTPUT_CAP, ...(stdoutFile ? { stdoutFile } : {}) }).catch(() => null);
+    const stop = new AbortController();
+    listReads.add(stop);
+    try {
+      return await readOpenCodeListsOnServer(e, { bin, cwd: ctx.homeDir, env, limitMs: listMs, signal: stop.signal, outputCap: OPENCODE_LIST_OUTPUT_CAP });
+    } finally {
+      listReads.delete(stop);
+    }
+  };
+  /** The default read beside a list read, for the key that read was asked with (`homeDefaultOf` takes it). */
+  const noteDefault = (key: string, text: string | null) => {
+    let model: string | null = null;
+    try {
+      model = text === null ? null : parseOpenCodeDefaultModel(JSON.parse(text));
+    } catch {}
+    const times = homeDefault?.key === key ? homeDefault.times : 0;
+    homeDefault = { key, model, reading: false, at: Date.now(), times: model ? 0 : times + 1 };
   };
   const choiceLists = launchChoiceCache(() => {
     const from = listFrom;
+    const key = listKeyAsked;
+    // The default comes with this read: a default asked for this key meanwhile waits for it, never a read of its own.
+    if (key !== null && !(homeDefault?.key === key && homeDefault.model)) homeDefault = { key, model: null, reading: true, at: 0, times: homeDefault?.key === key ? homeDefault.times : 0 };
     return oneAtATime(async () => {
-      const e = await ctx.environment();
-      const path = binOf(e);
-      if (!path) return openCodeUnread("missing");
-      // Read with the login env, filtered (`openCodeListEnv`): the keys and OPENCODE_CONFIG it sets decide which
-      // providers OpenCode lists.
-      const env = openCodeListEnv(from ?? (await listSource()).env);
-      // The models, then OpenCode's own agents (build, plan, …) a session can start as: an agent list that can't be
-      // read leaves no Agent column, never the models; no models, no agent read. The default's name is read apart
-      // (`homeDefaultOf`): it never holds them.
-      const listed = await listRead(e, path, "/api/model", env);
-      const failed = openCodeListFailure(listed);
-      if (failed) return openCodeUnread(failed);
-      let answer: unknown;
+      let defaultText: string | null = null;
       try {
-        answer = JSON.parse(listed!.stdout);
-      } catch {
-        return openCodeUnread("unreadable");
-      }
-      if (!Array.isArray((answer as { data?: unknown } | null)?.data)) return openCodeUnread("unreadable");
-      const models = parseOpenCodeModels(answer);
-      if (!models) return openCodeUnread("empty");
-      const agents = await listRead(e, path, "/api/agent", env);
-      const ok = (ran: AgentRunResult | null) => (ran && ran.exitCode === 0 && !ran.timedOut ? ran.stdout : null);
-      const parsed = <T>(text: string | null, parse: (value: unknown) => T): T | null => {
+        const e = await ctx.environment();
+        const path = binOf(e);
+        if (!path) return openCodeUnread("missing");
+        // Read with the login env, filtered (`openCodeListEnv`): the keys and OPENCODE_CONFIG it sets decide which
+        // providers OpenCode lists.
+        const env = openCodeListEnv(from ?? (await listSource()).env);
+        // The models, OpenCode's own agents (build, plan, …) a session can start as, and its default, from one server:
+        // an agent list that can't be read leaves no Agent column, never the models.
+        const read = await listRead(e, path, env);
+        defaultText = read.defaultModel;
+        if ("failed" in read.models) return openCodeUnread(read.models.failed);
+        let answer: unknown;
         try {
-          return text === null ? null : parse(JSON.parse(text));
+          answer = JSON.parse(read.models.text);
         } catch {
-          return null;
+          return openCodeUnread("unreadable");
         }
-      };
-      const primary = parsed(ok(agents), parseOpenCodeAgents);
-      return primary && primary.length > 0 ? { ...models, primary_agents: primary } : models;
+        if (!Array.isArray((answer as { data?: unknown } | null)?.data)) return openCodeUnread("unreadable");
+        const models = parseOpenCodeModels(answer);
+        if (!models) return openCodeUnread("empty");
+        let primary: string[] | null = null;
+        try {
+          primary = read.agents === null ? null : parseOpenCodeAgents(JSON.parse(read.agents));
+        } catch {}
+        return primary && primary.length > 0 ? { ...models, primary_agents: primary } : models;
+      } finally {
+        if (key !== null && homeDefault?.key === key && homeDefault.reading) noteDefault(key, defaultText);
+      }
     });
   }, Date.now, { failedAgainMs: LIST_FAILED_AGAIN_MS, failedAgainMaxMs: LIST_FAILED_AGAIN_MAX_MS, binaryOf: (key) => key.slice(0, key.indexOf(LIST_KEY_CUT)) });
 
   /**
-   * OpenCode's own default (`GET /api/model/default`), read in the HOME folder only, exactly as the lists are (same env,
-   * same limit, same binary, after them: `oneAtATime`): never in a project, whose config and plugins OpenCode would
-   * load (a project's own `model` is read as data, `openCodeProjectModel`). One per list key: a new key (a config or
-   * sign-in change) reads it again. Never waited on: undefined while it reads, null after a read that failed, which is
-   * tried again after the list's backoff (15 s, doubled up to 5 minutes; a new key starts over).
+   * OpenCode's own default (`GET /api/model/default`), read in the HOME folder only, on the same server as the lists
+   * (`choiceLists` keeps it for its key): never in a project, whose config and plugins OpenCode would load (a project's
+   * own `model` is read as data, `openCodeProjectModel`). One per list key: a new key (a config or sign-in change)
+   * reads it again. Never waited on: undefined while it reads, null after a read that brought none, which is tried
+   * again by a read of its own (after the lists: `oneAtATime`) after the list's backoff (15 s, doubled up to 5
+   * minutes; a new key starts over).
    */
-  let homeDefault: { key: string; model: string | null; reading: boolean; at: number; times: number } | null = null;
   const homeDefaultOf = (listKey: string): string | null | undefined => {
     const kept = homeDefault?.key === listKey ? homeDefault : null;
     if (kept?.reading) return undefined;
@@ -765,8 +774,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         const path = binOf(e);
         if (!path) return;
         const env = openCodeListEnv(from ?? (await listSource()).env);
-        const ran = await listRead(e, path, "/api/model/default", env);
-        if (ran && ran.exitCode === 0 && !ran.timedOut) entry.model = parseOpenCodeDefaultModel(JSON.parse(ran.stdout));
+        const read = await listRead(e, path, env);
+        if (read.defaultModel !== null) entry.model = parseOpenCodeDefaultModel(JSON.parse(read.defaultModel));
       } catch {
         entry.model = null;
       } finally {
@@ -814,7 +823,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const listKey = [key, source.from, openCodeListStamp(createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: source.env }))].join(LIST_KEY_CUT);
       const own = typeof options.defaultIn === "string" ? openCodeProjectModel(options.defaultIn, ctx.homeDir, { configContent: !!source.env.OPENCODE_CONFIG_CONTENT?.trim() }) : null;
       const fromHome = options.defaultIn === null || own?.kind === "none";
-      // The list's read is asked first, so the default's read goes after it (`oneAtATime`).
+      // The list's read is asked first and brings the default with it; a default read of its own goes after it.
+      listKeyAsked = listKey;
       const listing = choiceLists(listKey);
       if (fromHome) homeDefaultOf(listKey);
       const lists = await listing;
@@ -966,6 +976,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     },
 
     close() {
+      for (const read of listReads) read.abort();
       for (const mark of spawning.values()) mark.cancel = "stop";
       for (const s of new Set([...procs.values(), ...serving])) {
         if (s.exited) continue;
