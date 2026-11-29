@@ -154,7 +154,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { inboxTurnedOnHere } from './inbox-turned-on'
@@ -756,6 +756,8 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
       place: () => placeOf($),
+      // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
+      ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),
       ...(inboxTools ? { inboxTools } : {}),
       ...(settings.t3Thread ? { inboxAs: inboxT3Agent(settings.t3Thread), inboxOwner: () => t3ThreadOwnHere($) } : {}),
       ...(settings.wake ? {} : { inboxWake: false }),
@@ -903,6 +905,18 @@ async function placeOf($: Engine): Promise<InboxPlace | null> {
     REX_BLOCK: text(await $.env.get('REX_BLOCK')),
     NODE_ENV: text(await $.env.get('NODE_ENV')),
     PLANNOTATOR_TEST_SANDBOX: text(await $.env.get('PLANNOTATOR_TEST_SANDBOX')),
+  })
+}
+
+/**
+ * The Orca chat this session is (INBOX_ORCA_CHAT_POLL_FIELD): Orca's ORCA_AGENT_SESSION_ID under Orca's entrypoint
+ * (`inboxOrcaChatFromEnv`). Each variable named as a literal (env-get-literal.test.ts).
+ */
+async function orcaChatOf($: Engine): Promise<string | null> {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+  return inboxOrcaChatFromEnv({
+    CLAUDE_CODE_ENTRYPOINT: text(await $.env.get('CLAUDE_CODE_ENTRYPOINT')),
+    ORCA_AGENT_SESSION_ID: text(await $.env.get('ORCA_AGENT_SESSION_ID')),
   })
 }
 

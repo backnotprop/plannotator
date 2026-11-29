@@ -345,6 +345,8 @@ export interface SessionInfo {
   continues?: () => Promise<readonly string[]>
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
   place?: () => Promise<InboxPlace | null>
+  /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
+  orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
   launchReminder?: () => Promise<InboxLaunchReminder | null>
   owedSentence?: () => InboxLaunchReminder | null
@@ -462,6 +464,7 @@ export class PlannotatorMod {
           ...(session.firstStart ? { firstStart: session.firstStart } : {}),
           ...(session.continues ? { continues: session.continues } : {}),
           ...(session.place ? { place: session.place } : {}),
+          ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
           instanceId: this.instanceId,
           ...(session.inboxAs ? { agent: session.inboxAs } : {}),
           ...(session.inboxWake === false ? { wake: false } : {}),

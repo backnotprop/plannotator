@@ -151,6 +151,22 @@ Seen in a real Orca 1.4.259 run: Orca's card shows and waits, no Plannotator
 plan server starts, and the debug log says the switch was set and that both
 ExitPlanMode and its permission request were passed on.
 
+**Which Orca chat the session is (#3869).** Orca puts a chat's Claude to sleep
+between turns, so the mod stops polling and the Inbox used to read the session
+as ended. In Orca's own chat session (`panel` with entrypoint `orca`; never VS
+Code's panel, a nested run sorted `headless`, or a terminal) every Inbox poll
+carries `orca_chat` (INBOX_ORCA_CHAT_POLL_FIELD, the contract): Orca's
+`ORCA_AGENT_SESSION_ID`, which Orca 1.4.281 sets in every process of a chat
+(`structured-session-child-env.ts`) and which the chat keeps across `/clear`
+(`inboxOrcaChatFromEnv`; an id outside Orca's own pattern is not sent). The
+same for a chat the Inbox started in Orca and one the person started there.
+While the session no longer polls, the Inbox wakes that chat through Orca
+(`packages/server/inbox-orca-chat-wake.ts`, "Orca: waking a chat Orca put to sleep"
+in `opencode-t3-and-codex.md`). Version skew: an older Inbox ignores the
+field; an older mod never sends it, and the session ends as before. Tests:
+`inbox-orca-chat.test.ts` (the poll, the rule), `register-vscode.test.ts`
+("Orca's chat: every poll names the chat").
+
 **The Claude desktop app's Code tab (#3239).** The desktop app runs a Code
 tab's Claude Code through the Agent SDK with `CLAUDE_CODE_ENTRYPOINT`
 `claude-desktop` (`claude-desktop-3p` with a third-party inference provider),

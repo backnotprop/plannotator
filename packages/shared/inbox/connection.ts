@@ -1870,6 +1870,29 @@ export function inboxPlaceFromEnv(env: {
   return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
 }
 
+/**
+ * The poll field by which a Claude Code session in an Orca chat (orca.dev) says which chat it is: Orca's id for the
+ * chat, `ORCA_AGENT_SESSION_ID`, which Orca sets in every process of a chat (Orca 1.4.281,
+ * src/main/runtime/agent-session/environment/structured-session-child-env.ts). The chat keeps it across /clear and
+ * while Orca puts its Claude to sleep between turns. Set by the host, never by the model, and only by the chat's own
+ * session (`inboxOrcaChatFromEnv`). While that session no longer polls, the Inbox wakes the chat through Orca's own
+ * command (packages/server/inbox-orca-chat-wake.ts). An older Inbox ignores it; an older connection never sends it.
+ */
+export const INBOX_ORCA_CHAT_POLL_FIELD = 'orca_chat'
+
+/** Orca's id for a chat, as Orca's own files name one (`SHARED_TOOL_PROCESS_SESSION_ID_PATTERN`, Orca 1.4.281). */
+const ORCA_CHAT_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}$/
+
+/** An Orca chat id as a poll carried it, else null. */
+export function parseInboxOrcaChat(value: unknown): string | null {
+  return typeof value === 'string' && ORCA_CHAT_ID.test(value) ? value : null
+}
+
+/** The Orca chat a session is, from the environment it started with: only under Orca's entrypoint (`orca`). */
+export function inboxOrcaChatFromEnv(env: { CLAUDE_CODE_ENTRYPOINT?: string | undefined; ORCA_AGENT_SESSION_ID?: string | undefined }): string | null {
+  return env.CLAUDE_CODE_ENTRYPOINT === 'orca' ? parseInboxOrcaChat(env.ORCA_AGENT_SESSION_ID) : null
+}
+
 /** Kept apart from `label`: only list rows show a generated title. Empty or absent clears it. */
 export const INBOX_TITLE_POLL_FIELD = 'title'
 

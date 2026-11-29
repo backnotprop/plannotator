@@ -64,6 +64,7 @@ import {
   INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_ORCA_CHAT_POLL_FIELD,
   INBOX_TITLE_POLL_FIELD,
   INBOX_MODEL_POLL_FIELD,
   INBOX_EFFORT_POLL_FIELD,
@@ -1173,6 +1174,12 @@ export interface InboxLinkOptions {
    * nothing sent.
    */
   place?: () => Promise<InboxPlace | null>
+  /**
+   * The Orca chat this session is (`inboxOrcaChatFromEnv`), read for every poll and sent as
+   * INBOX_ORCA_CHAT_POLL_FIELD when there is one: the Inbox wakes that chat through Orca while the session sleeps.
+   * Set by the host, never by the model. Absent, null or a rejection: nothing sent.
+   */
+  orcaChat?: () => Promise<string | null>
   /** Names this process in the lease and the claims. */
   instanceId: string
   /** Who the session is in the Inbox (a T3 Code thread); absent: the Claude Code session `sessionId`. */
@@ -1794,6 +1801,7 @@ export class InboxLink {
     const effort = this.options.effort ? this.options.effort() : null
     const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
+    const orcaChat = this.options.orcaChat ? await this.options.orcaChat().catch(() => null) : null
     if (this.startedAt && !this.firstStartedAt && this.options.firstStart) {
       const started = this.startedAt
       this.firstStartedAt = await this.options.firstStart(started).catch(() => started)
@@ -1804,6 +1812,8 @@ export class InboxLink {
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
+      // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
+      ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),

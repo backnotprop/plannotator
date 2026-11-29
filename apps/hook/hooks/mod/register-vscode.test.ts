@@ -295,6 +295,26 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     expect(world.toolLists).toBe(0)
   })
 
+  // Orca puts the chat's Claude to sleep between turns (#3869): the Inbox wakes the chat through Orca by the id the
+  // poll names. Only Orca's own chat session says it; VS Code's panel or a nested run that inherited it never does.
+  test("Orca's chat: every poll names the chat (ORCA_AGENT_SESSION_ID); VS Code's panel and a nested run with the same variable name none", async () => {
+    const chat = '3540ecf3-47c3-4876-b825-81bf5d6b3595'
+    const { world } = await started('orca-chat-id', { ...ORCA, ORCA_AGENT_SESSION_ID: chat })
+    await world.ticks(3)
+    expect(polls(world).length).toBeGreaterThan(0)
+    expect(polls(world).every((f) => f.body.orca_chat === chat)).toBe(true)
+
+    for (const [name, env] of [
+      ['orca-chat-vscode', { ...PANEL, ORCA_AGENT_SESSION_ID: chat }],
+      ['orca-chat-nested', { ...ORCA, ORCA_AGENT_SESSION_ID: chat, PLANNOTATOR_SESSION_TAG: 'claude-code:other' }],
+      ['orca-chat-none', ORCA],
+    ] as const) {
+      const other = (await started(name, env)).world
+      await other.ticks(3)
+      expect(polls(other).some((f) => 'orca_chat' in f.body)).toBe(false)
+    }
+  })
+
   // The refusals the docs list for `$.prompt.submit` in an Agent SDK session, each resolved as `{ drop }`.
   for (const reason of [
     'the host has ended its input',

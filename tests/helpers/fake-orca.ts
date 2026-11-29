@@ -11,6 +11,14 @@
  *   flags it allows, and "--effort requires --model"): `{ ok: true, result: { outcome: { kind: "structured", sessionId,
  *   handle }, worktreeId, receipt, prompt, operationId } }` (src/shared/agent-launch/contracts/agent-launch-intent.ts,
  *   src/cli/agents/agent-launch-request.ts).
+ * - `orca agent show orca_session_id:<id> --json` (src/cli/specs/agent-conversations.ts, src/cli/agents/
+ *   agent-conversations.ts): `{ ok: true, result: { orcaSessionId, kind: "chat" | "terminal", places: [row] } }`
+ *   (src/shared/agent-conversations/agent-conversation-contracts.ts `AgentShowResult`), `places` empty when it is open
+ *   in no workspace. An id Orca has no agent for is refused (the code here is the stand-in's own).
+ * - `orca orchestration send --subject <text> [--to <address>] [--from <handle>] [--type <type>] [--body <text> |
+ *   --body-file <path|->] [--json]` (src/cli/specs/orchestration.ts, orchestration-send-flags.ts: the flags it allows,
+ *   the required --subject, the --type values; src/cli/orchestration/messages/message-send-handler.ts): `{ ok: true,
+ *   result: { messageId } }` (its `sendFields`). Each mail taken is kept in `mail.jsonl` with its body as it arrived.
  * - A refusal with `--json` (src/cli/output/cli-error.ts `reportCliError`): `{ ok: false, error: { code, message } }`
  *   on stdout, exit 1. Orca closed: code `runtime_unavailable`.
  *
@@ -25,6 +33,18 @@ export interface FakeOrcaState {
   repos: { id: string; displayName: string; path: string }[];
   /** `agent launch` answers with this refusal code instead. */
   refuseLaunch?: string;
+  /** The chats and terminal agents Orca knows, by their Orca session id; `open`: open in a workspace now. */
+  chats?: Record<string, { kind: "chat" | "terminal"; open: boolean }>;
+  /** `orchestration send` answers with this refusal code instead. */
+  refuseSend?: string;
+}
+
+/** One mail `orchestration send` took (`mail.jsonl`): the body as it arrived (`--body-file -`: from stdin). */
+export interface FakeOrcaMail {
+  to: string;
+  from?: string;
+  subject?: string;
+  body?: string;
 }
 
 export interface FakeOrcaCall {
@@ -66,6 +86,26 @@ if (argv[0] === "agent" && argv[1] === "launch") {
   if (state.refuseLaunch) refuse(state.refuseLaunch, "Orca said no.");
   out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId: "${FAKE_ORCA_SESSION}", handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: { delivery: "submit", outcome: "journaled", messageId: "m1" }, operationId: "op-1" }, _meta: { runtimeId: "r1" } });
 }
+const chatOf = (address) => (address && address.startsWith("orca_session_id:") ? (state.chats || {})[address.slice(16)] : undefined);
+if (argv[0] === "agent" && argv[1] === "show") {
+  const address = argv.slice(2).find((a) => !a.startsWith("--"));
+  const chat = chatOf(address);
+  if (!chat) refuse("agent_not_found", "No agent " + address);
+  out({ id: "x", ok: true, result: { orcaSessionId: address.slice(16), kind: chat.kind, places: chat.open ? [{ orcaSessionId: address.slice(16), kind: chat.kind, agent: "claude", state: "done", worktreeId: "wt-1", workspace: "shop", paneKey: "p1", title: null, lastAssistantMessage: null, updatedAt: 1 }] : [] }, _meta: { runtimeId: "r1" } });
+}
+if (argv[0] === "orchestration" && argv[1] === "send") {
+  const allowed = new Set(${JSON.stringify(["to", "chat", "item", "file", "on", "on-client", "run", "from", "subject", "body", "body-file", "type", "priority", "thread-id", "payload", "task-id", "dispatch-id", "dispatch-capability", "retry-request", "outcome", "files-modified", "report-path", "phase", "json", "full", "environment"])});
+  for (const a of argv.slice(2)) if (a.startsWith("--") && !allowed.has(a.slice(2))) refuse("invalid_argument", "Unknown flag " + a);
+  if (flag("subject") === undefined) refuse("invalid_argument", "Missing required --subject");
+  const types = ["status", "dispatch", "worker_done", "merge_ready", "escalation", "handoff", "decision_gate", "question"];
+  if (flag("type") !== undefined && !types.includes(flag("type"))) refuse("invalid_argument", "Invalid --type");
+  const body = flag("body-file") === "-" ? readFileSync(0, "utf8") : flag("body");
+  if (state.refuseSend) refuse(state.refuseSend, "Orca said no.");
+  const chat = chatOf(flag("to"));
+  if (!chat || !chat.open) refuse("recipient_not_found", "No agent " + flag("to"));
+  appendFileSync(join(dir, "mail.jsonl"), JSON.stringify({ to: flag("to"), from: flag("from"), subject: flag("subject"), body }) + "\n");
+  out({ id: "x", ok: true, result: { messageId: "msg_" + Date.now() }, _meta: { runtimeId: "r1" } });
+}
 refuse("invalid_argument", "Unknown command " + command);
 `;
 
@@ -84,6 +124,7 @@ export function makeFakeOrca(root: string, state: FakeOrcaState, name = "orca") 
     dir,
     bin,
     calls: (): FakeOrcaCall[] => (existsSync(join(dir, "calls.jsonl")) ? readFileSync(join(dir, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as FakeOrcaCall) : []),
+    mail: (): FakeOrcaMail[] => (existsSync(join(dir, "mail.jsonl")) ? readFileSync(join(dir, "mail.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as FakeOrcaMail) : []),
     state: (): FakeOrcaState => JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as FakeOrcaState,
     set: (next: Partial<FakeOrcaState>) => writeFileSync(join(dir, "state.json"), JSON.stringify({ ...(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as FakeOrcaState), ...next })),
     note: (line: string) => appendFileSync(join(dir, "notes.txt"), `${line}\n`),

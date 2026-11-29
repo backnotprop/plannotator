@@ -1,0 +1,202 @@
+/**
+ * The Orca wake (inbox-orca-chat-wake.ts, #3869) against the Orca stand-in (tests/helpers/fake-orca.ts: an `orca` that
+ * answers `agent show` and `orchestration send` as Orca 1.4.281's CLI does), with a store in a temp folder. What can
+ * regress: a reply to a Claude Code session whose Orca chat sleeps waiting for a resume that never comes; a second
+ * send of one reply (by this wake, or by the mod once its Claude wakes); the reply's words on a command line; a send
+ * while the mod still polls; a chat Orca closed, Orca closed, or a session that never named a chat (an older mod)
+ * read as there; the chat forgotten by a restarted Inbox. No Inbox server, no Orca, no agent.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
+import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createInboxOrcaWake, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+
+const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
+const CHAT = "3540ecf3-47c3-4876-b825-81bf5d6b3595";
+const WORDS = "Yes, ship it after the freeze.";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of cleanup.splice(0).reverse()) undo();
+});
+
+const commandOf = (item: InboxMessage): InboxReplyCommand => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: "Ship it?", body: item.body, url: "http://127.0.0.1/#thread" });
+
+/** A Claude Code session that asked in a thread, an Orca stand-in on PATH (`orca-ide`, Linux's name), and the wake. */
+function world(orca: Partial<FakeOrcaState> = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-wake-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const fake = makeFakeOrca(root, { running: true, repos: [], chats: { [CHAT]: { kind: "chat", open: true } }, ...orca }, "orca-ide");
+  const store = InboxStore.open(join(root, "data", "inbox"));
+  const project = store.ensureProject({ name: "shop", root: join(root, "shop") });
+  const author: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "claude-code", session: SESSION, name: "Claude Code" };
+  const asked = store.sendMessage({ project_id: project.id, author, subject: "Ship it?", body: "Ship the worker today?", wakes: true }).message;
+  const home = join(root, "home");
+  mkdirSync(home, { recursive: true });
+  const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: `${fake.binDir}:/usr/bin:/bin`, HOME: home } });
+  const state = { polls: false };
+  const logs: string[] = [];
+  const wakes: InboxOrcaWake[] = [];
+  const start = () => {
+    const wake = createInboxOrcaWake({ store, environment, commandOf, polls: () => state.polls, log: (line) => logs.push(line) });
+    wakes.push(wake);
+    cleanup.push(() => wake.stop());
+    return wake;
+  };
+  let n = 0;
+  const reply = (words = WORDS) => store.sendReply(asked.id, { words, idempotency_key: `k${++n}` }).reply!;
+  const sends = () => fake.calls().filter((call) => call.argv[0] === "orchestration" && call.argv[1] === "send");
+  const shows = () => fake.calls().filter((call) => call.argv[0] === "agent" && call.argv[1] === "show");
+  return { fake, store, start, reply, sends, shows, state, logs, asked };
+}
+
+const waitFor = async (check: () => boolean, ms = 4000) => {
+  const until = Date.now() + ms;
+  while (!check() && Date.now() < until) await Bun.sleep(20);
+  return check();
+};
+
+describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
+  test("goes into the chat through exactly one `orca orchestration send` to its id, the words on stdin only, and is delivered", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    const sent = w.reply();
+    expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+    expect(w.store.message(sent.id)!.delivery).toMatchObject({ state: "delivered", host: "claude-code", session: SESSION });
+
+    const [call, ...more] = w.sends();
+    expect(more).toHaveLength(0);
+    expect(call!.argv).toEqual(["orchestration", "send", "--from", "plannotator-inbox", "--to", `orca_session_id:${CHAT}`, "--type", "status", "--subject", "Plannotator Inbox", "--body-file", "-", "--json"]);
+    expect(call!.argv.join(" ")).not.toContain("freeze");
+    // Never as the chat that started the Inbox: no Orca identity reaches the command.
+    expect(call!.env.filter((name) => name.startsWith("ORCA_"))).toEqual([]);
+    const [mail] = w.fake.mail();
+    expect(mail!.body).toContain(`(${sent.id})`);
+    expect(mail!.body).toContain(WORDS);
+
+    // Swept again (another reply elsewhere, a restart of the sweep): never a second send.
+    await wake.sweep();
+    expect(w.sends()).toHaveLength(1);
+    // The mod's claim folder is gone again once delivered: nothing is left that reads as a delivery in progress.
+    expect(existsSync(inboxModClaimDir(w.store.dir, sent.id, SESSION)!)).toBe(false);
+  });
+
+  test("reads as there (`alive`) while Orca has the chat open, once Orca was asked; Orca is asked once per quiet spell", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    // The mod polls: its own rules, and Orca is not asked.
+    w.state.polls = true;
+    expect(wake.status(SESSION)).toBeNull();
+    expect(w.shows()).toHaveLength(0);
+    w.state.polls = false;
+    wake.status(SESSION);
+    expect(await waitFor(() => wake.status(SESSION) === "alive")).toBe(true);
+    for (let i = 0; i < 20; i += 1) wake.status(SESSION);
+    await Bun.sleep(50);
+    expect(w.shows()).toHaveLength(1);
+    expect(w.shows()[0]!.argv).toEqual(["agent", "show", `orca_session_id:${CHAT}`, "--json"]);
+  });
+
+  test("while the mod still polls, nothing is sent: the mod puts it in itself", async () => {
+    const w = world();
+    w.state.polls = true;
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    const sent = w.reply();
+    await wake.sweep();
+    await Bun.sleep(100);
+    expect(w.sends()).toHaveLength(0);
+    expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+  });
+
+  test("a reply the mod already claimed (its Claude woke) is not sent again", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    const sent = w.reply();
+    mkdirSync(inboxModClaimDir(w.store.dir, sent.id, SESSION)!, { recursive: true });
+    await wake.sweep();
+    await Bun.sleep(100);
+    expect(w.sends()).toHaveLength(0);
+  });
+});
+
+describe("as before: the session reads as ended and the reply waits", () => {
+  for (const [name, orca] of [
+    ["the chat is open in no workspace", { chats: { [CHAT]: { kind: "chat" as const, open: false } } }],
+    ["Orca no longer has the chat", { chats: {} }],
+    ["Orca is closed", { running: false }],
+    ["it is a terminal agent (Orca types no mail into one)", { chats: { [CHAT]: { kind: "terminal" as const, open: true } } }],
+  ] as const) {
+    test(name, async () => {
+      const w = world(orca);
+      const wake = w.start();
+      wake.noteChat(SESSION, CHAT);
+      const sent = w.reply();
+      await wake.sweep();
+      wake.status(SESSION);
+      await Bun.sleep(150);
+      expect(wake.status(SESSION)).toBeNull();
+      expect(w.sends()).toHaveLength(0);
+      expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+    });
+  }
+
+  test("Orca refuses the send: nothing is marked, the claim is given back, and the chat no longer reads as there", async () => {
+    const w = world({ refuseSend: "send_failed" });
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    const sent = w.reply();
+    await waitFor(() => w.sends().length > 0);
+    await wake.sweep();
+    expect(w.sends()).toHaveLength(1);
+    expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+    expect(existsSync(inboxModClaimDir(w.store.dir, sent.id, SESSION)!)).toBe(false);
+    expect(wake.status(SESSION)).toBeNull();
+  });
+
+  test("a session that never named a chat (an older mod) is never this wake's: Orca is not even run", async () => {
+    const w = world();
+    const wake = w.start();
+    w.reply();
+    await wake.sweep();
+    expect(wake.status(SESSION)).toBeNull();
+    await Bun.sleep(100);
+    expect(w.fake.calls()).toHaveLength(0);
+  });
+
+  test("a poll with no chat any more drops it", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    wake.noteChat(SESSION, null);
+    expect(wake.chatOf(SESSION)).toBeNull();
+    w.reply();
+    await wake.sweep();
+    expect(w.sends()).toHaveLength(0);
+  });
+});
+
+test("a restarted Inbox still knows the chat, and the reply that waited goes in", async () => {
+  const w = world({ running: false });
+  const first = w.start();
+  first.noteChat(SESSION, CHAT);
+  const sent = w.reply();
+  await first.sweep();
+  first.stop();
+  expect(w.sends()).toHaveLength(0);
+  w.fake.set({ running: true });
+  const second = w.start();
+  expect(second.chatOf(SESSION)).toBe(CHAT);
+  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+  expect(w.sends()).toHaveLength(1);
+});

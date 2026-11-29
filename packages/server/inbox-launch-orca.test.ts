@@ -17,6 +17,7 @@ import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { orcaChildEnv, orcaFor } from "./inbox-launch-orca";
+import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -133,6 +134,43 @@ describe("Start new agents in Orca", () => {
     const stopped = await t.route(t.store.message(root.id)!.launch!.id, "stop");
     expect(stopped).toMatchObject({ ok: false, message: INBOX_RUN_IN_ORCA_STOP });
     expect(t.launch.runOfMessage(root.id)?.state ?? null).not.toBe("stopped");
+  });
+});
+
+// #3869: "Start a new one" for an Orca chat whose chat is gone ran `claude --bg` outside Orca, where its person never sees it.
+describe("a reply that starts a new session in place of an Orca chat's", () => {
+  const ASKER = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
+  /** The reply box's "New Claude Code session" for a Claude Code session that asked; `orcaChat`: the chat it was. */
+  async function replyInPlace(t: ReturnType<typeof setup>, orcaChat: string | null) {
+    const author = { kind: "agent" as const, host: "claude-code", session: ASKER, name: "Claude Code" };
+    const asked = t.store.sendMessage({ project_id: t.project.id, author, body: "Ship the worker today?", wakes: true }).message;
+    const replies = createInboxReplyLaunch({ store: t.store, launch: t.launch, live: { askerLive: () => false }, resolveProject: async () => t.project, orcaChatOf: (session) => (session === ASKER ? orcaChat : null) });
+    const body = { to: { launch: { agent: "claude-code", project_id: t.project.id } }, words: "Carry on with the freeze.", idempotency_key: "r1" };
+    const prepared = await replies.prepare(asked.id, body, null);
+    const result = t.store.sendReply(asked.id, { words: body.words, to: prepared!.to, launch: prepared!.launch, took_over: true, questions: [], idempotency_key: "r1" } as never);
+    replies.settle(prepared, { message: result.reply!, replayed: result.replayed });
+    return result.reply!;
+  }
+
+  test("starts Claude Code as a new Orca chat, though new agents start in the background", async () => {
+    const t = setup({}, "inbox");
+    const reply = await replyInPlace(t, "3540ecf3-0000-4000-8000-00000000dead");
+    await until("the chat", () => t.store.message(reply.id)!.launch!.session_ref);
+    expect(launches(t.orca!)).toHaveLength(1);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("Orca closed: it starts in the background, and the line says why", async () => {
+    const t = setup({ running: false }, "inbox");
+    const reply = await replyInPlace(t, "3540ecf3-0000-4000-8000-00000000dead");
+    await until("the background start", () => t.background.length > 0 && t.store.message(reply.id)!.launch!.orca?.unavailable);
+  });
+
+  test("a session that was no Orca chat starts in the background, as before, and Orca is never asked", async () => {
+    const t = setup({}, "inbox");
+    await replyInPlace(t, null);
+    await until("the background start", () => t.background.length > 0);
+    expect(t.orca!.calls()).toHaveLength(0);
   });
 });
 
