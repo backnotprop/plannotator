@@ -12,8 +12,10 @@
  * It lives INSIDE the thread's scroller, as its first child, pinned (`position: sticky`) to the scroller's top: the
  * wheel, a trackpad or a touch over a tick scrolls the thread like anywhere else, and the scroller's own scrollbar
  * draws over it. With a classic scrollbar the band is the padding left of the scrollbar's track, so the ticks never
- * sit on the track; an overlay scrollbar draws above them and keeps its grab. The ticks take only a narrow strip of
- * the band (STRIP) at the text's right edge, so the wide margins of a full-screen thread stay plain margin.
+ * sit on the track; an overlay scrollbar draws above them and keeps its grab. The ticks take only a narrow strip (STRIP)
+ * at the band's OUTER edge: in the normal view that is the whole 30 px band; in a full-screen thread, whose band is
+ * the wide margin, the rail sits at the window's edge as far from it as in the normal view, the card opens to its
+ * left, and the margin between stays plain margin (no pointer, so no card and no jump there).
  * Sizes are read when the thread's box changes, never per message on a scroll: an IntersectionObserver says which
  * entries' tops passed the line, as the thread's seen-on-sight watch does.
  */
@@ -36,13 +38,16 @@ const HIT_PAST = 3;
 /** The card's gap to the ticks, and to the top and bottom of the thread. */
 const CARD_GAP = 8;
 
-interface Box { height: number; padTop: number; strip: number }
+/** `shift`: how far the strip starts past the text's right edge (0 unless the band is wider than the strip). */
+interface Box { height: number; padTop: number; strip: number; shift: number }
 const NONE: ReadonlySet<string> = new Set();
 
 function measure(body: HTMLElement): Box | null {
   if (body.clientHeight <= 0) return null;
   const style = getComputedStyle(body);
-  return { height: body.clientHeight, padTop: parseFloat(style.paddingTop) || 0, strip: Math.min(STRIP, parseFloat(style.paddingRight) || 0) };
+  const band = parseFloat(style.paddingRight) || 0;
+  const strip = Math.min(STRIP, band);
+  return { height: body.clientHeight, padTop: parseFloat(style.paddingTop) || 0, strip, shift: band - strip };
 }
 
 export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hidden }: {
@@ -73,7 +78,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
     if (!body) return;
     const update = () => setBox((was) => {
       const now = measure(body);
-      return was && now && was.height === now.height && was.padTop === now.padTop && was.strip === now.strip ? was : now;
+      return was && now && was.height === now.height && was.padTop === now.padTop && was.strip === now.strip && was.shift === now.shift ? was : now;
     });
     update();
     const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
@@ -148,8 +153,8 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
   const current = at(jumped ?? spied);
   const tabStop = Math.min(stop ?? Math.max(0, current), ticks.length - 1);
   const railHeight = ticks.length * pitch;
-  // In the strip at the text's right edge: the tick's outer end at the strip's middle plus half a resting tick, and
-  // grown inward up to TEXT_GAP from the text.
+  // In the strip (its left edge `shift` past the text): the tick's outer end at the strip's middle plus half a resting
+  // tick, and grown inward up to TEXT_GAP from the strip's left edge.
   const tickEnd = box ? box.strip / 2 + TICK_REST / 2 : TICK_REST;
   const longest = Math.max(TICK_REST, tickEnd - TEXT_GAP);
 
@@ -243,7 +248,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
         className="ib-ticks"
         data-thread-ticks=""
         data-hot={active !== null ? '' : undefined}
-        style={{ top: box.height / 2, left: `calc(100% + ${TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TEXT_GAP }}
+        style={{ top: box.height / 2, left: `calc(100% + ${box.shift + TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TEXT_GAP }}
         onPointerLeave={() => setPointer(null)}
         onKeyDown={onKeyDown}
       >
@@ -273,7 +278,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
         ))}
       </div>
       {shownTick && first && (
-        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TEXT_GAP }}>
+        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TEXT_GAP - box.shift }}>
           <div className="ib-tickcard-t" dir="auto">{first.title}</div>
           {first.sub && <div className="ib-tickcard-s" dir="auto">{first.sub}</div>}
           {first.carried && <div className="ib-tickcard-c" dir="auto">{first.carried}</div>}

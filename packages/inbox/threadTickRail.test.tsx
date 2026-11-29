@@ -278,6 +278,33 @@ test.skipIf(!hasDom)('another thread in the same pane starts a fresh rail: no Ta
   expect(ticks(el).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(0);
 });
 
+test.skipIf(!hasDom)('full screen: the rail sits at the window edge, as far from it as in the normal view, and its card opens to its left', async () => {
+  /** Where the rail and its card sit, in px from the text's right edge, and the rail's gap to the band's outer edge. */
+  const place = async (band: number) => {
+    const el = await render(edgeTls());
+    const rail = el.querySelector<HTMLElement>('[data-thread-ticks]')!;
+    const from = Number(/^calc\(100% \+ (-?[\d.]+)px\)$/.exec(rail.style.left)?.[1]);
+    hover(ticks(el)[2]!);
+    const cardEnd = -parseFloat(el.querySelector<HTMLElement>('[data-thread-tick-card]')!.style.right);
+    act(() => root!.unmount());
+    host!.remove();
+    return { from, outerGap: band - from - parseFloat(rail.style.width), cardEnd };
+  };
+  const normal = await place(30);
+  // The full-screen thread's reading measure leaves a wide band on each side (inbox.css: .ib-pane[data-full]).
+  const style = document.createElement('style');
+  style.textContent = '.pn-inbox .ib-pbody { padding-right: 340px; }';
+  document.head.appendChild(style);
+  restore.push(() => style.remove());
+  const full = await place(340);
+  expect(normal.from).toBe(2);
+  expect(full.from).toBe(312);
+  expect(full.outerGap).toBe(normal.outerGap);
+  // The card's right edge stays 8 px left of the ticks' hit area, over the margin toward the text.
+  expect(normal.cardEnd).toBe(normal.from - 8);
+  expect(full.cardEnd).toBe(full.from - 8);
+});
+
 test.skipIf(!hasDom)('keyboard focus stays with its entry when the ticks merge differently', async () => {
   const el = await render(long(60));
   // 60 entries in 24 ticks: the 21st starts at the 51st entry.
