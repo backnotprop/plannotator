@@ -5,7 +5,8 @@
  * the held status beside it, until it lands, and a reload in this tab puts it back there again. A press of the same
  * words on the same thing is that write again (its annotation id and idempotency key: the outbox answers the entry it
  * has, so the other computer never gets it twice). Other words (or pictures) pressed in the held comment's own box
- * (the box this pane put its words back into: after its `202`, a reload, the file opened again) replace it, while it
+ * (the box this pane put its words back into: after its `202`, a reload, the file opened again; and, after it closed
+ * unpressed, a box that opens holding the words it kept as its draft, until those are emptied) replace it, while it
  * is held or, once it landed, while it is still listed: the same annotation id under a new key, queued behind it. The
  * other computer's annotation write keeps one comment per id (`store.saveAnnotation`, an upsert, as a card's edit
  * always was), and the outbox delivers in order, so one comment lands, with the last words. A press from any other box
@@ -56,41 +57,67 @@ const landedIn = (one: HeldComment, listed: readonly Annotation[]) =>
 const fileOnes = (file: string) => heldComments(file).filter((one) => one.row.on !== undefined);
 const pressEnter = (area: HTMLTextAreaElement) =>
   area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true, composed: true }));
+/**
+ * Own boxes closed unpressed (Escape, a click outside, the file closed), by file, one per thing: the words each held,
+ * which the comment box keeps as its draft. A box of that file that opens holding exactly them is still that comment's own.
+ */
+const leftBoxes = new Map<string, { id: string; on: string; words: string }[]>();
+/** For tests: a reload (this window's memory starts clean). */
+export function forgetLeftBoxes(): void {
+  leftBoxes.clear();
+}
 
 /** The pane's file comments on their way to another computer (AttachmentPane.tsx `save`). */
 export function useHeldFileComments(pane: Pane) {
   const live = useRef(pane);
   live.current = pane;
-  // Each held comment's own box: a comment box this pane opened with a held comment's words (`reopening`: put back
-  // after its 202, a reload, the file opened again), while it is on the page. A box the person opens is never one.
-  const own = useRef(new Map<HTMLTextAreaElement, { id: string; on: string }>());
+  // Each held comment's own box, while it is on the page: a box of this pane's that opens with a held comment's words
+  // because the pane put them back (`reopening`: after its 202, a reload, the file opened again), or with the words an
+  // own box kept as it closed unpressed (`leftBoxes`). Any other box the person opens is never one.
+  const own = useRef(new Map<HTMLTextAreaElement, { id: string; on: string; file: string }>());
   const bound = useRef(new WeakSet<FileCommentDraft>());
-  const watching = useRef<MutationObserver | null>(null);
-  const bind = () => {
-    const p = live.current;
-    const held = fileOnes(p.file).filter((one) => !isEdit(one));
-    if (held.length === 0) return stopWatch();
-    for (const { draft } of p.reopening.current) {
-      const one = draft.kind === 'comment' && !bound.current.has(draft) ? held.find((kept) => draftIs(draft, kept.row)) : undefined;
-      if (!one || draft.kind !== 'comment') continue;
-      const words = (draft.annotation.text ?? '').trim();
-      const area = [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].find((box) => !own.current.has(box) && box.value.trim() === words);
-      if (!area) continue;
-      own.current.set(area, { id: one.annotation.id, on: one.row.on! });
-      bound.current.add(draft);
+  /** Own boxes gone from the page unpressed (all of them: the pane goes) leave their words in `leftBoxes`; empty ones nothing. */
+  const closed = (all = false) => {
+    for (const [area, of] of own.current) {
+      if (area.isConnected && !all) continue;
+      own.current.delete(area);
+      const words = area.value.trim();
+      const rest = (leftBoxes.get(of.file) ?? []).filter((one) => one.on !== of.on);
+      leftBoxes.set(of.file, words === '' ? rest : [...rest, { id: of.id, on: of.on, words }]);
     }
   };
-  // The box mounts a render after the pane asks for it: watched only while the file has held comments.
-  const watch = () => {
-    if (watching.current || typeof MutationObserver === 'undefined') return;
-    watching.current = new MutationObserver(bind);
-    watching.current.observe(document.body, { childList: true, subtree: true });
+  // Bound as it takes focus (it focuses itself as it opens; no typing without it), once the pane has claimed it.
+  const take = (area: HTMLTextAreaElement) => {
+    const p = live.current;
+    if (own.current.has(area) || !area.matches('[data-comment-popover] textarea') || !p.ownsBox(area)) return;
+    closed();
+    const words = area.value.trim();
+    const held = fileOnes(p.file).filter((one) => !isEdit(one));
+    if (words === '' || (held.length === 0 && !leftBoxes.has(p.file))) return;
+    let of: { id: string; on: string } | undefined;
+    for (const { draft } of p.reopening.current) {
+      const one = draft.kind === 'comment' && !bound.current.has(draft) && (draft.annotation.text ?? '').trim() === words ? held.find((kept) => draftIs(draft, kept.row)) : undefined;
+      if (!one) continue;
+      bound.current.add(draft);
+      of = { id: one.annotation.id, on: one.row.on! };
+      break;
+    }
+    of ??= leftBoxes.get(p.file)?.find((one) => one.words === words && (held.some((kept) => kept.annotation.id === one.id) || p.listed.some((listed) => listed.id === one.id)));
+    if (!of) return;
+    const { id, on } = of;
+    leftBoxes.set(p.file, (leftBoxes.get(p.file) ?? []).filter((one) => one.on !== on));
+    own.current.set(area, { id, on, file: p.file });
   };
-  const stopWatch = () => {
-    watching.current?.disconnect();
-    watching.current = null;
-  };
-  useEffect(() => stopWatch, []);
+  useEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLTextAreaElement) take(event.target);
+    };
+    document.addEventListener('focusin', onFocus);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      closed(true);
+    };
+  }, []);
   // Presses in order, and the latest whose answer was listed, by annotation id.
   const presses = useRef({ next: 0, listed: new Map<string, number>() });
   // Landed: a box still holding exactly it closes (its words are the listed comment now), and its mark is drawn.
@@ -107,10 +134,17 @@ export function useHeldFileComments(pane: Pane) {
         const caught: FileCommentDraft[] = [];
         p.capturing.current = caught;
         try {
-          for (const area of boxesOf(p, landed)) if (area.value.trim() === landed.row.text.trim()) pressEnter(area);
+          for (const area of boxesOf(p, landed)) {
+            if (area.value.trim() !== landed.row.text.trim()) continue;
+            own.current.delete(area);
+            pressEnter(area);
+          }
         } finally {
           p.capturing.current = null;
         }
+        // An own box closed holding exactly it is spent too (as one open is pressed above).
+        const left = leftBoxes.get(file);
+        if (left) leftBoxes.set(file, left.filter((one) => !(one.id === landed.annotation.id && one.words === landed.row.text.trim())));
         // The mark each closed box's "save" drew goes; a box on something else with the same words opens again.
         for (const draft of caught) if (draft.kind === 'comment') p.viewer.current?.removeHighlight(draft.annotation.id);
         const other = caught.filter((draft) => draft.kind !== 'row' && !draftIs(draft, landed.row));
@@ -136,9 +170,12 @@ export function useHeldFileComments(pane: Pane) {
       const press = presses.current.next++;
       const held = fileOnes(p.file).filter((one) => one.row.on === on);
       const same = held.filter((one) => one.row.text.trim() === text.trim() && (pictures(annotation) === '' || pictures(annotation) === pictures(one.annotation))).pop();
-      for (const area of own.current.keys()) if (!area.isConnected) own.current.delete(area);
-      // The press came from a held comment's own box: the one on the page that holds exactly the pressed words.
-      const box = [...own.current].find(([area, of]) => of.on === on && area.value.trim() === text.trim())?.[1];
+      closed();
+      // The press came from a held comment's own box: the pane's one on the page that holds exactly the pressed words.
+      const pressed = [...own.current].find(([one, of]) => of.on === on && one.value.trim() === text.trim() && p.ownsBox(one));
+      const box = pressed?.[1];
+      // Pressed: it is spent (its words, once held, come back in a new own box).
+      if (pressed) own.current.delete(pressed[0]);
       const mine = box && (held.some((one) => one.annotation.id === box.id) || p.listed.some((one) => one.id === box.id)) ? box.id : undefined;
       const id = mine ?? annotation.id;
       const sent = same?.annotation ?? (id === annotation.id ? annotation : { ...annotation, id });
@@ -181,14 +218,12 @@ export function useHeldFileComments(pane: Pane) {
       const one = heldComments(p.file).find((kept) => kept.key === sent.save!.key);
       if (!one) return then;
       if (!isEdit(one)) p.viewer.current?.removeHighlight(one.annotation.id);
-      watch();
       p.putBack([draftOf(one)], true);
       return then;
     },
     /** A file opening: what waits for it, and its held comments the box held as the window reloaded (or the file closed unseen). */
     withHeld(file: string, drafts: FileCommentDraft[]): FileCommentDraft[] {
       const held = fileOnes(file).filter((one) => one.boxed && !landedIn(one, live.current.listed) && !drafts.some((draft) => draft.kind !== 'row' && draftIs(draft, one.row)));
-      if (fileOnes(file).length > 0) watch();
       return [...drafts, ...held.map(draftOf)];
     },
   };

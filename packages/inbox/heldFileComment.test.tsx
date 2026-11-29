@@ -30,6 +30,7 @@ import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { attachmentSequence } from './stepping';
 import { clearFileDrafts, fileDraftKey } from './fileCommentDrafts';
 import { clearHeldComments, forgetHeldCommentsInMemory, heldComments } from './heldComments';
+import { forgetLeftBoxes } from './heldFileComment';
 import { publishWindowOutbox } from './windowOutbox';
 
 const hasDom = typeof document !== 'undefined';
@@ -229,6 +230,7 @@ afterEach(async () => {
   resetMachineRoutes();
   clearFileDrafts();
   clearHeldComments();
+  forgetLeftBoxes();
 });
 
 const noop = (): void => {};
@@ -303,6 +305,7 @@ async function reload() {
   root = null;
   clearFileDrafts();
   forgetHeldCommentsInMemory();
+  forgetLeftBoxes();
   resetMachineRoutes();
   await mount();
 }
@@ -334,6 +337,8 @@ async function refuseAll() {
 const popoverBox = () => document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea');
 async function type(area: HTMLTextAreaElement, words: string) {
   await act(async () => {
+    // A person types into a comment box once it has focus (it focuses itself as it opens).
+    if (area.closest('[data-comment-popover]') && document.activeElement !== area) area.focus();
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, words);
     area.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -863,11 +868,19 @@ async function holdGlobal(words: string) {
   await press(popoverBox()!);
   await waitFor(() => expect(popoverBox()?.value).toBe(words));
 }
+/** The closed box's kept words, opened again (`open`) and emptied by the person: the next box there is a fresh one. */
+async function emptyKept(open: () => Promise<void>, kept: string) {
+  await open();
+  expect(popoverBox()!.value).toBe(kept);
+  await type(popoverBox()!, '');
+  await closeBox();
+}
 
-test.skipIf(!hasDom)('file-level comment held, its box closed, then a new file-level comment: a comment of its own, and both land', async () => {
+test.skipIf(!hasDom)('file-level comment held, its box closed and its kept words emptied, then a new file-level comment: a comment of its own, and both land', async () => {
   await mount();
   await holdGlobal(WORDS);
   await closeBox();
+  await emptyKept(openGlobal, WORDS);
   await holdGlobal(OTHER);
   expect(posts.length).toBe(2);
   expect(idOf(1)).not.toBe(idOf(0));
@@ -878,7 +891,7 @@ test.skipIf(!hasDom)('file-level comment held, its box closed, then a new file-l
   await waitFor(() => expect(listedCards(WORDS) + listedCards(OTHER)).toBe(2));
 });
 
-test.skipIf(!hasDom)('a comment on selected words held, its box closed, then a new comment on the same words: a comment of its own, and both land', async () => {
+test.skipIf(!hasDom)('a comment on selected words held, its box closed and its kept words emptied, then a new comment on the same words: a comment of its own, and both land', async () => {
   const phrase = 'Partial refunds stay out of v1.';
   await mount();
   await commentOnPhrase(phrase);
@@ -886,6 +899,7 @@ test.skipIf(!hasDom)('a comment on selected words held, its box closed, then a n
   await press(popoverBox()!);
   await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
   await closeBox();
+  await emptyKept(() => commentOnPhrase(phrase), WORDS);
   await commentOnPhrase(phrase);
   await type(popoverBox()!, OTHER);
   await press(popoverBox()!);
@@ -898,12 +912,13 @@ test.skipIf(!hasDom)('a comment on selected words held, its box closed, then a n
   expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
 });
 
-test.skipIf(!hasDom)('file-level comment held, a reload, its box closed, then a new file-level comment: a comment of its own, and both land', async () => {
+test.skipIf(!hasDom)('file-level comment held, a reload, its box closed and its kept words emptied, then a new file-level comment: a comment of its own, and both land', async () => {
   await mount();
   await holdGlobal(WORDS);
   await reload();
   await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
   await closeBox();
+  await emptyKept(openGlobal, WORDS);
   await holdGlobal(OTHER);
   expect(posts.length).toBe(2);
   expect(idOf(1)).not.toBe(idOf(0));
@@ -912,10 +927,11 @@ test.skipIf(!hasDom)('file-level comment held, a reload, its box closed, then a 
   expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
 });
 
-test.skipIf(!hasDom)('file-level comment held, its box closed, a new box open with other words as it lands: their press is a new comment, the landed one stays', async () => {
+test.skipIf(!hasDom)('file-level comment held, its box closed and its kept words emptied, a new box open with other words as it lands: their press is a new comment, the landed one stays', async () => {
   await mount();
   await holdGlobal(WORDS);
   await closeBox();
+  await emptyKept(openGlobal, WORDS);
   await openGlobal();
   await type(popoverBox()!, OTHER);
   await landAll();
@@ -964,6 +980,61 @@ test.skipIf(!hasDom)('file-level comment held, other words pressed in its box an
   await waitFor(() => expect(host!.querySelector('.ib-view-error')).not.toBeNull());
   await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
   expect(posts.length).toBe(2);
+});
+
+test.skipIf(!hasDom)('file-level comment held, its box closed, Global comment again: the box shows it and is still its own, so other words pressed there replace it and one comment lands', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await closeBox();
+  await openGlobal();
+  expect(popoverBox()!.value).toBe(WORDS);
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+});
+
+/** Other words typed in the held comment's box, closed unpressed, the file closed and opened: the box shows them. */
+async function changedClosedReopened() {
+  await holdGlobal(WORDS);
+  await type(popoverBox()!, OTHER);
+  await closeBox();
+  await closeAndOpen();
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  await waitFor(() => expect(document.activeElement).toBe(popoverBox()));
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+}
+
+test.skipIf(!hasDom)('other words typed in a held comment\'s box, closed unpressed, the file closed and opened: the box shows them, is its own, and their press replaces it', async () => {
+  await mount();
+  await changedClosedReopened();
+});
+
+test.skipIf(!hasDom)('threads side by side: another pane never takes this pane\'s box as its held comment\'s own', async () => {
+  // The same file open in a pane beside it, there first (so it hears each focus first).
+  if (linked) rememberMachine([M1, DOC.id, ...laptopStore.keys()], LAPTOP_ID);
+  const beside = document.createElement('div');
+  beside.className = 'pn-inbox';
+  document.body.appendChild(beside);
+  const besideRoot = createRoot(beside);
+  await act(async () => besideRoot.render(<Pane />));
+  try {
+    await mount();
+    await changedClosedReopened();
+  } finally {
+    await act(async () => besideRoot.unmount());
+    beside.remove();
+  }
 });
 
 const EIGHT = 'Make it eight for big accounts.';
