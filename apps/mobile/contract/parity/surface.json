@@ -239,6 +239,7 @@
       "/api/inbox/control/machines/link",
       "/api/inbox/control/machines/offer",
       "/api/inbox/control/machines/unlink",
+      "/api/inbox/control/session-off",
       "/api/inbox/control/show",
       "/api/inbox/control/stop",
       "/api/inbox/control/tailscale",
