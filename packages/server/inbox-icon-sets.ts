@@ -8,6 +8,13 @@
  *   GET  /api/inbox/icon-sets/<set>?credits=1   its credits file, as sandboxed plain text (game-icons.net's)
  *   GET  /api/inbox/icon-sets/<set>/<icon>      one icon, with the uploads' sandboxed image headers
  *   POST /api/inbox/icon-sets  `{ get: <set> }`  download a fetchable set into the data folder (resumes a stopped one)
+ *   POST /api/inbox/icon-sets  `{ random: <set>, not?: <icon> }`  a random icon of it, fetched alone when not kept:
+ *                                                `{ face, name, set }`; `502 icon_set_unreachable` when it cannot be
+ *   GET  …/icon-sets?remote=1&again=1           the pointer read now even after a failed read (Try again); any list
+ *                                                answer says `unreachable: <host>` while the last read failed
+ *
+ * An icon of a fetched set that is not kept here is fetched by itself the first time it is asked for (a face picked
+ * on a linked computer draws on this one too; inbox-icon-set-fetch.ts `one`), and a 404 when it cannot be.
  *
  * A face names an icon as `set:<set>/<icon>` in agent-faces.json; the window draws it from the icon's address, as an
  * `<img>` (pixel art, nearest-neighbour at whole multiples) or as a CSS mask in the text colour (one-colour sets), and
@@ -131,6 +138,13 @@ export function createInboxIconSets(options: {
     if (req.method === "POST" && path === INBOX_ICON_SETS_PATH) {
       const body = await options.readBody(req);
       if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      if (typeof body.random === "string") {
+        // "A Pokémon" in the face picker: a random icon of the set, fetched by itself first when it is not kept here.
+        const picked = await fetcher.random(body.random, typeof body.not === "string" ? body.not : undefined);
+        if (!picked) return json({ error: "No such set.", code: "no_set" }, 404);
+        if ("unreachable" in picked) return json({ error: "Couldn't reach the icons.", code: "icon_set_unreachable" }, 502);
+        return json(picked);
+      }
       if (typeof body.get !== "string") throw new InboxError("validation_error", "get: a set's id.", { field: "get" });
       const set = await fetcher.get(body.get);
       if (!set) return json({ error: "No such set.", code: "no_set" }, 404);
@@ -140,8 +154,9 @@ export function createInboxIconSets(options: {
     if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
     const rest = path.slice(INBOX_ICON_SETS_PATH.length + 1);
     if (path === INBOX_ICON_SETS_PATH) {
-      const fetched = await fetcher.list(url.searchParams.get("remote") === "1");
-      return json({ sets: [...(await builtIn.list()), ...fetched] });
+      const fetched = await fetcher.list(url.searchParams.get("remote") === "1", url.searchParams.get("again") === "1");
+      const unreachable = fetcher.unreachable();
+      return json({ sets: [...(await builtIn.list()), ...fetched], ...(unreachable ? { unreachable } : {}) });
     }
     const [set = "", icon, extra] = rest.split("/");
     if (extra !== undefined) return notFound();
@@ -157,7 +172,8 @@ export function createInboxIconSets(options: {
       const listing = isBuiltIn ? await builtIn.listing(set) : fetcher.listing(set);
       return listing ? json(listing) : json({ error: "No such set.", code: "no_set" }, 404);
     }
-    const picture = isBuiltIn ? await builtIn.read(set, icon) : fetcher.read(set, icon);
+    // A fetched set's icon not kept here yet (a face picked on a linked computer): fetched by itself, then served.
+    const picture = isBuiltIn ? await builtIn.read(set, icon) : (fetcher.read(set, icon) ?? ((await fetcher.one(set, icon)) ? fetcher.read(set, icon) : null));
     if (!picture) return notFound();
     // A built-in set can change with a release under the same address: a day, not forever.
     const headers = { ...agentIconHeaders(picture.type), "cache-control": "private, max-age=86400" };
