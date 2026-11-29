@@ -347,6 +347,17 @@ test.skipIf(!hasDom)('the paperclip after the pencil; a pick, a paste and a drop
   expect(card.querySelector('[data-markup-picture]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a picture chosen with the paperclip and no words: Comment makes the comment with just the picture', async () => {
+  await render(<Harness attachment={shot} />);
+  await choose(clipInput()!, [picture('legend.png')]);
+  await act(async () => $<HTMLButtonElement>('[data-image-comment-save]')!.click());
+  await settle();
+  expect(saved()).toHaveLength(1);
+  expect(saved()[0]).toMatchObject({ text: '', images: [{ path: `${uploaded[0]!.upload_id}/legend.png`, name: 'legend' }] });
+  expect(tiles()).toHaveLength(0);
+  expect($(`[data-annotation-id="${saved()[0]!.id}"] img[src*="${uploaded[0]!.upload_id}"]`)).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('a comment of pictures alone shows them on its card and never lays one over the image; a drawing beside them still does', async () => {
   const UPL = 'upl_01JD2Q9V8Y6K3M4N5P7R8S9T0A';
   const added = { path: `${UPL}/legend.png`, name: 'legend' };

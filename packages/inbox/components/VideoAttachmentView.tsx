@@ -323,7 +323,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   useEffect(() => heldRow.typed({ text, markup, time: pinned, files: files.kept() }));
 
   const shownTime = pinned ?? current;
-  const canSave = !saving && !files.uploading && (text.trim() !== '' || markup !== null || files.ready > 0);
+  // A drawing the ✓ added lights it with no words: pressed, the comment is made with just the drawing.
+  const canSave = !saving && !files.uploading && (kept !== null || text.trim() !== '' || markup !== null || files.ready > 0);
 
   /** Take the added drawing out of the reply (its × or the toast's Undo). */
   const removeKept = (id: string) => {
@@ -369,9 +370,14 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (!canSave) return;
     // A note: onto the drawing the ✓ added, the same comment at the same moment.
     if (kept && keptNow) {
+      const added = files.images();
+      // Nothing to add: the ✓ already made the comment, just the drawing; the row is done with it.
+      if (text.trim() === '' && !markup && added.length === 0) {
+        reset();
+        return;
+      }
       setSaving(true);
       // (A redraw whose save failed waits as `markup`: it goes with the note.)
-      const added = files.images();
       const images = [...(markup ? [markup, ...addedToComment(keptNow)] : (keptNow.images ?? [])), ...added];
       const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, text), ...(markup || added.length > 0 ? { images } : {}) } as Annotation);
       setSaving(false);
@@ -530,7 +536,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       )}
       <FullScreenCommentBin />
       <button type="button" className="ib-btn ib-pri ib-csave" onClick={() => void submit()} disabled={!canSave} data-video-comment-save="">
-        {kept ? 'Add note' : 'Comment'}
+        Comment
       </button>
       {files.drop?.cover}
     </div>
