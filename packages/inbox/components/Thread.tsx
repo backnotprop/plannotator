@@ -133,7 +133,6 @@ import { ReaskNote } from './ReaskNote';
 import { CombineLeftNote, ShipNote, TidyNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
 import { ChangedNotice, StaleGuard, replacedBy, replacementOf, type JumpTarget } from './ReplacedQuestion';
-import type { ComposerCommand } from './ComposerField';
 import { ReplyBox } from './reply/ReplyBox';
 import { replyVoiceParts } from './reply/replyVoice';
 import { SEND_MAY_NOT_HAVE_GONE, sendFailure, UPLOADING_LINE } from '../sendFailure';
@@ -171,7 +170,7 @@ import {
   type TagOption,
 } from '../tags';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
-import { TAG_TOKEN_CLASS, ThreadSkillFilter } from './ComposerField';
+import { TAG_TOKEN_CLASS, ThreadSkillFilter, type ComposerCommand } from './ComposerField';
 import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
@@ -211,7 +210,7 @@ import { sentActionsOf } from '../thread/sentActions';
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, type FoldState } from '../thread/helpers';
-import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT } from '../thread/replyBox';
+import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
@@ -225,13 +224,12 @@ import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 
-export { AckPill, MessageBody };
-export { routeSendAnnotations, sendTargetsOf, type SendTarget };
+export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter }: ThreadPaneProps) {
+export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, readPending = false, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -1025,9 +1023,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     .join(' ');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids, on purpose
   const personMessageIds = useMemo(() => new Set(personIdsKey ? personIdsKey.split(' ') : []), [personIdsKey]);
-  // Code review: `/review-recheck` is offered (and matched at Send) only once a review happened in this thread.
-  const reviewHappened = useMemo(() => inboxThreadHadReview(thread.messages), [thread.messages]);
-  const skillFilter = useMemo(() => inboxSkillFilter(reviewHappened), [reviewHappened]);
+  // Code review: `/review-recheck` is offered (and matched at Send) only once a review happened in this thread; `/canvas` only where + → Canvas is.
+  const reviewHappened = useMemo(() => inboxThreadHadReview(thread.messages), [thread.messages]), canvasHere = onOpenCanvas !== null;
+  const skillFilter = useMemo(() => inboxSkillFilter(reviewHappened, canvasHere), [reviewHappened, canvasHere]);
   // Each review's outcome: the person's latest verdict reply on it.
   const reviewOutcomes = useMemo(() => reviewOutcomesOf(thread.messages), [thread.messages]);
 
@@ -3253,7 +3251,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         const { target, own } = part;
         const last = index === parts.length - 1;
         const annotationsFeedback = own.length > 0 ? await buildFeedback(own) : '';
-        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter);
+        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter, thread.thread_id);
         const feedback = withSkillsBlock(annotationsFeedback, skills);
         // The agents tagged anywhere in this Send ride the last reply (a tag in a file comment sends the whole reply).
         const tags = sendTags.get(part.key) ?? [];
@@ -3267,7 +3265,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           ...(feedback ? { feedback } : {}),
           ...(own.length > 0 ? { annotation_ids: own.map((r) => r.id) } : {}),
           // From the floating box, the file on screen rides the reply that carries the words (the server drops it when a comment on that file already names it).
-          ...(last && options.stayFull && file && fileAttachment ? { viewing: replyViewingOf(fileAttachment, file, current.messages) } : {}),
+          ...(last && options.stayFull && file && fileAttachment ? { viewing: replyViewingOf(fileAttachment, file, current.messages) } : {}), ...(last ? canvasReply.sketch() : {}), // and from the thread's canvas, what the agent reads of it
           // The pasted files ride the reply that carries the words, as attachments.
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
@@ -4238,6 +4236,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         : undefined,
     [onSideWords, replyText],
   );
+  const canvasReply = useCanvasReply(replyFiles, sending, () => pressSend(), onReplyPartOutcome, replyPart, onReplyPartTaken, (words) => (boxRef.current.open || openBox(), changeReply(words), setError(null), [...replyFiles.files.map((f) => f.name), ...draftFilesWithMine(replyDraft.draft?.files ?? []).map((f) => f.name)])); // the canvas's part: its words in place of the box's, then its files, sketch and own Send
 
   // Mark read: pressed while the thread is marked read, offered while something here waits on the person.
   const readAt = row?.read_at ?? null;
@@ -4393,7 +4392,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
   const textSize = useInboxTextSize();
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, markReadOffered, markUnreadOffered, readAt !== null, backLabel, textSize].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, markReadOffered, markUnreadOffered, readAt !== null, backLabel, textSize].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4506,7 +4505,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
       quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: 'Write a reply. Type / for a skill',
-      askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, draftAnswers, draftActions, replySkip, dropped: dropped.length,
+      askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers, draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
     },
@@ -4630,7 +4629,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 review={pullReview}
               />
             )}
-            {artifactsButton && (
+            {sketchHeader}{artifactsButton && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
