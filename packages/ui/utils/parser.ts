@@ -1173,6 +1173,13 @@ export const elementIdentityForAskAI = (targets: readonly AskAIElementTarget[] |
 };
 
 /**
+ * A comment's words as the export quotes them. A comment that is only a
+ * picture has none: no empty `> ` line, its pictures follow the heading.
+ */
+const commentQuoteLine = (text: unknown): string =>
+  typeof text === 'string' && text.trim() !== '' ? `> ${text}\n` : '';
+
+/**
  * One annotation rendered as a standalone feedback entry (no number, no
  * document heading), for hosts that surface a single annotation to an agent.
  * The body is the same shape the full export emits for the entry, including
@@ -1193,7 +1200,7 @@ export const exportAnnotationEntry = (ann: any, opts: ElementContextExportOption
       output += `Remove this\n\`\`\`\n${ann.originalText}\n\`\`\`\n`;
       break;
     case 'GLOBAL_COMMENT':
-      output += `General feedback\n> ${ann.text}\n`;
+      output += `General feedback\n${commentQuoteLine(ann.text)}`;
       break;
     default:
       if (ann?.isQuickLabel) {
@@ -1202,7 +1209,7 @@ export const exportAnnotationEntry = (ann: any, opts: ElementContextExportOption
         if (region) output += imageRegionExportLines(region);
         output += quickLabelTipLine(ann);
       } else {
-        output += `${commentHeadingLine(ann)}\n${diagramLocationExportLine(ann)}> ${ann?.text ?? ''}\n`;
+        output += `${commentHeadingLine(ann)}\n${diagramLocationExportLine(ann)}${commentQuoteLine(ann?.text)}`;
       }
   }
   const resolvedOpts: ElementContextExportOptions = {
@@ -1558,13 +1565,13 @@ const renderAnnotationEntries = (
         } else {
           output += `${commentHeadingLine(ann)}\n`;
           output += diagramLocationExportLine(ann);
-          output += `> ${ann.text}\n`;
+          output += commentQuoteLine(ann.text);
         }
         break;
 
       case 'GLOBAL_COMMENT':
         output += `General feedback about the ${subject}\n`;
-        output += `> ${ann.text}\n`;
+        output += commentQuoteLine(ann.text);
         break;
     }
 
