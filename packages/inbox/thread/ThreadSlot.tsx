@@ -3,7 +3,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { useThreadCanvas } from '../canvas/useThreadCanvas';
 import { closeByPerson } from '../app/focus';
 import { openedFromWall } from '../app/wallReturn';
-import { writeRoute } from '../app/writeRoute';
+import { topicTreeRouteProps, writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
 import { ThreadPane } from '../components/Thread';
@@ -239,10 +239,10 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           fullExitFile={fullExitFile(window.history.state)}
           onOpenGuide={(messageId, at) => go({ ...route, guide: messageId, ...(at ? { guideAt: at } : {}) })}
           artifacts={route.artifacts === true}
-          onArtifacts={(open) => (open ? go({ ...routeRef.current, artifacts: true, links: false, msg: null }) : close({ ...routeRef.current, artifacts: false, links: false }))}
+          onArtifacts={(open) => (open ? go({ ...routeRef.current, artifacts: true, links: false, topicTree: false, topicView: undefined, msg: null }) : close({ ...routeRef.current, artifacts: false, links: false }))}
           links={route.artifacts === true && route.links === true}
-          // Between the view's two sides: the same screen, so Back still returns to the thread.
           onLinks={(on) => writeRoute({ ...routeRef.current, links: on }, { replace: true })}
+          {...topicTreeRouteProps(routeRef, go, close)}
           // Decision mode's one way in (thread only): from two of this thread's decisions up, and not while a
           // sitting is tucked into its pill (the pill's Resume is the way back to it).
           decide={host.decideInThread(thread.thread_id)}

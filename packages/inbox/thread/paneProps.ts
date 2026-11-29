@@ -13,6 +13,7 @@ import type { StepsSubscribe } from '../steps/useThreadSteps';
 import type { Signal } from '../signal';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import type { TopicViewMode } from '../topicTree/model';
 
 export interface ThreadPaneProps {
   inReviews?: boolean;
@@ -111,6 +112,10 @@ export interface ThreadPaneProps {
   onArtifacts?: (open: boolean) => void;
   links?: boolean;
   onLinks?: (on: boolean) => void;
+  topicTree?: boolean;
+  onTopicTree?: (open: boolean) => void;
+  topicView?: TopicViewMode;
+  onTopicView?: (view: TopicViewMode) => void;
   decide?: OpenQuestionsDecide | null;
   run?: InboxRun | null;
   attachCommand?: string | null;
