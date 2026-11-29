@@ -44,6 +44,7 @@
     "components/HtmlSurfaceControls.tsx",
     "components/html-viewer/index.ts",
     "components/chat/index.ts",
+    "components/comments/index.ts",
     "hooks/useHtmlRefresh.ts",
     "shortcuts/index.ts",
     "utils/inputMethod.ts",

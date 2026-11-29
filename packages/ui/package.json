@@ -17,6 +17,8 @@
     "./components/chat": "./components/chat/index.ts",
     "./components/frame": "./components/frame/index.ts",
     "./frame.css": "./components/frame/frame.css",
+    "./components/comments": "./components/comments/index.ts",
+    "./comments.css": "./components/comments/comments.css",
     "./components/diagram": "./components/diagram/index.ts",
     "./components/diagramLanguages": "./components/diagramLanguages.ts",
     "./components/diagram/*": "./components/diagram/*.tsx",

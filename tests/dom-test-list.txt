@@ -1019,3 +1019,6 @@ packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
 packages/inbox/heldControls.test.tsx
 packages/inbox/heldTakeBack.test.tsx
+packages/ui/components/comments/commentsView.dom.test.tsx
+packages/ui/components/comments/CommentsBeside.dom.test.tsx
+packages/ui/components/comments/CommentsViewControl.dom.test.tsx
