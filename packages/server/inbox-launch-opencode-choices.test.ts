@@ -208,6 +208,22 @@ describe("OpenCode's model list reaches the picker", () => {
     expect(existsSync(join(t.dataDir, "inbox", "launch")) ? readdirSync(join(t.dataDir, "inbox", "launch")) : []).toEqual([]);
   }, 30_000);
 
+  test("a list file an earlier Inbox left behind (it quit during a read) is removed by the first read; the folder's other files stay", async () => {
+    const t = setup(zen);
+    const dir = join(t.dataDir, "inbox", "launch");
+    mkdirSync(dir, { recursive: true });
+    const leftover = join(dir, ".opencode-list-2147483646-0123456789ab.tmp");
+    const kept = join(dir, "last-choice.json");
+    const old = new Date(Date.now() - 60 * 60_000);
+    for (const at of [leftover, kept]) {
+      writeFileSync(at, "{}");
+      utimesSync(at, old, old);
+    }
+    expect((await t.host.available()).ok).toBe(true);
+    expect((await t.host.choices())!.models).toEqual(["opencode/big-pickle", "opencode/flint-40b-free"]);
+    expect(readdirSync(dir)).toEqual(["last-choice.json"]);
+  });
+
   test("a provider the person adds to OpenCode's config after the first read shows on the next read", async () => {
     const t = setup(zen);
     expect((await t.host.available()).ok).toBe(true);

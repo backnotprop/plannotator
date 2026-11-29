@@ -14,6 +14,7 @@ import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { launchNoteText, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
+import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
 import { loginEnvCredentials, redactSecrets } from "./inbox-secrets";
 import { openCodeConfigFiles } from "./inbox-restart";
 
@@ -688,11 +689,16 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
    * the Inbox's launch folder (removed once read): a long list written just before OpenCode exits can lose its end
    * through a pipe. Null when it could not run.
    */
+  let listSwept = false;
   const listRead = (e: AgentEnvironment, bin: string, route: string, env: LaunchEnv): Promise<AgentRunResult | null> => {
     let stdoutFile: string | undefined;
     try {
       const dir = join(inboxDir(ctx.dataDir), "launch");
       mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (!listSwept) {
+        listSwept = true;
+        sweepOpenCodeListLeftovers(dir);
+      }
       stdoutFile = join(dir, `.opencode-list-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
     } catch {
       stdoutFile = undefined;
