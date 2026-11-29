@@ -7,10 +7,11 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentEnvironmentFor, liveAgentRunCount } from "./inbox-agents";
+import { type AgentEnvironment, createAgentEnvironmentFor, liveAgentRunCount } from "./inbox-agents";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv } from "./inbox-launch-env";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import { createOpenCodeLaunchHost, openCodeErrorText, openCodeFailedTurnText, openCodeTurnErrorNote } from "./inbox-launch-opencode";
+import { readOpenCodeListsOnServer } from "./inbox-opencode-list-server";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -23,8 +24,9 @@ afterEach(() => {
  * no default; and `serve --port N` (password from OPENCODE_PASSWORD) lists no plugin and no model until its plugins
  * have loaded (300 ms after it starts; `late`: 6 s), then Plannotator's plugin as active and the models. What goes
  * wrong is as the `mode` file says: slow (answers nothing for 8 s), exit (ends with an error), garbage, nodata, empty
- * (an OpenCode with no model), slowdefault (its default takes 8 s). Every call writes the folder it runs in to
- * `calls.log`, so a test sees that none ran in a project; each server writes its pid to `serves.log`. Its models: the
+ * (an OpenCode with no model), slowdefault (its default takes 8 s), ignoreterm (it does not end on SIGTERM). Every call
+ * writes the folder it runs in to `calls.log`, so a test sees that none ran in a project; each server writes its pid and
+ * start time to `serves.log`, and its end on SIGTERM to `ended.log`. Its models: the
  * state file's, then each model of each provider in the config named by OPENCODE_CONFIG (as OpenCode adds a file the
  * person points it at). Entries carry the fields a real model has (name, cost, limit, capabilities), so a big catalog
  * is as big as it is in OpenCode.
@@ -43,7 +45,7 @@ if (args.includes("--standalone") && args.includes("api")) {
   process.exit(0);
 }
 if (args[0] !== "serve") process.exit(1);
-fs.appendFileSync(here("serves.log"), JSON.stringify({ pid: process.pid, cwd: process.cwd() }) + "\n");
+fs.appendFileSync(here("serves.log"), JSON.stringify({ pid: process.pid, cwd: process.cwd(), at: Date.now() }) + "\n");
 fs.writeFileSync(here("env-names.json"), JSON.stringify(Object.keys(process.env)));
 fs.writeFileSync(here("server-password"), process.env.OPENCODE_SERVER_PASSWORD || "");
 if (mode === "exit") { process.stderr.write("Error: provider config at /home/someone/.config/opencode/secret.json is broken\n"); process.exit(1); }
@@ -86,7 +88,12 @@ const server = http.createServer((req, res) => {
   });
   return send(200, { location: { directory: process.cwd() }, data: listed.map(entry) });
 });
-process.on("SIGTERM", () => process.exit(0));
+// As OpenCode does, it ends on SIGTERM, and says when in ended.log (ignoreterm: one that does not end on it).
+process.on("SIGTERM", () => {
+  if (mode === "ignoreterm") return;
+  fs.appendFileSync(here("ended.log"), JSON.stringify({ pid: process.pid, at: Date.now() }) + "\n");
+  process.exit(0);
+});
 if (mode === "slow") setTimeout(() => server.listen(port, "127.0.0.1"), 8000);
 else server.listen(port, "127.0.0.1");
 `;
@@ -115,15 +122,18 @@ function setup(
     defaultModel = next;
     write();
   };
-  const mode = (next: "good" | "slow" | "exit" | "garbage" | "nodata" | "empty" | "slowdefault" | "late") => writeFileSync(join(bin, "mode"), next);
-  /** Each `opencode2 serve` the host started: its pid and the folder it ran in. */
-  const serves = () =>
-    existsSync(join(bin, "serves.log"))
-      ? readFileSync(join(bin, "serves.log"), "utf8")
+  const mode = (next: "good" | "slow" | "exit" | "garbage" | "nodata" | "empty" | "slowdefault" | "late" | "ignoreterm") => writeFileSync(join(bin, "mode"), next);
+  const logOf = <T>(name: string): T[] =>
+    existsSync(join(bin, name))
+      ? readFileSync(join(bin, name), "utf8")
           .trim()
           .split("\n")
-          .map((line) => JSON.parse(line) as { pid: number; cwd: string })
+          .map((line) => JSON.parse(line) as T)
       : [];
+  /** Each `opencode2 serve` the host started: its pid, the folder it ran in and when it started. */
+  const serves = () => logOf<{ pid: number; cwd: string; at: number }>("serves.log");
+  /** Each server that ended on SIGTERM, and when. */
+  const ended = () => logOf<{ pid: number; at: number }>("ended.log");
   /** The folders the default was read in, in order. */
   const defaultReads = () => (existsSync(join(bin, "defaults.log")) ? readFileSync(join(bin, "defaults.log"), "utf8").trim().split("\n") : []);
   state(models);
@@ -182,7 +192,13 @@ function setup(
     }
     return dir;
   };
-  return { host, root, home, dataDir, bin, globalConfig, state, setDefault, mode, serves, defaultReads, reads, envNames, serverPassword, calls, project, loginReads: () => loginReads };
+  /** A config change OpenCode's list key sees (its stamp moves): the next read is a new key's. */
+  const changeConfig = (config: Record<string, unknown>) => {
+    writeFileSync(globalConfig, JSON.stringify({ plugins: ["@plannotator/opencode"], ...config }));
+    const later = new Date(Date.now() + 5_000);
+    utimesSync(globalConfig, later, later);
+  };
+  return { host, root, home, dataDir, bin, globalConfig, changeConfig, state, setDefault, mode, serves, ended, defaultReads, reads, envNames, serverPassword, calls, project, loginReads: () => loginReads };
 }
 
 const alive = (pid: number) => {
@@ -221,8 +237,8 @@ describe("OpenCode's model list reaches the picker", () => {
     expect(choices!.models).toHaveLength(zen.length + gateway.length + 1);
   });
 
-  test("a list of megabytes, written at once by an opencode2 that exits as soon as it wrote it, is read whole", async () => {
-    // About 3.5 MB of JSON, then process.exit(0) at once: through a pipe the end of it can be lost.
+  test("a list of megabytes (a catalog of thousands of models) is read whole from OpenCode's server", async () => {
+    // About 3.5 MB of JSON in one answer.
     const catalog = Array.from({ length: 6_000 }, (_, n) => ({ providerID: "gateway", id: `vendor-${n % 40}/model-${n}-instruct` }));
     const t = setup([...zen, ...catalog, local]);
     expect((await t.host.available()).ok).toBe(true);
@@ -230,8 +246,6 @@ describe("OpenCode's model list reaches the picker", () => {
     expect(choices!.unread).toBeUndefined();
     expect(choices!.models).toHaveLength(zen.length + catalog.length + 1);
     expect(choices!.models.at(-1)).toBe("ollama/qwen2.5-coder:32b");
-    // The output went through a file in the Inbox's own launch folder, and the read took it away again.
-    expect(existsSync(join(t.dataDir, "inbox", "launch")) ? readdirSync(join(t.dataDir, "inbox", "launch")) : []).toEqual([]);
   }, 30_000);
 
   test("a list file an earlier Inbox left behind (it quit during a read) is removed by the first read; the folder's other files stay", async () => {
@@ -366,7 +380,7 @@ describe("OpenCode's model list reaches the picker", () => {
 });
 
 describe("OpenCode's default model and why its list could not be read", () => {
-  test("OpenCode's own default is read in the home folder, never waited on; none is read when no folder is named", async () => {
+  test("OpenCode's own default is read in the home folder, beside the lists; none is named when no folder is named", async () => {
     const t = setup([...zen, local], { defaultModel: { providerID: "opencode", id: "big-pickle" } });
     expect((await t.host.available()).ok).toBe(true);
     expect((await t.host.choices())!.default_model).toBeUndefined();
@@ -492,16 +506,18 @@ describe("OpenCode's default model and why its list could not be read", () => {
     expect(t.defaultReads()).toHaveLength(2);
   });
 
-  test("a slow default read never holds the list: the list answers at once, the name comes on a later read", async () => {
+  test("a slow default never holds the list past its short wait: the list answers without it, long before the default would", async () => {
     const t = setup(zen, { defaultModel: { providerID: "opencode", id: "big-pickle" } });
     expect((await t.host.available()).ok).toBe(true);
     t.mode("slowdefault");
     const started = Date.now();
     const choices = await t.host.choices({ defaultIn: null });
-    expect(Date.now() - started).toBeLessThan(3_000);
+    // The default answers after 8 s; the list waits 1 s for it, after a start and plugin load of about 0.5 s here.
+    // 6 s leaves a loaded CI runner room and still fails a list that waited for the default.
+    expect(Date.now() - started).toBeLessThan(6_000);
     expect(choices!.models).toHaveLength(2);
     expect(choices!.default_model).toBeUndefined();
-  });
+  }, 20_000);
 
   test("a config change (a new list key) reads the default again", async () => {
     const t = setup(zen, { defaultModel: { providerID: "opencode", id: "big-pickle" }, noShellRead: true });
@@ -604,6 +620,79 @@ describe("OpenCode's default model and why its list could not be read", () => {
     expect(liveAgentRunCount()).toBe(0);
   }, 20_000);
 
+  test("the Inbox closing also stops a list read still waiting its turn: it starts no OpenCode server", async () => {
+    const t = setup(zen, { noShellRead: true });
+    expect((await t.host.available()).ok).toBe(true);
+    t.mode("slow");
+    const first = t.host.choices();
+    await until(async () => t.serves().length === 1);
+    // A config change: the next list read is a new key's, queued behind the running one.
+    t.changeConfig({ provider: { gateway: {} } });
+    const queued = t.host.choices();
+    await Bun.sleep(200);
+    t.host.close();
+    expect((await first)!.unread).toBe("timeout");
+    expect((await queued)!.unread).toBe("timeout");
+    await Bun.sleep(300);
+    expect(t.serves()).toHaveLength(1);
+    expect(liveAgentRunCount()).toBe(0);
+  }, 20_000);
+
+  test("two list reads asked together run one after the other: never two OpenCode servers at once", async () => {
+    const t = setup(zen, { noShellRead: true });
+    expect((await t.host.available()).ok).toBe(true);
+    const first = t.host.choices();
+    await until(async () => t.serves().length === 1);
+    t.changeConfig({ provider: { gateway: {} } });
+    const second = t.host.choices();
+    expect((await first)!.models).toHaveLength(2);
+    await second;
+    await until(async () => t.ended().length === 2);
+    const [one, two] = t.serves();
+    const oneEnded = t.ended().find((end) => end.pid === one!.pid);
+    expect(oneEnded).toBeDefined();
+    // The second server started only once the first had ended.
+    expect(two!.at).toBeGreaterThanOrEqual(oneEnded!.at);
+  }, 20_000);
+
+  test("OpenCode's server is asked to end (SIGTERM) once read and ends by itself; one that ignores it is killed soon after", async () => {
+    const t = setup(zen, { noShellRead: true });
+    expect((await t.host.available()).ok).toBe(true);
+    expect((await t.host.choices())!.models).toHaveLength(2);
+    const [polite] = t.serves();
+    // It ended on the SIGTERM (its own handler ran), never killed first.
+    expect(t.ended().map((end) => end.pid)).toEqual([polite!.pid]);
+    const u = setup(zen, { noShellRead: true });
+    expect((await u.host.available()).ok).toBe(true);
+    u.mode("ignoreterm");
+    expect((await u.host.choices())!.models).toHaveLength(2);
+    const [stubborn] = u.serves();
+    // The read answers once it is killed, OPENCODE_LIST_TERM_MS after the SIGTERM: gone as soon as it is reaped.
+    await until(async () => !alive(stubborn!.pid), 1_000);
+    expect(u.ended()).toEqual([]);
+    expect(liveAgentRunCount()).toBe(0);
+  }, 20_000);
+
+  test("a list read aborted while its port is being found starts no server", async () => {
+    const runs: string[][] = [];
+    const e: AgentEnvironment = {
+      platform: process.platform,
+      homeDir: tmpdir(),
+      env: {},
+      which: () => null,
+      run: async (argv) => {
+        runs.push([...argv]);
+        return { exitCode: 1, timedOut: false, stdout: "", stderr: "" };
+      },
+    };
+    const stop = new AbortController();
+    const reading = readOpenCodeListsOnServer(e, { bin: "opencode2", cwd: tmpdir(), env: {}, limitMs: 5_000, signal: stop.signal, outputCap: 1024 });
+    // The read is at its first wait now: finding a free port.
+    stop.abort();
+    expect((await reading).models).toEqual({ failed: "timeout" });
+    expect(runs).toEqual([]);
+  });
+
   test("an opencode2 gone since it was found, or one that can't start, says so", async () => {
     const t = setup(zen);
     expect((await t.host.available()).ok).toBe(true);
@@ -684,6 +773,25 @@ describe("a run's output", () => {
     expect(ran.exitCode).toBe(0);
     expect(ran.stdout).toBe("a€b");
   });
+
+  test("a run stopped with termFirstMs gets SIGTERM; one that ignores it is killed once that long has passed, not before", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-run-term-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const e = createAgentEnvironmentFor({ platform: process.platform, homeDir: dir, env: { PATH: "/usr/bin:/bin" } });
+    const ready = join(dir, "ready");
+    writeFileSync(join(dir, "stubborn.cjs"), `process.on("SIGTERM", () => {}); require("fs").writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    const stop = new AbortController();
+    const running = e.run([process.execPath, join(dir, "stubborn.cjs")], { timeoutMs: 20_000, signal: stop.signal, termFirstMs: 300 });
+    await until(async () => existsSync(ready) && readFileSync(ready, "utf8").length > 0);
+    const pid = Number(readFileSync(ready, "utf8"));
+    const stoppedAt = Date.now();
+    stop.abort();
+    expect(await running).toMatchObject({ timedOut: true });
+    const took = Date.now() - stoppedAt;
+    expect(took).toBeGreaterThanOrEqual(250);
+    expect(took).toBeLessThan(2_000);
+    await until(async () => !alive(pid), 1_000);
+  }, 20_000);
 
   test("stdout through a file: the run's answer, and the file is gone after it, a run cut off at its limit too; no file to be made, a pipe", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-run-file-")));

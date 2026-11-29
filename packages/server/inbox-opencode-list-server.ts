@@ -25,6 +25,11 @@ const POLL_MS = 50;
 const REQUEST_MS = 5_000;
 /** The default is a lookup once the lists are there (instant in 2.0.19 and 2.4.2): a slow one never holds the lists. */
 const DEFAULT_MS = 1_000;
+/**
+ * The server is asked to end (SIGTERM to its group) and given this long before what is left is killed (SIGKILL): its
+ * plugins, which now really load, can finish a write. The lists are read by then, so nobody waits on it but the next read.
+ */
+export const OPENCODE_LIST_TERM_MS = 300;
 
 const freePort = () =>
   new Promise<number>((done, fail) => {
@@ -47,8 +52,9 @@ const freePort = () =>
  * then two model reads that agree are taken (a no-model OpenCode: "empty", in about a second). Plugins listed without
  * ours for `OPENCODE_LIST_PLUGIN_GRACE_MS`: the same, as they are.
  *
- * The server runs through `e.run`, in its own process group: killed (the whole group) when the read ends, at
- * `limitMs`, when `signal` aborts (the Inbox closing) and when this process exits. Never left running.
+ * The server runs through `e.run`, in its own process group, ended (the whole group: SIGTERM, then SIGKILL after
+ * `OPENCODE_LIST_TERM_MS`) when the read ends, at `limitMs` and when `signal` aborts (the Inbox closing); killed at once
+ * when this process exits. Never left running. A `signal` aborted before the server starts starts none.
  */
 export async function readOpenCodeListsOnServer(
   e: AgentEnvironment,
@@ -62,6 +68,8 @@ export async function readOpenCodeListsOnServer(
   } catch {
     return unread("not_started");
   }
+  // Aborted while the port was found: no server.
+  if (options.signal?.aborted) return unread("timeout");
   const password = randomBytes(24).toString("base64url");
   const stop = new AbortController();
   const onAbort = () => stop.abort();
@@ -74,6 +82,7 @@ export async function readOpenCodeListsOnServer(
       cwd: options.cwd,
       env: { ...options.env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password },
       cleanEnv: true,
+      termFirstMs: OPENCODE_LIST_TERM_MS,
     })
     .catch((): AgentRunResult => ({ exitCode: 127, timedOut: false, stdout: "", stderr: "" }))
     .then((result) => (ran = result));

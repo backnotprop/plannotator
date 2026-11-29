@@ -691,7 +691,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
    */
   let listSwept = false;
   const listReads = new Set<AbortController>();
+  /** Set by `close`: a read still queued in `oneAtATime` starts no server. */
+  let closed = false;
   const listRead = async (e: AgentEnvironment, bin: string, env: LaunchEnv): Promise<OpenCodeListAnswers> => {
+    if (closed) return { models: { failed: "timeout" }, agents: null, defaultModel: null };
     if (!listSwept) {
       listSwept = true;
       sweepOpenCodeListLeftovers(join(inboxDir(ctx.dataDir), "launch"));
@@ -756,7 +759,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
    * OpenCode's own default (`GET /api/model/default`), read in the HOME folder only, on the same server as the lists
    * (`choiceLists` keeps it for its key): never in a project, whose config and plugins OpenCode would load (a project's
    * own `model` is read as data, `openCodeProjectModel`). One per list key: a new key (a config or sign-in change)
-   * reads it again. Never waited on: undefined while it reads, null after a read that brought none, which is tried
+   * reads it again. Not waited on here (the list read waits up to 1 s for it): undefined while it reads, null after a read that brought none, which is tried
    * again by a read of its own (after the lists: `oneAtATime`) after the list's backoff (15 s, doubled up to 5
    * minutes; a new key starts over).
    */
@@ -814,7 +817,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     // stamps, found with that same env. A provider added or signed in to shows on the next read, with no Inbox restart.
     // `defaultIn`: the folder To names (null: the home folder, as for a scratch folder not made yet); absent, no
     // default is named. A project's own `model` is read from its config files as data (nothing of it runs); else, or
-    // for the home folder, OpenCode's default read in the home folder, beside the list's and never waited on.
+    // for the home folder, OpenCode's default read in the home folder, on the list read's server (a second at most).
     async choices(options: { defaultIn?: string | null } = {}) {
       if (choiceKey === null) return choiceLists(null);
       const key = choiceKey;
@@ -976,6 +979,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     },
 
     close() {
+      closed = true;
       for (const read of listReads) read.abort();
       for (const mark of spawning.values()) mark.cancel = "stop";
       for (const s of new Set([...procs.values(), ...serving])) {
