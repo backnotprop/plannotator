@@ -30,7 +30,7 @@ import { applyOps, mermaidTexts, RefError, resolveThing } from "@plannotator/sha
 import { canvasReadCommand } from "@plannotator/shared/inbox/canvas/command";
 import { mergeSave, sameAuthor, sinceLines, undoneLine, type CanvasAuthor, type CanvasLogEntry, type CanvasUndone } from "@plannotator/shared/inbox/canvas/changes";
 import { countWords, lineOf, readThings, thingsOf, type Thing } from "@plannotator/shared/inbox/canvas/reading";
-import { asScene, lookOf, pictureTiles, unionBox, type Box, type CanvasElement, type CanvasScene } from "@plannotator/shared/inbox/canvas/scene";
+import { asScene, besideOf, lookOf, pictureTiles, unionBox, type Box, type CanvasElement, type CanvasScene } from "@plannotator/shared/inbox/canvas/scene";
 import {
   canvasThreads,
   commitCanvas,
@@ -700,7 +700,11 @@ export function createInboxCanvas(options: {
         const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
         const byStored = new Map(stored.elements.map((e) => [e.id, e]));
         // A shape and its label are one thing: what the agent added goes only when neither was touched since.
-        const unitOf = (e: CanvasElement) => (e.type === "text" && e.containerId && added.has(e.containerId) && !byStored.get(e.containerId)?.isDeleted ? e.containerId : e.id);
+        // So are an arrow and the words beside it.
+        const unitOf = (e: CanvasElement) => {
+          const owner = e.type === "text" ? e.containerId || besideOf(e) : null;
+          return owner && added.has(owner) && !byStored.get(owner)?.isDeleted ? owner : e.id;
+        };
         const touchedUnits = new Set<string>();
         for (const e of stored.elements) if (added.has(e.id) && !e.isDeleted && lookOf(e) !== undo.after[e.id]) touchedUnits.add(unitOf(e));
         const elements = stored.elements.map((e) => {

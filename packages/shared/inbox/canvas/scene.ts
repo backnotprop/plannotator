@@ -168,6 +168,17 @@ export function live(scene: CanvasScene): CanvasElement[] {
 }
 
 /**
+ * The arrow a text is the label of without the editor holding it: words beside a short arrow (the editor hides an
+ * arrow under a label it holds, so on a short one nothing would show). The text names its arrow in `customData` and
+ * shares a group with it. Null for any other text.
+ */
+export function besideOf(el: CanvasElement): string | null {
+  if (el.type !== 'text' || el.containerId) return null;
+  const of = el.customData?.labelOf;
+  return typeof of === 'string' && of !== '' ? of : null;
+}
+
+/**
  * A text element's words as they were written. Excalidraw keeps them in `originalText`; its `text` is the same words
  * with the line breaks its own wrapping put in to draw them (a label wraps to its box). Reading, naming and comparing
  * go by the words, never by how they happen to be broken on screen.

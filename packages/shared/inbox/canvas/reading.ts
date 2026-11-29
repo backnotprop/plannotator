@@ -1,4 +1,4 @@
-import { boxContains, boxGap, boxOf, boxesOverlap, centerOf, colorWord, farElements, live, unionBox, wordsOf, type Box, type CanvasElement, type CanvasScene } from './scene';
+import { besideOf, boxContains, boxGap, boxOf, boxesOverlap, centerOf, colorWord, farElements, live, unionBox, wordsOf, type Box, type CanvasElement, type CanvasScene } from './scene';
 
 /**
  * The text reading of a canvas: one line per thing, each opening with an id an
@@ -103,6 +103,15 @@ export function thingsOf(scene: CanvasScene): Thing[] {
   for (const e of els) {
     if (e.type === 'text' && e.containerId && byId.has(e.containerId)) labelOf.set(e.containerId, e);
   }
+  // So is one beside its short arrow, unless the arrow holds a label of its own: then the other is a text by itself.
+  const beside = new Set<string>();
+  for (const e of els) {
+    const of = besideOf(e);
+    if (of && byId.get(of)?.type === 'arrow' && !labelOf.has(of)) {
+      labelOf.set(of, e);
+      beside.add(e.id);
+    }
+  }
 
   const things: Thing[] = [];
   const thingOfElement = new Map<string, Thing>();
@@ -113,7 +122,7 @@ export function thingsOf(scene: CanvasScene): Thing[] {
       strokes.push(e);
       continue;
     }
-    if (e.type === 'text' && e.containerId && byId.has(e.containerId)) continue;
+    if ((e.type === 'text' && e.containerId && byId.has(e.containerId)) || beside.has(e.id)) continue;
     const label = labelOf.get(e.id);
     const kind = kindOf(e);
     const thing: Thing = {

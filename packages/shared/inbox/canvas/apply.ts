@@ -1,5 +1,5 @@
 import { lineOf, thingsOf, type Thing } from './reading';
-import { boxGap as boxGapOf, boxOf, boxesOverlap, centerOf, COLOR_NAMES, unionBox, wordsOf, type Box, type CanvasElement, type CanvasScene } from './scene';
+import { besideOf, boxGap as boxGapOf, boxOf, boxesOverlap, centerOf, COLOR_NAMES, unionBox, wordsOf, type Box, type CanvasElement, type CanvasScene } from './scene';
 
 /**
  * An agent's changes to a canvas, by intent: "add a box right of the gateway",
@@ -670,17 +670,26 @@ function legShown(on: Partial<CanvasElement>, at: [number, number], size: { w: n
   return Math.min(lead(path), lead([...path].reverse()));
 }
 
+interface Routed {
+  on: Partial<CanvasElement>;
+  /** Its words go beside it, in a text of their own: the arrow is too short for the editor to draw them on it. */
+  beside: boolean;
+}
+
 /**
  * An arrow between two things, with room for its words. The editor draws an arrow's label on the arrow's middle and
  * hides the arrow under it, so a label on a short arrow between two close things covers it: what is left is a stub
- * and a loose head. A straight arrow is kept when its label lies on no thing and the arrow shows past it on both sides
- * (`LEG_SHOWN`). Otherwise the arrow bows out to one side, through the nearest free spot that holds the label, far
- * enough that it runs out of the first thing, through its words, and into the second as one line, over no other thing.
+ * and a loose head. A straight arrow keeps its label on it when the label lies on no thing and the arrow shows past it
+ * on both sides (`LEG_SHOWN`). One too short for that (two close things) stays straight, and its words go beside it
+ * (`putLabel`): a bow out to the side to make room drew a stroke out of the far side of the first thing, the words off
+ * to the side and a head into the second's corner (2026-11-29). A long arrow whose label would lie on another thing
+ * bows out through the nearest free spot that holds it, over no other thing, or else keeps straight, words beside it.
  */
-function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, words: string): Partial<CanvasElement> {
+function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, words: string): Routed {
   const straight = route(arrow, from, to);
-  if (!words) return straight;
-  const taken = obstacles(work, new Set([arrow.id]));
+  if (!words) return { on: straight, beside: false };
+  const own = labelOfArrow(work, arrow);
+  const taken = obstacles(work, new Set([arrow.id, ...(own ? [own.id] : [])]));
   // Does the label, as large as it will be on this route, lie clear of every thing when centred here?
   const free = (c: [number, number], on: Partial<CanvasElement>) => {
     const size = labelSize({ ...arrow, ...on } as CanvasElement, words);
@@ -688,7 +697,8 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   };
   const shows = (c: [number, number], on: Partial<CanvasElement>) => legShown({ ...arrow, ...on }, c, labelReach({ ...arrow, ...on } as CanvasElement, words)) >= LEG_SHOWN;
   const mid = midOf({ ...arrow, ...straight } as CanvasElement);
-  if (free(mid, straight) && shows(mid, straight)) return straight;
+  if (free(mid, straight) && shows(mid, straight)) return { on: straight, beside: false };
+  if (!shows(mid, straight)) return { on: straight, beside: true };
   const others = taken.filter((o) => !sameBox(o, from) && !sameBox(o, to));
   // Every spot around the middle, nearest first: the first where the label lies on nothing and the bow runs over nothing.
   // Spots level with the stretch between the two things come first, so the bow swings out to the side between them
@@ -704,7 +714,6 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
   const spots: [number, number][] = [];
   for (let dy = -600; dy <= 600; dy += 20) for (let dx = -600; dx <= 600; dx += 20) if (dx !== 0 || dy !== 0) spots.push([dx, dy]);
   spots.sort((a, b) => beside(a) - beside(b) || Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
-  let fallback: Partial<CanvasElement> | undefined;
   for (const [dx, dy] of spots) {
     const via: [number, number] = [mid[0] + dx, mid[1] + dy];
     const bowed = route(arrow, from, to, via);
@@ -716,10 +725,107 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
       const piece: Segment = [path[i - 1]![0], path[i - 1]![1], path[i]![0], path[i]![1]];
       clear = !others.some((o) => crosses(piece, o, 4)) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
     }
-    if (clear) return bowed;
-    fallback ??= bowed;
+    if (clear) return { on: bowed, beside: false };
   }
-  return fallback ?? straight;
+  return { on: straight, beside: true };
+}
+
+/** The text that is an arrow's label: the one it holds, or the one beside it. */
+function labelOfArrow(work: Work, arrow: CanvasElement): CanvasElement | undefined {
+  const texts = work.scene.elements.filter((e) => !e.isDeleted && e.type === 'text');
+  return texts.find((e) => e.containerId === arrow.id) ?? texts.find((e) => besideOf(e) === arrow.id);
+}
+
+/** Room between words beside an arrow and its line, and between them and any thing. */
+const BESIDE_GAP = 6;
+/** How far out from the arrow's middle words beside it may go to find room. */
+const BESIDE_REACH = 400;
+
+/**
+ * Where words beside a straight arrow go: by its middle, on the side with room (the right of an arrow that runs up or
+ * down, above one that runs across, first), clear of its line, of every thing and of every other connector. Answers
+ * the text's box and its alignment: the editor measures the words again and keeps the aligned edge where it is, so
+ * the edge nearest the arrow stays by it.
+ */
+function besideSpot(work: Work, on: Partial<CanvasElement>, size: { w: number; h: number }, ignore: Set<string>): { box: Box; align: 'left' | 'right' | 'center'; away: number } {
+  const points = on.points ?? [[0, 0]];
+  const last = points[points.length - 1] ?? [0, 0];
+  const a: [number, number] = [on.x ?? 0, on.y ?? 0];
+  const b: [number, number] = [a[0] + (last[0] ?? 0), a[1] + (last[1] ?? 0)];
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const d = length > 0 ? [(b[0] - a[0]) / length, (b[1] - a[1]) / length] : [0, 1];
+  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const sides: [number, number][] = [[-d[1]!, d[0]!], [d[1]!, -d[0]!]];
+  sides.sort((p, q) => q[0] - q[1] - (p[0] - p[1]));
+  const taken = obstacles(work, ignore);
+  const lines = connectorLines(work, ignore);
+  const line: Segment = [a[0], a[1], b[0], b[1]];
+  const at = (n: [number, number], out: number) => {
+    const reach = (Math.abs(n[0]) * size.w) / 2 + (Math.abs(n[1]) * size.h) / 2 + BESIDE_GAP + out;
+    const cx = mid[0]! + n[0] * reach, cy = mid[1]! + n[1] * reach;
+    const align: 'left' | 'right' | 'center' = Math.abs(n[0]) > Math.abs(n[1]) * 1.5 ? (n[0] > 0 ? 'left' : 'right') : 'center';
+    return { box: { x: Math.round(cx - size.w / 2), y: Math.round(cy - size.h / 2), w: size.w, h: size.h }, align };
+  };
+  const away = (box: Box) => Math.hypot(Math.max(box.x - mid[0]!, 0, mid[0]! - box.x - box.w), Math.max(box.y - mid[1]!, 0, mid[1]! - box.y - box.h));
+  for (let out = 0; out <= BESIDE_REACH; out += 4) {
+    for (const n of sides) {
+      const spot = at(n, out);
+      if (taken.some((t) => boxesOverlap(t, spot.box, BESIDE_GAP))) continue;
+      if (crosses(line, spot.box, BESIDE_GAP) || lines.some((s) => crosses(s, spot.box, 2))) continue;
+      return { ...spot, away: away(spot.box) };
+    }
+  }
+  const spot = at(sides[0]!, 0);
+  return { ...spot, away: Infinity };
+}
+
+/**
+ * Gives an arrow its words: held by it on its middle (the editor's label), or, on an arrow too short for that, as a
+ * text of their own beside its middle that names the arrow (`besideOf`) and shares a group with it, so the two are
+ * picked and moved as one. A label already there is changed from one form to the other in place, never doubled.
+ */
+function putLabel(work: Work, arrow: CanvasElement, words: string, beside: boolean): CanvasElement {
+  const old = labelOfArrow(work, arrow);
+  const oldGroup = old && besideOf(old) ? old.groupIds?.[0] : undefined;
+  const { labelOf: _, ...data } = (old?.customData ?? { by: work.ctx.by }) as Record<string, unknown>;
+  const others = (arrow.groupIds ?? []).filter((g) => g !== oldGroup);
+  const holds = (arrow.boundElements ?? []).filter((b) => b.id !== old?.id);
+  if (!beside) {
+    if (!old) {
+      const made = label(work, arrow, words, midOf(arrow));
+      touch(work, arrow, {});
+      return made;
+    }
+    const size = labelSize(arrow, words);
+    const [cx, cy] = midOf(arrow);
+    touch(work, old, {
+      text: words, originalText: words, fontFamily: fontFor(words), width: size.w, height: size.h, x: Math.round(cx - size.w / 2), y: Math.round(cy - size.h / 2),
+      containerId: arrow.id, textAlign: 'center', verticalAlign: 'middle', autoResize: true, groupIds: others.slice(), frameId: arrow.frameId ?? null, customData: data,
+    });
+    touch(work, arrow, { boundElements: [...holds, { id: old.id, type: 'text' }], groupIds: others });
+    return old;
+  }
+  // One line, or a narrower column when that sits nearer the arrow (long words where the room is tall, not wide).
+  const ignore = new Set([arrow.id, ...(old ? [old.id] : [])]);
+  let best: { lines: string[]; size: { w: number; h: number }; spot: ReturnType<typeof besideSpot> } | undefined;
+  for (const run of [48, 28, 18]) {
+    const lines = wrap(words, run);
+    if (best && lines.length === best.lines.length) continue;
+    const size = textSize(lines);
+    const spot = besideSpot(work, arrow, size, ignore);
+    if (!best || spot.away < best.spot.away - 8) best = { lines, size, spot };
+  }
+  const { lines, size, spot } = best!;
+  const group = oldGroup ?? newId(work);
+  const fields: Partial<CanvasElement> = {
+    text: words, originalText: words, fontFamily: fontFor(words), x: spot.box.x, y: spot.box.y, width: size.w, height: size.h,
+    containerId: null, textAlign: spot.align, verticalAlign: 'top', autoResize: lines.length <= words.split('\n').length,
+    groupIds: [group, ...others], frameId: arrow.frameId ?? null, customData: { ...data, labelOf: arrow.id },
+  };
+  const el = old ?? textElement(work, words, spot.box, fields);
+  if (old) touch(work, old, fields);
+  touch(work, arrow, { boundElements: holds.length ? holds : null, groupIds: [group, ...others] });
+  return el;
 }
 
 const sameBox = (a: Box, b: Box) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
@@ -739,20 +845,21 @@ function reroute(work: Work, moved: Set<string>): void {
     const last: [number, number] = [arrow.x + (points[points.length - 1]?.[0] ?? 0), arrow.y + (points[points.length - 1]?.[1] ?? 0)];
     const fromBox = from && !from.isDeleted ? boxOf(from) : { x: first[0], y: first[1], w: 0, h: 0 };
     const toBox = to && !to.isDeleted ? boxOf(to) : { x: last[0], y: last[1], w: 0, h: 0 };
-    const text = work.scene.elements.find((e) => !e.isDeleted && e.type === 'text' && e.containerId === arrow.id);
-    touch(work, arrow, routeLabelled(work, arrow, fromBox, toBox, text ? wordsOf(text) : ''));
-    if (text) {
-      const [cx, cy] = midOf(arrow);
-      touch(work, text, { x: Math.round(cx - text.width / 2), y: Math.round(cy - text.height / 2) });
-    }
+    const text = labelOfArrow(work, arrow);
+    const routed = routeLabelled(work, arrow, fromBox, toBox, text ? wordsOf(text) : '');
+    touch(work, arrow, routed.on);
+    if (text) putLabel(work, arrow, wordsOf(text), routed.beside);
   }
 }
 
 function remove(work: Work, els: CanvasElement[]): void {
   const gone = new Set(els.map((e) => e.id));
+  // An arrow's label goes with it, whether the arrow holds it or it stands beside it.
+  const ownerOf = (el: CanvasElement) => (el.type === 'text' ? el.containerId || besideOf(el) : null);
   for (const el of work.scene.elements) {
     if (el.isDeleted) continue;
-    if (gone.has(el.id) || (el.type === 'text' && el.containerId && gone.has(el.containerId))) {
+    const owner = ownerOf(el);
+    if (gone.has(el.id) || (owner && gone.has(owner))) {
       gone.add(el.id);
       touch(work, el, { isDeleted: true });
     }
@@ -926,12 +1033,13 @@ function connect(work: Work, op: CanvasOp): string {
     endBinding: b ? { elementId: b.id, focus: 0, gap: 6 } : null,
     ...(color ? { strokeColor: color.stroke } : {}),
   });
-  Object.assign(arrow, routeLabelled(work, arrow, from.box, to.box, words));
+  const routed = routeLabelled(work, arrow, from.box, to.box, words);
+  Object.assign(arrow, routed.on);
   for (const el of [a, b]) {
     if (el) touch(work, el, { boundElements: [...(el.boundElements ?? []), { id: arrow.id, type: 'arrow' }] });
   }
   if (a?.frameId && a.frameId === b?.frameId) arrow.frameId = a.frameId;
-  if (words) label(work, arrow, words, midOf(arrow));
+  if (words) putLabel(work, arrow, words, routed.beside);
   return `connected ${from.id} -> ${to.id}${words ? ` ${JSON.stringify(words)}` : ''} (arrow ${describeId(work, arrow)}, pointing at ${to.id})`;
 }
 
@@ -949,7 +1057,8 @@ function set(work: Work, op: CanvasOp): string {
   if (op.text !== undefined) {
     const words = text(op.text, 'text');
     if (thing.kind === 'sketch' || thing.kind === 'picture' || thing.kind === 'line') throw new RefError(`${thing.id} is a ${thing.kind} and has no words; add a text near it instead`);
-    const main = els[0]!;
+    // The thing's own element (a shape, an arrow), wherever the board lists its label.
+    const main = els.find((e) => e.id === thing.elementIds[0]) ?? els[0]!;
     if (thing.kind === 'frame') {
       if (Array.from(words).length > FRAME_TITLE_MAX) throw new RefError(`a frame's title is at most ${FRAME_TITLE_MAX} characters`);
       touch(work, main, { name: words.replace(/\s+/g, ' ').trim() });
@@ -958,16 +1067,22 @@ function set(work: Work, op: CanvasOp): string {
       const size = textSize(lines);
       const column = lines.length > words.split('\n').length;
       touch(work, main, { text: words, originalText: words, fontFamily: fontFor(words), autoResize: !column, width: size.w, height: size.h });
+    } else if (main.type === 'arrow') {
+      // New words may need more room than the old: the arrow is routed for them again, and they go on it or beside it.
+      const old = labelOfArrow(work, main);
+      const byId = new Map(work.scene.elements.map((e) => [e.id, e]));
+      const a = main.startBinding?.elementId ? byId.get(main.startBinding.elementId) : undefined;
+      const b = main.endBinding?.elementId ? byId.get(main.endBinding.elementId) : undefined;
+      let beside = !!old && !!besideOf(old);
+      if (a && b && !a.isDeleted && !b.isDeleted) {
+        const routed = routeLabelled(work, main, boxOf(a), boxOf(b), words);
+        touch(work, main, routed.on);
+        beside = routed.beside;
+      }
+      putLabel(work, main, words, beside);
     } else {
       const old = els.find((e) => e.type === 'text' && e.containerId === main.id);
       if (old) {
-        if (main.type === 'arrow') {
-          // New words may need more room than the old: the arrow is routed for them again.
-          const byId = new Map(work.scene.elements.map((e) => [e.id, e]));
-          const a = main.startBinding?.elementId ? byId.get(main.startBinding.elementId) : undefined;
-          const b = main.endBinding?.elementId ? byId.get(main.endBinding.elementId) : undefined;
-          if (a && b && !a.isDeleted && !b.isDeleted) touch(work, main, routeLabelled(work, main, boxOf(a), boxOf(b), words));
-        }
         const size = labelSize(main, words);
         const [cx, cy] = main.type === 'arrow' ? midOf(main) : centerOf(boxOf(main));
         touch(work, old, { text: words, originalText: words, fontFamily: fontFor(words), width: size.w, height: size.h, x: Math.round(cx - size.w / 2), y: Math.round(cy - size.h / 2) });
