@@ -180,6 +180,8 @@ export async function getIconSet(id: string): Promise<void> {
     const set = answer?.set as InboxIconSet | undefined;
     if (set && sets) {
       sets = sets.map((s) => (s.id === id ? { ...s, ...set } : s));
+      // A list read asked before this answer (it may say "none") must not undo it.
+      taken = ++asked;
       tell();
     }
   } catch (cause) {

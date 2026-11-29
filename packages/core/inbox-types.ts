@@ -4699,15 +4699,6 @@ export interface InboxIconSet {
   get?: { state: "none" | "getting" | "done" | "failed"; have: number; /** Failed because the link was down (not an icon or the set missing, or the size cap). */ unreachable?: true };
 }
 
-/**
- * `GET /api/inbox/icon-sets`: the sets; `unreachable`, the host of the list of fetchable sets while its last read
- * failed (Sets says it cannot reach it, with Try again: `?remote=1&again=1`).
- */
-export interface InboxIconSetsAnswer {
-  sets: InboxIconSet[];
-  unreachable?: string;
-}
-
 /** One icon of a set: its id (the face's `set:<set>/<id>`), its number in the grid, its name and extra search words. */
 export interface InboxIconSetIcon {
   id: string;

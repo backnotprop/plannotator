@@ -6,7 +6,7 @@
  *
  * What this catches: anything fetched at start or by a list read without the picker; the default pointer's sets
  * missing from Sets while the pointer is unread or unreachable, with no reason given, or a failure Try again cannot
- * clear for ten minutes; a failed Get that does not say whether the link was why; the known sets drifting from the
+ * clear for ten minutes; a page that is not the list (a portal's) read as an empty list; a failed Get that does not say whether the link was why; the known sets drifting from the
  * site's file.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -24,7 +24,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const scratch = () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-icon-set-one-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-icon-set-known-")));
   roots.push(root);
   return join(root, "icon-sets");
 };
@@ -97,6 +97,24 @@ test("a pointer that cannot be read still lists its set, says which host, and Tr
   expect(stand.asked.length).toBe(asked + 1);
   expect(healed.unreachable).toBeUndefined();
   expect(healed.sets.map((set) => set.id)).toEqual(["pokemon"]);
+});
+
+test("a 200 answer that is not the list (a portal's page) is a failed read; a real empty list is a good one", async () => {
+  let body: BodyInit = "<html><body>Sign in to the WiFi</body></html>";
+  const fetchPage = (async () => new Response(body, { headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+  const fetcher = createIconSetFetcher({ dir: scratch(), pointer: INBOX_ICON_SETS_POINTER_DEFAULT, builtIn: new Set(), fetch: fetchPage, classify: async () => "public" });
+  const ask = routeFor(fetcher);
+  const page = (await (await ask("/api/inbox/icon-sets?remote=1")).json()) as { sets: { id: string }[]; unreachable?: string };
+  expect(page.sets.map((set) => set.id)).toEqual(["pokemon"]);
+  expect(page.unreachable).toBe("plannotator.ai");
+  // JSON, but not the list's shape: failed too.
+  body = JSON.stringify({ v: 2, sets: [] });
+  expect(((await (await ask("/api/inbox/icon-sets?remote=1&again=1")).json()) as { unreachable?: string }).unreachable).toBe("plannotator.ai");
+  // The site's real list with no sets: read, and nothing on offer.
+  body = JSON.stringify({ v: 1, sets: [] });
+  const empty = (await (await ask("/api/inbox/icon-sets?remote=1&again=1")).json()) as { sets: { id: string }[]; unreachable?: string };
+  expect(empty.unreachable).toBeUndefined();
+  expect(empty.sets).toEqual([]);
 });
 
 test("a Get that fails says whether the link was why (the window says to check the connection only then)", async () => {

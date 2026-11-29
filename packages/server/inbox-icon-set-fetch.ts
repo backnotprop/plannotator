@@ -244,15 +244,16 @@ interface KeptSet {
 const text = (value: unknown, max: number): string | undefined => (typeof value === "string" && value.trim() && value.length <= max ? value.trim() : undefined);
 const isPattern = (value: unknown): value is string => typeof value === "string" && value.length <= 2048 && /\{n3?\}/.test(value);
 
-function readPointer(bytes: Uint8Array, builtIn: ReadonlySet<string>): PointerEntry[] {
+/** The pointer's sets; null when the body is not the list (a portal's or proxy's page, say): a failed read. */
+function readPointer(bytes: Uint8Array, builtIn: ReadonlySet<string>): PointerEntry[] | null {
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return [];
+    return null;
   }
   const file = value as { v?: unknown; sets?: unknown } | null;
-  if (!file || file.v !== 1 || !Array.isArray(file.sets)) return [];
+  if (!file || file.v !== 1 || !Array.isArray(file.sets)) return null;
   const out: PointerEntry[] = [];
   for (const raw of file.sets.slice(0, 50)) {
     const entry = raw as Record<string, unknown> | null;
@@ -388,7 +389,8 @@ export function createIconSetFetcher(options: {
       }
       const own = host ? (await classify(host.hostname)) === "private" : false;
       const got = host ? await carefulGet(pointer, ICON_SET_CAPS.pointerBytes, { fetch: doFetch, classify, allowPrivate: own }) : null;
-      offered = got?.ok ? { sets: readPointer(got.bytes, builtIn), at: now(), ok: true, private: own } : { sets: offered?.sets ?? [], at: now(), ok: false, private: own };
+      const sets = got?.ok ? readPointer(got.bytes, builtIn) : null;
+      offered = sets ? { sets, at: now(), ok: true, private: own } : { sets: offered?.sets ?? [], at: now(), ok: false, private: own };
     })().finally(() => {
       reading = null;
     });

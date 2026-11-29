@@ -7,7 +7,7 @@
  *
  * What this catches: a linked machine's agent not offered the fetchable set; anything fetched from outside before
  * Sets asks; the set missing from Sets while the site's list is unread or cannot be read, or a silent failure, and a
- * Try again that does not read it again; a Get that fails with no word.
+ * Try again that does not read it again; a Get undone by an older list answer; a Get that fails with no word.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -261,6 +261,35 @@ test.skipIf(!hasDom)("Sets lists Pokémon at once; when the site's list cannot b
   await until(() => dialog.querySelector('[data-get="pokemon"]') !== null, 'Get after Try again');
   expect(outside.length).toBe(asked + 1);
   expect(dialog.querySelector('.am-sets-get [role="status"]')!.textContent).toBe('1,025 icons');
+});
+
+test.skipIf(!hasDom)("a Get pressed while the site's list is read is not undone by that list's later answer", async () => {
+  pointerHeld = new Promise<void>((go) => {
+    letPointerGo = go;
+  });
+  // The window gets the site's list only after it gets the Get's answer (the order a slow window sees).
+  let letListGo = () => {};
+  const listHeld = new Promise<void>((go) => {
+    letListGo = go;
+  });
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await inner(input, init);
+    if (String(input).includes('remote=1')) await listHeld;
+    return res;
+  }) as typeof fetch;
+  listed();
+  mount();
+  await settle();
+  const dialog = await openSets('ses_a');
+  await press('.am-sets-tab[data-set="pokemon"]');
+  await press('[data-get="pokemon"]');
+  letPointerGo();
+  await until(() => dialog.querySelector('.am-sets-get[data-state="getting"]') !== null, 'the download under way');
+  letListGo();
+  await settle();
+  expect(dialog.querySelector('[data-get="pokemon"]')).toBeNull();
+  expect(dialog.querySelector('.am-sets-get[data-state="getting"]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a Get that cannot reach the pictures says so, with Try again, never a silent "Get" and "0 of 1,025"', async () => {
