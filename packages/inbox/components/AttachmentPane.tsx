@@ -1568,12 +1568,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         waiting.current = waiting.current.filter((d) => !spent(d));
         reopening.current = reopening.current.filter((entry) => !spent(entry.draft));
       }
-      // A row's press comes with its write; a text, markdown or code file's is made here (heldFileComment.ts).
-      const sent = row || isHtml ? { annotation, save: row } : fileHeld.write(annotation);
+      // A row's press comes with its write; a text, markdown or code file's (not a diagram part's) is made here (heldFileComment.ts).
+      const sent = row || !(isText || isCode) || annotation.diagramAnchor != null ? { annotation, save: row } : fileHeld.write(annotation);
       const answer = (async () => {
         try {
           const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, sent.save?.key, sent.save?.row.on === undefined);
-          props.onSaved(record);
+          props.onSaved(fileHeld.saved(sent, record));
           return true;
         } catch (cause) {
           // A comment held for another computer is remembered, back in its box (a file's), and listed once it lands.
@@ -1948,7 +1948,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Still on the file: its viewer is drawn. A file just opened waits for its text (the effect on `view` below).
     if (rowOnScreen && reopenNext.current) reopenInViewer();
   };
-  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, putBack });
+  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, putBack, waiting, reopenNext, reopening });
   /** The waiting comment, into the viewer once it is drawn and the pane is still (a phone page's card takes the words when the page hands it the pin). */
   const reopenInViewer = () => {
     if (!reopenNext.current) return;

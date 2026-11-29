@@ -15,19 +15,66 @@
  * reads are published as the thread panes publish them. No Inbox server. DOM-gated (DOM_TESTS=1), listed in
  * tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
 import type { OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { attachmentSequence } from './stepping';
-import { clearFileDrafts } from './fileCommentDrafts';
-import { clearHeldComments, forgetHeldCommentsInMemory } from './heldComments';
+import { clearFileDrafts, fileDraftKey } from './fileCommentDrafts';
+import { clearHeldComments, forgetHeldCommentsInMemory, heldComments } from './heldComments';
 import { publishWindowOutbox } from './windowOutbox';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
+const diagramSvg = hasDom ? await import('@plannotator/ui/test-setup/diagramSvg') : null;
+const mermaid = hasDom ? await import('@plannotator/ui/utils/mermaid') : null;
+
+// A diagram in the file: a stand-in Mermaid runtime draws it (fixture and geometry: DiagramBlock.askAI.test.tsx's).
+drawMermaidFencesWithMermaid();
+const FIXTURES = join(import.meta.dir, '..', 'ui', 'test-setup', 'fixtures', 'diagrams');
+const CAPTURE_ID = 'diagram-fixture';
+const SVG = readFileSync(join(FIXTURES, '06-flowchart-review-decision.svg'), 'utf8');
+const GEOMETRY = JSON.parse(readFileSync(join(FIXTURES, '06-flowchart-review-decision.geometry.json'), 'utf8')) as {
+  elements: Record<string, { bbox: { x: number; y: number; width: number; height: number }; ctm: DOMMatrix }>;
+};
+const CAPTURED = Object.entries(GEOMETRY.elements).map(([id, entry]) => [id.slice(CAPTURE_ID.length), entry] as const);
+const FLOW = ['```mermaid', 'flowchart LR', '  U([Reviewer]) --> D{Approve?}', '  D -->|Yes| M[(Merge)]', '  D -->|No| R[Revise]', '```', ''].join('\n');
+const svgProto = (hasDom ? ((globalThis as { SVGGraphicsElement?: typeof SVGElement }).SVGGraphicsElement ?? SVGElement).prototype : {}) as unknown as Record<string, unknown>;
+const elementProto = (hasDom ? Element.prototype : {}) as unknown as Record<string, unknown>;
+const savedProto = { getBBox: svgProto['getBBox'], getScreenCTM: svgProto['getScreenCTM'] };
+let restoreParser: (() => void) | null = null;
+beforeAll(() => {
+  if (!hasDom) return;
+  restoreParser = diagramSvg!.installInertDiagramSvgParser();
+  mermaid!.setMermaidRuntime(
+    { initialize: () => {}, render: (id: string) => Promise.resolve({ svg: SVG.replaceAll(CAPTURE_ID, id) }) } as unknown as Parameters<typeof import('@plannotator/ui/utils/mermaid').setMermaidRuntime>[0],
+    'host',
+  );
+  elementProto['setPointerCapture'] ??= () => {};
+  elementProto['releasePointerCapture'] ??= () => {};
+  elementProto['hasPointerCapture'] ??= () => false;
+  svgProto['getBBox'] = function (this: Element) {
+    if (this.tagName.toLowerCase() === 'svg') return { x: 0, y: 0, width: 452, height: 182 };
+    const found = CAPTURED.find(([suffix]) => this.id.endsWith(suffix));
+    return found ? { ...found[1].bbox } : { x: 0, y: 0, width: 0, height: 0 };
+  };
+  svgProto['getScreenCTM'] = function (this: Element) {
+    if (this.tagName.toLowerCase() === 'svg') return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    return CAPTURED.find(([suffix]) => this.id.endsWith(suffix))?.[1].ctm ?? null;
+  };
+});
+afterAll(() => {
+  if (!hasDom) return;
+  svgProto['getBBox'] = savedProto.getBBox;
+  svgProto['getScreenCTM'] = savedProto.getScreenCTM;
+  mermaid!.__setMermaidRuntimeLoaderForTests(undefined);
+  restoreParser?.();
+});
 
 const LAPTOP_ID = `ibx_01K${'0'.repeat(22)}S`;
 const M1 = 'msg_01KHELDTEXTFILE00000000001';
@@ -81,6 +128,10 @@ let posts: Record<string, unknown>[] = [];
 let linked = true;
 /** Laptop answers at once (its write is not held). */
 let online = false;
+/** The file's text (one test adds a diagram to it). */
+let text = MARKDOWN;
+/** The thread lists Laptop's comments again (as it does on hearing of them). */
+let relist: () => void = () => {};
 
 /** Keys Laptop refused, and the thread each write named to this Inbox (`X-Plannotator-Thread`). */
 let refused = new Set<string>();
@@ -118,11 +169,12 @@ beforeEach(() => {
   posts = [];
   linked = true;
   online = false;
+  text = MARKDOWN;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (/\/attachments\/att_[0-9A-Z]+\/view/.test(url)) {
-      return Response.json({ serverSession: 's', attachment: DOC, version: 'current', text: MARKDOWN, html: null });
+      return Response.json({ serverSession: 's', attachment: DOC, version: 'current', text, html: null });
     }
     if (init?.method === 'POST' && url.endsWith('/annotations')) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -164,6 +216,7 @@ afterEach(async () => {
 const noop = (): void => {};
 function Pane() {
   const [records, setRecords] = useState<InboxAnnotationRecord[]>(() => [...laptopStore.values()]);
+  relist = () => setRecords([...laptopStore.values()]);
   return (
     <AttachmentPane
       attachment={DOC}
@@ -229,6 +282,13 @@ async function reload() {
   clearFileDrafts();
   forgetHeldCommentsInMemory();
   resetMachineRoutes();
+  await mount();
+}
+/** The file closed (the thread takes the pane away: its words are kept as the file's drafts) and opened again. */
+async function closeAndOpen() {
+  await act(async () => root?.unmount());
+  host?.remove();
+  root = null;
   await mount();
 }
 /** Laptop takes what waits, and the window reads its outbox. */
@@ -525,4 +585,105 @@ test.skipIf(!hasDom)('this computer\'s own file: a file-level comment saves at o
   await waitFor(() => expect(popoverBox()).toBeNull());
   expect(listedCards(WORDS)).toBe(1);
   expect(status()).toBe(0);
+});
+
+const RETRIES = 'Who owns this heading?';
+test.skipIf(!hasDom)('two held comments, the file closed and opened again (one back in its box, one waiting), both listed: opened once more, neither is back in a box', async () => {
+  await mount();
+  await commentOnPhrase('Harbor client');
+  await type(popoverBox()!, RETRIES);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(RETRIES));
+  // Its box closed (Escape): it is still held, and the box was holding it.
+  await act(async () => {
+    popoverBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+  });
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  await commentOnPhrase('Partial refunds stay out of v1.');
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  expect(posts.length).toBe(2);
+
+  await closeAndOpen();
+  await waitFor(() => expect(popoverBox()).not.toBeNull());
+  // Laptop takes both (no press followed them since the file opened), and the thread lists them.
+  await landAll();
+  await act(async () => relist());
+  await waitFor(() => expect(popoverBox()?.value ?? null).toBeNull());
+  expect(listedCards(RETRIES) + listedCards(WORDS)).toBe(2);
+
+  await closeAndOpen();
+  await settle(60);
+  expect(popoverBox()?.value ?? null).toBeNull();
+  expect(posts.length).toBe(2);
+});
+
+const EIGHT = 'Make it eight for big accounts.';
+const TEN = 'Make it ten for big accounts.';
+const heldEdits = () => heldComments(fileDraftKey(DOC.id, 'current')).filter((one) => one.row.on === `edit:${EARLIER.id}`);
+test.skipIf(!hasDom)('an edit held, then another edit of it held: one held edit, the newer; after a reload the box has its words; both landed, a reload opens no edit box', async () => {
+  await mount();
+  await startEdit();
+  await type(editBox()!, EIGHT);
+  await press(editBox()!);
+  await waitFor(() => expect(editBox()?.value).toBe(EIGHT));
+  await type(editBox()!, TEN);
+  await press(editBox()!);
+  await waitFor(() => expect(editBox()?.value).toBe(TEN));
+  expect(posts.length).toBe(2);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(heldEdits().map((one) => one.row.text)).toEqual([TEN]);
+
+  await reload();
+  await waitFor(() => expect(editBox()?.value).toBe(TEN));
+  expect(posts.length).toBe(2);
+  // Laptop takes both in order (one queue per machine): its comment says the newer words.
+  await landAll();
+  expect(laptopWords()).toEqual([TEN]);
+  await reload();
+  await settle(60);
+  expect(editBox()?.value ?? null).toBeNull();
+  expect(listedCards(TEN)).toBe(1);
+  expect(heldEdits().map((one) => one.row.text)).toEqual([]);
+  expect(posts.length).toBe(2);
+});
+
+test.skipIf(!hasDom)('an edit held, then Laptop back and another edit of it saved at once: the held edit waits no more', async () => {
+  await mount();
+  await startEdit();
+  await type(editBox()!, EIGHT);
+  await press(editBox()!);
+  await waitFor(() => expect(editBox()?.value).toBe(EIGHT));
+  await reload();
+  await waitFor(() => expect(editBox()?.value).toBe(EIGHT));
+  online = true;
+  await type(editBox()!, TEN);
+  await press(editBox()!);
+  await waitFor(() => expect(editBox()?.value ?? null).toBeNull());
+  expect(heldEdits().map((one) => one.row.text)).toEqual([]);
+  await reload();
+  await settle(60);
+  expect(editBox()?.value ?? null).toBeNull();
+});
+
+const partBox = () => host!.querySelector<HTMLTextAreaElement>('[data-diagram-composer] textarea');
+test.skipIf(!hasDom)('a diagram part\'s comment held: as before (not covered): it is not kept as a held file comment', async () => {
+  text = `${MARKDOWN}\n${FLOW}`;
+  await mount();
+  await waitFor(() => expect(host!.querySelector('[id$="-flowchart-D-1"]')).not.toBeNull());
+  const node = host!.querySelector('[id$="-flowchart-D-1"]')!;
+  const Ctor = (globalThis as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent;
+  const fire = (kind: string) =>
+    node.dispatchEvent(new Ctor(kind, { bubbles: true, cancelable: true, clientX: 10, clientY: 10, button: 0, ...(Ctor !== MouseEvent ? { pointerId: 1 } : {}) } as MouseEventInit));
+  await act(async () => {
+    fire('pointerdown');
+    fire('pointerup');
+  });
+  await waitFor(() => expect(partBox()).not.toBeNull());
+  await type(partBox()!, WORDS);
+  await press(partBox()!);
+  expect(posts.length).toBe(1);
+  expect((posts[0]!.annotation as { diagramAnchor?: unknown }).diagramAnchor).toBeDefined();
+  expect(heldComments(fileDraftKey(DOC.id, 'current')).filter((one) => one.row.on !== undefined).map((one) => one.row.on)).toEqual([]);
 });

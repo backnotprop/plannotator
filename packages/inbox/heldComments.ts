@@ -72,11 +72,15 @@ function write(file: string, list: readonly HeldComment[]): void {
   }
 }
 
-/** Held (again): remembered under its key, from its first press. */
+/**
+ * Held (again): remembered under its key, from its first press. An edit of a file's comment replaces the held edit of
+ * that comment before it: one held edit per comment, the newest (the outbox delivers both in order, so it is the last).
+ */
 export function keepHeldComment(file: string, comment: HeldComment): void {
   const list = heldComments(file);
   const was = list.find((one) => one.key === comment.key);
-  write(file, [...list.filter((one) => one !== was), { ...comment, at: was?.at ?? comment.at }]);
+  const replaced = (one: HeldComment) => comment.row.on?.startsWith('edit:') === true && one.row.on === comment.row.on;
+  write(file, [...list.filter((one) => one !== was && !replaced(one)), { ...comment, at: was?.at ?? comment.at }]);
 }
 
 /**

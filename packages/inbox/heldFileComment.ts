@@ -12,7 +12,7 @@ import type { ViewerHandle } from '@plannotator/ui/components/Viewer';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxHeldError } from './api';
 import type { HeldThen } from './components/heldWrite';
-import type { FileCommentDraft } from './fileCommentDrafts';
+import type { CommentDraft, FileCommentDraft } from './fileCommentDrafts';
 import { draftIs, fileCommentOn, heldComments, onHeldCommentLanded, settleHeldComment, type HeldComment } from './heldComments';
 import { newKey, rowWrote, type RowSave } from './heldRowComment';
 
@@ -29,6 +29,10 @@ type Pane = {
   ownsBox: (area: HTMLTextAreaElement) => boolean;
   /** Put kept comments and edits back in their boxes (`true`: the file is on screen). */
   putBack: (drafts: FileCommentDraft[], onScreen: boolean) => void;
+  /** What the pane holds back from its boxes (`putBack`): not on screen yet, or put back and not seen yet. */
+  waiting: MutableRefObject<FileCommentDraft[]>;
+  reopenNext: MutableRefObject<CommentDraft | null>;
+  reopening: MutableRefObject<{ draft: FileCommentDraft; seen: () => boolean }[]>;
 };
 /** A press as it is sent: the comment, and the write's key and what it holds (none: a page's comment, as before). */
 export type FileSent = { annotation: Annotation; save?: RowSave };
@@ -53,6 +57,11 @@ export function useHeldFileComments(pane: Pane) {
       onHeldCommentLanded((file, landed) => {
         const p = live.current;
         if (file !== p.file || landed.row.on === undefined) return;
+        // Held back from a box (a second held comment as the file opened): it is listed now, so it never opens again.
+        const spent = (draft: FileCommentDraft) => draft.kind !== 'row' && draftIs(draft, landed.row);
+        p.waiting.current = p.waiting.current.filter((draft) => !spent(draft));
+        if (p.reopenNext.current && spent(p.reopenNext.current)) p.reopenNext.current = null;
+        p.reopening.current = p.reopening.current.filter((entry) => !spent(entry.draft));
         const caught: FileCommentDraft[] = [];
         p.capturing.current = caught;
         try {
@@ -88,6 +97,12 @@ export function useHeldFileComments(pane: Pane) {
         p.viewer.current?.applySharedAnnotations([same.annotation]);
       }
       return { annotation: same.annotation, save: { key: same.key, file: p.file, row: same.row } };
+    },
+    /** Saved at once: a held edit of the same comment before it waits no more (the outbox sends in order, so this one is last). */
+    saved<T>(sent: FileSent, record: T): T {
+      const save = sent.save;
+      if (save?.row.on?.startsWith('edit:')) for (const one of fileOnes(save.file)) if (one.row.on === save.row.on && one.key !== save.key) settleHeldComment(save.file, one.key, false);
+      return record;
     },
     /** The save failed (`cause`): held, it is remembered and back in its box; the follow-up for `useHeldWrite.say`. */
     wrote(sent: FileSent, cause: unknown, listed: (record: InboxAnnotationRecord) => void): HeldThen | undefined {
