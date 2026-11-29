@@ -161,7 +161,11 @@ function seedUnrelatedAnnouncementsSeen(): void {
   memory.set("plannotator-review-dest-spotlight-seen", "1");
 }
 
-async function mount(matchMedia: typeof window.matchMedia = phoneMatchMedia): Promise<void> {
+async function mount(
+  matchMedia: typeof window.matchMedia = phoneMatchMedia,
+  // The header's repository label (or the PR overview's branch): /api/diff has been applied.
+  loaded: () => boolean = () => document.body.textContent?.includes("add-refund-flow") ?? false,
+): Promise<void> {
   setStorageBackend(memoryBackend);
   seedUnrelatedAnnouncementsSeen();
   configStore.loadFromBackend();
@@ -176,8 +180,7 @@ async function mount(matchMedia: typeof window.matchMedia = phoneMatchMedia): Pr
   await act(async () => {
     root?.render(<App />);
   });
-  // The header's repository label: /api/diff has been applied.
-  await waitFor(() => document.body.textContent?.includes("add-refund-flow") ?? false, "the review to load");
+  await waitFor(loaded, "the review to load");
   await settle();
 }
 
@@ -227,18 +230,50 @@ describe.if(hasDom)("phone width: one thing on screen at a time", () => {
 // SAFETY: as phoneMatchMedia, with no query matching: a wide desktop window.
 const wideMatchMedia = ((query: string) => ({ ...phoneMatchMedia(query), matches: false })) as unknown as typeof window.matchMedia;
 const descriptionShown = () => document.body.textContent?.includes(PR_DESCRIPTION) ?? false;
+/** The pane's tabs in order, the chosen one marked with a star. */
+const paneTabs = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-pane="0"] [role="tab"][data-pane-tab]')].map(
+    (tab) => `${tab.textContent?.trim()}${tab.getAttribute("aria-selected") === "true" ? "*" : ""}`,
+  );
+const allChangesTab = () => document.querySelector<HTMLElement>('[data-pane="0"] [data-pane-tab="review-all-files"]');
+
+async function unmount(): Promise<void> {
+  if (root) await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+  host = null;
+}
 
 describe.if(hasDom)("a pull request review opens on its description (#3667)", () => {
-  test("on a phone the PR overview is the landing tab, with the description in the page", async () => {
+  test("on a phone the PR overview is the landing tab, with All changes the tab beside it", async () => {
     prSession = true;
     await mount();
     await waitFor(descriptionShown, "the PR description on a phone");
+    expect(paneTabs()).toEqual(["PR Overview*", "All changes"]);
   });
 
-  test("on a wide screen it is the landing tab too, as before", async () => {
+  test("on a phone one tap on All changes shows the diff, and a refresh keeps it", async () => {
+    prSession = true;
+    await mount();
+    await waitFor(() => allChangesTab() !== null, "the All changes tab");
+    await act(async () => allChangesTab()!.click());
+    await waitFor(() => paneTabs()[1] === "All changes*", "All changes chosen");
+    await waitFor(() => document.querySelector('[data-pane="0"] [data-pane-panel="review-all-files"]') !== null, "the diff in the pane");
+    expect(descriptionShown()).toBe(false);
+    // The layout is saved a moment after it changes; then the page reloads.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+    await unmount();
+    await mount(phoneMatchMedia, () => paneTabs().length === 2);
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(paneTabs()).toEqual(["PR Overview", "All changes*"]);
+  });
+
+  test("on a wide screen it is the one landing tab, as before", async () => {
     prSession = true;
     await mount(wideMatchMedia);
     await waitFor(descriptionShown, "the PR description on a wide screen");
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(paneTabs()).toEqual(["PR Overview*"]);
   });
 
   test("a local review on a phone still lands on All changes", async () => {
@@ -247,6 +282,7 @@ describe.if(hasDom)("a pull request review opens on its description (#3667)", ()
     for (let i = 0; i < 5; i += 1) await settle();
     expect(descriptionShown()).toBe(false);
     expect(document.body.textContent).not.toContain("Loading PR");
+    expect(paneTabs()).toEqual(["All changes*"]);
   });
 });
 

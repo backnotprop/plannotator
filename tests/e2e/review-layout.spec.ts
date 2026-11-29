@@ -224,7 +224,7 @@ test('All changes: after ] and End, Home goes back to the first file', async ({ 
   });
 });
 
-test('a phone keeps one pane, its tabs in the pane, folds every file from the navigator, and the header never changes', async ({ browser }) => {
+test('a phone keeps one pane, its tabs in the pane, folds every file from the navigator, the header never changes, and a file header is slim with 44 px targets', async ({ browser }) => {
   test.skip(!existsSync(binary), `compile the binary first: ${binary}`);
   const root = mkdtempSync(join(tmpdir(), 'plannotator-review-layout-phone-'));
   const repo = buildRepo(root);
@@ -256,6 +256,34 @@ test('a phone keeps one pane, its tabs in the pane, folds every file from the na
     expect(await paneTop(page)).toBe(top);
     expect(await headerShape(page)).toBe(header);
     await expect(page.locator('[data-pane]')).toHaveCount(1);
+
+    // A file's header is as slim as a desktop's, so more of the diff fits, and each of its controls still takes a
+    // 44 px square: from the header's top edge (the file's own box clips above it) to 12 px under it.
+    await page.locator('[data-pane="0"] [data-pane-tab="review-all-files"]').tap();
+    await expect(page.locator('[data-pane="0"] [data-pane-tab="review-all-files"]')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => page.locator('[data-pane="0"] [data-file-header]').count()).toBeGreaterThan(1);
+    const heights = await page.locator('[data-pane="0"] [data-file-header]').evaluateAll((heads) =>
+      heads.map((head) => Math.round(head.getBoundingClientRect().height)).filter((height) => height > 0));
+    expect(new Set(heights)).toEqual(new Set([32]));
+    const controls = await page.evaluate(() => {
+      // A header in the middle of the screen, clear of the tab row and of the foot.
+      const head = [...document.querySelectorAll('[data-pane="0"] [data-file-header]')].find((el) => {
+        const box = el.getBoundingClientRect();
+        return box.height > 0 && box.top > 200 && box.bottom < 700;
+      })!;
+      const top = head.getBoundingClientRect().top;
+      return [...head.querySelectorAll('button[data-pn-touch-target]')].map((control) => {
+        const box = control.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const hits = [[x - 21, top + 22], [x + 21, top + 22], [x, top + 1], [x, top + 43]].map(([px, py]) => {
+          const hit = document.elementFromPoint(px!, py!);
+          return !!hit && (hit === control || control.contains(hit));
+        });
+        return { name: control.getAttribute('aria-label') ?? control.getAttribute('title'), hits };
+      });
+    });
+    expect(controls.map((control) => control.name)).toEqual(expect.arrayContaining(['Collapse diff', 'Mark as viewed', 'File actions']));
+    for (const control of controls) expect(control.hits, control.name ?? '').toEqual([true, true, true, true]);
     await context.close();
   } finally {
     await stopReview(child, root);

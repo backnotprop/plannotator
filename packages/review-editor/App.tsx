@@ -2788,11 +2788,16 @@ const ReviewApp: React.FC = () => {
     if (!dockApi || !needsInitialDiffPanel.current || files.length === 0) return;
     needsInitialDiffPanel.current = false;
     // A PR review lands on its overview, so the description is read first, on
-    // a phone too (#3667): there the overview is one full-width tab, never
-    // beside the diff, and All changes stays one tap away in Review navigation.
-    if (prMetadata) openPROverviewPanel();
-    else openAllFilesPanel();
-  }, [dockApi, files, openAllFilesPanel, openPROverviewPanel, prMetadata]);
+    // a phone too (#3667). A phone shows one pane, so there All changes opens
+    // as the tab beside PR Overview: the diff is one visible tap away.
+    if (!prMetadata) openAllFilesPanel();
+    else if (!isCompactTouchLayout) openPROverviewPanel();
+    else {
+      openPROverviewPanel();
+      openAllFilesPanel();
+      openPROverviewPanel();
+    }
+  }, [dockApi, files, isCompactTouchLayout, openAllFilesPanel, openPROverviewPanel, prMetadata]);
 
   // Global keyboard shortcuts
   useEffect(() => {
