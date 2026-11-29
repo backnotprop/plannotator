@@ -18,10 +18,11 @@ export type AgentIconPlace = 'own' | 'sets';
  * between the two places. Picking an icon (or uploading one) shows its page (SelectedIcon.tsx) and keeps nothing until
  * "Use this icon" or "Animate it". Opened on the place of the icon the agent shows, it starts on that icon's page. One
  * size in both places, so a switch moves no edge; on a phone it is a full-height sheet. No shortcut: its keys are the
- * dialog's own. `shared`: a linked machine's agent (AgentMark.tsx): Sets alone, only its built-in sets, no switch,
- * opened on the grid, and its pages without "Animate it".
+ * dialog's own. `shared`: a linked machine's agent (AgentMark.tsx): Sets alone, every set (that machine's Inbox
+ * fetches a fetched set's icon itself), no switch, opened on the grid, and its pages without "Animate it". `grid`:
+ * opened on the grid of the agent's set rather than its icon's page (the toast's Choose… after "A Pokémon").
  */
-export function AgentIconDialog({ place, agent, host, name, face, shared = false, onClose }: { place: AgentIconPlace; agent: AgentFaceRef; host: string | null; name: string; face: AgentFace; shared?: boolean; onClose: () => void }) {
+export function AgentIconDialog({ place, agent, host, name, face, shared = false, grid = false, onClose }: { place: AgentIconPlace; agent: AgentFaceRef; host: string | null; name: string; face: AgentFace; shared?: boolean; grid?: boolean; onClose: () => void }) {
   const [on, setOn] = useState<AgentIconPlace>(shared ? 'sets' : place);
   const uid = useId();
   const agentId = typeof agent === 'string' ? agent : agent.id;
@@ -29,7 +30,7 @@ export function AgentIconDialog({ place, agent, host, name, face, shared = false
     { id: 'own', label: OWN_LABEL },
     { id: 'sets', label: SETS_LABEL },
   ];
-  const inUse = !shared && (place === 'own' ? isOwnFace(face) : isSetFace(face));
+  const inUse = !shared && !grid && (place === 'own' ? isOwnFace(face) : isSetFace(face));
   const [page, setPage] = useState(inUse);
   // An icon picked in a grid: shown on its page, not kept.
   const [preview, setPreview] = useState<AgentFace | null>(null);
@@ -76,7 +77,7 @@ export function AgentIconDialog({ place, agent, host, name, face, shared = false
         ) : on === 'own' ? (
           <OwnIconsBody face={face} onPick={onPick} />
         ) : (
-          <SetsBody face={face} builtInOnly={shared} onPick={onPick} />
+          <SetsBody face={face} onPick={onPick} />
         )}
       </div>
     </Modal>

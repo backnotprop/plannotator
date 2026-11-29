@@ -218,6 +218,11 @@
 .am-fan[data-touch] .am-sets-add { grid-template-columns: 10px 10px; }
 .am-fan[data-touch] .am-sets-add > i { width: 10px; height: 10px; }
 .am-fan-f > .am-sets-art { width: 22px; height: 22px; }
+/* "A Pokémon", after Sets: a die in the text colour (randomSetFace.ts). */
+.am-random { width: 18px; height: 18px; color: var(--foreground); }
+.am-random > rect { fill: color-mix(in oklch, var(--foreground) 10%, transparent); stroke: color-mix(in oklch, var(--foreground) 55%, transparent); stroke-width: 1.2; }
+.am-random > circle { fill: color-mix(in oklch, var(--foreground) 72%, transparent); }
+.am-fan[data-touch] .am-random { width: 24px; height: 24px; }
 
 /* A set icon in a small box of its own (the fan's place, the dialog's grid). */
 .am-sets-art { width: 32px; height: 32px; display: grid; place-items: center; flex: none; }

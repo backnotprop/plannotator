@@ -225,7 +225,7 @@ import { ComposeDialog, type ComposeHeld, type ComposeJoined, type ComposeReques
 import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
-import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
+import { hearAgentFacesEvent, hearAgentFaceToasts, readAgentFaces } from './agents/faceToasts';
 import { DraftsPage } from './compose/DraftsPage';
 import { BoardPage } from './board/BoardPage';
 import { useBoardWrites } from './board/boardWrites';
@@ -2604,10 +2604,10 @@ function Inbox() {
     onSavedReactionsFailed((cause) => showToast(errorToast(cause, 'Your saved emoji did not change.')));
     return () => onSavedReactionsFailed(null);
   });
-  // A linked machine's agent's face that waits for that machine, or that it refused (agents/agentFaces.ts).
+  // A linked machine's agent's face that waits for that machine, or that it refused (agents/agentFaces.ts), and what
+  // "A Pokémon" in the face picker gave an agent, with Another, Choose… and Undo (agents/randomSetFace.ts).
   useEffect(() => {
-    onAgentFaceRefused((cause) => showToast(errorToast(cause, 'The picture did not change.')));
-    return () => onAgentFaceRefused(null);
+    return hearAgentFaceToasts((toast) => showToast(toast), dismissToast);
   });
   useEffect(() => () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);

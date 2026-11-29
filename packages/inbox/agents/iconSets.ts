@@ -6,12 +6,13 @@
  * bundles, `BUNDLED_SETS`, from the bundle): as an `<img>`
  * (pixel art: nearest-neighbour, at whole multiples of its native size only, agents.css), or, for a one-colour set,
  * as a CSS mask filled with the theme's text colour (an `<img>` cannot take it). Never as markup: an SVG in an image
- * or a mask runs no script and loads nothing. An icon that does not load (a set this machine lacks, an icon a later
- * curation dropped) shows the agent's own mark.
+ * or a mask runs no script and loads nothing. A fetched set's icon this Inbox does not keep yet (a face picked on a
+ * linked computer) is fetched by the Inbox by itself when first asked for; one that still does not load (offline, an
+ * older Inbox, an icon a later curation dropped) shows the agent's own mark.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { inboxSetFaceParts, isInboxSetFace, type InboxIconSet, type InboxIconSetListing, type InboxSetFace } from '@plannotator/core/inbox-types';
-import { inboxApi } from '../api';
+import { get, inboxApi } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import viewChoiceBlastoise from '../assets/view-choice/blastoise.png';
 
@@ -55,6 +56,12 @@ export const setCreditsHref = (set: string) => inboxUrl(`/icon-sets/${encodeURIC
 let sets: readonly InboxIconSet[] | null = null;
 let reading: Promise<void> | null = null;
 let readRemote = false;
+/** The host of the list of fetchable sets while the Inbox could not read it (Sets says so, with Try again). */
+let unreachable: string | null = null;
+/** Each read's turn: an answer older than one already taken is dropped (the quick read of the built-in sets must not
+ * undo the slower one with the site's sets in it). */
+let asked = 0;
+let taken = 0;
 const listeners = new Set<() => void>();
 /** Moves on every change (the sets, a listing): what the hooks redraw on. */
 let version = 0;
@@ -68,27 +75,44 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-function take(value: unknown): void {
-  const list = (value as { sets?: unknown } | null)?.sets;
-  if (!Array.isArray(list)) return;
+function take(value: unknown, turn: number): void {
+  const answer = value as { sets?: unknown; unreachable?: unknown } | null;
+  const list = answer?.sets;
+  if (!Array.isArray(list) || turn < taken) return;
+  taken = turn;
   sets = list.filter((set): set is InboxIconSet => !!set && typeof set.id === 'string' && typeof set.name === 'string' && typeof set.count === 'number');
+  unreachable = typeof answer?.unreachable === 'string' && answer.unreachable ? answer.unreachable : null;
   tell();
 }
 
-/** Read the sets (`remote`: the pointer's too, which only the picker's Sets asks). */
-export function readIconSets(remote = false): Promise<void> {
-  if (reading && (readRemote || !remote)) return reading;
+/**
+ * Read the sets (`remote`: the pointer's too, which only the picker's Sets asks; `again`: read it now even after a
+ * failed read, Try again).
+ */
+export function readIconSets(remote = false, again = false): Promise<void> {
+  if (reading && !again && (readRemote || !remote)) return reading;
   readRemote = remote;
-  reading = inboxApi
-    .iconSets(remote)
-    .then(take, () => {})
+  const turn = ++asked;
+  const read: Promise<void> = (again ? get<unknown>(inboxUrl('/icon-sets', 'remote=1&again=1')) : inboxApi.iconSets(remote))
+    .then((value) => take(value, turn), () => {})
     .finally(() => {
-      reading = null;
+      if (reading === read) reading = null;
     });
-  return reading;
+  reading = read;
+  return read;
+}
+
+/** Sets' first look: the sets the Inbox knows at once, then (the picker's Sets) the site's, read without holding them up. */
+export function readIconSetsForPicker(): void {
+  if (!sets) void readIconSets(false);
+  void readIconSets(true);
 }
 
 export const iconSetsNow = () => sets;
+/** The host Sets cannot reach while the Inbox could not read the list of fetchable sets, else null. */
+export const iconSetsUnreachable = () => unreachable;
+/** The fetchable set "A <set>" in the picker gives a random icon of (the first one listed), once the sets are known. */
+export const randomIconSet = (): InboxIconSet | null => sets?.find((set) => set.kind === 'fetchable') ?? null;
 export function useIconSets(): readonly InboxIconSet[] | null {
   return useSyncExternalStore(subscribe, iconSetsNow, () => null);
 }
@@ -101,6 +125,10 @@ export function setLookOf(set: string): SetLook | null {
   if (known) return { pixelated: known.pixelated, size: known.size, mono: known.mono, zoom: known.zoom };
   if (!sets && !reading) void readIconSets(false);
   return null;
+}
+/** Redraws on every change of the sets' state (a Get refused, the list unreachable). */
+export function useIconSetsVersion(): number {
+  return useSyncExternalStore(subscribe, versionNow, versionNow);
 }
 export function useSetLook(set: string): SetLook | null {
   useSyncExternalStore(subscribe, versionNow, versionNow);
@@ -140,8 +168,14 @@ export function useSetListing(id: string | null): InboxIconSetListing | null {
   return id ? (listings.get(id) ?? null) : null;
 }
 
+/** Sets whose last Get the Inbox refused or never answered: Sets says the download did not start. */
+const getRefused = new Set<string>();
+export const iconSetGetRefused = (id: string) => getRefused.has(id);
+
 /** "Get": download a fetchable set; the picker reads it again while it fills in. */
 export async function getIconSet(id: string): Promise<void> {
+  getRefused.delete(id);
+  tell();
   try {
     const answer = await inboxApi.getIconSet(id);
     const set = answer?.set as InboxIconSet | undefined;
@@ -150,7 +184,9 @@ export async function getIconSet(id: string): Promise<void> {
       tell();
     }
   } catch {
-    // Refused (offline, the pointer changed): the set shows "Get" again.
+    // Refused (offline, the pointer changed): Sets says so, with Try again.
+    getRefused.add(id);
+    tell();
   }
 }
 
@@ -181,6 +217,10 @@ export function resetIconSets(): void {
   sets = null;
   reading = null;
   readRemote = false;
+  unreachable = null;
+  asked = 0;
+  taken = 0;
+  getRefused.clear();
   listings.clear();
   listingReads.clear();
   tell();

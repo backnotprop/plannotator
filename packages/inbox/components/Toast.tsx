@@ -41,6 +41,10 @@ export interface InboxToastModel {
   onReply?: () => void;
   /** One more action (compose: Open the thread just sent, or Drafts). */
   action?: { label: string; onPress: () => void };
+  /** A second one after it ("A Pokémon": Another, then Choose…). */
+  more?: { label: string; onPress: () => void };
+  /** A picture drawn in the icon's place, as an image of its address (the agent's new face). */
+  art?: string;
   /**
    * What the live region says in place of lead and detail, when the line is
    * kept short for one line and a screen reader should still hear the whole
@@ -132,7 +136,9 @@ function ToastBody({ toast, phone, onDismiss }: { toast: InboxToastModel; phone:
   const error = toast.wrap && !detail ? splitErrorAction(lead) : null;
   return (
     <>
-      {toast.icon === 'thumb' ? (
+      {toast.art ? (
+        <img className="ib-tart" src={toast.art} alt="" draggable={false} />
+      ) : toast.icon === 'thumb' ? (
         <span className="ib-temoji" aria-hidden="true">
           👍
         </span>
@@ -163,6 +169,11 @@ function ToastBody({ toast, phone, onDismiss }: { toast: InboxToastModel; phone:
                 <span className="ib-tlabel">{toast.action.label}</span>
               </button>
             </Tip>
+          )}
+          {toast.more && (
+            <button type="button" className="ib-tghost" onClick={toast.more.onPress} data-toast-more="">
+              <span className="ib-tlabel">{toast.more.label}</span>
+            </button>
           )}
           {reply && (
             <button type="button" className="ib-tghost" onClick={toast.onReply} data-toast-reply="">

@@ -45,8 +45,10 @@ export const FAN_TOUCH: Partial<FanOptions> = { pitch: 44, item: 40, inner: 64, 
 export const OWN_CHOICE = 'own';
 /** "Sets": the inner arc's place after it, which opens the icon sets (SetsBody.tsx, AgentIconDialog.tsx). */
 export const SETS_CHOICE = 'sets';
-/** A place in the fan: a face, "Your own…" or "Sets". Another host's mark (`mark:<host>`) has none: it is a mark, in the own mark's place. */
-export type FanChoice = Exclude<AgentFace, `own:${string}` | `set:${string}` | `mark:${string}`> | typeof OWN_CHOICE | typeof SETS_CHOICE;
+/** "A Pokémon": the inner arc's last place, a random icon of the first fetchable set in one press (randomSetFace.ts). */
+export const RANDOM_CHOICE = 'random-set';
+/** A place in the fan: a face, "Your own…", "Sets" or "A Pokémon". Another host's mark (`mark:<host>`) has none: it is a mark, in the own mark's place. */
+export type FanChoice = Exclude<AgentFace, `own:${string}` | `set:${string}` | `mark:${string}`> | typeof OWN_CHOICE | typeof SETS_CHOICE | typeof RANDOM_CHOICE;
 export const OWN_LABEL = 'Your own…';
 export const SETS_LABEL = 'Sets';
 
@@ -54,10 +56,10 @@ export const SETS_LABEL = 'Sets';
  * The fan's arcs: the kinds inside, the Glass colours outside (one arc, or two short ones when room is short). `own`:
  * "Your own…" among the kinds (not for a linked machine's agent, AgentMark.tsx). `project`: "From the project name"
  * second, after the agent's own mark (approval "inbox-generated-agent-icons"; only for an agent whose project has a
- * name to draw).
+ * name to draw). `random`: "A Pokémon" last, after Sets (when the Inbox offers a fetchable set).
  */
-export function fanArcs(cx: number, cy: number, w: number, h: number, touch = false, own = true, project = false, grow = 0): { faces: FanChoice[][]; spots: FanSpot[][] } {
-  const kinds: FanChoice[] = ['agent', ...(project ? ['project' as const] : []), 'transparent', 'totman', ...(own ? [OWN_CHOICE as FanChoice] : []), SETS_CHOICE];
+export function fanArcs(cx: number, cy: number, w: number, h: number, touch = false, own = true, project = false, grow = 0, random = false): { faces: FanChoice[][]; spots: FanSpot[][] } {
+  const kinds: FanChoice[] = ['agent', ...(project ? ['project' as const] : []), 'transparent', 'totman', ...(own ? [OWN_CHOICE as FanChoice] : []), SETS_CHOICE, ...(random ? [RANDOM_CHOICE as FanChoice] : [])];
   const base = { ...FAN_OPTIONS, ...(touch ? FAN_TOUCH : {}) };
   // Near a window's edge the inner arc's five kinds would crowd: it moves out (and the colours with it) until they
   // keep their pitch, a few steps at most.
@@ -96,6 +98,9 @@ export interface FaceFanProps {
   onOwn?: () => void;
   /** "Sets" was chosen: the icon sets open. */
   onSets: () => void;
+  /** "A Pokémon" was chosen (its label in `randomLabel`): a random icon of that set. Absent: no such place. */
+  onRandom?: () => void;
+  randomLabel?: string;
   /** A click on the fan's plate where the mark is under it: the mark's own click. */
   onMark: () => void;
   onClose: () => void;
@@ -103,7 +108,7 @@ export interface FaceFanProps {
 
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sources, onChoose, onOwn, onSets, onMark, onClose }: FaceFanProps) {
+export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sources, onChoose, onOwn, onSets, onRandom, randomLabel, onMark, onClose }: FaceFanProps) {
   const chosen: FanChoice = isOwnFace(face) ? OWN_CHOICE : isSetFace(face) ? SETS_CHOICE : isInboxMarkFace(face) ? 'agent' : face;
   // Measured once as it opens: the mark's box and the room the choices keep inside, the window, or the list's pane for
   // a mark in the list (the Agents view's faces: no choice over the sidebar). Nothing is read while the pointer moves.
@@ -119,6 +124,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
   }, [open, anchor]);
   const touch = openedBy === 'touch';
   const own = onOwn !== undefined;
+  const random = onRandom !== undefined && !!randomLabel;
   // Offered for an agent with a project, on a machine that keeps a tile (a linked one from before tiles keeps none).
   const takesTiles = useAgentTakesTiles(agent);
   const project = useAgentProjectTile(agent) !== null && takesTiles;
@@ -126,8 +132,8 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
   // out by half the difference, so the choices keep their room round it.
   const grow = place ? Math.max(0, Math.round((Math.min(place.rect.width, place.rect.height) - 28) / 2)) : 0;
   const arcs = useMemo(
-    () => (place ? fanArcs(place.rect.left + place.rect.width / 2 - place.room.left, place.rect.top + place.rect.height / 2 - place.room.top, place.room.width, place.room.height, touch, own, project, grow) : null),
-    [place, touch, own, project, grow],
+    () => (place ? fanArcs(place.rect.left + place.rect.width / 2 - place.room.left, place.rect.top + place.rect.height / 2 - place.room.top, place.room.width, place.room.height, touch, own, project, grow, random) : null),
+    [place, touch, own, project, grow, random],
   );
   const order = useMemo<FanChoice[]>(() => arcs?.faces.flat() ?? [], [arcs]);
   // The dial's plate: a half disc out past the farthest choice, turned the way the fan opens.
@@ -262,7 +268,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
 
   const still = reduceMotion();
   const container = tooltipContainerOf(anchor) ?? anchor.closest<HTMLElement>('.pn-inbox') ?? undefined;
-  const label = (f: FanChoice) => (f === 'agent' || f === 'mark' ? agentHostName(host) : f === 'project' ? PROJECT_FACE_LABEL : f === OWN_CHOICE ? OWN_LABEL : f === SETS_CHOICE ? SETS_LABEL : FACE_LABELS[f]);
+  const label = (f: FanChoice) => (f === 'agent' || f === 'mark' ? agentHostName(host) : f === 'project' ? PROJECT_FACE_LABEL : f === OWN_CHOICE ? OWN_LABEL : f === SETS_CHOICE ? SETS_LABEL : f === RANDOM_CHOICE ? (randomLabel ?? '') : FACE_LABELS[f]);
   let index = -1;
   return (
     <Popover.Root
@@ -317,7 +323,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                   index++;
                   const at = index;
                   const spot = arcs.spots[r]![i]!;
-                  const src = f === 'agent' || f === 'mark' || f === 'project' || f === OWN_CHOICE || f === SETS_CHOICE ? null : sources?.[f];
+                  const src = f === 'agent' || f === 'mark' || f === 'project' || f === OWN_CHOICE || f === SETS_CHOICE || f === RANDOM_CHOICE ? null : sources?.[f];
                   const style = { '--x': `${spot.x}px`, '--y': `${spot.y}px`, '--d': `${at * 5}ms`, '--dr': `${(order.length - 1 - at) * 3}ms` } as CSSProperties;
                   return (
                     <button
@@ -329,7 +335,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                       role="radio"
                       aria-checked={f === chosen}
                       aria-label={label(f)}
-                      title={f === 'project' ? label(f) : undefined}
+                      title={f === 'project' || f === RANDOM_CHOICE ? label(f) : undefined}
                       tabIndex={at === active ? 0 : -1}
                       className="am-fan-i"
                       data-face-choice={f}
@@ -343,6 +349,7 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                         if (event.detail !== 0 && !pressSettled.current) return;
                         if (f === OWN_CHOICE) onOwn?.();
                         else if (f === SETS_CHOICE) onSets();
+                        else if (f === RANDOM_CHOICE) onRandom?.();
                         else onChoose(f);
                       }}
                     >
@@ -370,6 +377,16 @@ export function FaceFan({ anchor, open, openedBy, host, agent, name, face, sourc
                               <i />
                             </span>
                           )
+                        ) : f === RANDOM_CHOICE ? (
+                          // A die: a random one. No picture of the set before a press (nothing is fetched before it).
+                          <svg className="am-random" viewBox="0 0 16 16">
+                            <rect x="1.5" y="1.5" width="13" height="13" rx="3.5" />
+                            <circle cx="5.25" cy="5.25" r="1.25" />
+                            <circle cx="10.75" cy="5.25" r="1.25" />
+                            <circle cx="8" cy="8" r="1.25" />
+                            <circle cx="5.25" cy="10.75" r="1.25" />
+                            <circle cx="10.75" cy="10.75" r="1.25" />
+                          </svg>
                         ) : typeof src === 'string' ? (
                           <img src={src} alt="" draggable={false} />
                         ) : src ? (
