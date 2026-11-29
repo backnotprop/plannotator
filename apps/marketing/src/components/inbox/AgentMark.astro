@@ -14,6 +14,8 @@
 //   (docs/agent-guides/inbox-notifications-and-agents.md, Muse's mark).
 // - Grok Bot: the "Meet Grok Bot" mark from x.ai/bot, GrokBotIcon's two paths,
 //   with inbox.css's per-theme fills.
+// - Antigravity: icon-antigravity.svg, the bytes of APP_ICON_DATA.antigravity
+//   (AppIcon.tsx), one file for both themes as in the app.
 // inbox-launch.test.ts fails when these files drift from the app's.
 import { GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH } from '../../../../../packages/ui/components/icons/AgentIcons';
 
@@ -35,6 +37,7 @@ const images: Record<string, { src: string; class?: string }> = {
   droid: { src: '/assets/icon-droid.png' },
   'kiro-cli': { src: '/assets/icon-kiro.svg' },
   muse: { src: '/assets/icon-muse.svg' },
+  antigravity: { src: '/assets/icon-antigravity.svg' },
 };
 
 // Copied from TAB_GLYPHS (cursor, qwen, dsh, cline, openclaw) and PATHS.code.
