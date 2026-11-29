@@ -1142,7 +1142,7 @@ export const AGENTS: Agent[] = [
       {
         do: 'In agy, ask the agent to run this once each time you start agy. It works only when the agent runs it, not in your own terminal.',
         code: 'plannotator inbox antigravity',
-        see: "The command answers `Done: the person's replies in the Plannotator Inbox now start a turn in this conversation …`.",
+        see: 'The command’s answer starts with `Done:`.',
       },
     ],
     other: [
