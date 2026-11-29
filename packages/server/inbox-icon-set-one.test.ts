@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { isInboxAgentFace } from "@plannotator/core/inbox-types";
 import { creature } from "../../tests/helpers/fake-icon-set";
 import { createBuiltInIconSets, createInboxIconSets } from "./inbox-icon-sets";
-import { createIconSetFetcher, INBOX_ICON_SETS_POINTER_DEFAULT } from "./inbox-icon-set-fetch";
+import { carefulGet, createIconSetFetcher, INBOX_ICON_SETS_POINTER_DEFAULT } from "./inbox-icon-set-fetch";
 import { KNOWN_DEFAULT_ICON_SETS } from "./inbox-icon-set-known";
 
 const SITE = join(import.meta.dir, "../../apps/marketing/public");
@@ -267,6 +267,20 @@ test("a Get that fails says whether the link was why (the window says to check t
   };
   expect(await stateAfterGet((url) => (url.pathname.endsWith("/pokemon.json") ? down(url) : null))).toEqual({ state: "failed", have: 0, unreachable: true });
   expect(await stateAfterGet((url) => (url.pathname.endsWith(".png") ? down(url) : null))).toEqual({ state: "failed", have: 0, unreachable: true });
+});
+
+test("a host that does not resolve is refused as the network being down, and nothing is requested", async () => {
+  let asked = 0;
+  const policy = {
+    fetch: (async () => {
+      asked += 1;
+      return new Response("x");
+    }) as unknown as typeof fetch,
+    classify: async () => "unresolved" as const,
+    allowPrivate: false,
+  };
+  expect(await carefulGet("https://plannotator.ai/assets/icon-sets/v1/index.json", 1024, policy)).toEqual({ ok: false, reason: "network" });
+  expect(asked).toBe(0);
 });
 
 test("the default pointer's known sets are the ones the site serves", () => {

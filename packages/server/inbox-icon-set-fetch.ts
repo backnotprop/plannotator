@@ -104,8 +104,8 @@ export function isPrivateAddress(ip: string): boolean {
   return /^f[cd]/.test(low) || /^fe[89ab]/.test(low) || /^ff/.test(low);
 }
 
-export type HostKind = "private" | "public";
-/** A host name's kind: private when any address it resolves to is (or it does not resolve). */
+export type HostKind = "private" | "public" | "unresolved";
+/** A host name's kind: private when any address it resolves to is; unresolved when the lookup fails (the link is down: refused like private, said as the network). */
 export async function classifyHost(hostname: string): Promise<HostKind> {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (isIP(host)) return isPrivateAddress(host) ? "private" : "public";
@@ -114,7 +114,7 @@ export async function classifyHost(hostname: string): Promise<HostKind> {
     const found = await lookup(host, { all: true });
     return found.length === 0 || found.some((entry) => isPrivateAddress(entry.address)) ? "private" : "public";
   } catch {
-    return "private";
+    return "unresolved";
   }
 }
 
@@ -161,7 +161,11 @@ async function carefulGetBefore(raw: string, max: number, policy: FetchPolicy, s
   for (let hop = 0; hop <= ICON_SET_CAPS.redirects; hop++) {
     if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, reason: "bad_url" };
     if (url.username || url.password) return { ok: false, reason: "bad_url" };
-    if (!policy.allowPrivate && (await policy.classify(url.hostname)) === "private") return { ok: false, reason: "private" };
+    if (!policy.allowPrivate) {
+      const kind = await policy.classify(url.hostname);
+      if (kind === "private") return { ok: false, reason: "private" };
+      if (kind === "unresolved") return { ok: false, reason: "network" };
+    }
     let res: Response;
     try {
       res = await Promise.race([policy.fetch(url, { redirect: "manual", signal, headers: { accept: "*/*" } }), late]);
