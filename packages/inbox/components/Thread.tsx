@@ -210,7 +210,8 @@ import { useKeptScroll } from '../thread/keptScroll';
 import { sentActionsOf } from '../thread/sentActions';
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, messageAuthorName, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
@@ -750,18 +751,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       return { ...current, folded, stepped: NO_IDS };
     });
   };
-  /** The first message whose top is in view: what is above it may grow, it stays put. */
-  const topVisible = (): string | null => {
-    const body = bodyRef.current;
-    if (!body) return null;
-    const top = body.getBoundingClientRect().top;
-    const articles = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
-    const found = articles.find((a) => a.getBoundingClientRect().top >= top - 1) ?? articles[articles.length - 1];
-    return found?.getAttribute('data-message-article') ?? null;
-  };
   const expandAll = () => {
     perfInteraction('expand-all', thread.messages.length);
-    const id = topVisible();
+    const id = topVisibleMessage(bodyRef.current);
     anchorRef.current = { id, top: id ? (articleOf(id)?.getBoundingClientRect().top ?? 0) : 0, focus: null, folding: false };
     if (allOpen) {
       const last = thread.messages[thread.messages.length - 1]!;
@@ -4701,7 +4693,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           </>
         )}
       </div>
-      {/* The Artifacts view swaps the messages out (kept mounted, so folds, scroll and the reply box stay as left). */}
+      {/* The tick rail in the thread's right band (computers, no file open, not in Artifacts). The Artifacts view swaps the messages out (kept mounted, so folds, scroll and the reply box stay as left). */}
+      {!fileOpen && !phone && !artifactsOn && <ThreadTickRail messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} />}
       <div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
