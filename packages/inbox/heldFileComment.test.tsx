@@ -3,12 +3,14 @@
  * Laptop's Inbox confirms it: its file-level comment, one on selected words, an edit of a listed comment. The words
  * are back in that comment's box with the held status beside it, until it lands. A press of the same words on the
  * same thing is that write again (its annotation id and idempotency key: the outbox answers the entry it has, so
- * Laptop never gets it twice); other words are a new comment. A reload in this tab puts the held comment back in its
- * box, sending nothing. A comment on this computer's own file saves as it always did.
+ * Laptop never gets it twice); other words (or pictures) pressed while it is held replace it: the same id under a new
+ * key, so Laptop, which keeps one comment per id, ends with one comment and the last words. A reload in this tab puts
+ * the held comment back in its box, sending nothing. A comment on this computer's own file saves as it always did.
  *
  * Failures to catch: the box closing with the words gone from view while held; a press again queuing a second
- * write; other words replacing the held one; a box left holding a comment that landed; a reload losing the words or
- * sending anything; a normal save that changed.
+ * write; each changed press landing as its own comment; an earlier version's late answer listed over a later one; a
+ * box left holding a comment that landed, or closed on words still on their way; a reload losing the words or sending
+ * anything; a normal save that changed.
  *
  * Driven through the real AttachmentPane on a markdown file. fetch stands in for this Inbox and its outbox (one entry
  * per key, a known key answered as the route answers it) and for Laptop (one comment per id); the window's outbox
@@ -22,6 +24,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
+import { CommentUploadContext, type UploadTransport } from '@plannotator/ui/utils/upload';
 import type { OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { attachmentSequence } from './stepping';
@@ -120,8 +123,17 @@ const EARLIER = recordOf({ id: 'ann-earlier', blockId: 'block-1', startOffset: 0
 /** This Inbox's outbox: one entry per idempotency key (the body as first sent). */
 let queued = new Map<string, Record<string, unknown>>();
 let delivered = new Set<string>();
-/** Laptop's comments, one per id (a write of an id it has replaces it). */
+/** Laptop's comments, one per id (a write of an id it has replaces it: store.saveAnnotation). */
 let laptopStore = new Map<string, InboxAnnotationRecord>();
+/** What Laptop answered each delivered key, as it was then (the outbox keeps the answer). */
+let answers = new Map<string, InboxAnnotationRecord>();
+/** Laptop takes the write under `key` (its comment by id) and answers it. */
+const deliver = (key: string) => {
+  const record = recordOf(queued.get(key)!.annotation as Record<string, unknown>);
+  laptopStore.set(record.id, record);
+  answers.set(key, record);
+  delivered.add(key);
+};
 /** Every comment POST, in order. */
 let posts: Record<string, unknown>[] = [];
 /** Whether the file is Laptop's (a linked computer's thread) or this computer's own. */
@@ -147,7 +159,7 @@ const entry = (key: string): OutboxView =>
     queued_at: '2026-11-20T10:50:00.000Z',
     settled_at: delivered.has(key) || refused.has(key) ? '2026-11-20T11:00:00.000Z' : null,
     status: delivered.has(key) ? 200 : refused.has(key) ? 409 : null,
-    answer: delivered.has(key) ? { annotation: laptopStore.get(String((queued.get(key)!.annotation as { id: string }).id)) } : refused.has(key) ? { error: GONE } : null,
+    answer: delivered.has(key) ? { annotation: answers.get(key) ?? laptopStore.get(String((queued.get(key)!.annotation as { id: string }).id)) } : refused.has(key) ? { error: GONE } : null,
     notice: refused.has(key) ? { kind: 'refused', at: '2026-11-20T11:00:00.000Z' } : null,
     dismissed: false,
   }) as OutboxView;
@@ -166,6 +178,7 @@ beforeEach(() => {
   refused = new Set();
   named = new Map();
   laptopStore = new Map([[EARLIER.id, EARLIER]]);
+  answers = new Map();
   posts = [];
   linked = true;
   online = false;
@@ -187,10 +200,7 @@ beforeEach(() => {
         named.set(key, new Headers(init.headers).get('X-Plannotator-Thread'));
       }
       if (refused.has(key)) return Response.json({ error: GONE }, { status: 409, headers: { 'X-Plannotator-Outbox': 'refused' } });
-      if (online && !delivered.has(key)) {
-        laptopStore.set(String(annotation.id), recordOf(annotation));
-        delivered.add(key);
-      }
+      if (online && !delivered.has(key)) deliver(key);
       if (delivered.has(key)) return Response.json(entry(key).answer, { headers: { 'X-Plannotator-Outbox': 'delivered' } });
       return Response.json({ outbox: entry(key), machine: laptop }, { status: 202, headers: { 'X-Plannotator-Outbox': 'queued' } });
     }
@@ -217,7 +227,9 @@ const noop = (): void => {};
 function Pane() {
   const [records, setRecords] = useState<InboxAnnotationRecord[]>(() => [...laptopStore.values()]);
   relist = () => setRecords([...laptopStore.values()]);
+  // The window's comment boxes take files (CommentPictures): an upload stands in, named by the file.
   return (
+    <CommentUploadContext.Provider value={UPLOADS}>
     <AttachmentPane
       attachment={DOC}
       attachments={[DOC]}
@@ -239,8 +251,10 @@ function Pane() {
       steps={STEPS}
       onStep={noop}
     />
+    </CommentUploadContext.Provider>
   );
 }
+const UPLOADS: UploadTransport = { files: true, upload: async (file) => ({ path: `up_1/${file.name}`, originalName: file.name }) };
 
 async function settle(ms = 25) {
   await act(async () => {
@@ -293,12 +307,11 @@ async function closeAndOpen() {
 }
 /** Laptop takes what waits, and the window reads its outbox. */
 async function landAll() {
-  for (const [key, body] of queued) {
-    if (delivered.has(key)) continue;
-    const record = recordOf(body.annotation as Record<string, unknown>);
-    laptopStore.set(record.id, record);
-    delivered.add(key);
-  }
+  for (const key of queued.keys()) if (!delivered.has(key)) deliver(key);
+  await readOutbox();
+}
+/** The window reads its outbox (each entry as it is now). */
+async function readOutbox() {
   await act(async () => publishWindowOutbox(new Map([...queued.keys()].map((key) => [key, entry(key)] as const))));
   await settle();
 }
@@ -406,7 +419,8 @@ test.skipIf(!hasDom)('file-level comment refused while held: the pane says so be
   expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
-test.skipIf(!hasDom)('file-level comment held, then other words pressed: a new comment, and both land', async () => {
+const THIRD = 'Or drop the budget and say why.';
+test.skipIf(!hasDom)('file-level comment held, then other words pressed twice: each replaces it; Laptop ends with one comment, the third words', async () => {
   await mount();
   await openGlobal();
   await type(popoverBox()!, WORDS);
@@ -414,15 +428,224 @@ test.skipIf(!hasDom)('file-level comment held, then other words pressed: a new c
   await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
   await type(popoverBox()!, OTHER);
   await press(popoverBox()!);
-  expect(posts.length).toBe(2);
-  expect(keyOf(1)).not.toBe(keyOf(0));
-  expect(idOf(1)).not.toBe(idOf(0));
   await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  await type(popoverBox()!, THIRD);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(THIRD));
+  expect(status()).toBe(1);
+  expect(posts.length).toBe(3);
+  // Each a write of its own (queued in order), of the one comment.
+  expect(new Set([keyOf(0), keyOf(1), keyOf(2)]).size).toBe(3);
+  expect(new Set([idOf(0), idOf(1), idOf(2)])).toEqual(new Set([idOf(0)]));
 
   await landAll();
   await waitFor(() => expect(popoverBox()).toBeNull());
-  expect(laptopWords()).toEqual(['Five is fine.', OTHER, WORDS].sort());
-  expect(listedCards(WORDS) + listedCards(OTHER)).toBe(2);
+  expect(laptopWords()).toEqual(['Five is fine.', THIRD].sort());
+  expect(listedCards(THIRD)).toBe(1);
+  expect(listedCards(WORDS) + listedCards(OTHER)).toBe(0);
+  expect(status()).toBe(0);
+});
+
+test.skipIf(!hasDom)('file-level comment held, other words pressed, then those words again: the same write again; one comment lands', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(3);
+  expect(keyOf(2)).toBe(keyOf(1));
+  expect(queued.size).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  expect(listedCards(OTHER)).toBe(1);
+});
+
+test.skipIf(!hasDom)('a comment on selected words held, then other words pressed twice: one comment on those words, the last words, one mark', async () => {
+  await mount();
+  await commentOnPhrase('Partial refunds stay out of v1.');
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  await type(popoverBox()!, THIRD);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(THIRD));
+  expect(posts.length).toBe(3);
+  expect(new Set([idOf(0), idOf(1), idOf(2)])).toEqual(new Set([idOf(0)]));
+  for (const post of posts) expect((post.annotation as { originalText: string }).originalText).toBe('Partial refunds stay out of v1.');
+
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', THIRD].sort());
+  expect(listedCards(THIRD)).toBe(1);
+  const marks = [...host!.querySelectorAll<HTMLElement>('.ib-docscroll [data-highlight-id]')].filter((mark) => mark.textContent?.includes('Partial refunds'));
+  expect(new Set(marks.map((mark) => mark.getAttribute('data-highlight-id')))).toEqual(new Set([idOf(0)]));
+});
+
+test.skipIf(!hasDom)('file-level comment held, Laptop takes it while the box holds other words, then they are pressed: they replace it, one comment', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  // Laptop is back and takes the first words; the window hears it before the press.
+  await landAll();
+  await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  expect(popoverBox()?.value).toBe(OTHER);
+  online = true;
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  await waitFor(() => expect(listedCards(OTHER)).toBe(1));
+  expect(listedCards(WORDS)).toBe(0);
+});
+
+test.skipIf(!hasDom)('file-level comment held, Laptop takes it just as other words are pressed: one comment, and the first one\'s late answer is not listed over them', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  // Laptop takes the first words; the window has not read it yet when the press goes (and is answered at once).
+  deliver(keyOf(0));
+  online = true;
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(idOf(1)).toBe(idOf(0));
+  await waitFor(() => expect(listedCards(OTHER)).toBe(1));
+  // Now the window reads its outbox: the first write's answer (its words) comes late.
+  await readOutbox();
+  await settle(60);
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  expect(listedCards(OTHER)).toBe(1);
+  expect(listedCards(WORDS)).toBe(0);
+  expect(popoverBox()).toBeNull();
+});
+
+test.skipIf(!hasDom)('file-level comment held, a reload, then other words pressed: they replace it, one comment', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await reload();
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(idOf(1)).toBe(idOf(0));
+  await reload();
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+
+  // No press followed them since the reload: the thread lists Laptop's comments again on hearing of them.
+  await landAll();
+  await act(async () => relist());
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  expect(listedCards(OTHER)).toBe(1);
+  // Nothing of it waits any more: the earlier words do not come back in a box.
+  await settle(60);
+  expect(popoverBox()).toBeNull();
+  await reload();
+  await settle(60);
+  expect(popoverBox()).toBeNull();
+  expect(posts.length).toBe(2);
+});
+
+test.skipIf(!hasDom)('file-level comment held, other words held, Laptop takes the first and refuses the other: the card says what Laptop has, the box keeps the other words with why', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  // The outbox sends in order: the first lands (the second still waits), then the second is refused.
+  deliver(keyOf(0));
+  await readOutbox();
+  await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  await settle(60);
+  expect(popoverBox()?.value).toBe(OTHER);
+  expect(status()).toBe(1);
+  refused.add(keyOf(1));
+  await readOutbox();
+  await waitFor(() => expect(host!.querySelector('.ib-view-error')?.textContent).toContain(GONE));
+  expect(popoverBox()?.value).toBe(OTHER);
+  expect(listedCards(WORDS)).toBe(1);
+  expect(laptopWords()).toEqual(['Five is fine.', WORDS].sort());
+});
+
+test.skipIf(!hasDom)('file-level comment held, other words held, Laptop takes only the first, then a reload: the box has the other words, and they land as the one comment', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  deliver(keyOf(0));
+  await readOutbox();
+  await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+
+  await reload();
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(listedCards(WORDS)).toBe(1);
+  expect(posts.length).toBe(2);
+  await press(popoverBox()!);
+  expect(keyOf(2)).toBe(keyOf(1));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  await waitFor(() => expect(listedCards(OTHER)).toBe(1));
+  expect(listedCards(WORDS)).toBe(0);
+});
+
+test.skipIf(!hasDom)('file-level comment held, then the same words pressed with a picture added: it replaces it; one comment lands, with the picture', async () => {
+  await mount();
+  await openGlobal();
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  // A file added to the box on this press only.
+  const attach = document.querySelector<HTMLButtonElement>('[data-comment-popover] button[aria-label="Attachments"]')!;
+  await act(async () => attach.click());
+  await waitFor(() => expect(document.querySelector('input[type="file"]')).not.toBeNull());
+  const chooser = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(chooser, 'files', { configurable: true, value: [new File(['retry budget'], 'shot.txt', { type: 'text/plain' })] });
+  await act(async () => {
+    chooser.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await settle();
+  await press(popoverBox()!);
+  expect(posts.length).toBe(2);
+  expect((posts[1]!.annotation as { images?: { path: string }[] }).images?.map((image) => image.path)).toEqual(['up_1/shot.txt']);
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(idOf(1)).toBe(idOf(0));
+
+  await landAll();
+  await waitFor(() => expect(laptopWords()).toEqual(['Five is fine.', WORDS].sort()));
+  const landed = [...laptopStore.values()].find((record) => record.annotation.text === WORDS)!;
+  expect((landed.annotation as { images?: { path: string }[] }).images?.map((image) => image.path)).toEqual(['up_1/shot.txt']);
+  expect(listedCards(WORDS)).toBe(1);
 });
 
 test.skipIf(!hasDom)('a reload while a file-level comment is held: its box opens with the words, nothing is sent, and a press is the same write', async () => {
