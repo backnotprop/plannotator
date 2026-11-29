@@ -10,8 +10,6 @@ import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
 import { RexMark, useRexMarkOf } from './rexMark';
-import { iconSetsNow, randomIconSet, readIconSets } from './iconSets';
-import { giveRandomSetFace, randomFaceLabel } from './randomSetFace';
 
 export { loadAgentFaceArt } from './faceArtLoad';
 
@@ -26,8 +24,8 @@ export { loadAgentFaceArt } from './faceArtLoad';
  * only its id), so its threads' icons find the face.
  *
  * `picks` (approval "inbox-linked-marks"): `shared` for a linked machine's agent, whose face lives there: the
- * built-in faces and every set (a fetched set's icon is fetched by that machine's Inbox itself when it first draws
- * it), never "Your own…" (its picture stays on this computer); `none` for one
+ * built-in faces and every set (where that machine keeps no copy of a fetched set, the face draws as the agent's own
+ * mark there), never "Your own…" (its picture stays on this computer); `none` for one
  * whose machine takes no face from here: the mark alone, and a press on it is the row's.
  */
 export type AgentMarkPicks = 'all' | 'shared' | 'none';
@@ -134,8 +132,6 @@ export function AgentMark({
     clearTimeout(dwell.current);
     sticky.current = byClick;
     setFan({ open: true, by });
-    if (iconSetsNow()) setRandomSet(randomIconSet()?.name ?? null);
-    else void readIconSets(false).then(() => setRandomSet(randomIconSet()?.name ?? null));
     if (agentFaceSources()) setSources(agentFaceSources());
     else
       loadAgentFaceArt().then(
@@ -153,21 +149,10 @@ export function AgentMark({
   // "Your own…" and "Sets": the fan's last two inner places open the agent icon dialog in the middle of the window
   // (AgentIconDialog.tsx). The face takes focus first, so the dialog gives it back when it closes.
   const [dialog, setDialog] = useState<AgentIconPlace | null>(null);
-  // Opened by the toast's Choose… ("A Pokémon"): the set's grid, not the page of the icon the agent now shows.
-  const [gridFirst, setGridFirst] = useState(false);
-  const openDialog = (place: AgentIconPlace, grid = false) => {
+  const openDialog = (place: AgentIconPlace) => {
     closeFan();
     button.current?.focus({ preventScroll: true });
-    setGridFirst(grid);
     setDialog(place);
-  };
-  // "A Pokémon" (randomSetFace.ts): offered once the Inbox lists a fetchable set (asked of this Inbox as the picker
-  // opens; nothing outside is fetched before the press).
-  const [randomSet, setRandomSet] = useState<string | null>(() => randomIconSet()?.name ?? null);
-  const giveRandom = () => {
-    clicked.current = true;
-    closeFan();
-    void giveRandomSetFace({ agent: agent ?? id, agentName: name, before: kept, choose: () => openDialog('sets', true) });
   };
   const choose = (next: AgentFace) => {
     clicked.current = true;
@@ -299,7 +284,7 @@ export function AgentMark({
       </button>
       {plain && createPortal(<HostMark host={host} />, plain)}
       {fan && button.current && (
-        <FaceFan anchor={button.current} open={fan.open} openedBy={fan.by} host={host} agent={id} name={name} face={drawn} sources={sources} onChoose={choose} onOwn={picks === 'all' ? () => openDialog('own') : undefined} onSets={() => openDialog('sets')} onRandom={giveRandom} randomLabel={randomSet ? randomFaceLabel(randomSet) : undefined} onMark={() => toggle(pointer.current === 'touch' ? 'touch' : 'hover')} onClose={() => closeFan()} />
+        <FaceFan anchor={button.current} open={fan.open} openedBy={fan.by} host={host} agent={id} name={name} face={drawn} sources={sources} onChoose={choose} onOwn={picks === 'all' ? () => openDialog('own') : undefined} onSets={() => openDialog('sets')} onMark={() => toggle(pointer.current === 'touch' ? 'touch' : 'hover')} onClose={() => closeFan()} />
       )}
       {dialog && (
         <AgentIconDialog
@@ -309,7 +294,6 @@ export function AgentMark({
           name={name}
           face={drawn}
           shared={picks === 'shared'}
-          grid={gridFirst}
           onClose={() => {
             clicked.current = true;
             quiet.current = true;

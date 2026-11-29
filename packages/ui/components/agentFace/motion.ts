@@ -190,8 +190,6 @@ interface Icon {
   faces: Map<AgentFace, HTMLElement>;
   inst: Map<AgentFace, Instance>;
   swap: Animation[];
-  /** The swap under way ends here (its old face hidden and stopped) when another swap starts before it finished. */
-  settle?: () => void;
   anims: Set<Animation>;
   /** Its attention: where it leans (x and y in -1..1, on a spring), its centre and the zone it attends to (measured). */
   look: { layer: HTMLElement; x: number; y: number; vx: number; vy: number; omega: number; cx: number; cy: number; zone: Box | null; shown: boolean };
@@ -1225,9 +1223,6 @@ function spring(zeta: number, omega: number): { easing: string; duration: number
 }
 
 function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
-  // A swap still under way (a pick, then Undo at once) ends first as if it had finished: cancelled alone, its old face
-  // would stay on show beside the new one until a reload.
-  icon.settle?.();
   const from = icon.face;
   for (const an of icon.swap) an.cancel();
   icon.swap = [];
@@ -1237,11 +1232,7 @@ function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
   icon.el.dataset.face = to;
   b.hidden = false;
   startFace(icon, to);
-  let over = false;
   const done = () => {
-    if (over) return;
-    over = true;
-    if (icon.settle === done) icon.settle = undefined;
     a.hidden = true;
     a.style.cssText = '';
     b.style.cssText = '';
@@ -1256,7 +1247,6 @@ function showFace(icon: Icon, to: AgentFace, withMotion: boolean): void {
     icon.swap.push(an);
     return an;
   };
-  icon.settle = done;
   if (!withMotion || typeof Element.prototype.animate !== 'function') {
     done();
     return;

@@ -4708,15 +4708,6 @@ export interface InboxIconSetsAnswer {
   unreachable?: string;
 }
 
-/** `POST /api/inbox/icon-sets { random: <set>, not?: <icon> }`: a random icon of a fetchable set, kept here first. */
-export interface InboxIconSetRandom {
-  face: InboxSetFace;
-  /** The icon's name ("#25" when the set's names could not be read). */
-  name: string;
-  /** The set's name. */
-  set: string;
-}
-
 /** One icon of a set: its id (the face's `set:<set>/<id>`), its number in the grid, its name and extra search words. */
 export interface InboxIconSetIcon {
   id: string;

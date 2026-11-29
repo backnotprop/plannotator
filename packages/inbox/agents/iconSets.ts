@@ -6,9 +6,8 @@
  * bundles, `BUNDLED_SETS`, from the bundle): as an `<img>`
  * (pixel art: nearest-neighbour, at whole multiples of its native size only, agents.css), or, for a one-colour set,
  * as a CSS mask filled with the theme's text colour (an `<img>` cannot take it). Never as markup: an SVG in an image
- * or a mask runs no script and loads nothing. A fetched set's icon this Inbox does not keep yet (a face picked on a
- * linked computer) is fetched by the Inbox by itself when first asked for; one that still does not load (offline, an
- * older Inbox, an icon a later curation dropped) shows the agent's own mark.
+ * or a mask runs no script and loads nothing. An icon that does not load (a set this machine lacks, an icon a later
+ * curation dropped) shows the agent's own mark.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { inboxSetFaceParts, isInboxSetFace, type InboxIconSet, type InboxIconSetListing, type InboxSetFace } from '@plannotator/core/inbox-types';
@@ -111,8 +110,6 @@ export function readIconSetsForPicker(): void {
 export const iconSetsNow = () => sets;
 /** The host Sets cannot reach while the Inbox could not read the list of fetchable sets, else null. */
 export const iconSetsUnreachable = () => unreachable;
-/** The fetchable set "A <set>" in the picker gives a random icon of (the first one listed), once the sets are known. */
-export const randomIconSet = (): InboxIconSet | null => sets?.find((set) => set.kind === 'fetchable') ?? null;
 export function useIconSets(): readonly InboxIconSet[] | null {
   return useSyncExternalStore(subscribe, iconSetsNow, () => null);
 }

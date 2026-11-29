@@ -5445,8 +5445,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ackchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--success) 50%, transparent); background: color-mix(in srgb, var(--success) 12%, var(--card)); color: var(--foreground); font-weight: 500; white-space: nowrap; }
 .ib-ackwhen { min-width: 0; }
 .ib-toast > .ib-temoji { flex: none; font-size: var(--ib-fs-15, 15px); line-height: 1; }
-/* An agent's new face in the toast ("A Pokémon", agents/faceToasts.ts): the picture whole in the icon's place. */
-.ib-toast > .ib-tart { flex: none; width: 22px; height: 22px; object-fit: contain; }
 
 /* The line under the person's last message: queued, sending, delivered; Send now while the agent works. */
 .ib-delivered { flex-wrap: wrap; row-gap: 6px; }

@@ -8,11 +8,6 @@
  * a failed read is reported (`unreachable`) and Try again reads it at once. The default pointer's sets are known
  * before it is read (inbox-icon-set-known.ts), so Sets lists them from the first moment, and when it cannot be read.
  *
- * One icon alone (`one`, `random`): a set face whose icon this computer does not keep yet (picked on a linked
- * computer, or "A Pokémon" in the picker) is fetched by itself the first time it is drawn or picked, through the same
- * careful GET: the pointer, the set's manifest (remembered, not kept), then that one icon, kept beside a download's.
- * No set.json and no `.getting` is written for it, so nothing more is fetched at start or later until Get.
- *
  *   pointer      { v: 1, sets: [{ id, name, count, manifest: "<url>" }] }
  *   manifest     { v: 1, name, count, icon: "<url with {n} or {n3}>", mirrors?: ["<url pattern>"],
  *                  names?: "<url>" | string[], nameFixes?: { [slug]: name }, start?: 1,
@@ -60,14 +55,6 @@ export const ICON_SET_CAPS = {
 /** How long a read pointer is believed (a missing one: a shorter while). */
 const POINTER_FRESH_MS = 60 * 60 * 1000;
 const POINTER_MISSING_MS = 10 * 60 * 1000;
-/** How long one icon that could not be fetched by itself is not asked for again (a face drawn many times). */
-const ONE_MISSING_MS = 2 * 60 * 1000;
-/**
- * How long a draw waits for one icon fetched by itself (the pointer, the manifest, the icon, its mirror, each host's
- * lookup): past it the draw answers as for a missing icon and the fetch finishes on its own, so a stalled link never
- * holds a window's connection (its thread reads queue behind a few of them). The window asks again (useImageRetry).
- */
-const ONE_WAIT_MS = 4_000;
 
 const SET_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const EXT: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg" };
@@ -291,83 +278,16 @@ function namesFrom(value: unknown): string[] {
   return list.map((item) => (typeof item === "string" ? item : typeof (item as { name?: unknown } | null)?.name === "string" ? (item as { name: string }).name : ""));
 }
 
-/** Where a set's icons come from: a kept set, or a manifest read for one icon alone. */
-type IconSource = Pick<KeptSet, "id" | "icon" | "mirrors" | "trim" | "local">;
-
-/** A manifest as read: the kept set but its icons, and its names (a list, a file's address, or none). */
-interface ReadManifest {
-  set: Omit<KeptSet, "icons">;
-  names: string[] | string | null;
-  fixes: Record<string, unknown>;
-}
-
-function manifestOf(bytes: Uint8Array, entry: PointerEntry, local: boolean): ReadManifest | null {
-  let raw: Record<string, unknown>;
-  try {
-    raw = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (!raw || raw.v !== 1 || !isPattern(raw.icon)) return null;
-  const count = typeof raw.count === "number" && Number.isSafeInteger(raw.count) && raw.count > 0 ? Math.min(raw.count, ICON_SET_CAPS.icons) : 0;
-  if (!count) return null;
-  const start = typeof raw.start === "number" && Number.isSafeInteger(raw.start) && raw.start >= 0 && raw.start < 100_000 ? raw.start : 1;
-  const names = Array.isArray(raw.names) ? namesFrom(raw.names) : typeof raw.names === "string" ? raw.names : null;
-  const fixes = raw.nameFixes && typeof raw.nameFixes === "object" && !Array.isArray(raw.nameFixes) ? (raw.nameFixes as Record<string, unknown>) : {};
-  return {
-    set: {
-      v: 1,
-      id: entry.id,
-      name: text(raw.name, 80) ?? entry.name,
-      count,
-      start,
-      icon: raw.icon,
-      mirrors: Array.isArray(raw.mirrors) ? raw.mirrors.filter(isPattern).slice(0, 4) : [],
-      ...(raw.pixelated === true ? { pixelated: true } : {}),
-      ...(typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size > 0 && raw.size <= 512 ? { size: raw.size } : {}),
-      ...(raw.mono === true ? { mono: true } : {}),
-      ...(raw.trim === true ? { trim: true as const } : {}),
-      ...(typeof raw.zoom === "number" && raw.zoom > 1 && raw.zoom <= 3 ? { zoom: Math.round(raw.zoom * 100) / 100 } : {}),
-      ...(text(raw.licence, 200) ? { licence: text(raw.licence, 200) } : {}),
-      ...(text(raw.credit, 400) ? { credit: text(raw.credit, 400) } : {}),
-      ...(local ? { local: true as const } : {}),
-    },
-    names,
-    fixes,
-  };
-}
-
-/** A manifest's icons, named from `names` (numbers where there is none). */
-function iconsOf(read: ReadManifest, names: string[]): InboxIconSetIcon[] {
-  const { start, count } = read.set;
-  const icons: InboxIconSetIcon[] = [];
-  for (let i = 0; i < count; i++) {
-    const slug = names[i] ?? "";
-    const fixed = typeof read.fixes[slug] === "string" ? (read.fixes[slug] as string) : "";
-    icons.push({ id: String(start + i), n: start + i, name: fixed ? fixed.slice(0, 80) : slug ? niceName(slug) : `#${start + i}` });
-  }
-  return icons;
-}
-
 /** URL of icon n in a pattern (`{n}`: the number, `{n3}`: padded to three digits). */
 export const iconUrl = (pattern: string, n: number) => pattern.replaceAll("{n3}", String(n).padStart(3, "0")).replaceAll("{n}", String(n));
 
 /* ---------- the fetcher ---------- */
-
-type OneIcon = "kept" | "refused" | "unreachable";
-
-/** A random icon of a set, kept here: its face, its name, the set's name; or why there is none. */
-export type RandomIcon = { face: string; name: string; set: string } | { unreachable: true } | null;
 
 export interface IconSetFetcher {
   /** The kept sets, and with `remote` the pointer's too (read now, or remembered; `again`: read now even after a failure). */
   list(remote: boolean, again?: boolean): Promise<InboxIconSet[]>;
   /** The pointer's host when its last read failed (the window says it cannot reach it), else null. */
   unreachable(): string | null;
-  /** One icon not kept here yet, fetched by itself (the pointer, the manifest, that icon); whether it is here within a few seconds. */
-  one(id: string, icon: string): Promise<boolean>;
-  /** A random icon of a fetchable set (not `not`), fetched by itself when it is not kept yet. */
-  random(id: string, not?: string): Promise<RandomIcon>;
   /** A kept set's icons and which are here. */
   listing(id: string): InboxIconSetListing | null;
   /** One kept icon's bytes and type. */
@@ -389,11 +309,8 @@ export function createIconSetFetcher(options: {
   now?: () => number;
   /** Tests: shorter waits before an unreachable icon is tried again. */
   retryWaitsMs?: readonly number[];
-  /** Tests: a shorter wait for one icon drawn (ONE_WAIT_MS). */
-  oneWaitMs?: number;
 }): IconSetFetcher {
   const { dir, pointer, builtIn } = options;
-  const oneWait = options.oneWaitMs ?? ONE_WAIT_MS;
   const doFetch = options.fetch ?? fetch;
   const classify = options.classify ?? classifyHost;
   const now = options.now ?? Date.now;
@@ -481,72 +398,69 @@ export function createIconSetFetcher(options: {
   /** The sets on offer: the pointer's as read, else (unread, or never read) the default pointer's known ones. */
   const offeredSets = (): readonly PointerEntry[] => (offered && (offered.ok || offered.sets.length) ? offered.sets : pointer === INBOX_ICON_SETS_POINTER_DEFAULT ? KNOWN_DEFAULT_ICON_SETS.filter((set) => !builtIn.has(set.id)) : []);
 
-  let temps = 0;
   const writeAtomic = (file: string, bytes: Uint8Array | string) => {
-    const temp = `${file}.${process.pid}.${++temps}.tmp`;
+    const temp = `${file}.${process.pid}.tmp`;
     writeFileSync(temp, bytes, { mode: 0o600 });
     renameSync(temp, file);
-  };
-
-  /** A set's manifest, read (no names yet), or null when it cannot be read or is not one. */
-  const readManifestOr = async (entry: PointerEntry): Promise<ReadManifest | "unreachable" | null> => {
-    const got = await carefulGet(entry.manifest, ICON_SET_CAPS.manifestBytes, policy());
-    if (!got.ok) return got.reason === "network" ? "unreachable" : null;
-    return manifestOf(got.bytes, entry, offered?.private === true);
-  };
-  const readManifest = async (entry: PointerEntry): Promise<ReadManifest | null> => {
-    const read = await readManifestOr(entry);
-    return read === "unreachable" ? null : read;
-  };
-  /** The manifest's names, fetched when it names a file (none: numbers only). */
-  const namesOf = async (read: ReadManifest): Promise<string[]> => {
-    if (Array.isArray(read.names)) return read.names;
-    if (typeof read.names !== "string") return [];
-    const list = await carefulGet(read.names, ICON_SET_CAPS.namesBytes, policy());
-    if (!list.ok) return [];
-    try {
-      return namesFrom(JSON.parse(new TextDecoder().decode(list.bytes)));
-    } catch {
-      return [];
-    }
   };
 
   /** The set's manifest, read and kept (names resolved) the first time; later runs use the kept copy. */
   const keepManifest = async (entry: PointerEntry): Promise<KeptSet | "unreachable" | null> => {
     const already = keptOf(entry.id);
     if (already) return already;
-    const read = await readManifestOr(entry);
-    if (!read || read === "unreachable") return read;
-    const kept: KeptSet = { ...read.set, icons: iconsOf(read, await namesOf(read)) };
+    const got = await carefulGet(entry.manifest, ICON_SET_CAPS.manifestBytes, policy());
+    if (!got.ok) return got.reason === "network" ? "unreachable" : null;
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(new TextDecoder().decode(got.bytes)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    if (!raw || raw.v !== 1 || !isPattern(raw.icon)) return null;
+    const count = typeof raw.count === "number" && Number.isSafeInteger(raw.count) && raw.count > 0 ? Math.min(raw.count, ICON_SET_CAPS.icons) : 0;
+    if (!count) return null;
+    const start = typeof raw.start === "number" && Number.isSafeInteger(raw.start) && raw.start >= 0 && raw.start < 100_000 ? raw.start : 1;
+    let names: string[] = [];
+    if (Array.isArray(raw.names)) names = namesFrom(raw.names);
+    else if (typeof raw.names === "string") {
+      const list = await carefulGet(raw.names, ICON_SET_CAPS.namesBytes, policy());
+      if (list.ok) {
+        try {
+          names = namesFrom(JSON.parse(new TextDecoder().decode(list.bytes)));
+        } catch {
+          // No names: numbers only.
+        }
+      }
+    }
+    const fixes = raw.nameFixes && typeof raw.nameFixes === "object" && !Array.isArray(raw.nameFixes) ? (raw.nameFixes as Record<string, unknown>) : {};
+    const icons: InboxIconSetIcon[] = [];
+    for (let i = 0; i < count; i++) {
+      const slug = names[i] ?? "";
+      const fixed = typeof fixes[slug] === "string" ? (fixes[slug] as string) : "";
+      icons.push({ id: String(start + i), n: start + i, name: fixed ? fixed.slice(0, 80) : slug ? niceName(slug) : `#${start + i}` });
+    }
+    const kept: KeptSet = {
+      v: 1,
+      id: entry.id,
+      name: text(raw.name, 80) ?? entry.name,
+      count,
+      start,
+      icon: raw.icon,
+      mirrors: Array.isArray(raw.mirrors) ? raw.mirrors.filter(isPattern).slice(0, 4) : [],
+      ...(raw.pixelated === true ? { pixelated: true } : {}),
+      ...(typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size > 0 && raw.size <= 512 ? { size: raw.size } : {}),
+      ...(raw.mono === true ? { mono: true } : {}),
+      ...(raw.trim === true ? { trim: true as const } : {}),
+      ...(typeof raw.zoom === "number" && raw.zoom > 1 && raw.zoom <= 3 ? { zoom: Math.round(raw.zoom * 100) / 100 } : {}),
+      ...(text(raw.licence, 200) ? { licence: text(raw.licence, 200) } : {}),
+      ...(text(raw.credit, 400) ? { credit: text(raw.credit, 400) } : {}),
+      ...(offered?.private ? { local: true as const } : {}),
+      icons,
+    };
     mkdirSync(setDir(entry.id), { recursive: true, mode: 0o700 });
     writeFileSync(join(setDir(entry.id), ".getting"), "", { mode: 0o600 });
     writeAtomic(join(setDir(entry.id), "set.json"), `${JSON.stringify(kept)}\n`);
     return kept;
-  };
-
-  /**
-   * One icon from its address, then each mirror's, sniffed, capped and written whole: "kept", "refused" (not one to
-   * keep), or "unreachable". `room`: whether the set has room for this many bytes more.
-   */
-  const keepIcon = async (set: IconSource, n: number, room: (bytes: number) => boolean): Promise<"kept" | "refused" | "unreachable"> => {
-    let unreachable = true;
-    for (const pattern of [set.icon, ...set.mirrors]) {
-      const got = await carefulGet(iconUrl(pattern, n), ICON_SET_CAPS.iconBytes, policy(set.local === true));
-      if (!got.ok) {
-        // A refusal of the address itself would be the same on a mirror's; a missing file might not be.
-        if (got.reason === "too_big") return "refused";
-        if (got.reason !== "network") unreachable = false;
-        continue;
-      }
-      const type = sniffImageContentType(got.bytes);
-      if (!type || !EXT[type]) return "refused";
-      const bytes = set.trim && type === "image/png" ? (trimPng(got.bytes) ?? got.bytes) : got.bytes;
-      if (bytes.byteLength > ICON_SET_CAPS.iconBytes || !room(bytes.byteLength)) return "refused";
-      mkdirSync(setDir(set.id), { recursive: true, mode: 0o700 });
-      writeAtomic(join(setDir(set.id), `${n}.${EXT[type]}`), bytes);
-      return "kept";
-    }
-    return unreachable ? "unreachable" : "refused";
   };
 
   /** Every icon not yet here, a few at a time; each one sniffed, capped and written whole. Whether all are here, or the link was why not. */
@@ -560,15 +474,30 @@ export function createIconSetFetcher(options: {
     let next = 0;
     let complete = true;
     let over = false;
-    const room = (bytes: number) => {
-      if (bytesKept + bytes > ICON_SET_CAPS.setBytes) {
-        over = true;
-        return false;
+    /** One icon from its address, then each mirror's: "kept", "refused" (not one to keep), or "unreachable". */
+    const attempt = async (icon: InboxIconSetIcon): Promise<"kept" | "refused" | "unreachable"> => {
+      let unreachable = true;
+      for (const pattern of [kept.icon, ...kept.mirrors]) {
+        const got = await carefulGet(iconUrl(pattern, icon.n), ICON_SET_CAPS.iconBytes, policy(kept.local === true));
+        if (!got.ok) {
+          // A refusal of the address itself would be the same on a mirror's; a missing file might not be.
+          if (got.reason === "too_big") return "refused";
+          if (got.reason !== "network") unreachable = false;
+          continue;
+        }
+        const type = sniffImageContentType(got.bytes);
+        if (!type || !EXT[type]) return "refused";
+        const bytes = kept.trim && type === "image/png" ? (trimPng(got.bytes) ?? got.bytes) : got.bytes;
+        if (bytesKept + bytes.byteLength > ICON_SET_CAPS.setBytes || bytes.byteLength > ICON_SET_CAPS.iconBytes) {
+          over = true;
+          return "refused";
+        }
+        bytesKept += bytes.byteLength;
+        writeAtomic(join(folder, `${icon.n}.${EXT[type]}`), bytes);
+        return "kept";
       }
-      bytesKept += bytes;
-      return true;
+      return unreachable ? "unreachable" : "refused";
     };
-    const attempt = (icon: InboxIconSetIcon) => keepIcon(kept, icon.n, room);
     /** The link stayed down through every wait: the run stops (the set shows how far it got, and Get again). */
     let down = false;
     const one = async (icon: InboxIconSetIcon) => {
@@ -620,56 +549,6 @@ export function createIconSetFetcher(options: {
     return task;
   };
 
-  /* ---------- one icon alone ---------- */
-
-  /** Manifests read for one icon alone, while the pointer is believed (never kept on disk: that is Get's). */
-  const sources = new Map<string, { at: number; read: Promise<ReadManifest | null> }>();
-  const names = new Map<string, Promise<string[]>>();
-  const missed = new Map<string, number>();
-  const fetchingOne = new Map<string, Promise<OneIcon>>();
-  /** Where a set's icons come from: its kept set, else its manifest read now (the pointer read first when it must be). */
-  const sourceOf = async (id: string, again: boolean): Promise<{ read: ReadManifest | null; kept: KeptSet | null; unreachable: boolean }> => {
-    const kept = keptOf(id);
-    if (kept) return { read: null, kept, unreachable: false };
-    await readOffered(again);
-    const entry = offeredSets().find((set) => set.id === id);
-    if (!entry) return { read: null, kept: null, unreachable: offered?.ok === false };
-    let known = sources.get(id);
-    if (!known || now() - known.at > POINTER_FRESH_MS) {
-      known = { at: now(), read: readManifest(entry) };
-      sources.set(id, known);
-      // A manifest that could not be read is asked for again next time.
-      void known.read.then((read) => {
-        if (!read && sources.get(id) === known) sources.delete(id);
-      });
-    }
-    const read = await known.read;
-    return { read, kept: null, unreachable: !read };
-  };
-  const inRange = (set: { start: number; count: number }, n: number) => n >= set.start && n < set.start + set.count;
-  const fetchOne = (id: string, n: number): Promise<OneIcon> => {
-    const key = `${id}/${n}`;
-    const running = fetchingOne.get(key);
-    if (running) return running;
-    const task = (async (): Promise<OneIcon> => {
-      if (haveOf(id).has(String(n))) return "kept";
-      const { read, kept, unreachable } = await sourceOf(id, false);
-      const set = kept ?? read?.set;
-      if (!set) return unreachable ? "unreachable" : "refused";
-      if (!inRange(set, n)) return "refused";
-      return keepIcon(set, n, () => true);
-    })()
-      .catch((): OneIcon => "unreachable")
-      .then((result) => {
-        if (result === "kept") missed.delete(key);
-        else missed.set(key, now());
-        return result;
-      })
-      .finally(() => fetchingOne.delete(key));
-    fetchingOne.set(key, task);
-    return task;
-  };
-
   return {
     unreachable() {
       if (!pointer || offered?.ok !== false) return null;
@@ -678,57 +557,6 @@ export function createIconSetFetcher(options: {
       } catch {
         return null;
       }
-    },
-    async one(id, icon) {
-      if (!SET_ID.test(id) || builtIn.has(id) || !/^\d{1,5}$/.test(icon)) return false;
-      const n = Number(icon);
-      if (haveOf(id).has(String(n))) return true;
-      const last = missed.get(`${id}/${n}`);
-      if (last !== undefined && now() - last < ONE_MISSING_MS) return false;
-      // A set nobody offers (the window's own bundled ones, a face from elsewhere) reads no pointer for it: the default
-      // pointer's sets are known before it is read.
-      if (!offered && pointer === INBOX_ICON_SETS_POINTER_DEFAULT && !offeredSets().some((set) => set.id === id) && !keptOf(id)) return false;
-      // Past the wait, answered as missing; the fetch goes on (shared with the next ask), and only its own failure, not
-      // the wait, keeps it from being asked for again for a while.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const waited = new Promise<boolean>((done) => {
-        timer = setTimeout(() => done(false), oneWait);
-      });
-      try {
-        return await Promise.race([fetchOne(id, n).then((got) => got === "kept"), waited]);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    async random(id, not) {
-      if (!SET_ID.test(id) || builtIn.has(id)) return null;
-      // A press: the pointer is read again when the last read failed.
-      const { read, kept, unreachable } = await sourceOf(id, true);
-      const set = kept ?? read?.set;
-      if (!set) return unreachable ? { unreachable: true } : null;
-      const tried = new Set<number>(not && /^\d{1,5}$/.test(not) ? [Number(not)] : []);
-      // A number the source does not have (a gap upstream) is passed over for another, a few times.
-      for (let tries = 0; tries < 4 && tried.size < set.count; tries++) {
-        let n = set.start + Math.floor(Math.random() * set.count);
-        while (tried.has(n)) n = set.start + ((n - set.start + 1) % set.count);
-        tried.add(n);
-        const got = await fetchOne(id, n);
-        if (got === "unreachable") return { unreachable: true };
-        if (got === "refused") continue;
-        let name = kept?.icons.find((icon) => icon.n === n)?.name;
-        if (!name && read) {
-          let list = names.get(id);
-          if (!list) {
-            list = namesOf(read);
-            names.set(id, list);
-          }
-          const all = await list;
-          if (!all.length) names.delete(id);
-          name = iconsOf(read, all).find((icon) => icon.n === n)?.name;
-        }
-        return { face: `set:${id}/${n}`, name: name ?? `#${n}`, set: set.name };
-      }
-      return { unreachable: true };
     },
     async list(remote, again = false) {
       if (remote) await readOffered(again);

@@ -48,8 +48,8 @@ const licenceLabel = (spdx: string | undefined) => (spdx ? spdx.replace(/-(\d+\.
  *
  * Its keys are the dialog's own (the arrows move in the grid, Enter in the search picks the first found): it adds no
  * shortcut. The one credit a set's licence asks for (game-icons.net's) is a muted line under its grid.
- * Every set, for a linked machine's agent too: that machine's Inbox fetches a fetched set's icon itself when it first
- * draws it. A fetchable set whose list or download could not be reached says so, with Try again (SetsStatus.tsx).
+ * Every set, for a linked machine's agent too. A fetchable set whose list or download could not be reached says so,
+ * with Try again (SetsStatus.tsx).
  */
 export function SetsBody({ face, onPick }: { face: AgentFace; onPick: (face: AgentFace) => void }) {
   const sets = useIconSets();
