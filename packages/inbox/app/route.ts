@@ -13,6 +13,7 @@ import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
 import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
 import { routeIdWithoutLinkTail } from '@plannotator/core';
+import { topicViewOf, type TopicViewMode } from '../topicTree/model';
 
 export interface Route {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
@@ -139,6 +140,8 @@ export interface Route {
   artifacts?: boolean;
   /** The Artifacts view on its links (`#thread=…&artifacts&links`). Means nothing without `artifacts`. */
   links?: boolean;
+  /** The thread's Topic Tree view (`#thread=…&topic-tree`, optional `&topic-view=list|tree|growth`). */
+  topicTree?: boolean; topicView?: TopicViewMode;
   /**
    * A message to land on (`#thread=…&msg=msg_…`, a search result): the thread
    * opens there, the message unfolded, centred, focused and ringed. Dropped
@@ -267,6 +270,8 @@ export function routeOf(fullHash: string): Route {
     msg: thread ? params.get('msg') : null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,
+    topicTree: thread ? params.has('topic-tree') : false,
+    topicView: thread && params.has('topic-tree') ? topicViewOf(params.get('topic-view')) : undefined,
     card: thread ? params.get('card') : null,
     // The Board list the card was opened from (Done, Cancelled): the way back goes there.
     board: thread && params.get('card') ? boardViewOf(params.get('from')) : undefined,
@@ -276,7 +281,6 @@ export function routeOf(fullHash: string): Route {
 }
 
 const versionOf = (raw: string | null): number | null => (raw && /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : null);
-
 function plansRouteOf(params: URLSearchParams): Route {
   const plan = params.get('plans') || null;
   const from = versionOf(params.get('from'));

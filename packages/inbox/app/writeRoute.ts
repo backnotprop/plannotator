@@ -9,8 +9,27 @@ import { settingsHash } from '../settingsRoute';
 import { boardFilterHash } from '../board/model';
 import { writeReviewAt } from './reviewAt';
 import { readRoute, type Route } from './route';
+import type { TopicViewMode } from '../topicTree/model';
 import { wallMarkFor } from './wallReturn';
 import { viewScopeHash } from '../pulls/viewScope';
+
+/**
+ * The Topic Tree's four pane props (open state, toggle, view, view change) in one
+ * spread, so the thread's pane wiring stays one line as the file's size guard asks.
+ */
+export function topicTreeRouteProps(
+  routeRef: { readonly current: Route },
+  go: (next: Route) => void,
+  close: (next: Route) => void,
+): { topicTree: boolean; onTopicTree: (open: boolean) => void; topicView: TopicViewMode; onTopicView: (view: TopicViewMode) => void } {
+  const route = routeRef.current;
+  return {
+    topicTree: route.topicTree === true,
+    onTopicTree: (open) => (open ? go({ ...route, topicTree: true, topicView: route.topicView ?? 'list', artifacts: false, links: false, msg: null }) : close({ ...route, topicTree: false, topicView: undefined })),
+    topicView: route.topicView ?? 'list',
+    onTopicView: (view) => writeRoute({ ...route, topicTree: true, topicView: view }, { replace: true }),
+  };
+}
 
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
@@ -61,6 +80,8 @@ export function hashOf(route: Route): string {
     if (route.thread && route.msg) params.set('msg', route.msg);
     if (route.thread && route.artifacts) params.set('artifacts', '');
     if (route.thread && route.artifacts && route.links) params.set('links', '');
+    if (route.thread && route.topicTree) params.set('topic-tree', '');
+    if (route.thread && route.topicTree && route.topicView && route.topicView !== 'list') params.set('topic-view', route.topicView);
     if (route.thread && route.file) {
       params.set('file', route.file.id);
       if (route.file.version === 'sent') params.set('v', 'sent');
@@ -85,8 +106,8 @@ export function hashOf(route: Route): string {
     if (route.thread && route.card && route.board && route.board !== 'lanes') params.set('from', route.board);
     if (route.thread && route.card && route.boardProject) params.set('board-project', route.boardProject);
     if (route.thread && route.card && route.boardInitiative) params.set('board-initiative', route.boardInitiative);
-    // `&artifacts`, `&links` and `&files`, flags: written without their empty `=`.
-    hash = params.toString().replace(/(^|&)(artifacts|links|files)=(?=&|$)/g, '$1$2');
+    // `&artifacts`, `&links`, `&topic-tree` and `&files`, flags: written without their empty `=`.
+    hash = params.toString().replace(/(^|&)(artifacts|links|topic-tree|files)=(?=&|$)/g, '$1$2');
     if (route.reviews) hash = hash ? `reviews&${hash}` : 'reviews';
   }
   return hash ? `#${hash}` : '';
@@ -105,8 +126,8 @@ export function currentHash(): string {
  * the browser's Back on a phone.
  */
 export function writeRoute(route: Route, options: { replace?: boolean; fullMark?: FullMark | null } = {}): void {
-  // The Artifacts view belongs to the thread it was opened in: another thread, or a message to land on, opens on the messages.
-  if (route.artifacts && (route.thread !== readRoute().thread || route.msg)) route = { ...route, artifacts: false };
+  // The Artifacts and Topic Tree views belong to the thread they were opened in: another thread, or a message to land on, opens on the messages.
+  if ((route.artifacts || route.topicTree) && (route.thread !== readRoute().thread || route.msg)) route = { ...route, artifacts: false, topicTree: false, topicView: undefined };
   const hash = hashOf(route);
   const next = hash || window.location.pathname + window.location.search;
   // Leaving the tour takes the tour's own entry, whatever leads out of it (a sidebar row, a search result, a link),
