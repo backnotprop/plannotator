@@ -1618,6 +1618,12 @@ export function createInboxLiveSessions(options: {
       if (entry) return isLive(entry) && entry.inboxOff === true;
       return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
     },
+    /** Whether the session's own connection, at its last poll or `state` event, said the Inbox is off, live or not
+     *  (Claude Code's `/plannotator-inbox off` lives only in its process: a chat that sleeps since says nothing). */
+    lastPollSaidOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
+    },
     markOff,
     keepsOwnOff: (session: string): boolean => {
       const entry = sessions.get(session);

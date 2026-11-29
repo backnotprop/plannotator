@@ -13,11 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
-import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_POLL_FIELD, INBOX_ORCA_DOORBELL_BODY, INBOX_SESSION_LIVE_MS, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, ORCA_RING_GAP_MS, ORCA_RINGS_PER_REPLY, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, ORCA_RING_GAP_MS, ORCA_RINGS_PER_REPLY, orcaWakeHold, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxLiveSessions } from "./inbox-sessions";
+import { inboxOffHold } from "./inbox-sessions-off";
 import { orcaKnownOld } from "./inbox-orca-version";
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
@@ -54,7 +56,7 @@ function world(orca: Partial<FakeOrcaState> = {}, env: { PATH?: string } = {}) {
    */
   const start = (
     polls: (session: string) => boolean = () => state.polls,
-    extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall" | "hold" | "far" | "sendTimeoutMs"> = {},
+    extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall" | "hold" | "far" | "sendTimeoutMs" | "recheckMs"> = {},
     justStarted = false,
   ) => {
     const before = clock.ahead;
@@ -186,15 +188,49 @@ describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
     expect(w.sends()).toHaveLength(2);
   });
 
-  test("a session the person turned the Inbox off for is never rung, and Orca is not asked", async () => {
+  // The review of #4203: the hold read only the sessions-off file, which `plannotator inbox off` never writes for
+  // Claude Code; its `/plannotator-inbox off` reaches the Inbox only on its polls, and a sleeping chat does not poll.
+  test("a chat whose last poll said the Inbox is off is not rung once it sleeps, nor Orca asked; a poll saying on lifts it", async () => {
     const w = world();
-    const wake = w.start(undefined, { hold: (session) => session === SESSION });
+    const live = createInboxLiveSessions({ store: w.store, serverSession: "s", resolveRoot: async (where) => where, now: () => Date.now() + w.clock.ahead });
+    const poll = async (body: Record<string, unknown>) => (await live.pollStarted(SESSION, "claude-code", body))();
+    const offFile = { isOff: () => false };
+    const wake = w.start((session) => live.pollsNow("claude-code", session), { hold: orcaWakeHold(inboxOffHold(offFile, (session) => live.keepsOwnOff(session)), live) });
+    await poll({ [INBOX_OFF_POLL_FIELD]: true });
     wake.noteChat(SESSION, CHAT);
+    // The chat sleeps: its polls no longer stand for it.
+    w.clock.ahead = INBOX_SESSION_LIVE_MS + 1;
+    expect(live.pollsNow("claude-code", SESSION)).toBe(false);
     const sent = w.reply();
     await wake.sweep();
     await Bun.sleep(150);
     expect(w.sends()).toHaveLength(0);
+    expect(w.shows()).toHaveLength(0);
     expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+
+    // The person turns it on in the chat, which then sleeps again: the reply that waits rings.
+    await poll({ [INBOX_OFF_POLL_FIELD]: false });
+    wake.noteChat(SESSION, CHAT);
+    w.clock.ahead = 2 * (INBOX_SESSION_LIVE_MS + 1);
+    await wake.sweep();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+  });
+
+  // The review of #4203: after a doorbell turn that took nothing, the re-ring waited for a window's status read.
+  test("a rung reply the chat's turn did not take rings again once the chat sleeps, with no window reading it", async () => {
+    const w = world();
+    const wake = w.start(undefined, { recheckMs: 60 });
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    // It wakes and polls, held open past the first look again, takes nothing, then sleeps.
+    w.state.polls = true;
+    wake.noteChat(SESSION, CHAT);
+    w.clock.ahead = ORCA_RING_GAP_MS + 1;
+    await Bun.sleep(200);
+    expect(w.sends()).toHaveLength(1);
+    w.state.polls = false;
+    expect(await waitFor(() => w.sends().length === 2)).toBe(true);
   });
 
   // A thread on a linked computer: its reply reaches this Inbox as a far wake, which the chat's mod gets in its poll.

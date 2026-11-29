@@ -199,8 +199,9 @@ this process. Nothing in hand (the person took the reply back, the Inbox did
 not answer within 2.5 s, `ORCA_DOORBELL_WAIT_MS`, or a delivery is under way
 here): the entry is the note and ` End this turn now.`, and anything that
 still waits goes in at the next idle as today (a take that lands after the
-wait is given back; the Inbox rings again the next time the chat sleeps, by
-the ring rule in `opencode-t3-and-codex.md`). The prompt text itself is never
+wait is given back; the Inbox rings again about 31 s after the chat's last
+poll, once it sleeps again, with or without an Inbox window open, by the ring
+rule in `opencode-t3-and-codex.md`). The prompt text itself is never
 changed. Version skew: a released mod never names its chat (`orca_chat` is
 new), so the Inbox never rings it and its session ends as before; a chat the
 Inbox started in Orca never links to it either, and its line reads "Started,

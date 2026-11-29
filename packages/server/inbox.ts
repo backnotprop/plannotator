@@ -268,7 +268,7 @@ import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
-import { createInboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
@@ -5334,7 +5334,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     liveMs: INBOX_SESSION_LIVE_MS,
     probeMs: INBOX_T3_PROBE_MS,
   });
-  // The Orca wake: a Claude Code session in an Orca chat that Orca put to sleep is woken by a doorbell mail through
+  // The Orca wake (its `hold`: off by `plannotator inbox off`, or as the session's last poll said, since a sleeping
+  // chat no longer polls): a Claude Code session in an Orca chat that Orca put to sleep is woken by a doorbell mail through
   // Orca's own `orca orchestration send`, once per waiting reply, while the mod does not poll; the mod then hands the
   // reply over itself (inbox-orca-chat-wake.ts, #3869).
   const orcaWake = createInboxOrcaWake({
@@ -5344,7 +5345,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     orcaCall: async () => (orcaCallOfLaunch ? orcaCallOfLaunch() : null),
     polls: (session) => live.pollsNow("claude-code", session),
     skip: (item) => withdrawnTidy(item),
-    hold: offHold,
+    hold: orcaWakeHold(offHold, live),
     // A reply from a thread on a linked computer: the chat's mod gets it as its poll's far wake.
     far: { idsFor: (session) => farWakes.pendingFor(session).map((wake) => wake.command.id), onWake: (listener) => farWakes.onWake(listener) },
     ...options.orcaWake,

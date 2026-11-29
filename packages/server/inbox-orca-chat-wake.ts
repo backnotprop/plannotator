@@ -36,16 +36,18 @@
  *  - Orca is asked about a chat only when needed: once each time its session stops polling, and before a doorbell when
  *    a reply newly waits for that session (a store line for that session only: a delivery record or another
  *    session's write asks nothing). An answer stands for a while (`LOOK_FRESH_MS`, `LOOK_BACKOFF_MS` when the chat was
- *    not open), so a burst of writes asks once. Never on a timer.
+ *    not open), so a burst of writes asks once. On a timer only after a poll of a session with a rung reply waiting
+ *    (`recheck`), once its polls stop.
  *  - The ring rule (`ring`): each waiting reply rings at most once per quiet spell (a poll ends the spell), at most
  *    ORCA_RINGS_PER_REPLY times in all, and never within ORCA_RING_GAP_MS of the chat's last doorbell or of the
- *    Inbox's start. A reply whose doorbell turn took nothing rings again when the chat next sleeps; a chat that never
- *    polls is not rung twice for it.
+ *    Inbox's start. A reply whose doorbell turn took nothing rings again when the chat next sleeps (a timer from its
+ *    last poll, `recheck`); a chat that never polls is not rung twice for it.
  *  - Nothing is claimed or marked here: the reply reads as waiting for a session that is there until the mod takes it
  *    and says `delivered`, as any delivery does.
  *  - A refusal rang nothing: the chat reads as not there, so the reply waits with today's words, and a later look may
  *    ring for it. No answer in time: counted as rung.
- *  - A session the person turned off (`hold`) is never rung. A reply from a thread on a linked computer (`far`) rings
+ *  - A session the person turned off (`hold`, `orcaWakeHold`: by `plannotator inbox off`, or off as of the session's
+ *    last poll, which is where Claude Code's `/plannotator-inbox off` shows) is not rung. A reply from a thread on a linked computer (`far`) rings
  *    as a local one does.
  *  - Orca closed, no `orca` here, a chat Orca no longer has, or one waiting on a permission in Orca's window: nothing
  *    is said by this wake (status null), so the session reads as ended as before.
@@ -105,6 +107,15 @@ export function orcaChatOpenOf(result: unknown): boolean {
   return said?.kind === "chat" && Array.isArray(said.places) && said.places.length > 0 && !said.places.some((place: { state?: unknown } | null) => place?.state === "blocked");
 }
 
+/**
+ * The wake's `hold`: a session the person turned the Inbox off for. `plannotator inbox off` (the sessions-off file), or
+ * Claude Code's own `/plannotator-inbox off`, which only its polls carry: off as its last poll said, though its chat
+ * sleeps since (`live.inboxOff` counts only a session that polls now). A later poll that says on lifts it.
+ */
+export function orcaWakeHold(offHold: (session: string) => boolean, live: { lastPollSaidOff: (session: string) => boolean }): (session: string) => boolean {
+  return (session) => offHold(session) || live.lastPollSaidOff(session);
+}
+
 export interface InboxOrcaWake {
   /** Each Claude Code poll: the Orca chat it named, or null (none: not an Orca chat, or no longer). */
   noteChat(session: string, chat: string | null): void;
@@ -143,6 +154,8 @@ export function createInboxOrcaWake(options: {
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
+  /** How long after a poll a rung reply that still waits is looked at again (`recheck`; a test shortens it). */
+  recheckMs?: number;
 }): InboxOrcaWake {
   const { store, environment } = options;
   const now = options.now ?? Date.now;
@@ -228,8 +241,9 @@ export function createInboxOrcaWake(options: {
    * The ring rule: a waiting reply rings its sleeping chat at most once per quiet spell (a spell ends at the session's
    * next poll, `noteChat`), at most ORCA_RINGS_PER_REPLY times in all, and no doorbell goes to a chat within
    * ORCA_RING_GAP_MS of its last one or of the Inbox's start; one held back by that gap is tried once the gap ends.
-   * So a reply whose doorbell turn took nothing rings again the next time the chat sleeps, a timeout never blocks a
-   * later reply, and a chat that never polls is never rung twice for one reply.
+   * So a reply whose doorbell turn took nothing rings again once the chat sleeps again (`recheck`: ORCA_RING_GAP_MS
+   * and a second after its last poll, with or without an Inbox window open), a timeout never blocks a later reply, and
+   * a chat that never polls is never rung twice for one reply.
    */
   /** Per session, this spell's: the waiting replies a doorbell was rung for. A poll drops the set (a new spell). */
   const rung = new Map<string, Set<string>>();
@@ -251,6 +265,34 @@ export function createInboxOrcaWake(options: {
     }, Math.max(0, at - now()));
     (timer as { unref?: () => void }).unref?.();
     retries.set(session, timer);
+  };
+
+  /** The delivery ids of what waits for `session` now (`items`: its pending replies, read here when not given). */
+  const idsWaiting = (session: string, items = store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []): string[] => [
+    ...items.flatMap((item) => (wakesItem(item, session) && !options.skip?.(item, session) ? [store.deliveryIdOf(item, session)] : [])),
+    // A reply from a thread on a linked computer, handed this session (`far`): its delivery id is its command's.
+    ...(options.far?.idsFor(session) ?? []),
+  ];
+  /** Per session, the timer that looks again once its polls stop (`recheck`). */
+  const rechecks = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * A poll while a reply rung for this session still may ring: once its polls no longer stand for it (the chat slept
+   * again), the replies are looked at again, though no window reads the session and nothing new is written.
+   */
+  const recheck = (session: string) => {
+    if (stopped || ![...(rings.get(session)?.values() ?? [])].some((count) => count < ORCA_RINGS_PER_REPLY)) return;
+    clearTimeout(rechecks.get(session));
+    const timer = setTimeout(() => {
+      rechecks.delete(session);
+      if (!options.polls(session)) return queueSweep(session, "all");
+      // Still polling (a poll held open): what it took is forgotten, and what still waits is looked at again later.
+      const waiting = new Set(idsWaiting(session));
+      const counts = rings.get(session);
+      for (const id of counts?.keys() ?? []) if (!waiting.has(id)) counts!.delete(id);
+      recheck(session);
+    }, options.recheckMs ?? ORCA_RING_GAP_MS + 1_000);
+    (timer as { unref?: () => void }).unref?.();
+    rechecks.set(session, timer);
   };
 
   /** One doorbell for the replies that wait for this sleeping chat (their delivery ids), by the ring rule above. */
@@ -288,27 +330,25 @@ export function createInboxOrcaWake(options: {
     for (const id of fresh) counts.set(id, (counts.get(id) ?? 0) + 1);
     // Marked for this spell only if no poll began a new one while it went (then the next quiet spell rings it again).
     if (rung.get(session) === marks) for (const id of fresh) marks.add(id);
+    else recheck(session);
     if (answer?.ok !== true) log(`orca orchestration send for chat ${chat} ${said?.timedOut ? "ran out of time" : "did not say it went"}; it is not sent again for these replies before the chat polls.`);
   };
 
   // ── Which sessions to sweep: each with the messages whose lines asked for it ("all": every reply waiting) ──
   const queue = new Map<string, Set<string> | "all">();
   const sweepOnce = async (take: Map<string, Set<string> | "all">) => {
-    // A session the person turned off (`/plannotator-inbox off`) is never rung: what waits for it waits.
+    // A session the person turned off (`hold`: off as its last poll said, or by `plannotator inbox off`) is not rung: what waits for it waits.
     const asleep = new Set([...take.keys()].filter((session) => chats.has(session) && !options.polls(session) && !options.hold?.(session)));
     if (asleep.size === 0) return;
     const local = store.pendingRepliesFor(asleep, { tags: true });
     for (const session of asleep) {
       const items = local.get(session) ?? [];
-      // A reply from a thread on a linked computer, handed this session (`far`): its delivery id is its command's.
-      const far = options.far?.idsFor(session) ?? [];
       const chat = chats.get(session);
       const asked = take.get(session);
       // A line for a message that no longer waits (its delivery record, a handover) asks Orca nothing.
       if (!chat || !asked || (asked !== "all" && !items.some((item) => asked.has(item.id)))) continue;
       if (stopped || options.polls(session) || options.hold?.(session)) continue;
-      const ids = [...items.flatMap((item) => (wakesItem(item, session) && !options.skip?.(item, session) ? [store.deliveryIdOf(item, session)] : [])), ...far];
-      await ring(session, chat, ids);
+      await ring(session, chat, idsWaiting(session, items));
     }
   };
   let sweeping: Promise<void> | null = null;
@@ -385,6 +425,7 @@ export function createInboxOrcaWake(options: {
         return;
       }
       seen.set(session, now());
+      recheck(session);
       if (chats.get(session) === chat) return;
       chats.delete(session);
       chats.set(session, chat);
@@ -417,8 +458,9 @@ export function createInboxOrcaWake(options: {
       stopped = true;
       unsubscribe();
       unsubscribeFar?.();
-      for (const timer of retries.values()) clearTimeout(timer);
+      for (const timer of [...retries.values(), ...rechecks.values()]) clearTimeout(timer);
       retries.clear();
+      rechecks.clear();
     },
   };
 }
