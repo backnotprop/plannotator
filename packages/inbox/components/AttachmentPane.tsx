@@ -185,13 +185,7 @@ export interface AttachmentPaneProps {
    * its header.
    */
   full: boolean;
-  /** Full screen is the only way the window can show the file (a phone, a narrow window: stack.ts): the toolbar leads with Back to the thread instead of Side by side. */
   fullLocked?: boolean;
-  /**
-   * × and Escape's last rung close the file, back to the thread (fullScreenOrigin.ts): a full screen opened from
-   * the thread alone, and wherever the file can only be full screen. False: they put the file back beside the
-   * thread, where it was before full screen. Absent: only where it can only be full screen.
-   */
   exitCloses?: boolean;
   /**
    * The name of the file × and Escape's last rung go back to when it is another file than this one (a full screen
@@ -257,13 +251,6 @@ export interface AttachmentPaneProps {
    * that shows it.
    */
   stepAt?: number | null;
-  /**
-   * A phone (phone.ts): always full screen; the toolbar sits bottom right
-   * with 44 px targets and leads with Back to the thread, its `4/9 ⌄` pill
-   * opens every file of the thread, a sideways swipe on the file steps
-   * (fileSwipe.ts; an image too: approval "inbox-image-swipe"), and the comments open as a
-   * bottom sheet instead of a drawer.
-   */
   phone?: boolean;
   /**
    * An HTML file's Annotate (true) or Interact (false) as a file opens in this pane: the thread's last choice,

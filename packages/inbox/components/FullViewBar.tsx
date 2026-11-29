@@ -95,11 +95,6 @@ export interface FullViewBarProps {
   /** ⋯: the trigger and its menu (OpenIn.tsx `FullScreenMore`), with whether its menu is open. */
   more: ReactNode;
   moreOpen: boolean;
-  /**
-   * The way out: Side by side (the file goes back beside the thread; a pick, remembered), or
-   * Back to the thread where the file can only be full screen (a phone, a
-   * stacked window), which leads the bar instead.
-   */
   leave: { kind: 'exit' | 'back'; onLeave: () => void };
   /**
    * × Exit full screen, just before » (the bar's end stays »'s). What Escape's
@@ -108,7 +103,6 @@ export interface FullViewBarProps {
    * (`leave.kind` `exit`, not a phone).
    */
   onExitFull?: () => void;
-  /** × closes the file (a full screen opened from the thread alone): it is named Back to the thread, as a phone's way out is. */
   exitCloses?: boolean;
   /** The Hide / Show tools chord (`Mod+Shift+X`, HTML only), shown in the tooltips. */
   chord: string | null;
@@ -247,7 +241,6 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
   const handleLabel = `Show tools${props.commentDraft ? ', comment not sent' : ''}${props.draft ? ', reply draft' : ''}${count ? `, ${plural(count, 'comment')}` : ''}${props.changed ? ', file changed since sent' : ''}`;
   const iconSize = phone ? 18 : 15;
 
-  // The way out of full screen names where it goes, "Side by side" (a pick: remembered); on a phone or a stacked window it is Back to the thread.
   const exit = props.leave.kind === 'exit';
   const backWords = openedFromWall() ? 'Back to Artifacts' : 'Back to the thread';
   const leaveButton = (

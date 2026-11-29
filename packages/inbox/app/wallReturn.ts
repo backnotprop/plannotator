@@ -1,8 +1,11 @@
 import type { InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
-import { backTo } from '../history';
+import { backBy, backTo } from '../history';
 import { readRoute, type Route } from './route';
 
 const PLACE = 'ibWall';
+const FROM = 'ibWallFrom';
+const DEPTH = 'ibWallDepth';
+const WALL = /^#artifacts(=pinned)?$/;
 
 export interface WallPlace {
   type: InboxArtifactType | null;
@@ -12,15 +15,31 @@ export interface WallPlace {
   key: string;
 }
 
+function wallEntry(): { from: string; depth: number } | null {
+  const state = window.history.state as Record<string, unknown> | null;
+  if (typeof state?.ibFrom === 'string' && WALL.test(state.ibFrom)) return { from: state.ibFrom, depth: 1 };
+  const from = state?.[FROM];
+  const depth = state?.[DEPTH];
+  return typeof from === 'string' && WALL.test(from) && typeof depth === 'number' && Number.isInteger(depth) && depth > 1 ? { from, depth } : null;
+}
+
 export function openedFromWall(): string | null {
-  const from = (window.history.state as { ibFrom?: unknown } | null)?.ibFrom;
-  return typeof from === 'string' && /^#artifacts(=pinned)?$/.test(from) ? from : null;
+  return wallEntry()?.from ?? null;
+}
+
+const inFile = (route: Route) => !!route.thread && (!!route.file || !!route.guide);
+
+export function wallMarkFor(next: Route): Record<string, unknown> | undefined {
+  const now = readRoute();
+  const entry = wallEntry();
+  if (!entry || !inFile(now) || !inFile(next) || next.thread !== now.thread) return undefined;
+  return { [FROM]: entry.from, [DEPTH]: entry.depth + 1 };
 }
 
 export function closeToWall(route: Route): boolean {
-  const now = readRoute();
-  const from = openedFromWall();
-  return !!now.thread && (!!now.file || !!now.guide) && !route.file && !route.guide && from !== null && backTo(from);
+  const entry = wallEntry();
+  if (!entry || !inFile(readRoute()) || route.file || route.guide) return false;
+  return entry.depth === 1 ? backTo(entry.from) : backBy(entry.depth);
 }
 
 export function keepWallPlace(place: WallPlace): void {

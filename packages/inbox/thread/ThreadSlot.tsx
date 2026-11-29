@@ -285,9 +285,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           linkOf={(messageId) => threadLink(thread.thread_id, settings, window.location.origin, messageId)}
           onInboxLink={host.inboxLink}
           onBackToList={(fileName) => {
-            // The file's own close (its ×), then focus on this thread's row and one line for a screen reader.
             host.holdSidebarIfTight();
-            // ‹ Inbox beside a file opened from full screen ends full screen too: the list comes back.
             host.setThreadFull(false);
             host.backFromFile.current = { thread: thread.thread_id, name: fileName, label: listTitle };
             closeByPerson({ ...routeRef.current, file: null });

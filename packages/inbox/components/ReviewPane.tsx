@@ -42,8 +42,6 @@
  *
  * - Selecting lines offers Comment · Ask. Ask opens the Inbox's Ask window
  *   with the lines named.
- *
- * No new keyboard shortcuts: Escape and "Thread" go back to the thread.
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -121,7 +119,6 @@ const GuideReader = GuideReaderPart.Part;
 export interface ReviewPaneProps {
   thread: InboxThread;
   message: InboxMessageWire;
-  /** Back to the thread. */
   onBack: () => void;
   /** Close the review and the thread. */
   onClose: () => void;
