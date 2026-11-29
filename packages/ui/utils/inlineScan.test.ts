@@ -13,6 +13,7 @@ const reference = {
   emailAutolink: (rest: string) => rest.match(/^<([^@>\s]+@[^>\s]+)>/),
   wikiLink: (rest: string) => rest.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/),
   image: (rest: string) => rest.match(/^!\[([^\]]*)\]\(([^)]+)\)/),
+  underscoreEmphasis: (rest: string) => rest.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/),
   hardBreak: (rest: string) => {
     const match = rest.match(/ {2,}\n|\\\n/);
     return match ? { index: match.index!, length: match[0].length } : null;
@@ -67,6 +68,7 @@ function expectSameEverywhere(text: string) {
     expect(groups(scan.emailAutolink(at)), context).toEqual(groups(reference.emailAutolink(rest)));
     expect(groups(scan.wikiLink(at)), context).toEqual(groups(reference.wikiLink(rest)));
     expect(groups(scan.image(at)), context).toEqual(groups(reference.image(rest)));
+    expect(groups(scan.underscoreEmphasis(at)), context).toEqual(groups(reference.underscoreEmphasis(rest)));
     if (rest.startsWith("\\(")) {
       const close = scan.mathClose(at);
       expect(close < 0 ? -1 : close - at, context).toBe(reference.mathClose(rest));
@@ -93,6 +95,7 @@ describe("inlineScan", () => {
       "Line one  \nline two\\\nline three   \n\nlast \\ \n end",
       "*bold* **strong** _em_ `code [x](y)` ~~gone~~ [**bold link**](u) and [a](b\nc) and [a](b\\\nc)",
       "<kbd>Ctrl</kbd> + <sub>2</sub> and a < b > c and <img src=x> and <a href=\"y\">z</a>",
+      "_a_ b_ and _x_y_ and snake_case_name and _a b_ and _ x_ and __init__ and (_em_) and _a_",
       "[a]((b)) [a](b(c)d) [a](b(c) [a](b\\)c) [a\\](b) \\[a](b) [a](\\(b) [[a]](b)",
       "",
       "[",
@@ -105,7 +108,7 @@ describe("inlineScan", () => {
 
   test("answers as the earlier patterns did on mixed short texts", () => {
     // A fixed pseudo-random sample over the characters these searches care about.
-    const alphabet = ["[", "]", "(", ")", "\\", "\n", " ", " ", "!", "<", ">", "-", "|", "@", "a", "h", "ttp://", "s://", "<!--", "-->", "\\(", "\\)"];
+    const alphabet = ["[", "]", "(", ")", "\\", "\n", " ", " ", "!", "<", ">", "-", "|", "@", "a", "h", "ttp://", "s://", "<!--", "-->", "\\(", "\\)", "_", "_", "-"];
     let seed = 7;
     const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
     for (let round = 0; round < 400; round++) {
@@ -127,6 +130,7 @@ describe("inlineScan", () => {
       "<a".repeat(100_000),
       "[a](".repeat(50_000),
       "&a".repeat(100_000),
+      "-_a".repeat(66_000),
     ];
     const started = performance.now();
     for (const text of texts) {
@@ -138,6 +142,7 @@ describe("inlineScan", () => {
         scan.emailAutolink(at);
         scan.wikiLink(at);
         scan.image(at);
+        scan.underscoreEmphasis(at);
         if (text.startsWith("\\(", at)) scan.mathClose(at);
         scan.link(at);
         scan.hardBreak(at);

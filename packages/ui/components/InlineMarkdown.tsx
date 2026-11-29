@@ -1103,7 +1103,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     match = !/\w/.test(previousChar)
-      ? remaining.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/)
+      ? scan.underscoreEmphasis(at)
       : null;
     if (match) {
       parts.push(

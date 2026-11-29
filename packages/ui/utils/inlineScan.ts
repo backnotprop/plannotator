@@ -44,6 +44,8 @@ export interface InlineScan {
   image(at: number): RegExpMatchArray | null;
   /** The `\)` closing a `\(` at `at`: the index of its backslash (the first `\)` after the opener not itself after a backslash), or -1. */
   mathClose(at: number): number;
+  /** `/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/` at `at`. */
+  underscoreEmphasis(at: number): RegExpMatchArray | null;
   /** The first hard line break at or after `from` (`/ {2,}\n|\\\n/`): where it starts and its length, or null. */
   hardBreak(from: number): { index: number; length: number } | null;
   /**
@@ -74,6 +76,14 @@ export function inlineScan(text: string): InlineScan {
     let at = text.indexOf("\\)", from);
     while (at >= 0 && text[at - 1] === "\\") at = text.indexOf("\\)", at + 1);
     return at;
+  });
+  // A `_` that can close emphasis with more than one character inside: after a character that is neither `_` nor
+  // white space, and before no word character.
+  const longEmphasisClose = forwardFinder((from) => {
+    for (let at = text.indexOf("_", from); at >= 0; at = text.indexOf("_", at + 1)) {
+      if (!/[_\s]/.test(text[at - 1]!) && !/\w/.test(text[at + 1] ?? "")) return at;
+    }
+    return -1;
   });
   const hardBreakAt = forwardFinder((from) => {
     for (let nl = text.indexOf("\n", from); nl >= 0; nl = text.indexOf("\n", nl + 1)) {
@@ -175,6 +185,15 @@ export function inlineScan(text: string): InlineScan {
       const close = parenClose(altEnd + 2);
       if (close <= altEnd + 2) return null;
       return asMatch([text.slice(at, close + 1), text.slice(at + 2, altEnd), text.slice(altEnd + 2, close)]);
+    },
+    underscoreEmphasis(at) {
+      if (text[at] !== "_" || at + 1 >= n || /[_\s]/.test(text[at + 1]!)) return null;
+      // The pattern tries the longer reading first (its optional group), so a later closer wins over one right after
+      // the first character.
+      const close = longEmphasisClose(at + 3);
+      if (close >= 0) return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
+      if (text[at + 2] === "_" && !/\w/.test(text[at + 3] ?? "")) return asMatch([text.slice(at, at + 3), text[at + 1]]);
+      return null;
     },
     mathClose(at) {
       return mathCloser(at + 2);
