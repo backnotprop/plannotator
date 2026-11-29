@@ -385,9 +385,12 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
-if (rawArgs[0] === "diagram") {
-  const { runDiagramCommand } = await import("./diagram-command");
-  process.exit(await runDiagramCommand(rawArgs.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
+{
+  const args = rawArgs;
+  if (args[0] === "diagram") {
+    const { runDiagramCommand } = await import("./diagram-command");
+    process.exit(await runDiagramCommand(args.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
+  }
 }
 // `plannotator system …`: System's drawing of a project (system-command.ts;
 // unreleased, HIDDEN_SUBCOMMANDS), for the agents that draw it and the launchd
