@@ -64,9 +64,10 @@ describe("the chat's Claude Code polled before the start settled, and sleeps", (
     const w = world({ loseReply: 1, loseAs: "hang" }, { orcaStartTimeoutMs: 1500 });
     const root = await w.t.send("Fix the checkout total.", "claude-code", "Checkout copy");
     await until("the failed start", () => w.t.store.message(root.id)!.launch!.error);
-    // Orca made the chat meanwhile: its Claude polls, names the chat, and sleeps. No launch has the chat yet.
+    // Orca made the chat meanwhile: its Claude polls, names the chat, and sleeps. No launch has the chat yet, so the
+    // root stays addressed to its launch, not to the session.
     await w.pollThenSleep();
-    expect(w.t.store.message(root.id)!.to!.host).not.toBe("claude-code");
+    expect(w.t.store.message(root.id)!.to).toEqual({ host: "claude-code", session: `launch:${w.t.store.message(root.id)!.launch!.id}` });
     const early = w.t.store.sendReply(root.id, { words: "Also the tax line.", questions: [], idempotency_key: "early" } as never).reply!;
 
     await w.t.route(w.t.store.message(root.id)!.launch!.id, "retry");

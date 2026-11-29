@@ -262,8 +262,11 @@ describe("Start new agents in Orca", () => {
     expect(t.background).toHaveLength(0);
     // Try again asks Orca under the same id: the same terminal, never a second agent.
     await t.route(t.store.message(root.id)!.launch!.id, "retry");
-    await until("asked again", () => launches(t.orca!).length === 2);
+    // Until Try again has settled too: a start still running after the test would write into a removed folder.
+    await until("Try again settled", () => t.logged.filter((line) => line.includes("did not start")).length === 2);
+    expect(launches(t.orca!)).toHaveLength(2);
     expect(new Set(launches(t.orca!).map((c) => flag(c.argv, "--retry-launch"))).size).toBe(1);
+    expect(t.store.message(root.id)!.launch!.error?.text).toBe(ORCA_STARTED_IN_TERMINAL);
     expect(t.background).toHaveLength(0);
   });
 
@@ -282,7 +285,11 @@ describe("Start new agents in Orca", () => {
     await until("the background start", () => t.background.length > 0);
     expect(launches(t.orca!)).toHaveLength(0);
     expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
-    expect(await t.settings()).toMatchObject({ orca_here: true, orca_open: true, orca_agents: ["claude-code"] });
+    expect(await t.settings()).toMatchObject({ orca_here: true, orca_agents: ["claude-code"] });
+    // Settings waits at most ORCA_SETTINGS_WAIT_MS for `orca status` (a loaded computer may take longer to answer): the
+    // answer is there by a later read, and it says Orca is open.
+    expect(await until("Orca's answer", async () => (await t.settings()).orca_open !== undefined && t.settings())).toMatchObject({ orca_here: true, orca_open: true });
+    expect(launches(t.orca!)).toHaveLength(0);
   });
 
   test("Stop of an Orca chat is refused in Orca's words, and nothing reads as stopped", async () => {

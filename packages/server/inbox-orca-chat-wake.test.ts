@@ -16,11 +16,13 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { createInboxOrcaWake, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, type InboxOrcaWake } from "./inbox-orca-chat-wake";
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
 const CHAT = "3540ecf3-47c3-4876-b825-81bf5d6b3595";
 const WORDS = "Yes, ship it after the freeze.";
+const OTHER_SESSION = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const OTHER_CHAT = "9c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -42,10 +44,12 @@ function world(orca: Partial<FakeOrcaState> = {}) {
   mkdirSync(home, { recursive: true });
   const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: `${fake.binDir}:/usr/bin:/bin`, HOME: home } });
   const state = { polls: false };
+  /** The wake's clock (`now`), this far ahead of real time: a test moves it past how long Orca's last word stands. */
+  const clock = { ahead: 0 };
   const logs: string[] = [];
   const wakes: InboxOrcaWake[] = [];
   const start = () => {
-    const wake = createInboxOrcaWake({ store, environment, commandOf, polls: () => state.polls, log: (line) => logs.push(line) });
+    const wake = createInboxOrcaWake({ store, environment, commandOf, polls: () => state.polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line) });
     wakes.push(wake);
     cleanup.push(() => wake.stop());
     return wake;
@@ -53,8 +57,8 @@ function world(orca: Partial<FakeOrcaState> = {}) {
   let n = 0;
   const reply = (words = WORDS) => store.sendReply(asked.id, { words, idempotency_key: `k${++n}` }).reply!;
   const sends = () => fake.calls().filter((call) => call.argv[0] === "orchestration" && call.argv[1] === "send");
-  const shows = () => fake.calls().filter((call) => call.argv[0] === "agent" && call.argv[1] === "show");
-  return { fake, store, start, reply, sends, shows, state, logs, asked };
+  const shows = (chat?: string) => fake.calls().filter((call) => call.argv[0] === "agent" && call.argv[1] === "show" && (!chat || call.argv.includes(`orca_session_id:${chat}`)));
+  return { fake, store, start, reply, sends, shows, state, clock, logs, asked, project };
 }
 
 const waitFor = async (check: () => boolean, ms = 4000) => {
@@ -188,7 +192,7 @@ describe("as before: the session reads as ended and the reply waits", () => {
 
 describe("what asks Orca: only a reply newly waiting for a sleeping chat, once per burst", () => {
   test("writes for other sessions and delivery records run no `orca` at all", async () => {
-    const w = world();
+    const w = world({ chats: { [CHAT]: { kind: "chat", open: false } } });
     const wake = w.start();
     wake.noteChat(SESSION, CHAT);
     // A reply the mod took while it still polled, then its delivery record written once it sleeps.
@@ -197,6 +201,13 @@ describe("what asks Orca: only a reply newly waiting for a sleeping chat, once p
     await Bun.sleep(30);
     w.state.polls = false;
     w.store.recordDelivery(taken.id, { host: "claude-code", session: SESSION });
+    await Bun.sleep(30);
+    expect(w.fake.calls()).toHaveLength(0);
+    // Then a reply waits for the chat Orca has closed: Orca is asked once, and that word has gone stale since.
+    w.reply("Waits for the chat.");
+    expect(await waitFor(() => w.shows().length === 1)).toBe(true);
+    await wake.sweep(); // Orca's answer is in (the stand-in logs a call before it answers).
+    w.clock.ahead = LOOK_BACKOFF_MS + LOOK_FRESH_MS;
     // Another agent's thread: its question, the person's replies, their deliveries.
     const other = w.store.sendMessage({ project_id: w.asked.project_id, author: { kind: "agent", host: "codex", session: "019a0000-0000-7000-8000-000000000001", name: "Codex" }, subject: "Other", body: "Another question?", wakes: true }).message;
     for (let i = 0; i < 8; i += 1) {
@@ -204,19 +215,30 @@ describe("what asks Orca: only a reply newly waiting for a sleeping chat, once p
       w.store.recordDelivery(answer.id, { host: "codex", session: "019a0000-0000-7000-8000-000000000001" });
     }
     await Bun.sleep(200);
-    expect(w.fake.calls()).toHaveLength(0);
+    // None of those lines is for the waiting reply's session: Orca is not asked again.
+    expect(w.fake.calls()).toHaveLength(1);
   });
 
   for (const open of [true, false]) {
     test(`a burst of replies for one sleeping chat asks Orca once (its chat ${open ? "open" : "not open"})`, async () => {
-      const w = world({ chats: { [CHAT]: { kind: "chat", open } } });
+      const w = world({ chats: { [CHAT]: { kind: "chat", open }, [OTHER_CHAT]: { kind: "chat", open: false } } });
       const wake = w.start();
       wake.noteChat(SESSION, CHAT);
+      wake.noteChat(OTHER_SESSION, OTHER_CHAT);
+      // Another sleeping chat has a reply waiting, and Orca's word that it is closed has gone stale.
+      const author: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "claude-code", session: OTHER_SESSION, name: "Claude Code" };
+      const other = w.store.sendMessage({ project_id: w.project.id, author, subject: "Other", body: "Another question?", wakes: true }).message;
+      w.store.sendReply(other.id, { words: "Waits for its chat.", idempotency_key: "other" });
+      expect(await waitFor(() => w.shows(OTHER_CHAT).length === 1)).toBe(true);
+      await wake.sweep(); // Orca's answer is in (the stand-in logs a call before it answers).
+      w.clock.ahead = LOOK_BACKOFF_MS + LOOK_FRESH_MS;
       const sent = [w.reply("One."), w.reply("Two."), w.reply("Three.")];
       await Bun.sleep(30);
       sent.push(w.reply("Four."), w.reply("Five."));
       await waitFor(() => (open ? sent.every((m) => !!w.store.message(m.id)?.delivery) : false), open ? 4000 : 300);
-      expect(w.shows()).toHaveLength(1);
+      // The burst asks about its own chat once, and never about the other one.
+      expect(w.shows(CHAT)).toHaveLength(1);
+      expect(w.shows(OTHER_CHAT)).toHaveLength(1);
       expect(w.sends()).toHaveLength(open ? 5 : 0);
     });
   }
