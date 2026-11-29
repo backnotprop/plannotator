@@ -6,7 +6,6 @@ import { describe, expect, mock, test, tier } from 'claude-code/testing'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, inboxReminderText } from '../hooks/mod/inbox-contract'
 import { CLAUDE_CODE_VERSION } from './engine-under-test'
 import { inboxOffState } from '../hooks/mod/inbox-off-state'
-import { runHeard } from '../hooks/mod/early-run'
 
 tier('user')
 
@@ -1683,10 +1682,9 @@ describe('register', () => {
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
 // tool.run, through a hook registered by that name (from 2.1.329 a `tool.*` hook is not raised for tool.run, #3915).
-// EXPERIMENT: an engine before 2.1.326 refuses to load a module whose source names it, and a plugin has one module,
-// so the hook stands on `*`, `!engine.create` and `tool.*`. This suite runs on the oldest engine the mod supports,
-// the old pin, the last engine whose `tool.*` heard tool.run and a current one (test.yml's matrix): every test here
-// loading at all on the first two proves the module still loads there.
+// An engine before 2.1.326 refuses the whole module for naming tool.run, so this file runs on 2.1.326 and later
+// alone (test.yml's matrix: the last engine whose `tool.*` heard tool.run and a current one); on the older ones
+// scripts/test-claude-code-mod.sh checks that the module is refused for that reason and nothing else.
 describe("Claude Code's guard from 2.1.326 (early run)", () => {
   /** Whether `version` (x.y.z) is `floor` or later. */
   const atLeast = (version: string, floor: string) => {
@@ -1706,8 +1704,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
   // The guard's rule as its source has it: a call is held from its tool.call until its tool.run; while held, a
   // process run whose argv ends in a held Bash command, or hands a shell an item equal to one of a held call's
-  // texts, is refused. Each event hooked by name; self-contained, as the kit requires. The kit loads it as a plugin
-  // folder, so an engine before 2.1.326 would refuse it for naming tool.run: there it is left out (guardFor).
+  // texts, is refused. Each event hooked by name; self-contained, as the kit requires.
   const EARLY_RUN_GUARD = {
     name: 'early-run-standin',
     tier: 'prepend' as const,
@@ -1739,18 +1736,10 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
   // tool.call hook, which stands for the tool itself. The stand-in holds the call from its tool.call to its tool.run
   // and refuses any start that repeats it meanwhile, so one refused start and then one launch prove that the mod
   // passed the call on at tool.call and opened it at tool.run.
-  /** The stand-in where the engine has tool.run; none on an engine known to predate it (the test only loads the mod there). */
-  const guardFor = CLAUDE_CODE_VERSION && !atLeast(CLAUDE_CODE_VERSION, '2.1.326') ? [] : [EARLY_RUN_GUARD]
-
-  test('held by the guard: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: guardFor }, async ($: any, on: any) => {
+  test('held by the guard: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: [EARLY_RUN_GUARD] }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
-    if (!raisesToolRun($)) {
-      // No tool.run, so no early-run rule: the module still loads and answers at tool.call.
-      await $.session.start(SESSION)
-      expect(w.tools.map((tool) => tool.name)).toContain('plannotator')
-      return
-    }
+    expect(raisesToolRun($)).toBe(true)
     // The tool itself: never reached, since the mod answers at tool.run.
     const ran: string[] = []
     on('tool.call', ($: any, e: any) => {
@@ -1779,22 +1768,62 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     ])
   })
 
-  // EXPERIMENT (#3915): which of the run hook's patterns this engine raises tool.run to. A plain Bash command the mod
-  // passes on, so every registration that hears it records it (hooks/mod/early-run.ts runHeard), outermost first.
-  for (const pattern of ['*', '!engine.create', 'tool.*']) {
-    test(`EXPERIMENT: the run hook registered as ${pattern} hears tool.run`, { plugins: guardFor }, async ($: any, on: any) => {
-      world(on)
-      if (!raisesToolRun($)) return
-      on('tool.call', ($: any, e: any) => ({ result: { stdout: `ran ${e.command}`, stderr: '', interrupted: false } }))
-      await $.session.start(SESSION)
-      const heard = runHeard()
-      heard.length = 0
-      const answer = await $.tool.call({ tool: 'Bash', command: 'echo probe' })
-      console.log(`heard: ${CLAUDE_CODE_VERSION} ${pattern} -> ${JSON.stringify(heard)}`)
-      expect(answer.result.stdout).toBe('ran echo probe')
-      expect(heard).toContain(`${pattern} Bash`)
-    })
+  // #3915: on 2.1.329+ a call passed on at tool.call reached no hook of the mod at tool.run, so the tool answered
+  // "no hook answered this call" for every action. The stand-in above refuses a start that hands the shell one of
+  // the call's words; `last` launches `annotate-last`, so it never holds that one. This one refuses every launch
+  // while a call of the mod's tool is held (the real guard matches more than the stand-in), so each action the tool
+  // opens a review with is passed on at tool.call and must be opened at tool.run.
+  const LAUNCH_GUARD = {
+    name: 'launch-standin',
+    tier: 'prepend' as const,
+    register(on: any) {
+      const held = new Set<string>()
+      on('tool.call', async ($: any, e: any, next: any) => {
+        held.add(e.action)
+        await $.ui.log(`launch-guard: held ${e.action}`)
+        return next(e)
+      })
+      on('tool.run', async ($: any, e: any, next: any) => {
+        if (held.delete(e.action)) await $.ui.log(`launch-guard: forgot ${e.action}`)
+        return next(e)
+      })
+      on('process.run', async ($: any, e: any, next: any) => {
+        if (held.size === 0 || e.argv[3] !== 'plannotator-launch') return next(e)
+        await $.ui.log('launch-guard: refused a start')
+        return { deny: 'this repeats a Bash call that is not allowed; serve an allowed call at tool.run' }
+      })
+    },
   }
+
+  test("held by the guard: the tool's annotate, review and last are each opened once at tool.run", { plugins: [LAUNCH_GUARD] }, async ($: any, on: any) => {
+    const w = world(on)
+    on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Here is the plan I wrote.' }] }))
+    const launched = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv[6])
+    expect(raisesToolRun($)).toBe(true)
+    const ran: string[] = []
+    on('tool.call', ($: any, e: any) => {
+      ran.push(e.tool)
+      return { result: 'no hook answered this call' }
+    })
+    await $.session.start(SESSION)
+
+    for (const [call, subcommand] of [
+      [{ action: 'annotate', target: 'notes.md' }, 'annotate'],
+      [{ action: 'review' }, 'review'],
+      [{ action: 'last' }, 'annotate-last'],
+    ] as const) {
+      const opened = await $.tool.call({ tool: TOOL, ...call })
+      expect(`${call.action}: ${opened.result}`).toContain(`${call.action}: Opened`)
+      expect(opened.result).toContain('http://localhost:4321')
+      expect(launched().at(-1)).toBe(subcommand)
+    }
+
+    expect(launched()).toEqual(['annotate', 'review', 'annotate-last'])
+    expect(ran).toEqual([])
+    expect(w.logs.filter((line) => line.startsWith('launch-guard: '))).toEqual(
+      ['annotate', 'review', 'last'].flatMap((action) => [`launch-guard: held ${action}`, 'launch-guard: refused a start', `launch-guard: forgot ${action}`]),
+    )
+  })
 
   // Review M2. The engine picks a module's hooks for an event by pattern, so a `tool.*` hook is in the chain of every
   // tool.* event, and a guard that sends one past the user tier makes Claude Code report that hook skipped there,
