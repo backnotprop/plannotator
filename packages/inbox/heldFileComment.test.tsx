@@ -145,6 +145,11 @@ let text = MARKDOWN;
 /** The thread lists Laptop's comments again (as it does on hearing of them). */
 let relist: () => void = () => {};
 
+/** Comments sent or removed on Laptop: a write of one is refused (store.saveAnnotation's 409). */
+let closed = new Set<string>();
+const CLOSED = 'This annotation was already sent or removed.';
+/** Laptop refuses every write at once (online, not held). */
+let refuseNow = false;
 /** Keys Laptop refused, and the thread each write named to this Inbox (`X-Plannotator-Thread`). */
 let refused = new Set<string>();
 let named = new Map<string, string | null>();
@@ -176,6 +181,8 @@ beforeEach(() => {
   queued = new Map();
   delivered = new Set();
   refused = new Set();
+  closed = new Set();
+  refuseNow = false;
   named = new Map();
   laptopStore = new Map([[EARLIER.id, EARLIER]]);
   answers = new Map();
@@ -194,6 +201,7 @@ beforeEach(() => {
       posts.push(body);
       const annotation = body.annotation as Record<string, unknown>;
       if (typeof body.idempotency_key !== 'string') return Response.json({ annotation: recordOf(annotation) });
+      if (refuseNow || closed.has(String(annotation.id))) return Response.json({ error: CLOSED, code: 'annotation_closed' }, { status: 409, headers: { 'X-Plannotator-Outbox': 'refused' } });
       const key = body.idempotency_key;
       if (!queued.has(key)) {
         queued.set(key, body);
@@ -839,6 +847,122 @@ test.skipIf(!hasDom)('two held comments, the file closed and opened again (one b
   await closeAndOpen();
   await settle(60);
   expect(popoverBox()?.value ?? null).toBeNull();
+  expect(posts.length).toBe(2);
+});
+
+/** Escape in the comment box: it closes (its words wait as the file's draft, as before). */
+async function closeBox() {
+  await act(async () => {
+    popoverBox()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+  });
+  await waitFor(() => expect(popoverBox()).toBeNull());
+}
+async function holdGlobal(words: string) {
+  await openGlobal();
+  await type(popoverBox()!, words);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(words));
+}
+
+test.skipIf(!hasDom)('file-level comment held, its box closed, then a new file-level comment: a comment of its own, and both land', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await closeBox();
+  await holdGlobal(OTHER);
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).not.toBe(idOf(0));
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
+  await waitFor(() => expect(listedCards(WORDS) + listedCards(OTHER)).toBe(2));
+});
+
+test.skipIf(!hasDom)('a comment on selected words held, its box closed, then a new comment on the same words: a comment of its own, and both land', async () => {
+  const phrase = 'Partial refunds stay out of v1.';
+  await mount();
+  await commentOnPhrase(phrase);
+  await type(popoverBox()!, WORDS);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await closeBox();
+  await commentOnPhrase(phrase);
+  await type(popoverBox()!, OTHER);
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).not.toBe(idOf(0));
+  for (const post of posts) expect((post.annotation as { originalText: string }).originalText).toBe(phrase);
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
+});
+
+test.skipIf(!hasDom)('file-level comment held, a reload, its box closed, then a new file-level comment: a comment of its own, and both land', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await reload();
+  await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
+  await closeBox();
+  await holdGlobal(OTHER);
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).not.toBe(idOf(0));
+  await landAll();
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
+});
+
+test.skipIf(!hasDom)('file-level comment held, its box closed, a new box open with other words as it lands: their press is a new comment, the landed one stays', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await closeBox();
+  await openGlobal();
+  await type(popoverBox()!, OTHER);
+  await landAll();
+  await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  expect(popoverBox()?.value).toBe(OTHER);
+  online = true;
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).not.toBe(idOf(0));
+  expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort());
+  await waitFor(() => expect(listedCards(OTHER)).toBe(1));
+  expect(listedCards(WORDS)).toBe(1);
+});
+
+test.skipIf(!hasDom)('file-level comment held, it lands while its box holds other words, then it is removed on Laptop: their press is a new comment, nothing refused or lost', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await type(popoverBox()!, OTHER);
+  await landAll();
+  await waitFor(() => expect(listedCards(WORDS)).toBe(1));
+  // Removed on Laptop (its Remove): the window lists it no more, and a write of it would be refused.
+  const first = idOf(0);
+  laptopStore.delete(first);
+  closed.add(first);
+  await act(async () => relist());
+  await waitFor(() => expect(listedCards(WORDS)).toBe(0));
+  expect(popoverBox()?.value).toBe(OTHER);
+  online = true;
+  await press(popoverBox()!);
+  await waitFor(() => expect(popoverBox()).toBeNull());
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).not.toBe(first);
+  expect(laptopWords()).toEqual(['Five is fine.', OTHER].sort());
+  await waitFor(() => expect(listedCards(OTHER)).toBe(1));
+  expect(host!.querySelector('.ib-view-error')).toBeNull();
+});
+
+test.skipIf(!hasDom)('file-level comment held, other words pressed in its box and refused at once: the box keeps them, with why', async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await type(popoverBox()!, OTHER);
+  online = true;
+  refuseNow = true;
+  await press(popoverBox()!);
+  await waitFor(() => expect(host!.querySelector('.ib-view-error')).not.toBeNull());
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
   expect(posts.length).toBe(2);
 });
 
