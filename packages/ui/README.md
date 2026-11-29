@@ -802,6 +802,42 @@ import { DocumentContents } from "@plannotator/ui/components/DocumentContents";
 - `TableOfContents` takes two optional seams: `scrollViewport`, the element a click scrolls (default: the `ScrollViewportProvider` context, as before), and `maxLevel` (default 3). Plan review passes neither and is unchanged.
 - Used by the Inbox's sheet (a phone, or where the rail yields) and the phone surface; plan review keeps `SidebarContainer`.
 
+### Comments beside the text (`components/comments`, ui 0.69.0)
+
+Comment cards beside the words they are about, in the page's own scroll element, or packed as one list in the margin. Screen code only: the host owns the comments, draws each card and keeps the remembered view. Everything comes in as props; there is no seam in `configurePlannotatorUI`.
+
+```tsx
+import { AnnotationCard } from "@plannotator/ui/components/AnnotationCard";
+import { CommentsBeside, CommentsViewControl, openThreadCount, useCommentsView } from "@plannotator/ui/components/comments";
+import "@plannotator/ui/comments.css";
+
+const state = useCommentsView({ store, listOpen, setListOpen, restoreList: true, inPage: true, pageKey });
+
+<CommentsViewControl view={state.view} onChoose={state.choose} count={openThreadCount(threads)} />
+{state.view !== "hidden" && (
+  <CommentsBeside
+    arrangement={state.view}
+    threads={threads}            // { id, resolved, anchorless?, markLabel? }, a stable array
+    loaded={loaded}
+    listKey={pageKey}
+    scrollViewport={scrollElement}   // positioned; the text column sits in a wrapper inside it
+    selectedId={selectedId}
+    onSelect={select}
+    onDeselect={deselect}
+    renderThread={renderThread}  // stable; draws AnnotationCard with data-annotation-id = the thread's id
+  />
+)}
+```
+
+- **`renderThread`** renders the package's card (`AnnotationCard`). The layout knows a card only by its `data-annotation-id`; it does not mount `AnnotationPanel`.
+- **Where the page's parts are.** `selectors` names the text column (`[data-document-read-content]`), the element the marks are painted in (`[data-doc-text-root]`, the `Viewer`'s) and an optional header; `marksOf` finds a thread's marks (default: the package highlighter's `data-bind-id` / `data-highlight-id`).
+- **Three modes.** With room, `beside`: a 282 px card in a 300 px gutter, level with its words. Without, `sheet`: nothing beside the text, a thread's words are a button, and the selected thread goes to the host's own bottom sheet through `renderSheet` (the package ships no sheet). `arrangement="list"`: one box of cards in the margin, above the text on a phone.
+- **Side effects.** The layout writes on the scroll element and on the marks and undoes every write on unmount; the doc comment on `CommentsBeside` lists them. Until the page is measured once it draws nothing, opens no sheet and reports no own scroll. In `list` it writes no padding and sends no `resize`: `onRoomChange({ gutter })`, called only in `list` (0 when the list needs no room, on leaving `list` and on unmount), tells the host how much room to keep at the right of the scroll element. Keep it with a class on the scroll element or a wrapper of your own, not with inline padding on the scroll element; the list sits over that padding. One layout per scroll element: two on the same element are not supported. `onOwnScrollChange` says when the layout scrolls to a thread's words itself, so the host's viewer should not also centre them.
+- **A rail that gives way.** Pass `rail` (`roomNow`, `gain`, `ask` and the boolean `overruled`, plain values the host reads from its own state) and the layout asks it to close when the cards need its room; `onGiveWay` fires when `overruled` turns true, that is when the reader opened it again by hand. `rail` may be passed on one render and left out on the next.
+- **Arrival.** `arrivalId` is opened once its words are painted and handed back through `onArrivalHandled`; a gone, resolved or anchorless one goes to the list (`onArrivalElsewhere`).
+- **Copy.** English defaults, each replaceable through `labels` (both components).
+- **Styles.** `comments.css` is plain CSS on the layout's and the card's attributes. No token is added; the lit highlight colours are the package's own unless the host sets `--comments-mark-near`, `--comments-mark-active`, `--comments-mark-active-line`. Add this folder and `components/ui/{button,dropdown-menu}.tsx` to your `@source`.
+
 ### Floating chat window (`components/chat`; ui 0.56.0)
 
 A floating window, a transcript and a composer, as screen code only: the host owns the conversation, the transport and anything saved. It imports nothing from a backend and has no seam in `configurePlannotatorUI`; everything comes in as props.
