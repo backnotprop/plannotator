@@ -31,7 +31,7 @@
  * CLIs; the real agent CLIs are never run by a test.
  */
 
-import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawn as spawnChild } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
@@ -126,8 +126,10 @@ export interface AgentEnvironment {
   /**
    * `cleanEnv`: the child gets `env` alone (PATH folded in), none of this process's. `stdin`: written to the child's
    * stdin, which is then closed (without it, stdin is ignored). `outputCap`: what is kept of each stream, in UTF-16 code units (default 64 Ki, about 64 KiB for ASCII).
+   * `stdoutFile`: stdout goes to this file (made new, 0600; a pipe when it can't be made), read once the CLI exited
+   * and then removed: a CLI that writes a long answer and exits at once can lose its end through a pipe, never a file.
    */
-  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean }): Promise<AgentRunResult>;
+  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean; stdoutFile?: string }): Promise<AgentRunResult>;
 }
 
 /** The real boundary: this process's home, environment and PATH. */
@@ -153,7 +155,7 @@ export function createAgentEnvironmentFor(input: {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
       const shim = windowsShimOf(argv, platform, which);
       if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap);
+      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile);
     },
   };
 }
@@ -247,16 +249,37 @@ function spawnRun(
   viaCmd = false,
   stdin?: string,
   outputCap = 64 * 1024,
+  stdoutFile?: string,
 ): Promise<AgentRunResult> {
-  return new Promise((done) => {
+  return new Promise((resolveRun) => {
     if (signal?.aborted) {
-      done({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
+      resolveRun({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
       return;
     }
+    // stdout into a file of its own (`stdoutFile`), when it can be made: read once the CLI exited, then removed.
+    let outFd: number | null = null;
+    if (stdoutFile !== undefined) {
+      try {
+        outFd = openSync(stdoutFile, "wx", 0o600);
+      } catch {
+        outFd = null;
+      }
+    }
+    const outFile = outFd === null ? null : stdoutFile!;
+    const done = (result: AgentRunResult) => {
+      if (outFile === null) return resolveRun(result);
+      const text = result.timedOut ? "" : readRunOutputFile(outFile, outputCap);
+      try {
+        unlinkSync(outFile);
+      } catch {
+        // Already gone.
+      }
+      resolveRun({ ...result, stdout: text });
+    };
     let child: ReturnType<typeof spawnChild>;
     try {
       child = spawnChild(argv[0]!, argv.slice(1), {
-        stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", outlivesThisProcess ? "ignore" : "pipe"],
+        stdio: [stdin === undefined ? "ignore" : "pipe", outFd ?? "pipe", outlivesThisProcess ? "ignore" : "pipe"],
         env: { ...env } as NodeJS.ProcessEnv,
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
@@ -264,9 +287,12 @@ function spawnRun(
         ...(viaCmd ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
+      if (outFd !== null) closeSync(outFd);
       done({ exitCode: 127, timedOut: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;
     }
+    // The child has its own copy of the file: this one is never written through.
+    if (outFd !== null) closeSync(outFd);
     if (stdin !== undefined && child.stdin) {
       // A child that exits without reading it closes the pipe: that is its answer, not this process's error.
       child.stdin.on("error", () => {});
@@ -341,6 +367,30 @@ function spawnRun(
       setTimeout(() => finish({ exitCode: code ?? (exitSignal ? 128 : 1), timedOut: false, stdout, stderr }), 50);
     });
   });
+}
+
+/**
+ * A run's stdout file, as text: `outputCap` UTF-16 code units at most, read from at most 3 bytes for each (UTF-8 never
+ * takes more for one), so a huge file is never read whole. "" when it can't be read.
+ */
+function readRunOutputFile(file: string, outputCap: number): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(Math.min(fstatSync(fd).size, outputCap * 3));
+    let size = 0;
+    while (size < buffer.length) {
+      const n = readSync(fd, buffer, size, buffer.length - size, size);
+      if (n <= 0) break;
+      size += n;
+    }
+    const text = buffer.subarray(0, size).toString("utf8");
+    return text.length > outputCap ? text.slice(0, outputCap) : text;
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 /**
