@@ -40,7 +40,8 @@ async function setup(orca: Partial<FakeOrcaState> = {}) {
   const fake = makeFakeOrca(root, { running: true, repos: [], chats: { [CHAT]: { kind: "chat", open: true } }, ...orca }, "orca-ide");
   const clock = { now: Date.now() };
   const agentEnvironment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: `${fake.binDir}:/usr/bin:/bin`, HOME: home } });
-  const server = await startInboxServer({ dataDir: join(root, "data"), agentEnvironment, sessionsNow: () => clock.now });
+  // The wake reads the same clock: a chat that slept 15 minutes is past the doorbell's wait after a start.
+  const server = await startInboxServer({ dataDir: join(root, "data"), agentEnvironment, sessionsNow: () => clock.now, orcaWake: { now: () => clock.now } });
   servers.push(server);
   const client = new Client({ name: "inbox-orca-chat-wake-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));

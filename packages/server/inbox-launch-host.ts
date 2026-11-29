@@ -19,7 +19,7 @@
  */
 
 import { join } from "node:path";
-import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-orca";
+import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
 import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";

@@ -2075,9 +2075,9 @@ export class InboxLink {
       this.submitting = command.id
       this.held.add(command.id)
       await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
-      // A launched session's first wake carries the reminder as a wake turn does (none when this conversation had it).
-      const reminder = command.launched ? await this.launchReminderOf() : null
-      const words = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+      // No launch reminder here: the doorbell is a prompt of its own, and `prompt.submit` gives it the conversation's
+      // first-prompt reminder itself (a second copy would be the same words twice).
+      const words = inboxWakeText(command)
       this.host.debug(`inbox: delivering ${command.type} ${command.id} into the Orca doorbell's turn`)
       handed = true
       let said = false
@@ -2090,7 +2090,6 @@ export class InboxLink {
           try {
             // Not entered: the claim is given back, and it goes in as any reply does.
             if (!ok) return await this.release(command.id)
-            await reminder?.entered().catch(() => undefined)
             await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
             this.settle(command.id)
             this.unacked.add(command.id)

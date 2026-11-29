@@ -12,7 +12,7 @@
  */
 
 import { realpathSync, statSync } from "node:fs";
-import { INBOX_ORCA_MIN_VERSION as ORCA_MIN_VERSION } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_MIN_VERSION as ORCA_MIN_VERSION } from "@plannotator/core/inbox-launch-choice";
 
 /** What answers of the newer commands said (a refusal of one: too old; any answer of one: not). */
 const old = new Map<string, boolean>();

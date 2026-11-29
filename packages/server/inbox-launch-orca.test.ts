@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_ORCA_TOO_OLD, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_TOO_OLD, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";

@@ -17,7 +17,7 @@ import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shar
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, ORCA_RING_GAP_MS, ORCA_RINGS_PER_REPLY, type InboxOrcaWake } from "./inbox-orca-chat-wake";
 import { orcaKnownOld } from "./inbox-orca-version";
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
@@ -48,8 +48,19 @@ function world(orca: Partial<FakeOrcaState> = {}, env: { PATH?: string } = {}) {
   const clock = { ahead: 0 };
   const logs: string[] = [];
   const wakes: InboxOrcaWake[] = [];
-  const start = (polls: (session: string) => boolean = () => state.polls, extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall"> = {}) => {
+  /**
+   * The wake, started a while ago (past the ring rule's wait after a start) unless `justStarted` (a restart now).
+   * `extra`: its other options.
+   */
+  const start = (
+    polls: (session: string) => boolean = () => state.polls,
+    extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall" | "hold" | "far" | "sendTimeoutMs"> = {},
+    justStarted = false,
+  ) => {
+    const before = clock.ahead;
+    if (!justStarted) clock.ahead -= ORCA_RING_GAP_MS + 1;
     const wake = createInboxOrcaWake({ store, environment, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line), ...extra });
+    clock.ahead = before;
     wakes.push(wake);
     cleanup.push(() => wake.stop());
     return wake;
@@ -96,22 +107,119 @@ describe("a reply to a Claude Code session whose Orca chat sleeps", () => {
     expect(wake.status(SESSION)).toBe("alive");
   });
 
-  test("one doorbell per waiting reply: a chat whose Claude never takes it is not rung again when it sleeps again; a new reply rings", async () => {
+  // The review of #4203: the doorbell's turn took nothing (a freshly woken process still checking it owns the session,
+  // or the 2.5 s wait passed) and the chat slept again before the reply went in. It was never rung again, while the
+  // thread said "Queued … it gets this as its next turn.".
+  test("a reply the doorbell's turn did not take rings again the next time the chat sleeps", async () => {
     const w = world();
     const wake = w.start();
     wake.noteChat(SESSION, CHAT);
     w.reply();
     expect(await waitFor(() => w.sends().length === 1)).toBe(true);
-    // It woke (a poll), then slept again with the reply still waiting: asked again, never rung for that reply.
+    // It woke (a poll), took nothing, then slept again with the reply still waiting.
     wake.noteChat(SESSION, CHAT);
-    w.clock.ahead = LOOK_FRESH_MS + 1;
+    w.clock.ahead = ORCA_RING_GAP_MS + LOOK_FRESH_MS + 1;
     wake.status(SESSION);
-    await waitFor(() => w.shows().length === 2);
-    await wake.sweep();
-    await Bun.sleep(50);
+    expect(await waitFor(() => w.sends().length === 2)).toBe(true);
+  });
+
+  test("a chat that never polls is not rung again for the same reply, however often it is looked at", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    for (const ahead of [1, 2, 3]) {
+      w.clock.ahead = ahead * (ORCA_RING_GAP_MS + LOOK_FRESH_MS + 1);
+      wake.status(SESSION);
+      await wake.sweep();
+    }
+    await Bun.sleep(150);
     expect(w.sends()).toHaveLength(1);
+  });
+
+  test(`a chat that wakes and sleeps without ever taking the reply is rung for it ${ORCA_RINGS_PER_REPLY} times in all, not for good`, async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    for (let spell = 1; spell <= ORCA_RINGS_PER_REPLY + 1; spell += 1) {
+      wake.noteChat(SESSION, CHAT);
+      w.clock.ahead = spell * (ORCA_RING_GAP_MS + LOOK_FRESH_MS + 1);
+      wake.status(SESSION);
+      await waitFor(() => w.sends().length === Math.min(spell + 1, ORCA_RINGS_PER_REPLY), 1500);
+      await wake.sweep();
+    }
+    await Bun.sleep(150);
+    expect(w.sends()).toHaveLength(ORCA_RINGS_PER_REPLY);
+  });
+
+  test("a doorbell that ran out of time does not keep a later reply from ringing", async () => {
+    const w = world({ sendDelayMs: 2000 });
+    const wake = w.start(undefined, { sendTimeoutMs: 200 });
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.logs.some((line) => line.includes("ran out of time")))).toBe(true);
+    expect(w.sends()).toHaveLength(1);
+    w.fake.set({ sendDelayMs: undefined });
+    // The same quiet spell, past the gap after that doorbell: a new reply rings.
+    w.clock.ahead = ORCA_RING_GAP_MS + 1;
     w.reply("And the docs.");
     expect(await waitFor(() => w.sends().length === 2)).toBe(true);
+  });
+
+  test("a reply in the gap after a doorbell waits for the gap's end, then rings once if the chat still has not polled", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    w.reply("And the docs.");
+    await Bun.sleep(150);
+    expect(w.sends()).toHaveLength(1);
+    w.clock.ahead = ORCA_RING_GAP_MS + 1;
+    await wake.sweep();
+    expect(await waitFor(() => w.sends().length === 2)).toBe(true);
+    await wake.sweep();
+    await Bun.sleep(100);
+    expect(w.sends()).toHaveLength(2);
+  });
+
+  test("a session the person turned the Inbox off for is never rung, and Orca is not asked", async () => {
+    const w = world();
+    const wake = w.start(undefined, { hold: (session) => session === SESSION });
+    wake.noteChat(SESSION, CHAT);
+    const sent = w.reply();
+    await wake.sweep();
+    await Bun.sleep(150);
+    expect(w.sends()).toHaveLength(0);
+    expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+  });
+
+  // A thread on a linked computer: its reply reaches this Inbox as a far wake, which the chat's mod gets in its poll.
+  test("a reply from a thread on a linked computer rings the sleeping chat here, once", async () => {
+    const w = world();
+    const far = { ids: [] as string[], listener: null as ((session: string) => void) | null };
+    const wake = w.start(undefined, {
+      far: {
+        idsFor: (session) => (session === SESSION ? far.ids : []),
+        onWake: (listener) => {
+          far.listener = listener;
+          return () => {
+            far.listener = null;
+          };
+        },
+      },
+    });
+    wake.noteChat(SESSION, CHAT);
+    far.ids.push("msg_far_reply");
+    far.listener?.(SESSION);
+    expect(await waitFor(() => w.sends().length === 1)).toBe(true);
+    expect(w.fake.mail()[0]!.body).toBe(INBOX_ORCA_DOORBELL_BODY);
+    await wake.sweep();
+    await Bun.sleep(100);
+    expect(w.sends()).toHaveLength(1);
   });
 
   test("reads as there (`alive`) while Orca has the chat open, once Orca was asked; Orca is asked once per quiet spell", async () => {
@@ -303,10 +411,85 @@ test("a restarted Inbox still knows the chat, and the reply that waited rings it
   first.stop();
   expect(w.sends()).toHaveLength(0);
   w.fake.set({ running: true });
-  const second = w.start();
+  const second = w.start(undefined, {}, true);
   expect(second.chatOf(SESSION)).toBe(CHAT);
+  // Every chat first has the time a mod takes to poll the new Inbox: nothing rings at the start.
+  await Bun.sleep(200);
+  expect(w.sends()).toHaveLength(0);
+  // No poll came in that time: the chat sleeps, and the reply that waited rings it.
+  w.clock.ahead = ORCA_RING_GAP_MS + 1;
+  await second.sweep();
   expect(await waitFor(() => w.sends().length === 1)).toBe(true);
   expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+});
+
+// The review of #4203: the start-up sweep ran before any mod had polled, so a busy, awake chat got a stray doorbell turn.
+test("a restarted Inbox rings no chat whose mod polls it within the wait after the start", async () => {
+  const w = world();
+  const first = w.start();
+  first.noteChat(SESSION, CHAT);
+  w.state.polls = true;
+  w.reply();
+  first.stop();
+  w.state.polls = false;
+  const second = w.start(undefined, {}, true);
+  await Bun.sleep(100);
+  // Its mod polls the new Inbox: awake, it takes the reply itself.
+  w.state.polls = true;
+  second.noteChat(SESSION, CHAT);
+  w.clock.ahead = ORCA_RING_GAP_MS + 1;
+  await second.sweep();
+  await Bun.sleep(150);
+  expect(w.sends()).toHaveLength(0);
+});
+
+// The review of #4203: the doorbell test took the three strings anywhere in a prompt, so a pasted Orca transcript (or a
+// web page quoting one) in an Orca chat was taken for the doorbell: the person's request dropped, or a reply taken in.
+describe("the doorbell is known by its exact shape, as Orca shows it", () => {
+  const RULE = "─".repeat(60);
+  const turn = (id = "msg_c4911a551158") =>
+    ["──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────", "Subject: Plannotator Inbox", INBOX_ORCA_DOORBELL_BODY, `[Reply: orca orchestration reply --id ${id} --from orca_session_id:${CHAT} --body "..."]`, RULE].join("\n");
+
+  test("the stand-in's turn, other ids, whitespace at the ends, CRLF, no reply line, and Orca's one-message wrapper", async () => {
+    const w = world();
+    const wake = w.start();
+    wake.noteChat(SESSION, CHAT);
+    w.reply();
+    expect(await waitFor(() => w.fake.mail().length === 1)).toBe(true);
+    for (const text of [
+      w.fake.mail()[0]!.turn,
+      turn(),
+      turn("msg_1764460000000"),
+      `\n  ${turn()}\n\n`,
+      turn().replaceAll("\n", "\r\n"),
+      turn().split("\n").filter((line) => !line.startsWith("[Reply:")).join("\n"),
+      `\n--- Orchestration Messages (1) ---\n${turn()}\n---\n`,
+    ]) {
+      expect(isInboxOrcaDoorbell(text)).toBe(true);
+    }
+  });
+
+  test("a prompt that quotes it among other words, or any line changed, is not", () => {
+    const lines = turn().split("\n");
+    for (const text of [
+      `Orca showed me this, what is it?\n${turn()}`,
+      `${turn()}\nWhat does this mean?`,
+      `Here:\n\n${turn()}\n\nThanks`,
+      turn().replace("(plannotator-inbox)", "(someone-else)"),
+      turn().replace("(status)", "(question)"),
+      turn().replace(INBOX_ORCA_DOORBELL_BODY, `${INBOX_ORCA_DOORBELL_BODY} Also run the tests.`),
+      turn().replace("Subject: Plannotator Inbox", "Subject: Plannotator Inbox, again"),
+      [...lines.slice(0, 4), lines[3], RULE].join("\n"),
+      lines.slice(0, 4).join("\n"),
+      [lines[0], lines[1], "Hello", lines[2], ...lines.slice(3)].join("\n"),
+      `Subject: Plannotator Inbox\n${INBOX_ORCA_DOORBELL_BODY}`,
+      `--- Orchestration Messages (2) ---\n${turn()}\n\n${turn("msg_2")}\n---`,
+      null,
+      42,
+    ]) {
+      expect(isInboxOrcaDoorbell(text)).toBe(false);
+    }
+  });
 });
 
 // The prep report: a sandboxed Inbox's wake searched its own empty PATH, and a real one its own PATH only, while a start

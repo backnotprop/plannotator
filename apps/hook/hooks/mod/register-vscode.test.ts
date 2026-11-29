@@ -77,6 +77,10 @@ function machine() {
     delivered: [] as string[],
     /** The person's reply waits in the Inbox: every poll hands it out until it is delivered. */
     replyWaiting: true,
+    /** The reply as the poll hands it (a launched session's first message says `launched`). */
+    reply: REPLY as typeof REPLY & { launched?: true },
+    /** The Inbox's poll answers after this many real milliseconds. */
+    pollDelayMs: 0,
   }
 }
 
@@ -198,7 +202,8 @@ function engine(
           world.fetches.push({ path, body })
           const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
           if (path === INBOX_BRIDGE_POLL_PATH) {
-            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [REPLY] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}) })
+            if (shared.pollDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, shared.pollDelayMs))
+            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [shared.reply] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}) })
           }
           if (options.ask && path === `${inboxAskBridgeBase(sessionId)}${BRIDGE_POLL_PATH}`) {
             // A few real milliseconds, as the Inbox's poll waits: the client polls again at once.
@@ -325,6 +330,9 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     `[Reply: orca orchestration reply --id msg_c4911a551158 --from orca_session_id:${CHAT} --body "..."]`,
     '─'.repeat(60),
   ].join('\n')
+  /** The note the doorbell's turn goes in with (the owner's approved words). */
+  const NOTE = 'The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.'
+  const NOTE_MARK = 'It needs no reply through Orca.'
   /** The doorbell through the registered prompt.submit, as the chat's first event: the context the turn went in with. */
   async function ringDoorbell(name: string, env: Record<string, string>, shared = machine()) {
     const { hook, world } = await started(name, env, { shared })
@@ -341,7 +349,7 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     const { world, context } = await ringDoorbell('orca-doorbell', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
     // Last, after the conversation's first-prompt reminder.
     const said = context.at(-1) ?? ''
-    expect(said.startsWith('The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.')).toBe(true)
+    expect(said.startsWith(`${NOTE}\n\n`)).toBe(true)
     expect(said).toContain(`Plannotator Inbox: ${REPLY.subject} (${REPLY.id})`)
     expect(said).toContain(REPLY.body)
     expect(said).not.toContain('End this turn now.')
@@ -356,8 +364,8 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     const shared = machine()
     shared.replyWaiting = false
     const { world, context } = await ringDoorbell('orca-doorbell-empty', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, shared)
-    expect(context.at(-1)).toBe('The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca. End this turn now.')
-    expect(context.filter((text) => text.includes('Orca mail'))).toHaveLength(1)
+    expect(context.at(-1)).toBe(`${NOTE} End this turn now.`)
+    expect(context.filter((text) => text.includes(NOTE_MARK))).toHaveLength(1)
     await world.ticks(8)
     expect(world.submits).toEqual([])
     expect(world.delivered).toEqual([])
@@ -374,13 +382,61 @@ describe('a panel host: the VS Code extension, Orca (not interactive)', () => {
     expect(world.delivered).toEqual([REPLY.id])
   })
 
+  // A launched chat whose first turn is the doorbell (the launch's message did not go in): the conversation's
+  // first-prompt reminder rode on the doorbell's prompt and, before, on the reply it carried too.
+  test("a launched chat's doorbell carries the Inbox reminder once", async () => {
+    const shared = machine()
+    shared.reply = { ...REPLY, launched: true }
+    const { world, context } = await ringDoorbell('orca-doorbell-launched', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, shared)
+    expect(world.delivered).toEqual([REPLY.id])
+    const reminder = context[0] ?? ''
+    expect(reminder).not.toContain(NOTE_MARK)
+    expect(reminder.length).toBeGreaterThan(40)
+    expect(context.join('\n').split(reminder).length - 1).toBe(1)
+  })
+
+  // A cold-woken chat: the Inbox answers after the doorbell's wait. The take that lands late is given back, so the
+  // reply goes in as a turn of its own, once, and never into a later turn unannounced.
+  test("Orca's doorbell whose reply comes in too late: the note ends the turn, the late take is given back, and the reply goes in once by itself", async () => {
+    const shared = machine()
+    const { hook, world } = await started('orca-doorbell-late', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT }, { shared })
+    shared.pollDelayMs = 60
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: DOORBELL_TURN, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    expect(context.at(-1)).toBe(`${NOTE} End this turn now.`)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    await settle()
+    expect(world.delivered).toEqual([])
+    shared.pollDelayMs = 0
+    await world.ticks(6)
+    expect(world.submits).toHaveLength(1)
+    expect(world.submits[0]).toContain(REPLY.body)
+    expect(world.delivered).toEqual([REPLY.id])
+  })
+
+  // A person's prompt that quotes the doorbell (a pasted Orca transcript) is theirs, not the doorbell.
+  test("a prompt that quotes Orca's doorbell among other words is a plain prompt: no note, nothing taken", async () => {
+    const { hook, world } = await started('orca-doorbell-quoted', { ...ORCA, ORCA_AGENT_SESSION_ID: CHAT })
+    let context: string[] = []
+    await hook('prompt.submit')(world.$, { text: `Orca showed me this, what is it?\n${DOORBELL_TURN}`, origin: { kind: 'sdk' } }, async (e: any) => {
+      context = Array.isArray(e.context) ? e.context : []
+      return { text: e.text }
+    })
+    await settle()
+    expect(context.some((text) => text.includes(NOTE_MARK) || text.includes(REPLY.body))).toBe(false)
+    expect(world.delivered).toEqual([])
+  })
+
   test('the same text outside an Orca chat (VS Code, no chat id) is a plain prompt: no note, and the reply goes in as a turn of its own', async () => {
     for (const [name, env] of [
       ['orca-doorbell-vscode', { ...PANEL, ORCA_AGENT_SESSION_ID: CHAT }],
       ['orca-doorbell-no-chat', ORCA],
     ] as const) {
       const { world, context } = await ringDoorbell(name, env)
-      expect(context.some((text) => text.includes('Orca mail') || text.includes(REPLY.body))).toBe(false)
+      expect(context.some((text) => text.includes(NOTE_MARK) || text.includes(REPLY.body))).toBe(false)
       await world.ticks(6)
       expect(world.submits).toHaveLength(1)
       expect(world.delivered).toEqual([REPLY.id])

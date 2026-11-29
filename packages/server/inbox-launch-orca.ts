@@ -42,7 +42,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-launch-choice";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchInner, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { INBOX_ORCA_DOORBELL_BODY, INBOX_ORCA_DOORBELL_FROM, INBOX_ORCA_DOORBELL_SUBJECT } from "@plannotator/shared/inbox/connection";
@@ -141,9 +141,13 @@ export function orcaAppCommands(e: Pick<AgentEnvironment, "homeDir" | "env">): s
  */
 export function orcaFor(e: AgentEnvironment, platform: NodeJS.Platform): string | null {
   if (platform === "win32") return null;
-  const command = platform === "linux" ? e.which("orca-ide") : (e.which("orca") ?? (platform === "darwin" ? ([ORCA_MAC_COMMAND, ...orcaAppCommands(e)].find((file) => existsSync(file)) ?? null) : null));
-  if (!command || !agentHomeAllowed(e)) return null;
-  return agentHomeAllowed({ homeDir: command, env: e.env }) ? command : null;
+  if (!agentHomeAllowed(e)) return null;
+  // The first one there that this Inbox may run (a test run's Inbox passes over the machine's own, /usr/local/bin's).
+  const allowed = (file: string) => agentHomeAllowed({ homeDir: file, env: e.env });
+  const onPath = platform === "linux" ? e.which("orca-ide") : e.which("orca");
+  if (onPath) return allowed(onPath) ? onPath : null;
+  if (platform !== "darwin") return null;
+  return [ORCA_MAC_COMMAND, ...orcaAppCommands(e)].find((file) => existsSync(file) && allowed(file)) ?? null;
 }
 
 /**

@@ -5344,6 +5344,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     orcaCall: async () => (orcaCallOfLaunch ? orcaCallOfLaunch() : null),
     polls: (session) => live.pollsNow("claude-code", session),
     skip: (item) => withdrawnTidy(item),
+    hold: offHold,
+    // A reply from a thread on a linked computer: the chat's mod gets it as its poll's far wake.
+    far: { idsFor: (session) => farWakes.pendingFor(session).map((wake) => wake.command.id), onWake: (listener) => farWakes.onWake(listener) },
     ...options.orcaWake,
   });
   const t3Wake = createInboxT3Wake({

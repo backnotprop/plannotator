@@ -48,6 +48,8 @@ export interface FakeOrcaState {
   promptOutcome?: "not-delivered" | "unconfirmed";
   /** `orchestration send` answers with this refusal code instead. */
   refuseSend?: string;
+  /** `orchestration send` answers after this many ms (a wait, not a busy loop): past the caller's limit, no answer. */
+  sendDelayMs?: number;
   /** `agent launch --surface chat` runs it in a terminal instead (as Orca does with no chat runtime). */
   terminal?: true;
   /** `orca status` reports this as `runtime.appVersion` (as a running Orca may). */
@@ -168,6 +170,7 @@ if (argv[0] === "orchestration" && argv[1] === "send") {
   if (flag("type") !== undefined && !types.includes(flag("type"))) refuse("invalid_argument", "Invalid --type");
   const body = flag("body-file") === "-" ? readFileSync(0, "utf8") : flag("body");
   if (state.refuseSend) refuse(state.refuseSend, "Orca said no.");
+  if (state.sendDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.sendDelayMs);
   const chat = chatOf(flag("to"));
   if (!chat || !chat.open) refuse("recipient_not_found", "No agent " + flag("to"));
   // Orca makes it mail, not a plain turn: the chat's turn is the body inside Orca's banner and its reply line

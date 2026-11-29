@@ -1899,19 +1899,39 @@ export function inboxOrcaChatFromEnv(env: { CLAUDE_CODE_ENTRYPOINT?: string | un
  * person's words and asks for nothing. Orca shows it as a turn under its own header
  * (`──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`, then `Subject: Plannotator Inbox`) and adds a
  * `[Reply: orca orchestration reply …]` line for any sender of ours (Orca's message-formatting.ts). The Claude Code
- * mod knows that turn by these fixed strings (`isInboxOrcaDoorbell`) and, at its start, hands over what waits in the
+ * mod knows that turn by its exact shape (`isInboxOrcaDoorbell`) and, at its start, hands over what waits in the
  * Inbox with the note that the mail needs no answer (`inboxOrcaDoorbellContext`).
  */
 export const INBOX_ORCA_DOORBELL_FROM = 'plannotator-inbox'
 export const INBOX_ORCA_DOORBELL_SUBJECT = 'Plannotator Inbox'
 export const INBOX_ORCA_DOORBELL_BODY = 'Wake signal from the Plannotator Inbox. No reply needed.'
-export const INBOX_ORCA_DOORBELL_NOTE = 'The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.'
+export const INBOX_ORCA_DOORBELL_NOTE = 'The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.'
 
-/** Whether a prompt is the doorbell as Orca shows it: its sender's handle, its subject line and its body line. */
+/** Orca's reply line under a mail (`[Reply: orca orchestration reply --id <id> --from <handle> --body "..."]`): only its command name, ids and handle vary. */
+const ORCA_DOORBELL_REPLY_LINE = /^\[Reply: [\w.-]+ orchestration reply --id [\w.:-]+(?: --from [\w.:-]+)? --body "\.\.\."\]$/
+
+/**
+ * Whether a prompt is the doorbell, and only it, as Orca shows it (Orca's message-formatting.ts, seen in the probe of
+ * Orca 1.4.282): the whole prompt is the mail's banner with our sender and type, the subject line, the body as its
+ * own line, Orca's reply line (when Orca adds one) and the closing rule, optionally inside Orca's one-message
+ * wrapper. Only the ids and whitespace at the ends may differ: a prompt that quotes these lines among other text (a
+ * pasted transcript) is not the doorbell.
+ */
 export function isInboxOrcaDoorbell(text: unknown): boolean {
-  if (typeof text !== 'string' || !text.includes(`(${INBOX_ORCA_DOORBELL_FROM})`)) return false
-  const lines = text.split('\n').map((line) => line.trim())
-  return lines.includes(`Subject: ${INBOX_ORCA_DOORBELL_SUBJECT}`) && lines.includes(INBOX_ORCA_DOORBELL_BODY)
+  // An ordinary prompt pays one `includes`.
+  if (typeof text !== 'string' || !text.includes(INBOX_ORCA_DOORBELL_BODY)) return false
+  const all = text.trim().split(/\r?\n/)
+  const lines = all[0] === '--- Orchestration Messages (1) ---' && all[all.length - 1] === '---' ? all.slice(1, -1) : all
+  const [banner, subject, body, ...rest] = lines
+  const rule = rest.pop()
+  return (
+    banner === `──── From: ${INBOX_ORCA_DOORBELL_FROM.toUpperCase()} (${INBOX_ORCA_DOORBELL_FROM}) (status) ────` &&
+    subject === `Subject: ${INBOX_ORCA_DOORBELL_SUBJECT}` &&
+    body === INBOX_ORCA_DOORBELL_BODY &&
+    rule === '─'.repeat(60) &&
+    rest.length <= 1 &&
+    rest.every((line) => ORCA_DOORBELL_REPLY_LINE.test(line))
+  )
 }
 
 /** The doorbell turn's context: the note, then the wake turn of what waits; with nothing in hand, the note and the end of the turn. */

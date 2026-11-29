@@ -170,19 +170,25 @@ field; an older mod never sends it, and the session ends as before. Tests:
 `inbox-orca-chat.test.ts` (the poll, the rule), `register-vscode.test.ts`
 ("Orca's chat: every poll names the chat").
 
-**The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with Orca mail
-that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the Plannotator
-Inbox. No reply needed."); Orca shows it as a turn inside its banner with a
-`[Reply: orca orchestration reply …]` line. In Orca's own chat session
-(`panel`, entrypoint `orca`, a chat id) `prompt.submit` knows that turn by its
-fixed strings (`isInboxOrcaDoorbell`: the `(plannotator-inbox)` sender, the
-`Subject: Plannotator Inbox` line and the body line; not ours, not `isMeta`,
-not a slash command) and, before the hooks beneath run, takes the oldest reply
-waiting here into that very turn (`InboxLink.takeForDoorbell`): the same
-gates, poll (`waitMs` 0), lease, claim and `alive` as a wake turn, and the
-launched reminder when it is a launched session's first. The turn's
-`prompt.submit` `context` gets one entry, last (`inboxOrcaDoorbellContext`):
-`The Orca mail that started this turn is only a wake signal from the Plannotator Inbox and needs no reply through Orca.`,
+**The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with an Orca
+message that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the
+Plannotator Inbox. No reply needed."); Orca shows it as a turn inside its
+banner with a `[Reply: orca orchestration reply …]` line. In Orca's own chat
+session (`panel`, entrypoint `orca`, a chat id) `prompt.submit` knows that turn
+by its exact shape (`isInboxOrcaDoorbell`: the whole prompt, ends trimmed, is
+the banner line `──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`,
+`Subject: Plannotator Inbox`, the body line, at most one Orca reply line and
+the 60-character rule, optionally inside Orca's one-message wrapper; only
+Orca's ids vary. A prompt that quotes these lines among other words, such as a
+pasted transcript, is a plain prompt. Not ours, not `isMeta`, not a slash
+command) and, before the hooks beneath run, takes the oldest reply waiting here
+into that very turn (`InboxLink.takeForDoorbell`): the same gates, poll
+(`waitMs` 0), lease, claim and `alive` as a wake turn. A launched session's
+reminder is not added to the reply: the doorbell is a prompt of its own and
+carries the conversation's first-prompt reminder already, so it goes in once.
+The turn's `prompt.submit` `context` gets one entry, last
+(`inboxOrcaDoorbellContext`):
+`The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.`,
 a blank line, then the reply's usual wake text (`inboxWakeText`). Context, not
 the append Send now uses: the reply is then in the turn's first model request,
 while an appended row is read only at a next request, which a short turn may
@@ -193,12 +199,18 @@ this process. Nothing in hand (the person took the reply back, the Inbox did
 not answer within 2.5 s, `ORCA_DOORBELL_WAIT_MS`, or a delivery is under way
 here): the entry is the note and ` End this turn now.`, and anything that
 still waits goes in at the next idle as today (a take that lands after the
-wait is given back). The prompt text itself is never changed. Version skew: an
-older mod sees only Orca's mail, whose body asks for nothing, and delivers the
-reply at the next idle while its Claude is awake. Tests:
+wait is given back; the Inbox rings again the next time the chat sleeps, by
+the ring rule in `opencode-t3-and-codex.md`). The prompt text itself is never
+changed. Version skew: a released mod never names its chat (`orca_chat` is
+new), so the Inbox never rings it and its session ends as before; a chat the
+Inbox started in Orca never links to it either, and its line reads "Started,
+but not connected to the Inbox. Is Plannotator's plugin on in that folder?".
+No setting: the doorbell applies to every Claude Code session in an Orca chat
+once both the Inbox and the mod have this code. Tests:
 `register-vscode.test.ts` ("Orca's doorbell …": the reply in the doorbell's
-context and delivered once, nothing waiting, a dropped prompt, the same text
-outside an Orca chat).
+context and delivered once, nothing waiting, a dropped prompt, a take that
+lands too late, a launched chat's reminder once, a quoted doorbell, the same
+text outside an Orca chat); `inbox-orca-chat-wake.test.ts` (the exact shape).
 
 **The Claude desktop app's Code tab (#3239).** The desktop app runs a Code
 tab's Claude Code through the Agent SDK with `CLAUDE_CODE_ENTRYPOINT`

@@ -13,7 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxToolCostText, type InboxAgentRow, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import type { InboxLaunchSettings } from './api';
-import { INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-orca';
+import { INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 
 const hasDom = typeof document !== 'undefined';

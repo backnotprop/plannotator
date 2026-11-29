@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { INBOX_ORCA_CHAT_POLL_FIELD, INBOX_ORCA_DOORBELL_BODY } from "@plannotator/shared/inbox/connection";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
-import { createInboxOrcaWake, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { createInboxOrcaWake, ORCA_RING_GAP_MS, type InboxOrcaWake } from "./inbox-orca-chat-wake";
 import { createInboxLiveSessions } from "./inbox-sessions";
 
 const CLAUDE = "5b0c7d1e-2f3a-4b5c-8d9e-0f1a2b3c4d5e";
@@ -33,7 +33,10 @@ function world(orca: Partial<FakeOrcaState>, extra: { orcaStartTimeoutMs?: numbe
   const linked: { wake: InboxOrcaWake | null } = { wake: null };
   const t = t3LaunchSetup(cleanup, { startIn: "orca", t3: false, pathFirst: fake.binDir, ...extra, orcaSessionsOf: (chat) => linked.wake?.sessionsOf(chat) ?? [] });
   const asleep = { now: false };
-  const wake = createInboxOrcaWake({ store: t.store, environment: t.environment, polls: () => !asleep.now });
+  // An Inbox that has run a while: past the ring rule's wait after its start.
+  const clock = { ahead: -ORCA_RING_GAP_MS - 1 };
+  const wake = createInboxOrcaWake({ store: t.store, environment: t.environment, polls: () => !asleep.now, now: () => Date.now() + clock.ahead });
+  clock.ahead = 0;
   linked.wake = wake;
   cleanup.push(() => wake.stop());
   // inbox.ts's `onOrcaChat`: the wake keeps the chat, and the engine links a launch that has it.
