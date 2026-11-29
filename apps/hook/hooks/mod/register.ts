@@ -8,9 +8,10 @@
  * run exactly as they do without mods.
  *
  * Loaded from `hooks/hooks.json` ("modules") only where Claude Code runs
- * hooks modules (function hooks, 2.1.287+, CLI). Elsewhere the same plugin's
- * classic command hooks and the `/plannotator-*` skills behave exactly as
- * before. It runs in every session, interactive or not (what it does in each
+ * hooks modules (function hooks, CLI), and loaded from Claude Code 2.1.326:
+ * 2.1.287-2.1.325 refuse it for its `tool.run` hook (#3915). Elsewhere the
+ * same plugin's classic command hooks and the `/plannotator-*` skills behave
+ * exactly as before. It runs in every session, interactive or not (what it does in each
  * kind of session: `SESSION_KIND_FEATURES` in enabled.ts), and stands down in
  * Plannotator's own Ask AI children and where it finds no shell for its
  * scripts (shell.ts), leaving those classic paths in place.
@@ -164,7 +165,7 @@ import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
 import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal'
-import { answerAtRun, isEarlyRunRefusal, isServedAtRun, noteRunHeard, RUN_EVENT, RUN_MATCHER } from './early-run'
+import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER } from './early-run'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
@@ -1179,32 +1180,6 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
   return true
 }
 
-// EXPERIMENT (#3915): the run hook's body, at the top level so a hook literal may hand it `$`. The first
-// registration to hear a call owns it; the others pass it on.
-const runHeardBy = new Map<string, string>()
-async function runAt(pattern: string, $: Engine, e: any, next: Next) {
-  if (next?.event !== RUN_EVENT) return next(e)
-  const callId = typeof e.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
-  if (callId) {
-    if (runHeardBy.has(callId)) return next(e)
-    runHeardBy.set(callId, pattern)
-    if (runHeardBy.size > 256) runHeardBy.delete(runHeardBy.keys().next().value as string)
-  }
-  noteRunHeard(pattern, e.tool)
-  if (allowed?.debugPath) hostOf($, allowed.debugPath).debug(`${RUN_EVENT} heard through ${pattern} (${e.tool})`)
-  // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
-  if (allowed && mod && !mod.isDisposed && callId) mod.onToolRan(callId)
-  if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-  if (allowed?.reviews && e.tool === SHELL_TOOL) {
-    const input = shellTakeOver(e.command, !!e.agentId)
-    if (!input) return next(e)
-    const instance = await currentMod($)
-    if (!instance) return next(e)
-    return answerAtRun(await answerShellCall(instance, input))
-  }
-  return next(e)
-}
-
 export function register(on: On) {
   on('session.start', async ($: Engine, e: any, next: Next) => {
     const result = await next(e)
@@ -1337,12 +1312,11 @@ export function register(on: On) {
     // Opened, the model also gets the Inbox briefing as hidden context (no
     // turn starts; the person sees only the address): people type the command
     // to teach their agent the Inbox. `context` on a hook's own answer is on
-    // the mod's floor engine (checked in the 2.1.287 binary). Known gap: the
-    // command the mod registers itself (`immediate: true`, only where no skill
-    // holds the name) typed while Claude works runs on the mid-turn path,
-    // which shows the text and drops `context` (2.1.287 through 2.1.312): the
-    // person gets the address, the model no briefing. The installer's skill
-    // holds the name, so a queued command takes the normal path.
+    // every engine the mod loads on (checked in the 2.1.287 binary). A former
+    // gap, the mod's own command typed while Claude works dropping `context`
+    // on the mid-turn path, was 2.1.287 through 2.1.312 only, below the mod's
+    // 2.1.326 floor. The installer's skill holds the name, so a queued command
+    // takes the normal path.
     if (!isModCommand(name)) return await instance.openInbox(inboxToolName)
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
@@ -1451,17 +1425,29 @@ export function register(on: On) {
   // our words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
   // tool.run.
   //
-  // EXPERIMENT (#3915): from 2.1.329 a `tool.*` hook no longer hears
-  // `tool.run`, and an engine before 2.1.326 refuses a module whose source
-  // names it. So the hook stands on every pattern the engine's grammar allows
-  // that could select it without naming it (`*`, a negation, `tool.*`), first
-  // outermost. The first registration to hear a call owns it; the others pass
-  // it on, so an engine where several hear it still opens it once.
-  // Function literals: the engine reads the source and takes nothing else as a hook; `$` goes only to a function
-  // declared at the top of this file (runAt, below register's own helpers).
-  on('*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('*', $, e, next))
-  on('!engine.create', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('!engine.create', $, e, next))
-  on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => runAt('tool.*', $, e, next))
+  // Registered by name, the only way that hears `tool.run` on every engine
+  // that has it: from 2.1.329 the engine no longer raises it for `tool.*`,
+  // `*` or a negation (#3915). The one hook on the event, so a call is opened
+  // here once. An engine before 2.1.326 has no `tool.run` and refuses this
+  // whole module for naming it, leaving the plugin's classic ExitPlanMode
+  // hook and the `/plannotator-*` skills as without mods. So the mod needs
+  // Claude Code 2.1.326 or later (claude-code-mod.md, "Version skew").
+  // A string and a function literal: the engine reads the source and takes
+  // nothing else in on(); `$` goes only to functions declared at the top of
+  // this file.
+  on('tool.run', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
+    // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
+    if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
+    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const input = shellTakeOver(e.command, !!e.agentId)
+      if (!input) return next(e)
+      const instance = await currentMod($)
+      if (!instance) return next(e)
+      return answerAtRun(await answerShellCall(instance, input))
+    }
+    return next(e)
+  })
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends
   // classic.PermissionRequest past this mod (cc-plugin-sec-default) makes the

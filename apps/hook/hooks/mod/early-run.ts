@@ -19,8 +19,7 @@
  * guard checks are the bare words (`annotate`, the path).
  *
  * What the mod does: it still answers at `tool.call`, so nothing changes where
- * the guard does not refuse (no guard, an engine before 2.1.326, a call that
- * repeats nothing). When the guard refuses the launch, the mod passes the call
+ * the guard does not refuse (no guard, or a call that repeats nothing). When the guard refuses the launch, the mod passes the call
  * on instead: the session decides it (its rules, its mode, auto mode's
  * classifier, a prompt), and the mod opens it at `tool.run`, where the guard
  * has forgotten the call. It never answers a permission question and never
@@ -78,24 +77,4 @@ export const RUN_MATCHER = { tool: [SHELL_TOOL, MOD_TOOL] }
 /** Whether the `tool.run` hook hears calls to `tool` (RUN_MATCHER), so a call passed on there is served. */
 export function isServedAtRun(tool: unknown): boolean {
   return typeof tool === 'string' && (tool === SHELL_TOOL || MOD_TOOL.test(tool))
-}
-
-/**
- * EXPERIMENT (#3915): which of the run hook's registrations heard each
- * `tool.run`, as `<pattern> <tool>`, newest last (the engine harness,
- * apps/hook/tests/register.test.ts, reads it per engine version). On
- * `globalThis`, as inbox-off-state.ts keeps its state.
- */
-const RUN_HEARD = Symbol.for('plannotator.mod.runHeard')
-
-export function runHeard(): string[] {
-  const slot = globalThis as Record<symbol, unknown>
-  if (!Array.isArray(slot[RUN_HEARD])) slot[RUN_HEARD] = []
-  return slot[RUN_HEARD] as string[]
-}
-
-export function noteRunHeard(pattern: string, tool: unknown): void {
-  const heard = runHeard()
-  heard.push(`${pattern} ${String(tool)}`)
-  if (heard.length > 64) heard.shift()
 }
