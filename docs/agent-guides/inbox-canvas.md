@@ -8,10 +8,9 @@ None a person sees: the canvas is simply there (the owner, 2026-11-25: the reply
 
 - no Canvas in the reply box's + menu and no header button, and the window loads nothing of the canvas (`canvas/useThreadCanvas.tsx`; the header button and the layer are the lazy `canvas/CanvasParts.tsx`, the editor the lazy `#canvas-board`);
 - every canvas route answers `409 canvas_off`, `plannotator inbox canvas`'s too (it prints `canvas_off: …` and exits 1); no `event: canvas` or `canvas-job` frame is sent; a reply's `sketch` is dropped (the reply goes);
-- `plannotator inbox --help` says nothing of it (on, the default, one line under "Commands and flags", `INBOX_CANVAS_COMMAND_LINE`);
 - stored canvases stay as they are: a deleted thread's canvas is not moved aside and nothing is swept.
 
-The agent tool never has a canvas action, on or off (the owner, 2026-11-24: no new action and no new description on the tool; `inbox-tool-budget.test.ts` guards it). A flip takes effect at once for agents too: the command asks the Inbox each time.
+The agent tool never has a canvas action, on or off (the owner, 2026-11-24: no new action and no new description on the tool; `inbox-tool-budget.test.ts` guards it), and `plannotator inbox --help` never names the canvas, on or off (the owner, 2026-11-29: an agent hears of it only when the person uses it, from the last line of a reply sent from the canvas; `inbox-help-canvas.test.ts` guards it). A flip takes effect at once for agents too: the command asks the Inbox each time.
 
 ### The window
 
