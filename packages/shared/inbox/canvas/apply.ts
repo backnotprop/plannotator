@@ -621,45 +621,61 @@ function route(arrow: CanvasElement, from: Box, to: Box, via?: [number, number])
 
 /** The editor clears the arrow under its label: the label's box and this much around it (Excalidraw BOUND_TEXT_PADDING). */
 const LABEL_MASK = 5;
-/** How much of each leg of a bowed arrow shows past its label, at least, so it reads as one arrow and not two stubs. */
-const LEG_SHOWN = 32;
-
 /**
- * How much of each leg of a bowed arrow (three points, drawn as the editor's curve through them) lies outside its
- * label's cleared box: the smaller of the two. The editor curves a rounded arrow as rough.js does (Catmull-Rom
- * through the points, its ends repeated), so near its ends the bow rises more steeply than its straight legs.
+ * How much of the arrow must show on each side of its label, at least, for it to read as one arrow running through
+ * its words: the stretch out of the first thing, and the stretch (with its head) into the second. At 32 a bow beside
+ * two close things drew as a stub at a corner, words off to the side and a loose head (2026-11-26, again 11-29).
  */
-function legShown(bowed: Partial<CanvasElement>, at: [number, number], size: { w: number; h: number }): number {
-  const p = bowed.points!.map(([px, py]) => [bowed.x! + px!, bowed.y! + py!] as [number, number]);
-  const box = { x: at[0] - size.w / 2 - LABEL_MASK, y: at[1] - size.h / 2 - LABEL_MASK, w: size.w + LABEL_MASK * 2, h: size.h + LABEL_MASK * 2 };
-  const outside = (x: number, y: number) => x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h;
+const LEG_SHOWN = 64;
+
+/** The line the editor draws through an arrow's points, as short pieces: rough.js's curve for a rounded arrow (Catmull-Rom through the points, its ends repeated), else straight stretches. */
+function drawnPath(on: Partial<CanvasElement>): [number, number][] {
+  const p = (on.points ?? []).map(([px, py]) => [on.x! + px!, on.y! + py!] as [number, number]);
+  const curved = p.length > 2 && !!on.roundness;
   const pt = (i: number) => p[Math.max(0, Math.min(p.length - 1, i))]!;
-  let least = Infinity;
+  const out: [number, number][] = p.slice(0, 1);
   for (let i = 0; i + 1 < p.length; i++) {
     const [p0, p1, p2, p3] = [pt(i - 1), pt(i), pt(i + 1), pt(i + 2)];
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
-    let shown = 0;
-    let prev = p1;
+    // A straight stretch is the same cubic with its handles on the line.
+    const c1 = curved ? [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6] : [p1[0] + (p2[0] - p1[0]) / 3, p1[1] + (p2[1] - p1[1]) / 3];
+    const c2 = curved ? [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6] : [p2[0] - (p2[0] - p1[0]) / 3, p2[1] - (p2[1] - p1[1]) / 3];
     for (let s = 1; s <= 64; s++) {
       const t = s / 64;
       const u = 1 - t;
-      const x = u * u * u * p1[0] + 3 * u * u * t * c1[0]! + 3 * u * t * t * c2[0]! + t * t * t * p2[0];
-      const y = u * u * u * p1[1] + 3 * u * u * t * c1[1]! + 3 * u * t * t * c2[1]! + t * t * t * p2[1];
-      if (outside((prev[0] + x) / 2, (prev[1] + y) / 2)) shown += Math.hypot(x - prev[0], y - prev[1]);
-      prev = [x, y];
+      out.push([u * u * u * p1[0] + 3 * u * u * t * c1[0]! + 3 * u * t * t * c2[0]! + t * t * t * p2[0], u * u * u * p1[1] + 3 * u * u * t * c1[1]! + 3 * u * t * t * c2[1]! + t * t * t * p2[1]]);
     }
-    least = Math.min(least, shown);
   }
-  return least;
+  return out;
 }
 
 /**
- * An arrow between two things, with room for its words. The editor draws an arrow's label on the arrow's middle,
- * wrapped by words to a width of its own choosing (at least 220), so between two things that stand close the label
- * would lie over them. Then the arrow bows out to one side, through the nearest free spot that holds the label: the
- * words sit beside the things, never on one. The editor hides the arrow under its words, so the bow goes out far
- * enough that each leg shows past them (`legShown`): a bow no deeper than its label read as two stubs under words.
+ * How much of the drawn arrow shows before it first goes under its label, and after it last comes out: the smaller
+ * of the two. The editor clears the arrow under the label's box (`LABEL_MASK` around it), centred at `at`.
+ */
+function legShown(on: Partial<CanvasElement>, at: [number, number], size: { w: number; h: number }): number {
+  const box = { x: at[0] - size.w / 2 - LABEL_MASK, y: at[1] - size.h / 2 - LABEL_MASK, w: size.w + LABEL_MASK * 2, h: size.h + LABEL_MASK * 2 };
+  const under = (a: [number, number], b: [number, number]) => {
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+    return x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
+  };
+  const path = drawnPath(on);
+  const lead = (pieces: [number, number][]) => {
+    let shown = 0;
+    for (let i = 1; i < pieces.length; i++) {
+      if (under(pieces[i - 1]!, pieces[i]!)) return shown;
+      shown += Math.hypot(pieces[i]![0] - pieces[i - 1]![0], pieces[i]![1] - pieces[i - 1]![1]);
+    }
+    return shown;
+  };
+  return Math.min(lead(path), lead([...path].reverse()));
+}
+
+/**
+ * An arrow between two things, with room for its words. The editor draws an arrow's label on the arrow's middle and
+ * hides the arrow under it, so a label on a short arrow between two close things covers it: what is left is a stub
+ * and a loose head. A straight arrow is kept when its label lies on no thing and the arrow shows past it on both sides
+ * (`LEG_SHOWN`). Otherwise the arrow bows out to one side, through the nearest free spot that holds the label, far
+ * enough that it runs out of the first thing, through its words, and into the second as one line, over no other thing.
  */
 function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, words: string): Partial<CanvasElement> {
   const straight = route(arrow, from, to);
@@ -670,23 +686,36 @@ function routeLabelled(work: Work, arrow: CanvasElement, from: Box, to: Box, wor
     const size = labelSize({ ...arrow, ...on } as CanvasElement, words);
     return !taken.some((o) => boxesOverlap(o, { x: c[0] - size.w / 2, y: c[1] - size.h / 2, w: size.w, h: size.h }, 8));
   };
+  const shows = (c: [number, number], on: Partial<CanvasElement>) => legShown({ ...arrow, ...on }, c, labelReach({ ...arrow, ...on } as CanvasElement, words)) >= LEG_SHOWN;
   const mid = midOf({ ...arrow, ...straight } as CanvasElement);
-  if (free(mid, straight)) return straight;
+  if (free(mid, straight) && shows(mid, straight)) return straight;
   const others = taken.filter((o) => !sameBox(o, from) && !sameBox(o, to));
   // Every spot around the middle, nearest first: the first where the label lies on nothing and the bow runs over nothing.
+  // Spots level with the stretch between the two things come first, so the bow swings out to the side between them
+  // and does not double back behind the first (a note below a box got an arrow that rose above the box).
+  const [ax, ay] = centerOf(from);
+  const [bx, by] = centerOf(to);
+  const span = (bx - ax) ** 2 + (by - ay) ** 2;
+  const beside = ([dx, dy]: [number, number]) => {
+    if (span === 0) return 0;
+    const t = ((mid[0] + dx - ax) * (bx - ax) + (mid[1] + dy - ay) * (by - ay)) / span;
+    return t >= 0 && t <= 1 ? 0 : 1;
+  };
   const spots: [number, number][] = [];
   for (let dy = -600; dy <= 600; dy += 20) for (let dx = -600; dx <= 600; dx += 20) if (dx !== 0 || dy !== 0) spots.push([dx, dy]);
-  spots.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+  spots.sort((a, b) => beside(a) - beside(b) || Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
   let fallback: Partial<CanvasElement> | undefined;
   for (const [dx, dy] of spots) {
     const via: [number, number] = [mid[0] + dx, mid[1] + dy];
     const bowed = route(arrow, from, to, via);
-    if (!free(via, bowed) || legShown(bowed, via, labelReach({ ...arrow, ...bowed } as CanvasElement, words)) < LEG_SHOWN) continue;
-    const p = bowed.points!;
-    const out: Segment = [bowed.x! + p[0]![0]!, bowed.y! + p[0]![1]!, bowed.x! + p[1]![0]!, bowed.y! + p[1]![1]!];
-    const back: Segment = [bowed.x! + p[1]![0]!, bowed.y! + p[1]![1]!, bowed.x! + p[2]![0]!, bowed.y! + p[2]![1]!];
-    // The bow runs over no other thing, and does not double back through either of the two it joins.
-    const clear = !others.some((o) => crosses(out, o, 4) || crosses(back, o, 4)) && !crosses(out, to, 0) && !crosses(back, from, 0);
+    if (!free(via, bowed) || !shows(via, bowed)) continue;
+    // The curve as drawn runs over no other thing, and never back through either of the two it joins.
+    const path = drawnPath({ ...arrow, ...bowed });
+    let clear = true;
+    for (let i = 1; i < path.length && clear; i++) {
+      const piece: Segment = [path[i - 1]![0], path[i - 1]![1], path[i]![0], path[i]![1]];
+      clear = !others.some((o) => crosses(piece, o, 4)) && !crosses(piece, from, 0) && !crosses(piece, to, 0);
+    }
     if (clear) return bowed;
     fallback ??= bowed;
   }
@@ -883,7 +912,8 @@ function connect(work: Work, op: CanvasOp): string {
   }
   const words = text(op.label, 'label', false);
   const color = colors(op.color);
-  const bindable = (t: Thing) => (t.kind === 'sketch' ? undefined : elementsOf(work, t)[0]);
+  // The thing's own shape, never its label: the editor binds an arrow to a shape (a thing lists its shape first).
+  const bindable = (t: Thing) => (t.kind === 'sketch' ? undefined : elementsOf(work, t).find((e) => e.id === t.elementIds[0]));
   const a = bindable(from);
   const b = bindable(to);
   const arrow = base(work, 'arrow', { x: 0, y: 0, w: 0, h: 0 }, {
