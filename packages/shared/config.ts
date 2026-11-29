@@ -848,6 +848,17 @@ export interface PlannotatorConfig {
    */
   inboxPhones?: boolean;
   /**
+   * The address the person opens the Plannotator Inbox at when it is not this
+   * computer's localhost (a reverse proxy, a tunnel, another device), e.g.
+   * `https://inbox.example.com/`. The base of every link the Inbox hands to
+   * agents (MCP tool results, the replies the bridge delivers), so a link an
+   * agent pastes opens from where the person reads it. The registry, the
+   * startup line and the window keep the local address. An http(s) URL with an
+   * optional path; no query, fragment or credentials. PLANNOTATOR_INBOX_PUBLIC_URL
+   * wins over this key. Read once when the Inbox starts. Default: unset.
+   */
+  inboxPublicUrl?: string;
+  /**
    * Publish the Plannotator Inbox over the tailnet (`tailscale serve`, HTTPS,
    * never funnel) at every start, for the Tailscale login that owns this
    * machine. Written by the Inbox's Settings ("Over your tailnet");
@@ -2730,6 +2741,41 @@ export function resolveInboxPhones(
   if (v === "1" || v === "true" || v === "on") return true;
   if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
   return coerceConfigBoolean(config.inboxPhones, false);
+}
+
+const warnedInvalidInboxPublicUrls = new Set<string>();
+
+/**
+ * Resolve the base of the links the Plannotator Inbox hands to agents.
+ *
+ * Priority (highest wins):
+ *   PLANNOTATOR_INBOX_PUBLIC_URL env var  →  config.inboxPublicUrl  →  undefined
+ *
+ * An empty env var turns a config value off. The result always ends in one
+ * slash so `#thread=<id>` appends to it. A value that is not an http(s) URL,
+ * or carries a query, fragment or credentials, warns once on stderr and
+ * resolves to undefined: agents then get the Inbox's local address.
+ */
+export function resolveInboxPublicUrl(
+  config: PlannotatorConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_PUBLIC_URL;
+  const raw = envVal !== undefined ? envVal : config.inboxPublicUrl;
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  if (text === "") return undefined;
+  const parsed = URL.canParse(text) ? new URL(text) : null;
+  if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.search && !parsed.hash && !parsed.username && !parsed.password) {
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
+  }
+  if (!warnedInvalidInboxPublicUrls.has(text)) {
+    warnedInvalidInboxPublicUrls.add(text);
+    process.stderr.write(
+      `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(text)}: expected an http(s) URL with no query, fragment or credentials; agents get the Inbox's local address\n`,
+    );
+  }
+  return undefined;
 }
 
 /**
