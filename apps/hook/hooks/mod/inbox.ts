@@ -1210,6 +1210,7 @@ export interface InboxLinkOptions {
    * Absent: no launched wake carries it.
    */
   launchReminder?: () => Promise<InboxLaunchReminder | null>
+  owedSentence?: () => InboxLaunchReminder | null
 }
 
 /** The reminder a launched session's first wake carries, and its record once the turn was taken. */
@@ -1967,7 +1968,9 @@ export class InboxLink {
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
-    const wake = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+    const owed = this.options.owedSentence?.() ?? null
+    const words = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+    const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
@@ -2009,6 +2012,7 @@ export class InboxLink {
         await this.host.submit(wake)
       }
       await reminder?.entered().catch(() => undefined)
+      await owed?.entered().catch(() => undefined)
     } catch (error) {
       this.submitting = null
       if (error instanceof PromptDropped) {

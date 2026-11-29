@@ -156,6 +156,7 @@ import {
 } from './inbox'
 import { inboxAgentTool, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
+import { inboxOffState } from './inbox-off-state'
 import { inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { COMMANDS, debugAppendArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
@@ -491,25 +492,36 @@ async function plainReminderAgain($: Engine): Promise<void> {
   await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', reminderEnvNow())).catch(() => undefined)
 }
 
-let offInProcess = false
-let owedOffSentence: string | null = null
-
 function reminderEnvNow(): string | undefined {
-  if (offInProcess) return INBOX_OFF_AGENT_TEXT
+  if (inboxOffState().off) return INBOX_OFF_AGENT_TEXT
   return allowed ? inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules) : undefined
 }
 
 async function noteSessionOff($: Engine, instance: PlannotatorMod, off: boolean): Promise<void> {
-  offInProcess = off
+  inboxOffState().off = off
   instance.inbox?.setInboxOff(off)
   await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', reminderEnvNow())).catch(() => undefined)
 }
 
 async function answerInboxOff($: Engine, instance: PlannotatorMod, word: 'off' | 'on'): Promise<{ text: string; context: string[] }> {
   const sentence = word === 'off' ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT
-  owedOffSentence = instance.turns.busy ? sentence : null
+  const state = inboxOffState()
+  state.owed = instance.turns.busy ? sentence : null
+  state.told = word === 'off' ? new Set([String(instance.session.sessionId)]) : new Set()
   await noteSessionOff($, instance, word === 'off')
   return { text: word === 'off' ? INBOX_OFF_NOTICE : INBOX_ON_NOTICE, context: [sentence] }
+}
+
+function owedSentenceNow(): { text: string; entered: () => Promise<void> } | null {
+  const state = inboxOffState()
+  const text = state.owed
+  if (!text) return null
+  return {
+    text,
+    entered: async () => {
+      if (state.owed === text) state.owed = null
+    },
+  }
 }
 
 /**
@@ -724,7 +736,8 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     const forkedFrom = new TranscriptForkedFrom(host, String(sessionId), transcriptCandidatesOf($, String(sessionId)))
     // So does a conversation handed over to this session: the old transcript ends with a record that names it.
     const continuedIn = new TranscriptContinuedIn(host, String(sessionId), transcriptCandidatesOf($, String(sessionId)))
-    offInProcess = inboxOffCarriesAcrossClear(offInProcess)
+    const offState = inboxOffState()
+    offState.off = inboxOffCarriesAcrossClear(offState.off)
     const instance = new PlannotatorMod(host, {
       sessionId,
       dataDir: settings.dataDir,
@@ -747,13 +760,14 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       ...(settings.t3Thread ? { inboxAs: inboxT3Agent(settings.t3Thread), inboxOwner: () => t3ThreadOwnHere($) } : {}),
       ...(settings.wake ? {} : { inboxWake: false }),
       launchReminder: () => launchReminderFor($, String(sessionId)),
+      owedSentence: owedSentenceNow,
       ...(options.healed ? { healed: true } : {}),
     })
     // A question queued behind the old session's turn still enters as a turn of the new one: the new instance drops it.
     instance.carryQueued(previous)
-    instance.inbox?.setInboxOff(offInProcess)
+    instance.inbox?.setInboxOff(offState.off)
     mod = instance
-    if (offInProcess) await noteSessionOff($, instance, true)
+    if (offState.off) await noteSessionOff($, instance, true)
     // Beside the tag, for the same session: the project its shell's `plannotator inbox call` / `card` file under.
     // Not awaited: every hook (ExitPlanMode included) waits on this switch, and the turn start and each Bash call export again.
     void instance.exportSessionProject()
@@ -1259,7 +1273,7 @@ export function register(on: On) {
   // not alongside it: whether the command hook runs inside next(e) is the
   // engine's, and a reused precomputed summary installs at once.
   on('session.compact', async ($: Engine, e: any, next: Next) => {
-    if (e?.trigger !== 'precompute' && !e?.agentId && allowed && offInProcess) {
+    if (e?.trigger !== 'precompute' && !e?.agentId && allowed && inboxOffState().off) {
       await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
       try {
@@ -1536,6 +1550,12 @@ export function register(on: On) {
     let entering = e
     let reminderFor: ReminderConversation | null = null
     let recordFor: string | null = null
+    const offNow = inboxOffState()
+    const owedSent = !ref.fromUs && allowed && inboxToolName && e.isMeta !== true ? offNow.owed : null
+    const offId = !ref.fromUs && allowed && inboxToolName && offNow.off && e.isMeta !== true && !e.command ? await Promise.resolve($.session.id()).then(String, () => null) : null
+    const toldId = offId && !offNow.told.has(offId) && owedSent !== INBOX_OFF_AGENT_TEXT ? offId : null
+    const offTexts = [...(owedSent ? [owedSent] : []), ...(toldId ? [INBOX_OFF_AGENT_TEXT] : [])]
+    let reminderTexts: string[] = []
     // Classified at first sight, whatever session.start has decided yet: a
     // first prompt that outwaits the gate must not leave the conversation to
     // be read as resumed once its first answer exists.
@@ -1555,10 +1575,8 @@ export function register(on: On) {
         // The store is read only for a resumed conversation's first prompt here.
         const recorded = resumed && !state.delivered && !isMeta && !command ? await reminderRecorded($, sessionId) : false
         const carries = inboxFirstPromptContext({ delivered: state.delivered, resumed, recorded, isMeta, command })
-        const off = offInProcess
+        const off = offNow.off
         const texts: string[] = []
-        if (owedOffSentence && !isMeta) texts.push(owedOffSentence)
-        if (carries && off && owedOffSentence !== INBOX_OFF_AGENT_TEXT) texts.push(INBOX_OFF_AGENT_TEXT)
         if (carries?.reminder && !off) texts.push(inboxReminderFor(settings.inboxReminderCustom, toolName, { rules: await freshReminderRules($, settings) }))
         if (carries?.threads && !off) {
           const threads = await withinMs($, SESSION_THREADS_RESUME_MS, async () =>
@@ -1566,15 +1584,17 @@ export function register(on: On) {
           )
           if (threads) texts.push(threads)
         }
-        if (carries) reminderFor = state
+        if (carries && !off) reminderFor = state
         if (carries?.reminder && !off) recordFor = sessionId
-        if (texts.length > 0) entering = { ...e, context: [...(Array.isArray(e.context) ? e.context : []), ...texts] }
+        reminderTexts = texts
       } catch {
-        entering = e
+        reminderTexts = []
         reminderFor = null
         recordFor = null
       }
     }
+    const added = [...offTexts, ...reminderTexts]
+    if (added.length > 0) entering = { ...e, context: [...(Array.isArray(e.context) ? e.context : []), ...added] }
     let result
     try {
       result = await next(entering)
@@ -1583,7 +1603,10 @@ export function register(on: On) {
       throw error
     }
     // Entered: the conversation has its first prompt's context now (a dropped prompt does not), or, resumed with no open thread, needs none.
-    if (owedOffSentence && entering !== e && result && typeof result.text === 'string') owedOffSentence = null
+    if (offTexts.length > 0 && result && typeof result.text === 'string') {
+      if (owedSent && offNow.owed === owedSent) offNow.owed = null
+      if (toldId) offNow.told.add(toldId)
+    }
     if (reminderFor && result && typeof result.text === 'string') {
       reminderFor.delivered = true
       if (recordFor) await recordReminder($, recordFor).catch(() => undefined)

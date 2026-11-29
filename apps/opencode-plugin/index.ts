@@ -52,8 +52,8 @@ import { executeSubmitPlan } from "./submit-plan-executor";
 import { getPlanningPrompt } from "./planning-prompt";
 import { announceSessionUrl } from "./session-url";
 import { addInboxReminderOpenCode1, findInboxConnection, inboxToolArgs, openCode1AgentHasInbox } from "./inbox";
-import { inboxAgentTool, inboxAgentWords, inboxOffRefuses, INBOX_OFF_AGENT_TEXT, INBOX_OFF_TOOL_TEXT } from "@plannotator/shared/inbox/connection";
-import { openCodeInboxOff, openCodeRootInboxOff } from "./inbox-off";
+import { inboxAgentTool, inboxAgentWords, inboxOffRefuses, INBOX_OFF_TOOL_TEXT } from "@plannotator/shared/inbox/connection";
+import { openCode1ReminderLine, openCodeRootInboxOff } from "./inbox-off";
 import {
   appendCommandFeedback,
   CommandMessageAgents,
@@ -745,14 +745,14 @@ Do NOT proceed with implementation until your plan is approved.`;
     const inbox = await findInboxConnection();
     const spec = inbox ? inboxAgentTool(inbox.tools, { wakes: false, words: inboxAgentWords(loadConfig()) }) : null;
     if (inbox && spec) {
+      const inboxParentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: ctx.directory } }))?.data?.parentID;
       plugin.tool = {
         ...(plugin.tool ?? {}),
         [spec.name]: tool({
           description: spec.description,
           args: inboxToolArgs(spec.inputSchema, tool.schema),
           async execute(args, context) {
-            const parentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: context.directory } }))?.data?.parentID;
-            if (inboxOffRefuses(args) && (await openCodeRootInboxOff(context.sessionID, parentOf))) throw new Error(INBOX_OFF_TOOL_TEXT);
+            if (inboxOffRefuses(args) && (await openCodeRootInboxOff(context.sessionID, inboxParentOf))) throw new Error(INBOX_OFF_TOOL_TEXT);
             const result = await inbox.callTool(args, { sessionId: context.sessionID, cwd: context.directory });
             if (result.isError) throw new Error(result.text);
             return result.text;
@@ -796,7 +796,7 @@ Do NOT proceed with implementation until your plan is approved.`;
           }
           if (lastAnswer.size > 500 && !lastAnswer.has(input.sessionID)) lastAnswer.clear();
           lastAnswer.set(input.sessionID, hasInbox);
-          if (hasInbox) addInboxReminderOpenCode1(output.system, openCodeInboxOff(input.sessionID) ? INBOX_OFF_AGENT_TEXT : reminderText());
+          if (hasInbox) addInboxReminderOpenCode1(output.system, await openCode1ReminderLine(input.sessionID, inboxParentOf, reminderText));
         };
       }
     }

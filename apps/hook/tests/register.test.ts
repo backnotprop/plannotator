@@ -831,20 +831,38 @@ describe('register', () => {
     expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
   })
 
-  test('a session turned off, resumed in a new process: the Inbox is on again (off lives in the process that typed it)', async ($: any, on: any) => {
-    const calls: { url: string; body: any }[] = []
-    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls), store: { inboxReminderSessions: { 'session-1': 1 } } })
-    on('session.messages', () => ({ value: [{ role: 'user', text: 'Ship the ledger fix.' }, { role: 'assistant', text: 'Shipped.' }] }))
+  test('off, then /clear, then on: the next prompt is briefed as a fresh conversation would be', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []), sessionId: () => sessionId })
     await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.prompt.submit({ text: 'And more.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'Back to it.' })
+    await $.prompt.submit({ text: 'Go on.' })
+    expect(w.contexts).toEqual([[REMINDER], [INBOX_OFF_AGENT_TEXT], null, [REMINDER], null])
+  })
 
-    await $.prompt.submit({ text: 'Where were we?' })
-    expect(w.contexts.flat()).not.toContain(INBOX_OFF_AGENT_TEXT)
-    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBe(REMINDER)
-    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
-    await w.clock.advance(3_000)
-    const polls = calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll'))
-    expect(polls.length).toBeGreaterThan(0)
-    expect(polls.every((c) => c.body[INBOX_OFF_POLL_FIELD] === false)).toBe(true)
+  test('the reminder switched off: the off sentence after /clear and an owed on sentence still go in', async ($: any, on: any) => {
+    const files = withRegistry()
+    files.set('/home/me/.plannotator/config.json', JSON.stringify({ inboxReminder: { 'claude-code': false } }))
+    let sessionId = 'session-1'
+    const w = world(on, { files, fetch: inbox(TOOLS, []), sessionId: () => sessionId })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.turn.start({ text: 'Go on.', turnId: 'turn-2' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-2', ...firstTurn })
+    await $.prompt.submit({ text: 'And the tests.' })
+    expect(w.contexts).toEqual([null, [INBOX_OFF_AGENT_TEXT], [INBOX_ON_AGENT_TEXT]])
   })
 
   test('/plannotator-inbox off survives /clear in the same process; on clears it', async ($: any, on: any) => {
@@ -1522,6 +1540,7 @@ describe('register', () => {
     expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
     expect((await $.command.run({ command: 'plannotator-inbox', args: '', origin: { kind: 'composer' } })).text).toBe('the skill opened the Inbox')
     expect(w.runs.filter((argv) => argv.includes('--open'))).toEqual([])
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
   })
 
   test("the desktop app's Code tab with the Inbox not turned on here: no plannotator_inbox, nothing asked", async ($: any, on: any) => {

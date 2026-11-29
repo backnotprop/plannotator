@@ -5,7 +5,7 @@ import { setupPiInbox } from "./inbox.ts";
 import { setPiHost } from "./pi-host.ts";
 import { INBOX_OFF_TOOL_TEXT } from "../../packages/shared/inbox/connection.ts";
 import { clearInboxSessionsOff, setInboxSessionOff } from "../../packages/shared/inbox/session-off.ts";
-import { createInboxWorld, destroyInboxWorld, personSends, QUESTION, removeStubbedHtml, startInbox, stubBuiltHtml, waitFor, type InboxWorld } from "../../tests/helpers/inbox-world.ts";
+import { createInboxWorld, destroyInboxWorld, personSends, QUESTION, registry, removeStubbedHtml, startInbox, stubBuiltHtml, waitFor, type InboxWorld } from "../../tests/helpers/inbox-world.ts";
 
 let stubs: string[] = [];
 const worlds: InboxWorld[] = [];
@@ -79,11 +79,14 @@ describe.skipIf(process.platform === "win32")("Pi: Inbox off for one session", (
 		ends.push(() => fake.emit("session_shutdown", {}));
 		const result = await fake.tool().execute("call-1", { action: "send_message", body: QUESTION }, undefined, undefined, fake.ctx);
 		const text = result.content[0]!.text;
-		const asked = JSON.parse(text.slice(text.indexOf("{"))) as { message_id: string };
+		const asked = JSON.parse(text.slice(text.indexOf("{"))) as { message_id: string; thread_id: string };
 
 		setInboxSessionOff("pi-session-off", true);
 		const replyId = await personSends(w, asked.message_id, "Retry with the same key.");
-		await Bun.sleep(3_000);
+		await waitFor("the reply held as Inbox off", async () => {
+			const list = (await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads?archived=exclude`)).json()) as { sections: { threads: { thread_id: string; delivery?: { reason?: string } }[] }[] };
+			return list.sections.flatMap((s) => s.threads).find((r) => r.thread_id === asked.thread_id)?.delivery?.reason === "inbox_off";
+		});
 		expect(fake.sent).toEqual([]);
 		const refused = await fake.tool().execute("call-2", { action: "send_message", body: QUESTION }, undefined, undefined, fake.ctx).then((r) => r.content[0]!.text, (error: Error) => error.message);
 		expect(refused).toBe(INBOX_OFF_TOOL_TEXT);

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxReplyCommand } from './inbox-contract'
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, inboxOffRefuses, type InboxReplyCommand } from './inbox-contract'
 import { fakeHost } from './testing/fake-host'
 
 const DATA = '/data'
@@ -23,7 +23,7 @@ async function ticks(host: ReturnType<typeof fakeHost>, n: number) {
   }
 }
 
-function world() {
+function world(options: { owedSentence?: () => { text: string; entered: () => Promise<void> } | null } = {}) {
   const host = fakeHost()
   host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
   const polls: Record<string, unknown>[] = []
@@ -39,7 +39,7 @@ function world() {
     if (url.endsWith(INBOX_BRIDGE_EVENT_PATH) && record.type === 'delivered') waiting = false
     return { status: 200, ok: true, text: '{}' }
   }
-  const link = new InboxLink({ host, dataDir: DATA, sessionId: 'sess-1', tools: [], isBusy: () => false, instanceId: 'me' })
+  const link = new InboxLink({ host, dataDir: DATA, sessionId: 'sess-1', tools: [], isBusy: () => false, instanceId: 'me', ...options })
   return { host, link, polls, states }
 }
 
@@ -63,6 +63,21 @@ describe('Inbox off in one Claude Code session', () => {
     expect(polls.at(-1)?.[INBOX_OFF_POLL_FIELD]).toBe(false)
     await ticks(host, 4)
     expect(delivered(host)).toHaveLength(1)
+    link.dispose()
+  })
+
+  test('an on sentence still owed goes in first, in the same turn as the held reply, and only once', async () => {
+    let owed: string | null = INBOX_ON_AGENT_TEXT
+    const { host, link } = world({ owedSentence: () => (owed ? { text: owed, entered: async () => void (owed = null) } : null) })
+    link.setInboxOff(true)
+    link.start()
+    await ticks(host, 4)
+    link.setInboxOff(false)
+    await ticks(host, 6)
+    expect(delivered(host)).toHaveLength(1)
+    expect(delivered(host)[0]!.startsWith(`${INBOX_ON_AGENT_TEXT}\n\n`)).toBe(true)
+    expect(owed).toBeNull()
+    expect(host.submits.filter((text) => text.includes(INBOX_ON_AGENT_TEXT))).toHaveLength(1)
     link.dispose()
   })
 

@@ -29,8 +29,6 @@ const until = async (what: () => boolean) => {
   expect(what()).toBe(true);
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function dataDirOf(): string {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-agent-link-off-"));
   dirs.push(dataDir);
@@ -60,7 +58,8 @@ test("a session turned off keeps polling and saying so, and its reply waits; tur
   const polls = () => sent.filter((entry) => entry.path === INBOX_BRIDGE_POLL_PATH).map((entry) => entry.body);
 
   await until(() => polls().length > 6);
-  await sleep(50);
+  const seen = polls().length;
+  await until(() => polls().length > seen + 3);
   expect(delivered).toEqual([]);
   expect(polls().slice(1).every((body) => body[INBOX_OFF_POLL_FIELD] === true)).toBe(true);
 
@@ -68,7 +67,8 @@ test("a session turned off keeps polling and saying so, and its reply waits; tur
   await until(() => delivered.length === 1);
   expect(delivered[0]).toContain(REPLY.body);
   expect(sent.some((entry) => entry.path === INBOX_BRIDGE_EVENT_PATH && entry.body.type === "state" && entry.body[INBOX_OFF_POLL_FIELD] === false)).toBe(true);
-  await sleep(100);
+  const after = polls().length;
+  await until(() => polls().length > after + 3);
   expect(delivered).toHaveLength(1);
 });
 
