@@ -35,8 +35,11 @@ export interface DecisionSavesDeps {
   onPending: (pending: ReadonlyMap<string, QuestionAnswer | null>) => void;
   /** A save landed: its message's questions as the Inbox holds them. */
   onSaved: (id: string, questions: readonly InboxQuestion[]) => void;
-  /** Not saved, or held for another computer: the words stay on the card, and this says why. */
-  onFailed: (id: string, error: string) => void;
+  /**
+   * Not saved, or held for another computer: the words stay on the card, and this says why. `refused`: the outbox's
+   * entry of a held answer that never applied there (its answer says why, by code).
+   */
+  onFailed: (id: string, error: string, refused?: OutboxView) => void;
   /** The Inbox's answer stands instead (replaced, already sent, another window's): read again. */
   onChanged: () => void;
   /**
@@ -112,7 +115,7 @@ export function createDecisionSaves(deps: DecisionSavesDeps): DecisionSaves {
       // It never applied there: the card goes back to what that computer holds, and the person is told why.
       if (pending.get(pick.id) === pick.answer) last.delete(pick.id);
       done(pick);
-      deps.onFailed(pick.id, heldPickLostWords(entry, deps.machine?.(entry.machine) ?? null));
+      deps.onFailed(pick.id, heldPickLostWords(entry, deps.machine?.(entry.machine) ?? null), entry);
     }
     if (delivered.length > 0 || lost.length > 0) deps.onChanged();
   };

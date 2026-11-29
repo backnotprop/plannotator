@@ -258,7 +258,8 @@ describe("decision mode on a linked computer's thread", () => {
       const replies = () => laptop.store.threadMessageIds(onLaptop.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person");
       expect(replies()).toHaveLength(0);
 
-      // Try again: a new key, from the thread as it is now there. It goes.
+      // Try again shows q again with B (it sends nothing); the person keeps B and presses Send: a new key, from the
+      // thread as it is now there. It goes.
       const now = await get(studio.port, `${far}/threads/${onLaptop.thread_id}`);
       const again = await press(studio.port, `${far}/messages/${onLaptop.message_id}/reply`, { words: "", seen_through_seq: now.cursor, questions: [{ key: q!.key, revision: q!.revision + 1 }] });
       expect(again.status).toBe(200);

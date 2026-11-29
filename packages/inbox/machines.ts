@@ -10,6 +10,7 @@ import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type 
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { windowProjectNames } from './projectLabels';
+import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
 
 export interface MachinesModel {
   /** This Inbox's own id, or null (an Inbox that cannot link). */
@@ -274,6 +275,8 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
     case 'refused': {
+      // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
+      if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }
