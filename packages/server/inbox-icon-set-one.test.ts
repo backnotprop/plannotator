@@ -111,6 +111,10 @@ test("an icon this computer cannot fetch is a 404 (the window draws the agent's 
   expect((await ask("/api/inbox/icon-sets/pokemon/1026")).status).toBe(404);
   expect((await ask("/api/inbox/icon-sets/other/1")).status).toBe(404);
   expect(stand.asked.filter((a) => a.endsWith(".png"))).toHaveLength(0);
+  // A set the site does not offer, asked of a fresh Inbox (the window's bundled demo icon, say): not even the pointer.
+  const fresh = site();
+  expect((await routeFor(fetcherFor(scratch(), fresh))("/api/inbox/icon-sets/view-choice/1")).status).toBe(404);
+  expect(fresh.asked).toEqual([]);
   // With the pointer off, as on an Inbox that fetches no set: no request, a 404.
   const off = site();
   expect((await routeFor(fetcherFor(scratch(), off, null))("/api/inbox/icon-sets/pokemon/25")).status).toBe(404);

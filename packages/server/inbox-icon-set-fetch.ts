@@ -660,6 +660,9 @@ export function createIconSetFetcher(options: {
       if (haveOf(id).has(String(n))) return true;
       const last = missed.get(`${id}/${n}`);
       if (last !== undefined && now() - last < ONE_MISSING_MS) return false;
+      // A set nobody offers (the window's own bundled ones, a face from elsewhere) reads no pointer for it: the default
+      // pointer's sets are known before it is read.
+      if (!offered && pointer === INBOX_ICON_SETS_POINTER_DEFAULT && !offeredSets().some((set) => set.id === id) && !keptOf(id)) return false;
       return (await fetchOne(id, n)) === "kept";
     },
     async random(id, not) {
