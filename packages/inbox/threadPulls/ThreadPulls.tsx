@@ -46,6 +46,7 @@ import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { heardPullCard, useShownWithLive } from './liveState';
 
 const WIDTH = 400;
 const EDGE = 12;
@@ -331,7 +332,10 @@ function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, revie
     lastCode.current = problemCode;
     let live = true;
     loadRefCard(pull.url, target)
-      .then((answer) => live && setResult(answer))
+      .then((answer) => {
+        heardPullCard(pull.pull, answer);
+        if (live) setResult(answer);
+      })
       .catch(() => live && setResult(null));
     return () => {
       live = false;
@@ -733,11 +737,16 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
   const button = useRef<HTMLButtonElement>(null);
   // The thread is open: its PRs are read now (states older than 30 s again), and on every change.
   const { answer, failed, retrying, setAnswer, reload, retry } = useThreadPulls(threadId, true);
-  const shown = (answer && pullsSummaryOf(answer)) ?? summary;
+  const shown = useShownWithLive(threadId, (answer && pullsSummaryOf(answer)) ?? summary, answer);
   const known = answer?.pulls.length;
   useEffect(() => {
     if (summary && known !== undefined && summary.count !== known) reload();
   }, [summary?.count, known]);
+  // The row's summary came with another state for a PR than the last read: read again, so the button follows it.
+  const readState = answer?.pulls.find((p) => p.pull === summary?.headline.key)?.state;
+  useEffect(() => {
+    if (summary && readState !== undefined && summary.headline.state !== readState) reload();
+  }, [summary?.headline.key, summary?.headline.state]);
   useEffect(() => {
     if (adding && button.current) setOpen({ anchor: button.current, sheet: isPhone(), pinned: true });
   }, [adding, setOpen]);
