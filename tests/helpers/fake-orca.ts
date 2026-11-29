@@ -48,6 +48,8 @@ export interface FakeOrcaState {
   promptOutcome?: "not-delivered" | "unconfirmed";
   /** `orchestration send` answers with this refusal code instead. */
   refuseSend?: string;
+  /** `agent launch --surface chat` runs it in a terminal instead (as Orca does with no chat runtime). */
+  terminal?: true;
 }
 
 /** One mail `orchestration send` took (`mail.jsonl`): the body as it arrived (`--body-file -`: from stdin). */
@@ -97,7 +99,19 @@ if (argv[0] === "agent" && argv[1] === "launch") {
   if (flag("effort") !== undefined && flag("model") === undefined) refuse("invalid_argument", "--effort requires --model");
   const worktree = flag("worktree") ?? "";
   if (!worktree.startsWith("path:") || !state.repos.some((r) => r.path === worktree.slice(5))) refuse("selector_not_found", "No workspace matches " + worktree);
-  if (state.refuseLaunch) refuse(state.refuseLaunch, "Orca said no.");
+  if (state.refuseLaunch) {
+    // The host's refusal. With --retry-launch the CLI reads every call as a replay (agent-launch-request.ts:
+    // replayed = launch.operationId !== undefined), and agent-launch-replay-refusal.ts maps a replay's
+    // invalid_argument, a taken pane or session (codes not modelled here), and method_not_found / forbidden /
+    // agent_launch_replay_unsupported to "unknown"; agent-launch-recovery.ts then answers Orca's unknown, with an
+    // invalid_argument's own words after its sentence. Every other code is passed on as it is.
+    const replayUnknown = ["invalid_argument", "method_not_found", "forbidden", "agent_launch_replay_unsupported"];
+    if (flag("retry-launch") !== undefined && replayUnknown.includes(state.refuseLaunch)) {
+      const said = "Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted.";
+      out({ id: "x", ok: false, error: { code: "agent_session_operation_unknown", message: state.refuseLaunch === "invalid_argument" ? said + " Orca said no." : said, data: { launchOutcome: "unknown", retrySafe: true, operationId: flag("retry-launch"), cause: "Orca said no." } } }, 1);
+    }
+    refuse(state.refuseLaunch, "Orca said no.");
+  }
   // --retry-launch: the id's form (agent-launch-request.ts, parseAgentSessionOperationTimestamp), and each id runs at
   // most once: a later call gets the recorded answer (agent-launch-replay.ts). Without one, every call makes a chat.
   const op = flag("retry-launch");
@@ -122,6 +136,9 @@ if (argv[0] === "agent" && argv[1] === "launch") {
     // "hang": no answer at all (the Inbox's time limit ends it).
     hanging = true;
     setTimeout(() => process.exit(0), 60000);
+  } else if (state.terminal) {
+    // No chat here (agent-launch-intent.ts `isAgentLaunchChatFallback`): Orca opens it in a terminal and types the prompt.
+    out({ id: "x", ok: true, result: { outcome: { kind: "terminal", handle: "term_1" }, worktreeId: "wt-1", receipt: { mode: "terminal", preferred: "structured", reason: "chat_runtime_not_installed", detail: "Opened in a terminal because the chat runtime is not installed." }, prompt: { delivery: "submit", outcome: "handed-to-terminal" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
   } else out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId, handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: state.promptOutcome === "not-delivered" || state.promptOutcome === "unconfirmed" ? { delivery: "submit", outcome: state.promptOutcome } : { delivery: "submit", outcome: "journaled", messageId: "m1" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
 }
 const chatOf = (address) => (address && address.startsWith("orca_session_id:") ? (state.chats || {})[address.slice(16)] : undefined);

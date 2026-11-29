@@ -16,7 +16,7 @@ import { INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -234,6 +234,37 @@ describe("Start new agents in Orca", () => {
     const root = await t.send("Seven.", "claude-code", "Seven");
     await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.refused);
     expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true });
+  });
+
+  // Every call carries `--retry-launch`, so Orca answers its host's refusal of the request's form as "unknown".
+  test("Orca's host refuses the request's form (invalid_argument, answered as unknown): it starts in the background, never Try again forever", async () => {
+    const t = setup({ refuseLaunch: "invalid_argument" });
+    const root = await t.send("Seven.", "claude-code", "Seven");
+    await until("the background start", () => t.background.length > 0 && t.store.message(root.id)!.launch!.orca?.refused);
+    expect(t.store.message(root.id)!.launch!.error ?? null).toBeNull();
+    expect(t.background).toHaveLength(1);
+    expect(launches(t.orca!)).toHaveLength(1);
+  });
+
+  test("an unknown answer with no refusal in it (a lost reply) still starts nothing in the background", async () => {
+    const t = setup({ refuseLaunch: "agent_launch_replay_unsupported" });
+    const root = await t.send("Seven.", "claude-code", "Seven");
+    await until("the failed start", () => t.store.message(root.id)!.launch!.error);
+    expect(t.background).toHaveLength(0);
+  });
+
+  // Orca ran it in a terminal (no chat runtime here): that Claude runs, but it never names a chat.
+  test("Orca opens it in a terminal, not a chat: nothing starts in the background, and the line sends the person to Orca", async () => {
+    const t = setup({ terminal: true });
+    const root = await t.send("Seven.", "claude-code", "Seven");
+    const error = await until("the failed start", () => t.store.message(root.id)!.launch!.error);
+    expect(error.text).toBe(ORCA_STARTED_IN_TERMINAL);
+    expect(t.background).toHaveLength(0);
+    // Try again asks Orca under the same id: the same terminal, never a second agent.
+    await t.route(t.store.message(root.id)!.launch!.id, "retry");
+    await until("asked again", () => launches(t.orca!).length === 2);
+    expect(new Set(launches(t.orca!).map((c) => flag(c.argv, "--retry-launch"))).size).toBe(1);
+    expect(t.background).toHaveLength(0);
   });
 
   test("the Inbox's own agents stay: Codex starts in the background as before, and Orca is never asked", async () => {

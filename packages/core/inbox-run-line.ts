@@ -27,7 +27,6 @@
  */
 
 import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
-import { INBOX_RUN_ORCA_NOT_CONNECTED } from "./inbox-orca";
 
 /**
  * A launched session's turn that ended in an error (approval "inbox-failed-turn-note"): after the agent's name, on its
@@ -254,7 +253,9 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   if (inGrace) return starting();
   const hostStopped = e.host === "absent" || host?.state === "stopped" || host?.state === "done";
   // The person's Stop says stopped, even before the agent took its first message (a Rex tab closed by Stop).
-  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : e.orca?.started ? INBOX_RUN_ORCA_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
+  // An Orca chat that never reached the Inbox gets the plain words: its chat holds only the fixed first line, so the
+  // cause to check is Plannotator's plugin in that folder (off, or older than the chat's poll field).
+  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
   const byPerson = e.stoppedByPersonAt !== null;
   // Not the person's Stop: the host's own words, when it has some.
   return line("stopped", { stopped_by_person: byPerson, since: iso(e.stoppedByPersonAt), ...(!byPerson && e.stoppedNote ? { cause: e.stoppedNote } : {}) });

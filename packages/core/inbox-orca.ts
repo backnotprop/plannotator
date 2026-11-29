@@ -28,9 +28,6 @@ export const INBOX_RUN_IN_ORCA_AGAIN = "This agent runs in Orca. Look at its cha
 export const inboxOrcaStartingWords = (agent: string): string => `Starting ${agent} in Orca…`;
 export const INBOX_ORCA_STARTED = "Started in Orca";
 
-/** The run line's cause after "{agent} opened in Orca but hasn't connected to the Inbox." (T3 Code's with "chat"). */
-export const INBOX_RUN_ORCA_NOT_CONNECTED = "Look at its chat there.";
-
 /** The run line of an agent Orca couldn't take, started in the background instead (T3 Code's words with Orca's name). */
 export const INBOX_ORCA_AWAY = "Orca isn't open on this computer, so it started in the background.";
 export const INBOX_ORCA_REFUSED = "Orca didn't start a chat for it, so it started in the background.";

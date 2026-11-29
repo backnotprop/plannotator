@@ -34,7 +34,9 @@
  * follow an effect (no answer in time, no JSON, `agent_session_operation_unknown` with `launchOutcome: "unknown"`)
  * starts nothing else: the line offers Try again, which asks Orca again with the same id. Every other refusal comes
  * before Orca made anything (agent-launch-recovery.ts turns any other failure of the call into that code), so the
- * agent starts in the background instead.
+ * agent starts in the background instead; so does the unknown answer that carries its host's refusal of the request's
+ * form (`orcaSchemaRefusalIn`). A chat Orca ran in a terminal instead is running: nothing else starts, and the line
+ * sends the person to Orca (`ORCA_STARTED_IN_TERMINAL`).
  */
 
 import { randomUUID } from "node:crypto";
@@ -69,6 +71,8 @@ export const ORCA_FIRST_PROMPT = "The person's Plannotator Inbox message comes a
 
 /** The run line's cause for a start that may have made the chat (its Try again asks Orca again: never a second chat). */
 export const ORCA_START_UNCONFIRMED = "Orca didn't confirm the chat. Look at Orca: it may have started the chat.";
+/** The run line's cause for a start Orca ran in a terminal, not a chat (new words: for the owner). */
+export const ORCA_STARTED_IN_TERMINAL = "Orca opened it in a terminal, not a chat, and the Inbox can't reach it there. Look at Orca.";
 /** The run line's cause for a start the Inbox closed during (T3 Code's words with Orca's). */
 export const ORCA_LAUNCH_INTERRUPTED = "The Inbox closed while Orca was starting. Try again: if Orca made the chat, the Inbox picks it up.";
 
@@ -100,8 +104,22 @@ export function orcaLaunchAnswerOf(result: { timedOut: boolean; stdout: string }
   if (answer.code === "runtime_unavailable") return { away: "absent", code: answer.code };
   // Orca's lost-reply code (agent-launch-recovery.ts) carries `launchOutcome: "unknown"`; the same code without it is a
   // host that can't replay, refusing before it is asked to launch (agent-launch.ts, agent-launch-request.ts).
-  if (answer.code === "agent_session_operation_unknown" && (answer.data as { launchOutcome?: unknown } | null)?.launchOutcome === "unknown") return { unsure: true };
+  if (answer.code === "agent_session_operation_unknown" && (answer.data as { launchOutcome?: unknown } | null)?.launchOutcome === "unknown") {
+    // Every call carries `--retry-launch`, so Orca reads it as a replay and turns its host's schema refusal
+    // (`invalid_argument`, agent-launch-replay-refusal.ts: "precedes ledger reads") into this unknown, with the
+    // refusal's own words after its sentence (agent-launch-recovery.ts). The request is the same on every call of the
+    // launch, so no call of it ever got past that check: nothing started, and it starts in the background.
+    return orcaSchemaRefusalIn(answer.message) ? { away: "refused", code: "invalid_argument" } : { unsure: true };
+  }
   return { away: "refused", code: answer.code };
+}
+
+/** The sentence Orca's unknown launch answer opens with (agent-launch-recovery.ts, Orca 1.4.281). */
+export const ORCA_LAUNCH_UNKNOWN_MESSAGE = "Orca could not confirm the launch outcome; the agent may already be running and the prompt may already be submitted.";
+
+/** Whether an unknown answer is Orca's host refusing the request's form: its words follow Orca's sentence. */
+export function orcaSchemaRefusalIn(message: string): boolean {
+  return message.startsWith(`${ORCA_LAUNCH_UNKNOWN_MESSAGE} `) && message.slice(ORCA_LAUNCH_UNKNOWN_MESSAGE.length).trim().length > 0;
 }
 
 /** The `orca` to run, or null. A test run (PLANNOTATOR_TEST_SANDBOX) takes only one in its scratch home's temp folder. */
@@ -330,6 +348,13 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       writeAttempt(launch.id, { ...attempt, answered: "made" });
       const { made } = answer;
       if (answer.warning) ctx.startLog(launch.id, `Orca: ${answer.warning}`);
+      // Orca ran it in a terminal instead (`receipt.reason`: no chat runtime here, …; agent-launch-intent.ts
+      // `isAgentLaunchChatFallback`). That Claude is running, but its mod never names a chat, so the Inbox can't tell
+      // which session it is: nothing else starts (never a second agent), and the line sends the person to Orca.
+      if (!made.chat) {
+        ctx.startLog(launch.id, `Orca terminal ${made.session}: not a chat, so the Inbox can't reach it`);
+        return { ok: false as const, code: "failed" as const, text: ORCA_STARTED_IN_TERMINAL };
+      }
       // Orca kept the first prompt (`not-delivered`, agent-launch-intent.ts: "the caller still owns the text"): it goes
       // to the chat as mail, on stdin, so its Claude starts its turn and reaches the Inbox. `unconfirmed` is never sent
       // again. The person's message is no part of either: it stays in the Inbox for the chat's session.
