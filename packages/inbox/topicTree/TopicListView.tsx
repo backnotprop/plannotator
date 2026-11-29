@@ -3,7 +3,7 @@
  * Collapse all / Expand all, and direct links to messages outside branches.
  */
 
-import { TOPIC_STATUS_LABELS, type TopicMessageStatus, type TopicTreeModel } from './model';
+import { TOPIC_STATUS_LABELS, topicMessageHash, type TopicMessageStatus, type TopicTreeModel } from './model';
 import { statusIconName, TopicIcon } from './icons';
 
 export interface TopicListViewProps {
@@ -92,7 +92,7 @@ export function TopicListView({
                             <li key={id}>
                               <a
                                 id={sourceId}
-                                href={`#topic-msg=${encodeURIComponent(targetId)}`}
+                                href={topicMessageHash(model.seed, targetId)}
                                 className="ib-tt-message-link"
                                 data-topic-msg={targetId}
                                 aria-current={isCurrent ? 'location' : undefined}
@@ -140,7 +140,7 @@ export function TopicListView({
                   {idx > 0 ? ', ' : null}
                   <a
                     id={sourceId}
-                    href={`#topic-msg=${encodeURIComponent(id)}`}
+                    href={topicMessageHash(model.seed, id)}
                     className="ib-tt-source-link"
                     data-topic-msg={id}
                     aria-current={selectedSourceId === sourceId ? 'location' : undefined}

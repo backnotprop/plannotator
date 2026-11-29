@@ -742,7 +742,7 @@ function Inbox() {
       if (event.defaultPrevented || !(event.target instanceof Element)) return;
       const link = event.target.closest('a[href]');
       // `data-local-link`: a link to an attached file, whose own click opens it as its tile does.
-      if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download') || link.hasAttribute('data-local-link')) return;
+      if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download') || link.hasAttribute('data-local-link') || link.hasAttribute('data-topic-msg')) return;
       const open = inboxLink(link.getAttribute('href') ?? '');
       if (!open) return;
       if (isNewTabClick(event) || event.altKey) {

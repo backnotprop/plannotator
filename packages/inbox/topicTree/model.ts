@@ -206,6 +206,14 @@ export interface TopicTreeModel {
 
 export const byKey = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/**
+ * A real thread/message address for one message of this topic (`#thread=…&msg=…`):
+ * copying it or opening it in a new tab lands on the message in its thread, while
+ * an ordinary click still selects the message in place (the views preventDefault).
+ */
+export const topicMessageHash = (threadId: string, messageId: string): string =>
+  `#thread=${encodeURIComponent(threadId)}&msg=${encodeURIComponent(messageId)}`;
+
 export function formatUtcDateText(at: string): string {
   if (at.length < 16) return at;
   return `${at.slice(5, 10).replace('-', '/')} · ${at.slice(11, 16)} UTC`;
