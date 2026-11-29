@@ -295,7 +295,7 @@ cases in `apps/hook/tests/register.test.ts`.
 runs only from hooks the mod has anyway, and never changes an answer: no
 wildcard hook and no hook on another tool's permission (the engine refuses a
 second matcherless `tool.*` hook, and the guard test in `register.test.ts`
-allows one `tool.*` hook, the run hook, matched on Bash and the mod's tool). A
+allows no glob; the run hook is `tool.run`, matched on Bash and the mod's tool). A
 question: the `tool.call` hook sees an `AskUserQuestion` call (its dialog is
 inside the call) until the call settles, on every engine. A permission: Bash
 only, where the Bash-matched `tool.check` hook reads a verdict of `ask`, until
@@ -985,23 +985,22 @@ takes over a Bash command by the same rule as `tool.call`. It never answers
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
 
-It is registered as `on('tool.*', RUN_MATCHER, ...)` and acts only when
-`next.event` is `tool.run`, because an engine before 2.1.326 refuses to load a
-module that names `tool.run`. `RUN_MATCHER` is `Bash` and
-`mcp__<server>__plannotator`. The engine picks a module's hooks for an event by
-pattern alone (read from the 2.1.327 binary), so the glob puts the mod in the
-chain of every `tool.*` event (`tool.call`, `tool.check`, `tool.judge`,
-`tool.run`, `tool.describe`, `tool.list`, `tool.register`, and `tool.offer`
-where the engine has it; 2.1.327 does not); the matcher only decides whether
-the hook runs. Where the guard sends one of them past the user
-tier, Claude Code prints "plannotator: its <event> hook was skipped" once per
-session, matcher or not (as for classic hooks, #2243): `tool.check` (printed
-before this change too, from the skip-rm-prompts hook), and `tool.describe` and
-`tool.offer` where the organization has its own tools (managed MCP servers,
-organization plugins). `tool.list` is never reported. No matcher key avoids
-it: in the engine harness (2.1.325 and 2.1.327) a probe whose matcher names
-`tool_use_id`, which `tool.describe` never carries, is reported skipped like the
-mod. Costs on a
+It is registered by name, `on(RUN_EVENT, RUN_MATCHER, ...)` (`RUN_EVENT` is
+`tool.run`), inside a `try`. `RUN_MATCHER` is `Bash` and
+`mcp__<server>__plannotator`. Until #3915 it was `on('tool.*', RUN_MATCHER,
+...)`, acting only when `next.event` was `tool.run`; from Claude Code 2.1.329
+the engine no longer raises `tool.run` for a `tool.*` hook (it still raises
+`tool.call` and `tool.check` there), so every call passed on reached the plugin
+tools' "no hook answered this call" and nothing opened. An engine before 2.1.326
+has no `tool.run` and refuses the name ("registered "tool.run", which is not an
+event"); the `try` keeps the rest of the module loading there, where no call is
+ever passed on to `tool.run` (no guard refuses a start). The glob also had a
+cost the name does not: the engine picks a module's hooks for an event by
+pattern, so it put the mod in the chain of every `tool.*` event, and where the
+guard sends `tool.describe` or `tool.offer` past the user tier (an
+organization's own tools) Claude Code printed "plannotator: its tool.describe
+hook was skipped", matcher or not. "its tool.check hook was skipped" can still
+print, from the Bash-matched skip-rm-prompts hook. Costs on a
 guarded machine: the first launch of each open is refused once, and the open
 then goes through the session's permission decision, which is the guard's
 requirement. At `tool.run` the guard excuses an allowed call's own words for
@@ -1020,14 +1019,16 @@ has no `plannotator_inbox` tool and no Inbox reply wake. Tests:
 `apps/hook/hooks/mod/early-run.test.ts` (the real hooks with a stand-in guard
 that refuses every start while a call is held, and an engine whose `tool.check`
 never reaches the mod) and the engine harness's "Claude Code's guard from
-2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on 2.1.287, 2.1.325
-and 2.1.327 (test.yml's matrix; `scripts/test-claude-code-mod.sh` writes the
+2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on 2.1.287, 2.1.325,
+2.1.327 and 2.1.330 (test.yml's matrix; `scripts/test-claude-code-mod.sh` writes the
 version under test into `tests/engine-under-test.ts`, so 2.1.326+ must raise
 `tool.run`). From 2.1.326 the kit raises a test's `$.tool.call` through the
 permission check and the plugins' `tool.run` hooks; there a stand-in guard that
 holds each call from `tool.call` to `tool.run` sees the tool and a taken-over
 Bash command each refused once and then opened once, at `tool.run`. On older
-engines the case only checks that the module loads.
+engines the case only checks that the module loads. The bun test raises
+`tool.run` only to a hook registered by that name, as 2.1.329+ does, and loads
+the module through an `on` that refuses the name, as before 2.1.326.
 
 **Plan review.** The `tool.call` hook on the main loop's ExitPlanMode resolves
 the plan (the plan file when it is an absolute `.md` regular file within the

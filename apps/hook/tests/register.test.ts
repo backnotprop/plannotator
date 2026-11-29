@@ -1681,9 +1681,10 @@ describe('register', () => {
 // Claude Code 2.1.326 added an early-run rule to its built-in guard (cc-plugin-sec-default, Team and Enterprise
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
-// tool.run, through a `tool.*` hook, since an engine before 2.1.326 refuses a module that names tool.run. This
-// suite runs on the oldest engine the mod supports, the pinned one and a current one (test.yml's matrix): every
-// test here loading at all on the first two proves that `tool.*` with a matcher loads there.
+// tool.run, through a hook registered by that name (from 2.1.329 a `tool.*` hook is not raised for tool.run, #3915).
+// An engine before 2.1.326 refuses the name, and the mod registers it inside a try. This suite runs on the oldest
+// engine the mod supports, the old pin, the last engine whose `tool.*` heard tool.run and a current one (test.yml's
+// matrix): every test here loading at all on the first two proves the module still loads there.
 describe("Claude Code's guard from 2.1.326 (early run)", () => {
   /** Whether `version` (x.y.z) is `floor` or later. */
   const atLeast = (version: string, floor: string) => {
@@ -1703,22 +1704,28 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
   // The guard's rule as its source has it: a call is held from its tool.call until its tool.run; while held, a
   // process run whose argv ends in a held Bash command, or hands a shell an item equal to one of a held call's
-  // texts, is refused. Hooked through `tool.*` so it loads on any engine; self-contained, as the kit requires.
+  // texts, is refused. Each event hooked by name, tool.run inside a try (an engine before 2.1.326 refuses the name);
+  // self-contained, as the kit requires.
   const EARLY_RUN_GUARD = {
     name: 'early-run-standin',
     tier: 'prepend' as const,
     register(on: any) {
       const held = new Map<string, { command?: string; texts: string[] }>()
       const keyOf = (e: any) => JSON.stringify([e.tool, e.command ?? null, e.action ?? null, e.target ?? null])
-      on('tool.*', async ($: any, e: any, next: any) => {
-        if (next.event === 'tool.call') {
-          const texts = Object.entries(e).filter(([name, value]) => name !== 'tool' && name !== 'tool_use_id' && typeof value === 'string').map(([, value]) => value as string)
-          held.set(keyOf(e), { command: e.tool === 'Bash' ? e.command : undefined, texts })
-          await $.ui.log(`early-run: held ${e.tool}`)
-        }
-        if (next.event === 'tool.run' && held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
+      on('tool.call', async ($: any, e: any, next: any) => {
+        const texts = Object.entries(e).filter(([name, value]) => name !== 'tool' && name !== 'tool_use_id' && typeof value === 'string').map(([, value]) => value as string)
+        held.set(keyOf(e), { command: e.tool === 'Bash' ? e.command : undefined, texts })
+        await $.ui.log(`early-run: held ${e.tool}`)
         return next(e)
       })
+      try {
+        on('tool.run', async ($: any, e: any, next: any) => {
+          if (held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
+          return next(e)
+        })
+      } catch {
+        // No tool.run before 2.1.326: the test only checks that the mod loads there.
+      }
       on('process.run', async ($: any, e: any, next: any) => {
         const argv: string[] = [...e.argv]
         const repeats = [...held.values()].some((call) => (call.command !== undefined && argv.join(' ').endsWith(call.command)) || call.texts.some((text) => argv.slice(1).includes(text)))
@@ -1771,12 +1778,12 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     ])
   })
 
-  // Review M2. The engine picks a module's hooks for an event by pattern, so `tool.*` puts the mod in the chain of
-  // every tool.* event, and a guard that sends one past the user tier makes Claude Code report the mod's hook
-  // skipped there, matcher or not (as #2243 found for classic hooks). The real guard does so with an organization's
-  // tools' tool.describe (and tool.offer, after 2.1.327). The probe asks whether a matcher key the event lacks
-  // (`tool_use_id`, which tool.describe never carries) keeps a hook off that list; if it ever does, RUN_MATCHER can
-  // carry it and the line goes away.
+  // Review M2. The engine picks a module's hooks for an event by pattern, so a `tool.*` hook is in the chain of every
+  // tool.* event, and a guard that sends one past the user tier makes Claude Code report that hook skipped there,
+  // matcher or not (as #2243 found for classic hooks). The real guard does so with an organization's tools'
+  // tool.describe (and tool.offer, after 2.1.327). The mod's run hook was such a glob until it was registered by
+  // name (#3915); the probe, a `tool.*` hook whose matcher names a key the event lacks (`tool_use_id`), shows the
+  // guard still reports a glob, so the mod's absence from the list is the name's doing.
   const DESCRIBE_GUARD = {
     name: 'describe-standin',
     tier: 'prepend' as const,
@@ -1796,7 +1803,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     },
   }
 
-  test("a guard that sends an organization tool's tool.describe past the user tier reports the mod's tool.* hook skipped; a tool_use_id matcher key does not avoid it", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE] }, async ($: any, on: any) => {
+  test("a guard that sends an organization tool's tool.describe past the user tier reports a tool.* hook skipped, and not the mod, which hooks no tool.describe", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE] }, async ($: any, on: any) => {
     const w = world(on)
     // `$.tool.describe` is among the engine's own calls from 2.1.318 at the latest: there the case must run.
     const describes = typeof $.tool?.describe === 'function'
@@ -1807,12 +1814,12 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
     await $.tool.describe({ tool: 'mcp__org_tools__lookup', description: 'Looks a record up.', provider: { plugin: 'matcher-probe', tier: 'user' } })
 
-    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe', 'passed by: plannotator tool.describe'])
+    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe'])
   })
 })
 
 // What waits on the person where the session runs (hooks/mod/terminal-prompts.ts), for the Inbox's Agents list. The
-// mod reads it only from hooks it has anyway (tool.call, the Bash-matched tool.check, the matched tool.* run hook),
+// mod reads it only from hooks it has anyway (tool.call, the Bash-matched tool.check, the matched tool.run hook),
 // never with a wildcard or a hook on another tool's permission (an engine refuses two matcherless `tool.*` hooks, and
 // a hook there changes how other tools' prompts behave). The failures this guards on each engine of test.yml's
 // matrix: a question's answer, a Bash call's result or a Bash verdict reaching the caller changed (the mod only

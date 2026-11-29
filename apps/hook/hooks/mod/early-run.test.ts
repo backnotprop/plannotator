@@ -31,16 +31,30 @@ const DATA = '/data'
 const MOD_TOOL = 'mcp__plugin_plannotator__plannotator'
 const TERMINAL_START = { isInteractive: true, surface: 'terminal', cwd: '/w' }
 
-async function freshHooks(name: string) {
+/**
+ * The module's hooks as an engine registers them. `before2_1_326`: that engine has no `tool.run`, and its `on`
+ * refuses the name ("registered "tool.run", which is not an event").
+ */
+async function freshHooks(name: string, { before2_1_326 = false } = {}) {
   const { register } = (await import(`./register?early-run-${name}`)) as typeof import('./register')
   const held = new Map<string, Hook>()
   const matchers = new Map<string, unknown>()
   register(((event: string, ...args: unknown[]) => {
+    if (before2_1_326 && event === 'tool.run') throw new Error('plannotator: registered "tool.run", which is not an event')
     if (held.has(event)) return
     held.set(event, args.at(-1) as Hook)
     if (args.length > 1) matchers.set(event, args[0])
   }) as Parameters<typeof import('./register').register>[0])
   return { hook: (event: string) => held.get(event)!, events: [...held.keys()], matchers }
+}
+
+/**
+ * The mod's part of the chain at tool.run, as Claude Code 2.1.329+ selects it: only a hook registered by the name
+ * `tool.run` (a `tool.*` hook still hears tool.call and tool.check, never tool.run). With none, the call goes on to
+ * what is beneath: for the mod's own tool, the plugin tools' "no hook answered this call" (#3915).
+ */
+function atRun(hook: (event: string) => Hook | undefined): Hook {
+  return hook('tool.run') ?? ((_$, e, next) => (next as (e: unknown) => unknown)(e))
 }
 
 async function settle() {
@@ -143,7 +157,7 @@ async function modelCall(setup: Awaited<ReturnType<typeof started>>, call: Recor
     if (person === 'deny') return { deny: 'The user doesn\'t want to proceed with this tool use.' }
     // Allowed: forgotten at tool.run, ahead of the hooks beneath the guard.
     world.held.delete(String(e.tool_use_id))
-    return hook('tool.*')(world.$, e, core)
+    return atRun(hook)(world.$, e, core)
   }
   const answer = await hook('tool.call')(world.$, call, beneath)
   return { answer: answer as any, reached }
@@ -202,7 +216,7 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
     const { hook, world } = await started('run-alone', true)
     const core = Object.assign(async () => ({ deny: `no hook answered ${MOD_TOOL}` }), { event: 'tool.run' })
 
-    const answer = (await hook('tool.*')(world.$, TOOL_CALL, core)) as { result?: string }
+    const answer = (await atRun(hook)(world.$, TOOL_CALL, core)) as { result?: string }
 
     expect(answer.result).toContain('Opened notes.md in Plannotator')
     expect(world.launched).toHaveLength(1)
@@ -217,7 +231,7 @@ describe('behind the guard (Claude Code 2.1.326+, a Team or Enterprise login)', 
       { tool: 'Bash', tool_use_id: 'toolu_ls', command: 'ls -la' },
       { tool: 'Bash', tool_use_id: 'toolu_strict', command: 'plannotator annotate notes.md --require-approval' },
     ]) {
-      expect(await hook('tool.*')(world.$, call, core)).toEqual({ ran: call })
+      expect(await atRun(hook)(world.$, call, core)).toEqual({ ran: call })
     }
     expect(world.launched).toEqual([])
   })
@@ -250,17 +264,31 @@ describe('where no guard refuses (no guard, or Claude Code before 2.1.326): as b
 })
 
 describe('registration', () => {
-  test('tool.run is reached through `tool.*`, never by its name (an engine before 2.1.326 refuses to load a module naming it)', async () => {
+  test('tool.run is hooked by its name (2.1.329+ raises it for no `tool.*` hook), matched on Bash and the mod\'s tool alone', async () => {
     const { events, matchers } = await freshHooks('registration')
 
-    expect(events).not.toContain('tool.run')
-    expect(events).toContain('tool.*')
+    expect(events).toContain('tool.run')
+    // No glob: it would put the mod in every tool.* event's chain, which a guard reports skipped.
+    expect(events.filter((event) => event.endsWith('*'))).toEqual([])
     // Matched like the engine matches: a name, or a pattern, in the `tool` list.
-    const list = (matchers.get('tool.*') as { tool: (string | RegExp)[] }).tool
+    const list = (matchers.get('tool.run') as { tool: (string | RegExp)[] }).tool
     const hears = (name: string) => list.some((entry) => (typeof entry === 'string' ? entry === name : entry.test(name)))
     const names = ['Bash', MOD_TOOL, 'mcp__plannotator__plannotator', 'Read', 'Edit', 'mcp__plannotator__plannotator_inbox', 'mcp__github__create_issue']
     expect(names.filter(hears)).toEqual(['Bash', MOD_TOOL, 'mcp__plannotator__plannotator'])
     // A call tool.call passes on is one this hook hears, or nothing would serve it.
     expect(names.map(isServedAtRun)).toEqual(names.map(hears))
+  })
+
+  test('an engine before 2.1.326, whose `on` refuses the name tool.run: the module still loads, and the tool opens at tool.call', async () => {
+    const current = await freshHooks('registration-current')
+    const older = await freshHooks('registration-older', { before2_1_326: true })
+    expect(older.events).toEqual(current.events.filter((event) => event !== 'tool.run'))
+
+    const world = engine(false)
+    await older.hook('session.start')(world.$, TERMINAL_START, async () => ({ cwd: '/w' }))
+    await settle()
+    const answer = (await older.hook('tool.call')(world.$, TOOL_CALL, async () => ({ deny: 'passed on' }))) as { result?: string }
+    expect(answer.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
+    expect(world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
   })
 })

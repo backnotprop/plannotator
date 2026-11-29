@@ -65,10 +65,9 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // The one glob is `tool.*`, the mod's tool.run hook (early-run.ts: an engine before 2.1.326 refuses a module
-    // naming tool.run), matched on Bash and the mod's own tool; never a classic event.
-    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || (event.endsWith('.*') && event !== 'tool.*'))).toEqual([])
-    expect(hooks.filter((hook) => hook.event === 'tool.*').map((hook) => Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool))).toEqual([true])
+    // No glob at all: the tool.run hook (early-run.ts) is registered by name, matched on Bash and the mod's own tool.
+    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual([])
+    expect(hooks.filter((hook) => hook.event === 'tool.run').map((hook) => Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool))).toEqual([true])
   })
 })
 
