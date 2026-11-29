@@ -1,20 +1,23 @@
 # The thread's tick rail, and 4 px strips between the panes
 
-Approved: 2026-11-29 (owner, over several rounds of a throwaway prototype, from a user's feedback asking for a way "to jump straight to each instruction I typed" in a long thread).
+Decided by the owner, 2026-11-29, over several rounds of a throwaway prototype (from a user's feedback asking for a way "to jump straight to each instruction I typed" in a long thread): only the items under "What the owner said" below. Everything under "Built, words awaiting the owner's yes" is the builder's, not the owner's.
 
-## What was approved
-- One bar per entry, one card per bar, no table of contents. The owner's words: "the one bar, you hover over one bar and you just see one insight about the one message. So I don't want it to be an actual table of contents. Each bar hovered on shows one little pop-out panel for each message individually. That's it."
+## What the owner said
+- One bar per entry, one card per bar, no table of contents: "the one bar, you hover over one bar and you just see one insight about the one message. So I don't want it to be an actual table of contents. Each bar hovered on shows one little pop-out panel for each message individually. That's it."
 - Small ticks at rest that grow inward on hover: "The tick needs to be smaller when I'm not hovering over it. Hovering over it … the ticks … grow inward a bit bigger."
 - Every strip between and around the Inbox panes from 8 px to 4 px (option "B · Every strip").
 - The rail centred in the white band between the thread's text and the pane's edge, without narrowing the thread: "the content rail now deserves a little bit more padding, it should be centered between the thread gap and the edge gap … This doesn't mean reduce the width of the thread. I'm not asking for that".
+- On a 200-entry thread drawn with 94 ticks the pane's full height: "That's way too long." The rule asked for: never more than 24 ticks, 12 px apart, placed as on a short thread; past 24 entries neighbours merge evenly; a merged card shows the first entry and "First of N messages here", its jump goes to that entry, and the accent tick is the merged tick holding the current entry.
+- The owner has seen the resting and hover pictures (light and dark) of the built rail.
 
-## As built
-- Entries: each message the person sent, and each agent message that carries a question or an action item.
-- At rest 6 px, muted; the "you are here" tick in the accent colour. Pointer on the rail or focus on a tick: 16 px on it, 12, 9 and 7 for its neighbours, growing from the resting right end toward the text, never closer than 2 px to it; 120 ms ease-out on the width, none with reduced motion.
-- The card: what was said; up to three muted lines (how the agent's next reply starts, a question's state or pick, which question a pick answered, an action item's state); a last line only for what the message carried.
-- Click, Enter or Space jumps to the message, unfolding the middle fold first.
-- Long threads: ticks 12 px apart, down to 8 px, then neighbours merge; a merged card shows the first and "First of N messages here".
-- Computers only; not while a file is open beside or over the thread, not in Artifacts, not for fewer than two entries.
+## Built, words awaiting the owner's yes
+- The entry rule: each message the person sent and each agent message with a question or an action item, only where the thread draws it as a message (no routine runs, no hidden permission answers, nothing Reviews leaves out).
+- The card's words: the person's first typed line (else the pick, else the files' names, else "Your message"); "You picked: …", "Your pick for “…”" (with ": <pick>" after it when words lead), "Open", "Done", "Can't do it", "Skipped", "Set aside", "Closed", "Replaced", "Answered in your reply"; "First of N messages here"; on the person's card the start of the agent's next reply (at most 180 characters) and that reply's files on the last line.
+- The 80 px reading line for "you are here".
+- The exact sizes: 6 px at rest; 16, 12, 9, 7 px grown; 2 px from the text; a 30 px strip at the text's edge (also in full screen); 120 ms ease-out; 12 px between ticks, down to 8 px only when the view is too short for 24.
+- The keys: plain Up and Down between ticks while one has focus, Escape hides the card; a focus ring on the focused tick.
+- Where it lives: inside the thread's scroller, pinned to its top, so scrolling over it works and the scrollbar keeps its grab.
+- Computers only; not while a file is open beside or over the thread, not in Artifacts, not in print, not for fewer than two entries.
 
 ## Out of scope
 - The phone layout (no rail there).

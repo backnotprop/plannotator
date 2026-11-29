@@ -4,7 +4,8 @@
  */
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
-import { mergeTicks, railLayout, threadTickEntries, tickLength, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
+import { drawnMessages } from './drawnMessages';
+import { mergeTicks, railLayout, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
 
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -63,19 +64,70 @@ test('a reply with typed words after the store line keeps the words, not "Answer
   expect(threadTickEntries(thread)[0]!.title).toBe('The plan is close. Two notes on the file.');
 });
 
-test('long threads: one tick each while they fit 8 px apart, then even merges; a tick grows to 16, 12, 9, 7 and never past the room', () => {
-  // 720 px of rail: 60 entries keep a tick each (12 px apart), 90 move closer, 200 merge into 90 ticks.
-  expect(railLayout(60, 720)).toEqual({ pitch: 12, slots: 60 });
-  expect(railLayout(90, 720)).toEqual({ pitch: 8, slots: 90 });
-  expect(railLayout(200, 720)).toEqual({ pitch: TICK_PITCH_MIN, slots: 90 });
+test('long threads: at most 24 ticks, 12 px apart, then even merges; a tick grows to 16, 12, 9, 7 and never past the room', () => {
+  // Never more than 24 ticks, 12 px apart, however tall the view: 15 keep a tick each, 60 and 200 merge into 24.
+  expect(railLayout(15, 720)).toEqual({ pitch: 12, slots: 15 });
+  expect(railLayout(24, 720)).toEqual({ pitch: 12, slots: 24 });
+  expect(railLayout(60, 720)).toEqual({ pitch: 12, slots: TICK_MAX });
+  expect(railLayout(200, 720)).toEqual({ pitch: 12, slots: TICK_MAX });
+  // A short view: closer, down to 8 px, then fewer ticks.
+  expect(railLayout(200, 240)).toEqual({ pitch: 10, slots: 24 });
+  expect(railLayout(200, 120)).toEqual({ pitch: TICK_PITCH_MIN, slots: 15 });
   const entries = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, title: `t${i}`, sub: null, carried: null }));
-  const ticks = mergeTicks(entries, 90);
-  expect(ticks).toHaveLength(90);
-  // Every entry once, in order; each tick stands for two or three neighbours.
+  const ticks = mergeTicks(entries, TICK_MAX);
+  expect(ticks).toHaveLength(24);
+  // Every entry once, in order; each tick stands for eight or nine neighbours.
   expect(ticks.flatMap((t) => t.entries.map((e) => e.id))).toEqual(entries.map((e) => e.id));
-  expect(new Set(ticks.map((t) => t.entries.length))).toEqual(new Set([2, 3]));
-  expect(mergeTicks(entries.slice(0, 5), 90).map((t) => t.entries.length)).toEqual([1, 1, 1, 1, 1]);
+  expect(new Set(ticks.map((t) => t.entries.length))).toEqual(new Set([8, 9]));
+  expect(mergeTicks(entries.slice(0, 5), TICK_MAX).map((t) => t.entries.length)).toEqual([1, 1, 1, 1, 1]);
   expect([null, 0, 1, 2, 3, 4].map((d) => tickLength(d, 16))).toEqual([6, 16, 12, 9, 7, 6]);
   // A narrower band (a smaller padding) caps the longest tick so it stays clear of the text.
   expect(tickLength(0, 11)).toBe(11);
+});
+
+test('a reply that sent a pick and typed words: the words lead, the pick and its question go on the muted line', () => {
+  const q = picked(ask('msg_a7', 'Which CA should issue the new edge cert?'), 'Let’s Encrypt', 'msg_p7');
+  const thread = [
+    msg('msg_a7', AGENT, 'One call.', { questions: [q] }),
+    msg('msg_p7', PERSON, 'Answered 1 question.\n\nAlso rename the branch to hotfix/edge.\n\n## Answers to your questions\n\n1. **Which CA should issue the new edge cert?** Let’s Encrypt'),
+  ];
+  expect(threadTickEntries(thread)[1]).toEqual({ id: 'msg_p7', title: 'Also rename the branch to hotfix/edge.', sub: 'Your pick for “Which CA should issue the new edge cert?”: Let’s Encrypt', carried: null });
+});
+
+test('a message of only files or only a picture is named by its files, never by nothing', () => {
+  const files = [{ name: 'edge-handshake.png' }, { name: 'caa-record.txt' }] as never;
+  const thread = [msg('msg_p8', PERSON, '', { attachments: files }), msg('msg_p9', PERSON, '![](handshake.png)', { attachments: [{ name: 'handshake.png' }] as never })];
+  expect(threadTickEntries(thread).map((e) => e.title)).toEqual(['edge-handshake.png, caa-record.txt', 'handshake.png']);
+  expect(threadTickEntries([msg('msg_p10', PERSON, '')])[0]!.title).not.toBe('');
+});
+
+test("the person's card keeps only the start of the agent's reply, as plain words: no code, no table, no whole reply", () => {
+  const long = Array.from({ length: 40 }, (_, i) => `Step ${i + 1} of the cutover checks the edge handshake again.`).join(' ');
+  const reply = ['Done. Here is the diff:', '', '```ts', 'const edge = issue("harbor");', '```', '', '| host | ok |', '|---|---|', '| edge | yes |', '', long].join('\n');
+  const [entry] = threadTickEntries([msg('msg_p11', PERSON, 'Check the edge.'), msg('msg_a11', AGENT, reply)]);
+  expect(entry!.sub!.startsWith('Done. Here is the diff: Step 1 of the cutover')).toBe(true);
+  expect(entry!.sub).not.toContain('const edge');
+  expect(entry!.sub).not.toContain('|');
+  expect(entry!.sub!.length).toBeLessThan(200);
+});
+
+test('only messages the thread draws as a message get an entry: no routine runs, no hidden permission answers, nothing Reviews left out', () => {
+  const run = (id: string, n: number) => msg(id, PERSON, 'Check the nightly ledger import and report.', { scheduled_run: { scheduled_id: 'sch_1', name: 'ledger nightly', run: n, due_at: '2026-11-29T02:00:00.000Z', by: 'schedule' } });
+  const PERM: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'perm:ses_a', name: 'Claude Code' };
+  const permQ = picked(ask('msg_perm', 'Allow Bash: bun test?'), 'Allow', 'msg_pa');
+  const thread = [
+    run('msg_r1', 1),
+    msg('msg_ra1', AGENT, 'Run 1 done.', { questions: [ask('msg_ra1', 'Re-run batch 4?')] }),
+    run('msg_r2', 2),
+    msg('msg_perm', PERM, 'Claude Code asks to run a command.', { questions: [permQ] }),
+    msg('msg_pa', PERSON, 'Answered 1 question.'),
+    msg('msg_p12', PERSON, 'Thanks, carry on.'),
+  ];
+  const ids = (launchOn: boolean, hidden: Set<string> = new Set()) => threadTickEntries(thread, drawnMessages(thread, { launchOn, hidden })).map((e) => e.id);
+  // Launching on: the prompt is its card (a tick), the reply that answered it is not drawn; runs are dividers.
+  expect(ids(true)).toEqual(['msg_ra1', 'msg_perm', 'msg_p12']);
+  // Launching off: both are plain messages again.
+  expect(ids(false)).toEqual(['msg_ra1', 'msg_perm', 'msg_pa', 'msg_p12']);
+  // The Reviews view's left-out messages.
+  expect(ids(true, new Set(['msg_ra1']))).toEqual(['msg_perm', 'msg_p12']);
 });

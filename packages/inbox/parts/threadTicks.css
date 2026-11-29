@@ -1,7 +1,12 @@
-/* The thread's tick rail and its one card (parts/ThreadTickRail.tsx). The rail sits in the thread pane's right
-   padding band; the component sets where (top, right, width) and each tick's length. */
-.ib-ticks { position: absolute; z-index: 3; translate: 0 -50%; display: flex; flex-direction: column; }
-.ib-ticks > button { display: flex; justify-content: flex-end; align-items: center; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; outline: none; }
+/* The thread's tick rail and its one card (parts/ThreadTickRail.tsx). The pin is the scroller's first child, stuck
+   to its top (so the wheel over a tick scrolls the thread); the rail hangs from it into the right padding band, at
+   the text's edge. The component sets where (top, left, width) and each tick's length. Only the ticks take the pointer. */
+.ib-ticks-pin { position: sticky; top: 0; z-index: 5; pointer-events: none; }
+.ib-ticks { position: absolute; translate: 0 -50%; display: flex; flex-direction: column; pointer-events: auto; }
+.ib-ticks > button { display: flex; justify-content: flex-end; align-items: center; width: 100%; padding: 0; border: 0; border-radius: 3px; background: transparent; cursor: pointer; outline: none; }
+/* Keyboard focus: the window's focus ring round the focused tick (the resting look is unchanged). */
+.ib-ticks > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media print { .ib-ticks-pin { display: none; } }
 .ib-ticks i { display: block; height: 2px; border-radius: 1px; background: var(--muted-foreground); opacity: 0.4; transition: width 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-ticks[data-hot] i { opacity: 0.6; }
 .ib-ticks > button[data-current] i { background: var(--primary); opacity: 0.8; }

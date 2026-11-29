@@ -6,7 +6,14 @@
  * where the person is: the last entry whose top passed the reading line, or the one they jumped to.
  *
  * Computers only: Thread mounts it with no file open beside or over the thread, not on a phone, not in Artifacts,
- * and it draws nothing for fewer than two entries. One Tab stop: arrow keys move between the ticks.
+ * and it draws nothing for fewer than two entries. One Tab stop: plain Up and Down arrows move between the ticks
+ * while one has focus (a group of buttons, not a shortcut); Escape hides the card.
+ *
+ * It lives INSIDE the thread's scroller, as its first child, pinned (`position: sticky`) to the scroller's top: the
+ * wheel, a trackpad or a touch over a tick scrolls the thread like anywhere else, and the scroller's own scrollbar
+ * draws over it. With a classic scrollbar the band is the padding left of the scrollbar's track, so the ticks never
+ * sit on the track; an overlay scrollbar draws above them and keeps its grab. The ticks take only a narrow strip of
+ * the band (STRIP) at the text's right edge, so the wide margins of a full-screen thread stay plain margin.
  * Sizes are read when the thread's box changes, never per message on a scroll: an IntersectionObserver says which
  * entries' tops passed the line, as the thread's seen-on-sight watch does.
  */
@@ -14,6 +21,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefO
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { atEnd } from '../seenOnSight';
+import { drawnMessages } from '../thread/drawnMessages';
 import { mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, TICK_REST, type Tick } from '../thread/tickEntries';
 
 /** The reading line, under the thread's top: an entry whose top passed it is where the person is. */
@@ -21,25 +29,32 @@ const READ_LINE = 80;
 /** Kept clear above and below the ticks, and between a grown tick and the text. */
 const RAIL_EDGE = 16;
 const TEXT_GAP = 2;
+/** The strip of the right band the ticks are centred in: the window's usual 30 px band, never more. */
+const STRIP = 30;
+/** How far a tick's hit area reaches past the tick's outer end. */
+const HIT_PAST = 3;
 /** The card's gap to the ticks, and to the top and bottom of the thread. */
 const CARD_GAP = 8;
 
-interface Box { top: number; height: number; right: number; pad: number }
+interface Box { height: number; padTop: number; strip: number }
+const NONE: ReadonlySet<string> = new Set();
 
 function measure(body: HTMLElement): Box | null {
-  const pane = body.offsetParent as HTMLElement | null;
-  if (!pane || body.clientHeight <= 0) return null;
+  if (body.clientHeight <= 0) return null;
   const style = getComputedStyle(body);
-  const borderLeft = parseFloat(style.borderLeftWidth) || 0;
-  const borderRight = parseFloat(style.borderRightWidth) || 0;
-  const scrollbar = Math.max(0, body.offsetWidth - body.clientWidth - borderLeft - borderRight);
-  // From the pane's right edge to the body's inner right edge (its padding box: the band's right side).
-  const right = pane.clientWidth - (body.offsetLeft + body.offsetWidth) + borderRight + scrollbar;
-  return { top: body.offsetTop + body.clientTop, height: body.clientHeight, right, pad: parseFloat(style.paddingRight) || 0 };
+  return { height: body.clientHeight, padTop: parseFloat(style.paddingTop) || 0, strip: Math.min(STRIP, parseFloat(style.paddingRight) || 0) };
 }
 
-export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readonly InboxMessageWire[]; bodyRef: RefObject<HTMLDivElement | null>; onJump: (target: JumpTarget) => void }) {
-  const entries = useMemo(() => threadTickEntries(messages), [messages]);
+export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hidden }: {
+  messages: readonly InboxMessageWire[];
+  bodyRef: RefObject<HTMLDivElement | null>;
+  onJump: (target: JumpTarget) => void;
+  /** Thread's rules for what it draws (thread/drawnMessages.ts): permission prompts' cards with launching on, */
+  launchOn?: boolean;
+  /** and what the Reviews view leaves out. */
+  hidden?: ReadonlySet<string>;
+}) {
+  const entries = useMemo(() => threadTickEntries(messages, drawnMessages(messages, { launchOn, hidden: hidden ?? NONE })), [messages, launchOn, hidden]);
   const [box, setBox] = useState<Box | null>(null);
   const { pitch, slots } = railLayout(entries.length, Math.max(0, (box?.height ?? 0) - 2 * RAIL_EDGE));
   const ticks = useMemo(() => mergeTicks(entries, slots), [entries, slots]);
@@ -58,7 +73,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
     if (!body) return;
     const update = () => setBox((was) => {
       const now = measure(body);
-      return was && now && was.top === now.top && was.height === now.height && was.right === now.right && was.pad === now.pad ? was : now;
+      return was && now && was.height === now.height && was.padTop === now.padTop && was.strip === now.strip ? was : now;
     });
     update();
     const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
@@ -121,23 +136,46 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
     return () => { for (const kind of kinds) body.removeEventListener(kind, release); };
   }, [bodyRef, jumped]);
 
+  // Each entry's tick (merged ticks hold several), read in one pass.
+  const tickOf = useMemo(() => {
+    const map = new Map<string, number>();
+    ticks.forEach((tick, index) => { for (const e of tick.entries) map.set(e.id, index); });
+    return map;
+  }, [ticks]);
   const active = pointer ?? (dismissed ? null : focused);
   const shownTick = active === null ? null : (ticks[active] ?? null);
-  const at = (id: string | null) => (id === null ? -1 : ticks.findIndex((t) => t.entries.some((e) => e.id === id)));
+  const at = (id: string | null) => (id === null ? -1 : (tickOf.get(id) ?? -1));
   const current = at(jumped ?? spied);
   const tabStop = Math.min(stop ?? Math.max(0, current), ticks.length - 1);
   const railHeight = ticks.length * pitch;
-  const tickInset = box ? box.pad / 2 - TICK_REST / 2 : 0;
-  const longest = box ? box.pad - TEXT_GAP - tickInset : TICK_REST;
+  // In the strip at the text's right edge: the tick's outer end at the strip's middle plus half a resting tick, and
+  // grown inward up to TEXT_GAP from the text.
+  const tickEnd = box ? box.strip / 2 + TICK_REST / 2 : TICK_REST;
+  const longest = Math.max(TICK_REST, tickEnd - TEXT_GAP);
 
   // The card beside its tick, shifted to stay inside the thread's view (measured once per tick shown).
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card || !box || active === null) return;
-    const centre = box.top + box.height / 2 - railHeight / 2 + (active + 0.5) * pitch;
-    const top = Math.min(Math.max(centre - card.offsetHeight / 2, box.top + CARD_GAP), box.top + box.height - CARD_GAP - card.offsetHeight);
-    card.style.top = `${Math.max(box.top + CARD_GAP, top)}px`;
+    const centre = box.height / 2 - railHeight / 2 + (active + 0.5) * pitch;
+    const top = Math.min(Math.max(centre - card.offsetHeight / 2, CARD_GAP), box.height - CARD_GAP - card.offsetHeight);
+    card.style.top = `${Math.max(CARD_GAP, top)}px`;
   }, [active, box, pitch, railHeight]);
+
+  // Keyboard focus on a tick stays with its entry when the ticks merge differently (an arrival, the view's height):
+  // onto the tick that holds that entry now, or the nearest one when it went. Only while focus was on the rail.
+  const held = useRef<{ id: string; index: number; el: HTMLButtonElement } | null>(null);
+  useLayoutEffect(() => {
+    const was = held.current;
+    const nav = navRef.current;
+    if (!was || !nav) return;
+    const active = document.activeElement;
+    const lost = !was.el.isConnected && (active === null || active === document.body);
+    if (!lost && !nav.contains(active)) return;
+    const want = tickOf.get(was.id) ?? Math.min(ticks.length - 1, Math.floor((was.index * ticks.length) / Math.max(1, entries.length)));
+    const button = nav.querySelectorAll<HTMLButtonElement>(':scope > button')[want];
+    if (button && button !== active) button.focus({ preventScroll: true });
+  }, [ticks, tickOf, entries.length]);
 
   if (!box || ticks.length < 2) return null;
   const describe = (tick: Tick) => {
@@ -153,7 +191,9 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
     const from = focused ?? tabStop;
-    const to = { ArrowDown: from + 1, ArrowRight: from + 1, ArrowUp: from - 1, ArrowLeft: from - 1, Home: 0, End: ticks.length - 1 }[event.key];
+    // Plain Up and Down only: with Alt, Ctrl, Cmd or Shift held the key is the browser's or another control's.
+    const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const to = !plain ? undefined : event.key === 'ArrowDown' ? from + 1 : event.key === 'ArrowUp' ? from - 1 : undefined;
     if (to !== undefined) {
       event.preventDefault();
       event.stopPropagation();
@@ -174,8 +214,26 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
     onJump({ kind: 'message', messageId: id });
   };
   const first = shownTick?.entries[0] ?? null;
+  const focusOn = (index: number, el: HTMLButtonElement) => {
+    const id = ticks[index]!.entries[0]!.id;
+    held.current = { id, index: entries.findIndex((e) => e.id === id), el };
+    setFocused(index);
+    setStop(index);
+    setDismissed(false);
+  };
+  const blurFrom = (index: number, event: React.FocusEvent<HTMLButtonElement>) => {
+    setFocused((was) => (was === index ? null : was));
+    const to = event.relatedTarget as Node | null;
+    if (to && navRef.current?.contains(to)) return;
+    if (to) { held.current = null; return; }
+    // Focus went nowhere: the person clicked away, or a re-merge took this tick out (then the effect above moves it on).
+    const el = event.currentTarget;
+    requestAnimationFrame(() => { if (held.current?.el === el && el.isConnected && !navRef.current?.contains(document.activeElement)) held.current = null; });
+  };
   return (
-    <>
+    // Pinned to the scroller's top over its top padding (the margin takes the height back), so the rail's middle is
+    // the view's middle at every scroll; it draws nothing itself and takes no pointer.
+    <div className="ib-ticks-pin" data-thread-ticks-pin="" style={{ height: box.padTop, marginTop: -box.padTop }}>
       <div
         ref={navRef}
         role="toolbar"
@@ -184,13 +242,13 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
         className="ib-ticks"
         data-thread-ticks=""
         data-hot={active !== null ? '' : undefined}
-        style={{ top: box.top + box.height / 2, right: box.right, width: box.pad - TEXT_GAP }}
+        style={{ top: box.height / 2, left: `calc(100% + ${TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TEXT_GAP }}
         onPointerLeave={() => setPointer(null)}
         onKeyDown={onKeyDown}
       >
         {ticks.map((tick, index) => (
           <button
-            key={tick.entries[0]!.id}
+            key={index}
             type="button"
             tabIndex={index === tabStop ? 0 : -1}
             aria-label={tick.entries[0]!.title}
@@ -198,10 +256,10 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
             aria-current={index === current ? 'location' : undefined}
             data-current={index === current ? '' : undefined}
             data-shown={index === active ? '' : undefined}
-            style={{ height: pitch, paddingRight: tickInset }}
+            style={{ height: pitch, paddingRight: HIT_PAST }}
             onPointerEnter={() => { setPointer(index); setDismissed(false); }}
-            onFocus={() => { setFocused(index); setStop(index); setDismissed(false); }}
-            onBlur={() => setFocused((was) => (was === index ? null : was))}
+            onFocus={(event) => focusOn(index, event.currentTarget)}
+            onBlur={(event) => blurFrom(index, event)}
             onClick={() => jump(index)}
           >
             <i aria-hidden="true" style={{ width: tickLength(active === null ? null : Math.abs(index - active), longest) }} />
@@ -210,17 +268,17 @@ export function ThreadTickRail({ messages, bodyRef, onJump }: { messages: readon
       </div>
       <div hidden>
         {ticks.map((tick, index) => (
-          <span key={tick.entries[0]!.id} id={`${uid}-d${index}`}>{describe(tick)}</span>
+          <span key={index} id={`${uid}-d${index}`}>{describe(tick)}</span>
         ))}
       </div>
       {shownTick && first && (
-        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: box.right + tickInset + longest + CARD_GAP }}>
-          <div className="ib-tickcard-t">{first.title}</div>
-          {first.sub && <div className="ib-tickcard-s">{first.sub}</div>}
-          {first.carried && <div className="ib-tickcard-c">{first.carried}</div>}
+        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TEXT_GAP }}>
+          <div className="ib-tickcard-t" dir="auto">{first.title}</div>
+          {first.sub && <div className="ib-tickcard-s" dir="auto">{first.sub}</div>}
+          {first.carried && <div className="ib-tickcard-c" dir="auto">{first.carried}</div>}
           {shownTick.entries.length > 1 && <div className="ib-tickcard-c">{mergedWords(shownTick.entries.length)}</div>}
         </div>
       )}
-    </>
+    </div>
   );
 }

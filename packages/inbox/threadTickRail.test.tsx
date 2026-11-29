@@ -75,6 +75,8 @@ let savedFetch: typeof fetch;
 const restore: (() => void)[] = [];
 /** The observers the rail made, so a test can say an entry's top passed the reading line. */
 const watchers: { cb: IntersectionObserverCallback; seen: Set<Element> }[] = [];
+/** The thread view's height (its `clientHeight`). */
+let viewHeight = 600;
 
 function stub<T extends object>(target: T, key: string, descriptor: PropertyDescriptor) {
   const saved = Object.getOwnPropertyDescriptor(target, key);
@@ -96,7 +98,8 @@ beforeEach(() => {
   const isBody = (el: Element) => el.classList.contains('ib-pbody');
   const proto = HTMLElement.prototype;
   const clientHeight = Object.getOwnPropertyDescriptor(proto, 'clientHeight') ?? Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
-  stub(proto, 'clientHeight', { get(this: HTMLElement) { return isBody(this) ? 600 : (clientHeight?.get?.call(this) ?? 0); } });
+  viewHeight = 600;
+  stub(proto, 'clientHeight', { get(this: HTMLElement) { return isBody(this) ? viewHeight : (clientHeight?.get?.call(this) ?? 0); } });
   stub(proto, 'offsetParent', { get(this: HTMLElement) { return this.parentElement; } });
   stub(proto, 'clientWidth', { get(this: HTMLElement) { return this.classList.contains('ib-pane') || isBody(this) ? 1000 : 0; } });
   stub(proto, 'offsetWidth', { get(this: HTMLElement) { return this.classList.contains('ib-pane') || isBody(this) ? 1000 : 0; } });
@@ -217,7 +220,7 @@ test.skipIf(!hasDom)('"you are here" follows the entries whose tops passed the r
   expect(ticks(el).findIndex((t) => t.hasAttribute('aria-current'))).toBe(4);
 });
 
-test.skipIf(!hasDom)('one Tab stop: arrow keys, Home and End move between ticks and show each one\'s card; Escape hides it', async () => {
+test.skipIf(!hasDom)('one Tab stop: plain Up and Down move between ticks and show each one\'s card; Escape hides it; other keys pass through', async () => {
   const el = await render(edgeTls());
   expect(ticks(el).filter((t) => t.tabIndex === 0)).toHaveLength(1);
   const first = ticks(el).find((t) => t.tabIndex === 0)!;
@@ -226,27 +229,86 @@ test.skipIf(!hasDom)('one Tab stop: arrow keys, Home and End move between ticks 
   expect(document.activeElement).toBe(ticks(el)[1]);
   expect(ticks(el).filter((t) => t.tabIndex === 0)).toEqual([ticks(el)[1]!]);
   expect(card(el)[0]).toBe('Which CA should issue the new edge cert?');
-  key(document.activeElement!, 'End');
-  expect(document.activeElement).toBe(ticks(el)[5]);
-  key(document.activeElement!, 'ArrowDown');
-  expect(document.activeElement).toBe(ticks(el)[5]);
-  key(document.activeElement!, 'Home');
+  key(document.activeElement!, 'ArrowUp');
   expect(document.activeElement).toBe(ticks(el)[0]);
+  key(document.activeElement!, 'ArrowUp');
+  expect(document.activeElement).toBe(ticks(el)[0]);
+  // Not the rail's: Home, End, Left, Right, and an arrow with Alt, Ctrl, Cmd or Shift held (browser Back, selection).
+  const passes = (k: string, mods: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods });
+    act(() => void document.activeElement!.dispatchEvent(event));
+    return !event.defaultPrevented && document.activeElement === ticks(el)[0];
+  };
+  expect([passes('End'), passes('Home'), passes('ArrowRight'), passes('ArrowDown', { altKey: true }), passes('ArrowDown', { metaKey: true }), passes('ArrowDown', { ctrlKey: true }), passes('ArrowDown', { shiftKey: true })]).toEqual(Array(7).fill(true));
   key(document.activeElement!, 'Escape');
   expect(el.querySelector('[data-thread-tick-card]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a long thread: 60 entries keep a tick each; 200 merge neighbours, and a merged card says how many it stands for', async () => {
-  let el = await render(long(60));
-  expect(ticks(el)).toHaveLength(60);
+test.skipIf(!hasDom)('every tick lands on its message: a routine\'s run dividers get none', async () => {
+  const thread = edgeTls();
+  const run = (id: string, seq: number, n: number) => message(id, PERSON, seq, 'Check the edge cert expiry and report.', { scheduled_run: { scheduled_id: 'sch_1', name: 'edge nightly', run: n, due_at: '2026-11-28T02:00:00.000Z', by: 'schedule' } });
+  thread.messages.splice(1, 0, run('msg_R1', 2, 1));
+  thread.messages.splice(6, 0, run('msg_R2', 6, 2));
+  const el = await render(thread);
+  expect(ticks(el)).toHaveLength(6);
+  for (let i = 0; i < ticks(el).length; i++) {
+    act(() => ticks(el)[i]!.click());
+    await settle(30);
+    expect((document.activeElement as HTMLElement | null)?.hasAttribute('data-message-article')).toBe(true);
+    expect(ticks(el)[i]!.getAttribute('aria-current')).toBe('location');
+  }
+});
+
+test.skipIf(!hasDom)('another thread in the same pane starts a fresh rail: no Tab stop or accent tick carried over', async () => {
+  const el = await render(edgeTls());
+  act(() => tickOf(el, 'Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.').click());
+  await settle(30);
+  expect(ticks(el).findIndex((t) => t.tabIndex === 0)).toBe(3);
+  const other = long(8);
+  const moved = { ...other, thread_id: 'msg_B1', messages: other.messages.map((m) => ({ ...m, thread_id: 'msg_B1' })) };
+  act(() => root!.render(
+    <div className="pn-inbox">
+      <ThreadPane thread={moved} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+    </div>,
+  ));
+  await settle();
+  await settle();
+  expect(ticks(el)).toHaveLength(8);
+  expect(ticks(el).findIndex((t) => t.tabIndex === 0)).toBe(0);
+  expect(ticks(el).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(0);
+});
+
+test.skipIf(!hasDom)('keyboard focus stays with its entry when the ticks merge differently', async () => {
+  const el = await render(long(60));
+  // 60 entries in 24 ticks: the 21st starts at the 51st entry.
+  expect(ticks(el)).toHaveLength(24);
+  act(() => tickOf(el, 'Instruction 51: check batch 51.').focus());
+  // The view gets short: 118 px of rail holds 14 ticks 8 px apart; the 21st tick is gone, and the 12th
+  // (entries 48 to 51) now holds the 51st entry.
+  viewHeight = 150;
+  act(() => void window.dispatchEvent(new Event('resize')));
+  await settle();
+  expect(ticks(el)).toHaveLength(14);
+  expect(document.activeElement).toBe(ticks(el)[11]);
+  expect(ticks(el)[11]!.getAttribute('aria-label')).toBe('Instruction 48: check batch 48.');
+});
+
+test.skipIf(!hasDom)('a long thread: never more than 24 ticks, 12 px apart; neighbours merge, and a merged card says how many it stands for', async () => {
+  let el = await render(long(20));
+  expect(ticks(el)).toHaveLength(20);
   act(() => root!.unmount());
   host!.remove();
-  // 600 px less 16 at each end holds 71 ticks 8 px apart.
+  el = await render(long(60));
+  expect(ticks(el)).toHaveLength(24);
+  expect(ticks(el)[0]!.style.height).toBe('12px');
+  act(() => root!.unmount());
+  host!.remove();
+  // 200 in 24 ticks: eight or nine each.
   el = await render(long(200));
-  expect(ticks(el)).toHaveLength(71);
+  expect(ticks(el)).toHaveLength(24);
   hover(ticks(el)[0]!);
-  expect(card(el)).toEqual(['Instruction 1: check batch 1.', 'Batch 1 is fine.', 'First of 2 messages here']);
-  expect(described(el, ticks(el)[0]!)).toBe('Batch 1 is fine. First of 2 messages here');
+  expect(card(el)).toEqual(['Instruction 1: check batch 1.', 'Batch 1 is fine.', 'First of 8 messages here']);
+  expect(described(el, ticks(el)[0]!)).toBe('Batch 1 is fine. First of 8 messages here');
   // Its jump goes to the first message it stands for.
   act(() => ticks(el)[0]!.click());
   await settle(30);

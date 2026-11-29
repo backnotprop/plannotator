@@ -2,9 +2,12 @@
  * The thread's tick rail (parts/ThreadTickRail.tsx), its words and its sizes, without the DOM.
  *
  * One entry per message the person sent (a reply or a New message, never one of the Inbox's notes) and per agent
- * message that carries a question or an action item; nothing else. Each entry has the lines of its one card: what
- * was said, up to three muted lines under it, and a last line only when the message carried something.
+ * message that carries a question or an action item, and only for messages the thread draws as a message a jump
+ * can land on (`drawn`, thread/drawnMessages.ts); nothing else. Each entry has the lines of its one card: what was
+ * said, up to three muted lines under it, and a last line only when there is something to name: on an agent's
+ * card what its message carried, on the person's what the agent's next reply carried (that reply's files).
  */
+import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
@@ -37,30 +40,26 @@ function plainLine(line: string): string {
     .trim();
 }
 
-/** The lines of a body's prose, without its `:::` blocks (questions, actions, runs). */
-function proseLines(body: string): string[] {
-  const kept: string[] = [];
+/** The first line of a person's own words: the store's lines around them (`replyWords`), `:::` blocks, code and tables out. */
+function firstLine(body: string): string {
+  let fence: string | null = null;
   let inBlock = false;
-  for (const raw of body.split('\n')) {
+  for (const raw of replyWords(body).split('\n')) {
     const line = raw.trim();
+    if (fence !== null) { if (line.startsWith(fence)) fence = null; continue; }
+    const open = /^(`{3,}|~{3,})/.exec(line);
+    if (open) { fence = open[1]!; continue; }
     if (/^:::\S/.test(line)) { inBlock = true; continue; }
     if (inBlock) { if (line === ':::') inBlock = false; continue; }
+    if (line.startsWith('|')) continue;
     const plain = plainLine(line);
-    if (plain) kept.push(plain);
-  }
-  return kept;
-}
-
-/** The store's line for picks sent with a reply ("Answered 1 question."): never what the card says. */
-const ANSWERED = /^Answered \d+ questions?\.\s*/;
-
-function firstWords(body: string): string {
-  for (const line of proseLines(body)) {
-    const rest = line.replace(ANSWERED, '').trim();
-    if (rest) return rest;
+    if (plain) return plain;
   }
   return '';
 }
+
+/** How much of the agent's next reply a person's card keeps: its three visible lines and a little more, cut at a word. */
+const REPLY_CHARS = 180;
 
 /** What a message carried: its files, its questions past the first, its action items (past the first on an action's own card). */
 function carriedBy(message: InboxMessageWire | undefined, isAction = false): string | null {
@@ -99,27 +98,56 @@ export function actionWords(action: InboxQuestion): string {
 
 const quoted = (prompts: string[]) => prompts.map((p) => `“${plainLine(p)}”`).join(', ');
 
-export function threadTickEntries(messages: readonly InboxMessageWire[]): TickEntry[] {
-  const asked = messages.flatMap((m) => m.questions ?? []);
-  return messages.flatMap<TickEntry>((message, index) => {
-    if (isInboxNote(message)) return [];
+/** A message with no words of its own (only files, or only a picture): its files' names, as its folded line says them. */
+const filesOf = (message: InboxMessageWire) => (message.attachments ?? []).map((file) => file.name).join(', ');
+
+/**
+ * The rail's entries, in thread order. `drawn` says which messages the thread draws as a message a jump lands on
+ * (thread/drawnMessages.ts); the others get no tick. One pass each way: no entry reads the whole thread again.
+ */
+export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: (message: InboxMessageWire) => boolean = () => true): TickEntry[] {
+  // The picks each reply sent, by reply.
+  const sentBy = new Map<string, InboxQuestion[]>();
+  for (const m of messages) {
+    for (const q of m.questions ?? []) {
+      if (!q.sent_reply_id || !q.answer) continue;
+      const list = sentBy.get(q.sent_reply_id);
+      if (list) list.push(q);
+      else sentBy.set(q.sent_reply_id, [q]);
+    }
+  }
+  // The agent's next message after each one (read from the end).
+  const nextAgent: (InboxMessageWire | undefined)[] = new Array(messages.length);
+  let after: InboxMessageWire | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    nextAgent[i] = after;
+    if (messages[i]!.author.kind === 'agent') after = messages[i];
+  }
+  const entries: TickEntry[] = [];
+  messages.forEach((message, index) => {
+    if (isInboxNote(message) || !drawn(message)) return;
     if (message.author.kind === 'person') {
-      // A reply that sent picks: the pick and which question, never the store's "Answered 1 question.".
-      const picks = asked.filter((q) => q.sent_reply_id === message.id && q.answer);
+      const typed = skillReactionText(message) ?? firstLine(message.body);
+      // A reply that sent picks: what the person typed first, else the pick; which question on the muted line, and the
+      // pick there too when words lead. Never the store's "Answered 1 question.".
+      const picks = sentBy.get(message.id) ?? [];
       if (picks.length > 0) {
-        const prompts = picks.map((q) => q.prompt);
-        return [{ id: message.id, title: picks.map((q) => pickWords(q.answer!)).join(' · '), sub: `${picks.length === 1 ? 'Your pick for' : 'Your picks for'} ${quoted(prompts)}`, carried: null }];
+        const pickLine = picks.map((q) => pickWords(q.answer!)).join(' · ');
+        const which = `${picks.length === 1 ? 'Your pick for' : 'Your picks for'} ${quoted(picks.map((q) => q.prompt))}`;
+        entries.push({ id: message.id, title: typed || pickLine, sub: typed ? `${which}: ${pickLine}` : which, carried: null });
+        return;
       }
-      const next = messages.slice(index + 1).find((m) => m.author.kind === 'agent' && !isInboxNote(m));
-      const reply = next ? proseLines(next.body).join(' ') || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
-      return [{ id: message.id, title: firstWords(message.body), sub: reply || null, carried: carriedBy(next) }];
+      const next = nextAgent[index];
+      const reply = next ? firstWords(next.body, REPLY_CHARS) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
+      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', sub: reply || null, carried: carriedBy(next) });
+      return;
     }
     const question = message.questions?.[0];
-    if (question) return [{ id: message.id, title: plainLine(question.prompt), sub: questionWords(question), carried: carriedBy(message) }];
+    if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), sub: questionWords(question), carried: carriedBy(message) }); return; }
     const action = message.actions?.[0];
-    if (action) return [{ id: message.id, title: plainLine(action.prompt), sub: actionWords(action), carried: carriedBy(message, true) }];
-    return [];
+    if (action) entries.push({ id: message.id, title: plainLine(action.prompt), sub: actionWords(action), carried: carriedBy(message, true) });
   });
+  return entries;
 }
 
 /** A merged tick's count line: it stands for `n` entries and its card shows the first. */
@@ -128,14 +156,19 @@ export const mergedWords = (n: number) => `First of ${n} messages here`;
 /** The rail's spacing: 12 px a tick while they fit, closer down to 8 px, then neighbours merge. */
 export const TICK_PITCH = 12;
 export const TICK_PITCH_MIN = 8;
+/** The most ticks a rail draws (the owner, on 94 ticks the pane's full height: "That's way too long."). */
+export const TICK_MAX = 24;
 
 /**
- * How the rail lays out `n` entries in `room` px of height: one tick each while they fit at TICK_PITCH_MIN or more
- * apart; beyond that `slots` ticks, each merging an even share of neighbours (200 in 90 ticks: two or three each).
+ * How the rail lays out `n` entries in `room` px of height: one tick each up to TICK_MAX, 12 px apart (at most
+ * about 280 px tall, centred like a short thread's); past TICK_MAX, TICK_MAX ticks, each merging an even share of
+ * neighbours (200 in 24: eight or nine each). A view too short for that moves them closer, down to 8 px, then
+ * merges further.
  */
 export function railLayout(n: number, room: number): { pitch: number; slots: number } {
-  if (n * TICK_PITCH <= room) return { pitch: TICK_PITCH, slots: n };
-  if (n * TICK_PITCH_MIN <= room) return { pitch: room / n, slots: n };
+  const want = Math.min(n, TICK_MAX);
+  if (want * TICK_PITCH <= room) return { pitch: TICK_PITCH, slots: want };
+  if (want * TICK_PITCH_MIN <= room) return { pitch: room / want, slots: want };
   return { pitch: TICK_PITCH_MIN, slots: Math.max(1, Math.floor(room / TICK_PITCH_MIN)) };
 }
 
