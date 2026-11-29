@@ -4,9 +4,11 @@ import { createRoot } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { NativeDiagramBlockContext } from '@plannotator/ui/components/diagram/nativeDiagramEnabled';
 import { INBOX_FILE_SOURCE, InboxFileSourceProvider } from '../fileSource';
-import { InlineDiagrams } from './InlineDiagrams';
 
-test.skipIf(typeof document === 'undefined')('an unavailable native chunk leaves the thread draft mounted and displays the source', async () => {
+const hasDom = typeof document !== 'undefined';
+const { InlineDiagrams } = (hasDom ? await import('./InlineDiagrams') : {}) as typeof import('./InlineDiagrams');
+
+test.skipIf(!hasDom)('an unavailable native chunk leaves the thread draft mounted and displays the source', async () => {
   const attachment: InboxAttachmentState = {
     id: 'diagram', name: 'worker.diagram.json', path: '/work/worker.diagram.json', kind: 'plannotator-diagram',
     message_id: 'sender', sent_sha256: 'a'.repeat(64), named_path: null, size: 40, sent_at: '', sent_mtime: '',

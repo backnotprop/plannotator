@@ -1026,3 +1026,4 @@ packages/inbox/heldTakeBack.test.tsx
 packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
+packages/inbox/components/InlineDiagrams.test.tsx

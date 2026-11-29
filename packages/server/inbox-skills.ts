@@ -26,9 +26,8 @@ import { INBOX_BUILTIN_SKILL_ROOT, INBOX_REVIEW_SKILLS } from "@plannotator/core
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DIAGRAM_SKILL } from "@plannotator/core/diagram-skill";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
-import { composeInboxSkillsBlock, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
+import { composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry, SkillExportContent } from "@plannotator/core/skill-references-render";
 import { listReferenceSkills, readReferenceSkillContent, type ReferenceSkillContent } from "./review-skill-loader";
