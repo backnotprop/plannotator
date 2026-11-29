@@ -30,6 +30,7 @@ import {
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import { artifactKey, htmlArtifactName, threadArtifacts, type Artifact, type FileArtifact, type GuideArtifact, type HtmlArtifact } from '../artifacts';
 import { formatBytes } from '../format';
+import { inboxUrl } from '../inboxUrl';
 import { splitPullThreadDetails } from '../pulls/threadDetails';
 import { withoutElementDetails } from '../replyFeedback';
 import { sentActionsOf } from '../thread/sentActions';
@@ -377,7 +378,7 @@ function classifyFileArtifact(artifact: FileArtifact): { category: TopicArtifact
 
 function isSafeImageSrc(src: string | undefined): boolean {
   if (!src) return false;
-  return src.startsWith('data:image/') || src.startsWith('/api/inbox/') || src.startsWith('blob:');
+  return src.startsWith('data:image/') || src.startsWith(inboxUrl('/')) || src.startsWith('blob:');
 }
 
 export interface TopicArtifactRefInput {
