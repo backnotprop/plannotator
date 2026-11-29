@@ -376,6 +376,7 @@ export function createInboxCodexWake(options: {
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   /** A thread T3 Code runs: how its items go into the T3 thread (inbox-t3-local.ts). Without it they wait in the Inbox. */
   t3?: T3Local;
   /** Where to look for a Codex CLI besides PATH. Default: the ChatGPT and Codex apps' own (macOS), never under the test sandbox. */
@@ -798,6 +799,10 @@ export function createInboxCodexWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = `${store.deliveryIdOf(item, session)}.${session}`;
         pendingKeys.add(key);
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
         if (dead.has(session) || claimed.has(key)) continue;
         work.push({ item, session });
       }

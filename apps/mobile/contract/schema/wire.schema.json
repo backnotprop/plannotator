@@ -1411,6 +1411,9 @@
             }
           ]
         },
+        "standalone": {
+          "type": "boolean"
+        },
         "made_read": {
           "type": "boolean"
         },
@@ -1700,6 +1703,9 @@
         },
         "session": {
           "type": "string"
+        },
+        "machine": {
+          "type": "string"
         }
       },
       "required": [
@@ -1769,7 +1775,18 @@
                 }
               ]
             },
+            "inner": {
+              "$ref": "#/$defs/InboxLaunchInner"
+            },
             "rex": {
+              "type": "boolean",
+              "const": true
+            },
+            "t3": {
+              "type": "boolean",
+              "const": true
+            },
+            "adopted": {
               "type": "boolean",
               "const": true
             }
@@ -1789,6 +1806,13 @@
               "type": "null"
             }
           ]
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "oh-my-pi"
+          ],
+          "x-open": true
         },
         "label": {
           "type": "string"
@@ -1851,6 +1875,10 @@
             "working"
           ],
           "x-open": true
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         },
         "waiting": {
           "type": "number"
@@ -2160,6 +2188,50 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
     },
+    "InboxAnsweredInReply": {
+      "type": "object",
+      "properties": {
+        "reply_id": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id",
+        "quote",
+        "message_id",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAnsweredInReplyRequest": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxAttachment": {
       "type": "object",
       "properties": {
@@ -2461,6 +2533,12 @@
                   "type": "null"
                 }
               ]
+            },
+            "machine": {
+              "type": "string"
+            },
+            "machine_name": {
+              "type": "string"
             }
           },
           "required": [
@@ -2683,8 +2761,19 @@
         "label": {
           "type": "string"
         },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "oh-my-pi"
+          ],
+          "x-open": true
+        },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2747,6 +2836,7 @@
         "ended",
         "handed",
         "idle",
+        "inbox_off",
         "next_turn",
         "reads",
         "sending_now",
@@ -3623,6 +3713,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchInner": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "agent"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3685,7 +3796,13 @@
         "effort": {
           "type": "string"
         },
+        "inner": {
+          "$ref": "#/$defs/InboxLaunchInner"
+        },
         "primary_agent": {
+          "type": "string"
+        },
+        "adopted_session": {
           "type": "string"
         },
         "error": {
@@ -3706,6 +3823,9 @@
         },
         "rex": {
           "$ref": "#/$defs/InboxLaunchRex"
+        },
+        "t3": {
+          "$ref": "#/$defs/InboxLaunchT3"
         }
       },
       "required": [
@@ -3751,6 +3871,35 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchT3": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "no_model",
+            "project"
+          ],
+          "x-open": true
+        },
+        "declined": {
+          "type": "string"
+        },
+        "declined_effort": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxListGroupId": {
       "type": "string",
       "enum": [
@@ -3762,6 +3911,7 @@
         "sent",
         "snoozed",
         "stopped",
+        "tagged",
         "waiting"
       ],
       "x-open": true,
@@ -3897,6 +4047,53 @@
         "pulls": {
           "$ref": "#/$defs/InboxThreadPullsSummary"
         },
+        "grid_seen": {
+          "type": "object",
+          "properties": {
+            "through": {
+              "type": "number"
+            },
+            "at": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "through",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "steps_progress": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "doing": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done",
+            "total",
+            "doing",
+            "at"
+          ],
+          "additionalProperties": true
+        },
         "hide_pulls": {
           "type": "array",
           "items": {
@@ -4024,6 +4221,10 @@
               "type": "null"
             }
           ]
+        },
+        "scheduled_running": {
+          "type": "boolean",
+          "const": true
         },
         "combining": {
           "type": "boolean",
@@ -4426,6 +4627,27 @@
             "type": "string"
           }
         },
+        "ship_note": {
+          "type": "object",
+          "properties": {
+            "ship": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "stop",
+                "watch"
+              ],
+              "x-open": true
+            }
+          },
+          "required": [
+            "ship",
+            "kind"
+          ],
+          "additionalProperties": true
+        },
         "moved_note": {
           "anyOf": [
             {
@@ -4437,6 +4659,12 @@
           ]
         },
         "reopened": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_marked": {
           "type": "array",
           "items": {
             "type": "string"
@@ -4757,6 +4985,12 @@
             "type": "string"
           }
         },
+        "answered_in_reply": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAnsweredInReplyRequest"
+          }
+        },
         "action_report": {
           "type": "array",
           "items": {
@@ -5040,6 +5274,9 @@
               "type": "null"
             }
           ]
+        },
+        "skill_reaction": {
+          "$ref": "#/$defs/InboxSkillReaction"
         }
       },
       "required": [
@@ -5422,6 +5659,16 @@
             }
           ]
         },
+        "answered_in_reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxAnsweredInReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "set_aside_at": {
           "anyOf": [
             {
@@ -5736,6 +5983,7 @@
     "InboxQuestionState": {
       "type": "string",
       "enum": [
+        "answered_in_reply",
         "closed",
         "open",
         "picked",
@@ -5797,6 +6045,9 @@
           "type": "string"
         },
         "label": {
+          "type": "string"
+        },
+        "skill": {
           "type": "string"
         }
       },
@@ -6007,10 +6258,10 @@
             "pi": {
               "type": "number"
             },
-            "opencode": {
+            "oh-my-pi": {
               "type": "number"
             },
-            "oh-my-pi": {
+            "opencode": {
               "type": "number"
             }
           },
@@ -6311,6 +6562,10 @@
         "another_session": {
           "type": "boolean"
         },
+        "script": {
+          "type": "boolean",
+          "const": true
+        },
         "asking": {
           "type": "object",
           "properties": {
@@ -6556,6 +6811,10 @@
           "type": "boolean",
           "const": true
         },
+        "no_retry": {
+          "type": "boolean",
+          "const": true
+        },
         "home_folder": {
           "type": "boolean",
           "const": true
@@ -6759,6 +7018,38 @@
             "line"
           ],
           "additionalProperties": true
+        },
+        "t3": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "why": {
+              "type": "string",
+              "enum": [
+                "no_model",
+                "project"
+              ],
+              "x-open": true
+            },
+            "declined": {
+              "type": "string"
+            },
+            "declined_effort": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -6934,6 +7225,7 @@
         "quiet",
         "sent",
         "stopped",
+        "tagged",
         "waiting"
       ],
       "x-open": true,
@@ -6998,6 +7290,23 @@
         "owner",
         "wakes",
         "delivered_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxSkillReaction": {
+      "type": "object",
+      "properties": {
+        "emoji": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "emoji",
+        "skill"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -7125,6 +7434,9 @@
         },
         "handed_away": {
           "type": "boolean"
+        },
+        "machine": {
+          "type": "string"
         }
       },
       "required": [
@@ -7377,11 +7689,83 @@
             "state"
           ],
           "additionalProperties": true
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxThreadPullsSummaryItem"
+          }
         }
       },
       "required": [
         "count",
         "headline"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-thread-pulls.ts"
+    },
+    "InboxThreadPullsSummaryItem": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/InboxThreadPullState"
+        },
+        "added_at": {
+          "type": "string"
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checks": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "failing",
+                "passing",
+                "running"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "approved",
+                "changes_requested",
+                "review_required"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "state",
+        "added_at",
+        "read_at",
+        "checks",
+        "review"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-thread-pulls.ts"
@@ -7499,6 +7883,169 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "LinkThroughPairView": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": true
+        },
+        "c": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": true
+        },
+        "status": {
+          "$ref": "#/$defs/LinkThroughStatus"
+        },
+        "waiting_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "c",
+        "status",
+        "waiting_for",
+        "why"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-link-through.ts"
+    },
+    "LinkThroughRowView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "via": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": true
+        },
+        "status": {
+          "$ref": "#/$defs/LinkThroughStatus"
+        },
+        "waiting_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "via",
+        "status",
+        "waiting_for",
+        "why"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-link-through.ts"
+    },
+    "LinkThroughStatus": {
+      "type": "string",
+      "enum": [
+        "failed",
+        "idle",
+        "linking",
+        "waiting"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/inbox-link-through.ts"
+    },
+    "LinkThroughView": {
+      "type": "object",
+      "properties": {
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkThroughPairView"
+          }
+        },
+        "through": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkThroughRowView"
+          }
+        }
+      },
+      "required": [
+        "pairs",
+        "through"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-link-through.ts"
     },
     "ListModel": {
       "type": "object",
@@ -7835,6 +8382,9 @@
         "waiting": {
           "type": "number"
         },
+        "drafts_held": {
+          "type": "number"
+        },
         "list_cursor": {
           "anyOf": [
             {
@@ -7879,6 +8429,12 @@
               "type": "null"
             }
           ]
+        },
+        "clock_ms": {
+          "type": "integer"
+        },
+        "link_through": {
+          "$ref": "#/$defs/LinkThroughView"
         }
       },
       "required": [
@@ -8001,6 +8557,29 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewed": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "viewed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "viewed"
+              ],
+              "additionalProperties": true
             },
             {
               "type": "null"
