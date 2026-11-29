@@ -152,6 +152,10 @@ async function render(thread: InboxThread) {
 
 const ticks = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('[data-thread-ticks] > button')];
 const card = (el: HTMLElement) => [...(el.querySelector('[data-thread-tick-card]')?.children ?? [])].map((line) => line.textContent);
+/** The card's marks: which of the Inbox's icons, its name for a reader, and (on the first line) the state it is drawn in. */
+const marks = (el: HTMLElement) => [...(el.querySelector('[data-thread-tick-card]')?.querySelectorAll<HTMLElement>('[role="img"]') ?? [])].map((m) => ({
+  icon: m.querySelector('svg')?.getAttribute('data-icon'), name: m.getAttribute('aria-label'), ...(m.dataset.state ? { state: m.dataset.state } : {}),
+}));
 const described = (el: HTMLElement, tick: HTMLButtonElement) => el.ownerDocument.getElementById(tick.getAttribute('aria-describedby')!)?.textContent;
 const tickOf = (el: HTMLElement, name: string) => ticks(el).find((t) => t.getAttribute('aria-label') === name)!;
 const key = (target: Element, k: string) => act(() => void target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
@@ -170,19 +174,24 @@ test.skipIf(!hasDom)('a tick per entry, named by its first line; the card under 
     'Tell the fern-api customers before the cutover?',
   ]);
   // The person's message: how the agent's next reply starts, and the file that reply carried.
+  // The person's message: how the agent's next reply starts, and that it carried one question (the row badge's mark and 1).
   hover(tickOf(el, 'Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.'));
-  expect(card(el)).toEqual(['Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.', 'One more call on the fallback.']);
+  expect(card(el)).toEqual(['Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.', 'One more call on the fallback.', '1']);
+  expect(marks(el)).toEqual([{ icon: 'questionBubble', name: '1 question' }]);
   hover(tickOf(el, 'Go ahead. It has to be live by Saturday noon.'));
-  expect(card(el)).toEqual(['Go ahead. It has to be live by Saturday noon.', 'Before I issue it, one call.']);
+  expect(card(el)).toEqual(['Go ahead. It has to be live by Saturday noon.', 'Before I issue it, one call.', '1']);
   // The reply that sent a pick: the pick and which question, never "Answered 1 question.".
   hover(tickOf(el, 'Let’s Encrypt'));
   expect(card(el)).toEqual(['Let’s Encrypt', 'Your pick for “Which CA should issue the new edge cert?”']);
-  // A question answered, and the one still open.
+  expect(marks(el)).toEqual([]);
+  // A question answered: the muted question mark and the pick in words; the one still open: the mark alone, no "Open".
   hover(tickOf(el, 'Which CA should issue the new edge cert?'));
   expect(card(el)).toEqual(['Which CA should issue the new edge cert?', 'You picked: Let’s Encrypt']);
+  expect(marks(el)).toEqual([{ icon: 'questionBubble', name: 'Question', state: 'settled' }]);
   hover(tickOf(el, 'Tell the fern-api customers before the cutover?'));
-  expect(card(el)).toEqual(['Tell the fern-api customers before the cutover?', 'Open']);
-  // Ticks grow inward around the one under the pointer: 16 on it, then 12, 9, 7, the rest at 6.
+  expect(card(el)).toEqual(['Tell the fern-api customers before the cutover?']);
+  expect(marks(el)).toEqual([{ icon: 'questionBubble', name: 'Question', state: 'open' }]);
+  expect(described(el, tickOf(el, 'Tell the fern-api customers before the cutover?'))).toBe('Open question');  // Ticks grow inward around the one under the pointer: 16 on it, then 12, 9, 7, the rest at 6.
   expect(ticks(el).map((t) => (t.firstElementChild as HTMLElement).style.width)).toEqual(['6px', '6px', '7px', '9px', '12px', '16px']);
   // A reader hears the same lines on focus; the card goes when the pointer leaves the rail.
   expect(described(el, tickOf(el, 'Let’s Encrypt'))).toBe('Your pick for “Which CA should issue the new edge cert?”');
@@ -334,8 +343,10 @@ test.skipIf(!hasDom)('a long thread: never more than 24 ticks, 12 px apart; neig
   el = await render(long(200));
   expect(ticks(el)).toHaveLength(24);
   hover(ticks(el)[0]!);
-  expect(card(el)).toEqual(['Instruction 1: check batch 1.', 'Batch 1 is fine.', 'First of 8 messages here']);
-  expect(described(el, ticks(el)[0]!)).toBe('Batch 1 is fine. First of 8 messages here');
+  // The card says "+7" at the end of its last line; a reader hears "7 more messages".
+  expect(card(el)).toEqual(['Instruction 1: check batch 1.', 'Batch 1 is fine.', '+7']);
+  expect(el.querySelector('[data-thread-tick-card] .ib-tickcard-more')!.getAttribute('aria-label')).toBe('7 more messages');
+  expect(described(el, ticks(el)[0]!)).toBe('Batch 1 is fine. 7 more messages');
   // Its jump goes to the first message it stands for.
   act(() => ticks(el)[0]!.click());
   await settle(30);

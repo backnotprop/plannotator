@@ -3,24 +3,46 @@
  *
  * One entry per message the person sent (a reply or a New message, never one of the Inbox's notes) and per agent
  * message that carries a question or an action item, and only for messages the thread draws as a message a jump
- * can land on (`drawn`, thread/drawnMessages.ts); nothing else. Each entry has the lines of its one card: what was
- * said, up to three muted lines under it, and a last line only when there is something to name: on an agent's
- * card what its message carried, on the person's what the agent's next reply carried (that reply's files).
+ * can land on (`drawn`, thread/drawnMessages.ts); nothing else. Each entry has its one card as data: what was said,
+ * an agent's question or action item as a mark (kind and state; the card draws the Inbox's icons), muted words only
+ * where the mark cannot say it, and what was carried as counts and file names (on an agent's card its message's, on
+ * the person's the agent's next reply's). Words for every mark are built only for the screen reader's description.
  */
 import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
 
+/**
+ * An agent entry's kind and state, drawn as the Inbox's own marks in front of its first line (the owner, on the
+ * card's words: "for the agent messages you would show like the question / action item icons and only use words
+ * when absolutely necessary"): `open` in the waiting colour, `done` an action item's ticked box, `settled` muted.
+ */
+export type TickMark = { kind: 'question' | 'action'; state: 'open' | 'done' | 'settled' };
+
+/** What a message carried, as data: the card draws the counts as the row badges' marks, then the files' names. */
+export interface Carried {
+  files: string[];
+  questions: number;
+  actions: number;
+}
+
 export interface TickEntry {
   /** The message the tick jumps to. */
   id: string;
   /** The card's first line and the tick's name: what was said. */
   title: string;
-  /** Muted, up to three lines: how the agent's next reply starts, a question's state, which question a pick answered. */
+  /** An agent's question or action item: its mark. Null on the person's own messages. */
+  mark: TickMark | null;
+  /**
+   * Muted words a person reads, up to three lines, only where the mark cannot say it: how the agent's next reply
+   * starts, which question a pick answered, a pick, or the one state word a muted mark leaves unclear.
+   */
   sub: string | null;
-  /** Muted, one line, only when the message carried something: its files, its action items. */
-  carried: string | null;
+  /** A screen reader's words for the mark's state ("Open question", "Action item, done"); null without a mark. */
+  said: string | null;
+  /** Only when the message carried something: its files, its questions, its action items. */
+  carried: Carried | null;
 }
 
 /** One tick on the rail: one entry, or on a thread too long for the rail, neighbours merged (`entries`, in order). */
@@ -61,18 +83,48 @@ function firstLine(body: string): string {
 /** How much of the agent's next reply a person's card keeps: its three visible lines and a little more, cut at a word. */
 const REPLY_CHARS = 180;
 
-/** What a message carried: its files, its questions past the first, its action items (past the first on an action's own card). */
-function carriedBy(message: InboxMessageWire | undefined, isAction = false): string | null {
+/**
+ * What a message carried: its files, its questions, its action items. On an agent's own card its own kind counts
+ * only past the first (the card is that one); on the person's card (`own` null) every one the reply carried counts.
+ */
+function carriedBy(message: InboxMessageWire | undefined, own: 'question' | 'action' | null = null): Carried | null {
   if (!message) return null;
-  const parts = (message.attachments ?? []).map((a) => a.name);
-  const questions = message.questions?.length ?? 0;
-  if (questions > 1) parts.push(plural(questions, 'question'));
-  const actions = message.actions?.length ?? 0;
-  if (actions > (isAction ? 1 : 0)) parts.push(plural(actions, 'action item'));
-  return parts.length > 0 ? parts.join(' · ') : null;
+  const files = (message.attachments ?? []).map((a) => a.name);
+  const q = message.questions?.length ?? 0;
+  const a = message.actions?.length ?? 0;
+  const questions = q > (own === 'question' ? 1 : 0) ? q : 0;
+  const actions = a > (own === 'action' ? 1 : 0) ? a : 0;
+  return files.length > 0 || questions > 0 || actions > 0 ? { files, questions, actions } : null;
 }
 
-/** A question's state, as its card would say it: open, or the pick. */
+/** The carried line in words, for a screen reader: "2 questions · 1 action item · rollout-plan.md". */
+export function carriedWords(c: Carried): string {
+  const parts: string[] = [];
+  if (c.questions > 0) parts.push(plural(c.questions, 'question'));
+  if (c.actions > 0) parts.push(plural(c.actions, 'action item'));
+  return [...parts, ...c.files].join(' · ');
+}
+
+/** A question's mark and the words a person still reads under it: the pick, or the one word its muted mark leaves unclear. */
+function questionCard(q: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
+  const words = questionWords(q);
+  const open = q.state === 'open' || q.state === 'picked';
+  // Closed with nothing more to say: the muted mark alone says it.
+  const sub = open || words === 'Closed' ? null : words;
+  return { mark: { kind: 'question', state: open ? 'open' : 'settled' }, sub, said: open ? 'Open question' : `Question, ${lowerFirst(words)}` };
+}
+
+/** An action item's mark and the one word a person still reads where its mark cannot say it. */
+function actionCard(action: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
+  const words = actionWords(action);
+  if (words === 'Open') return { mark: { kind: 'action', state: 'open' }, sub: null, said: 'Open action item' };
+  if (words === 'Done') return { mark: { kind: 'action', state: 'done' }, sub: null, said: 'Action item, done' };
+  return { mark: { kind: 'action', state: 'settled' }, sub: words === 'Closed' ? null : words, said: `Action item, ${lowerFirst(words)}` };
+}
+
+const lowerFirst = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
+
+/** A question's state in words (the rail's screen-reader text): open, or the pick. */
 export function questionWords(q: InboxQuestion): string {
   if (q.state === 'open' || q.state === 'picked') return 'Open';
   if (q.state === 'superseded') return 'Replaced';
@@ -134,24 +186,25 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
       if (picks.length > 0) {
         const pickLine = picks.map((q) => pickWords(q.answer!)).join(' · ');
         const which = `${picks.length === 1 ? 'Your pick for' : 'Your picks for'} ${quoted(picks.map((q) => q.prompt))}`;
-        entries.push({ id: message.id, title: typed || pickLine, sub: typed ? `${which}: ${pickLine}` : which, carried: null });
+        entries.push({ id: message.id, title: typed || pickLine, mark: null, sub: typed ? `${which}: ${pickLine}` : which, said: null, carried: null });
         return;
       }
       const next = nextAgent[index];
       const reply = next ? firstWords(next.body, REPLY_CHARS, REPLY_CHARS * 2) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
-      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', sub: reply || null, carried: carriedBy(next) });
+      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
       return;
     }
     const question = message.questions?.[0];
-    if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), sub: questionWords(question), carried: carriedBy(message) }); return; }
+    if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), ...questionCard(question), carried: carriedBy(message, 'question') }); return; }
     const action = message.actions?.[0];
-    if (action) entries.push({ id: message.id, title: plainLine(action.prompt), sub: actionWords(action), carried: carriedBy(message, true) });
+    if (action) entries.push({ id: message.id, title: plainLine(action.prompt), ...actionCard(action), carried: carriedBy(message, 'action') });
   });
   return entries;
 }
 
-/** A merged tick's count line: it stands for `n` entries and its card shows the first. */
-export const mergedWords = (n: number) => `First of ${n} messages here`;
+/** A merged tick of `n` entries (its card shows the first): "+7" at the end of the card's last line, and its words. */
+export const mergedMark = (n: number) => `+${n - 1}`;
+export const mergedWords = (n: number) => (n === 2 ? '1 more message' : `${n - 1} more messages`);
 
 /** The rail's spacing: 12 px a tick while they fit, closer down to 8 px, then neighbours merge. */
 export const TICK_PITCH = 12;

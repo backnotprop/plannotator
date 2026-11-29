@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { drawnMessages } from './drawnMessages';
-import { mergeTicks, railLayout, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
+import { carriedWords, mergedMark, mergedWords, mergeTicks, railLayout, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
 
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -41,22 +41,41 @@ test('a tick for each message the person sent and each agent message with a ques
 test("each card's lines: the person's first line and how the agent's reply starts, a question open or picked, a pick and its question, an action item's state", () => {
   const byId = Object.fromEntries(threadTickEntries(THREAD).map((e) => [e.id, e])) as Record<string, TickEntry>;
   // The person's message: their first line; under it how the agent's next reply starts (no Markdown), and what it carried.
-  expect(byId.msg_p1).toEqual({ id: 'msg_p1', title: 'Go ahead.', sub: 'Before I issue it, one call.', carried: null });
-  // A question, answered: the prompt and the pick.
-  expect(byId.msg_a2).toEqual({ id: 'msg_a2', title: 'Which CA should issue the new edge cert?', sub: 'You picked: Let’s Encrypt', carried: null });
+  expect(byId.msg_p1).toEqual({ id: 'msg_p1', title: 'Go ahead.', mark: null, sub: 'Before I issue it, one call.', said: null, carried: { files: [], questions: 1, actions: 0 } });
+  // A question, answered: a muted question mark, the prompt and the pick in words.
+  expect(byId.msg_a2).toEqual({ id: 'msg_a2', title: 'Which CA should issue the new edge cert?', mark: { kind: 'question', state: 'settled' }, sub: 'You picked: Let’s Encrypt', said: 'Question, you picked: Let’s Encrypt', carried: null });
   // The reply that sent it: the pick and which question, never the store's "Answered 1 question.".
-  expect(byId.msg_p2).toEqual({ id: 'msg_p2', title: 'Let’s Encrypt', sub: 'Your pick for “Which CA should issue the new edge cert?”', carried: null });
-  expect(byId.msg_a4!.sub).toBe('Open');
-  // An action item's own card does not count itself; a question's card says the action items its message carried.
-  expect(byId.msg_a5).toEqual({ id: 'msg_a5', title: 'Approve the production cert push on the harbor deploy page', sub: 'Open', carried: null });
+  expect(byId.msg_p2).toEqual({ id: 'msg_p2', title: 'Let’s Encrypt', mark: null, sub: 'Your pick for “Which CA should issue the new edge cert?”', said: null, carried: null });
+  // An open question: the mark in the waiting colour says it; no word "Open" to read.
+  expect(byId.msg_a4).toMatchObject({ mark: { kind: 'question', state: 'open' }, sub: null, said: 'Open question' });
+  // An action item's own card does not count itself; a question's card counts the action items its message carried.
+  expect(byId.msg_a5).toEqual({ id: 'msg_a5', title: 'Approve the production cert push on the harbor deploy page', mark: { kind: 'action', state: 'open' }, sub: null, said: 'Open action item', carried: null });
   const both = { ...THREAD[5]!, actions: [action] };
-  expect(threadTickEntries([both])[0]!.carried).toBe('1 action item');
+  expect(threadTickEntries([both])[0]!.carried).toEqual({ files: [], questions: 0, actions: 1 });
   // A reply whose answer has files: their names on the last line; links keep their words, bold goes.
   const thread = [msg('msg_p0', PERSON, 'Ship it to staging first.'), THREAD[4]!];
-  expect(threadTickEntries(thread)[0]).toEqual({ id: 'msg_p0', title: 'Ship it to staging first.', sub: 'Issued a staging cert for edge.harbor.example. The handshake picture is attached.', carried: 'handshake-steps.png' });
-  // An action item marked done says so.
+  expect(threadTickEntries(thread)[0]).toEqual({ id: 'msg_p0', title: 'Ship it to staging first.', mark: null, sub: 'Issued a staging cert for edge.harbor.example. The handshake picture is attached.', said: null, carried: { files: ['handshake-steps.png'], questions: 0, actions: 0 } });
+  // An action item marked done: the ticked box, no word.
   const done = { ...action, state: 'sent', action_result: { outcome: 'done', note: null, at: '2026-11-29T10:00:00.000Z', by: 'person' } } as InboxQuestion;
-  expect(threadTickEntries([{ ...THREAD[6]!, actions: [done] }])[0]!.sub).toBe('Done');
+  expect(threadTickEntries([{ ...THREAD[6]!, actions: [done] }])[0]).toMatchObject({ mark: { kind: 'action', state: 'done' }, sub: null, said: 'Action item, done' });
+});
+
+test("only the words a mark cannot say stay on a card; the person's card counts every question and action item the reply carried", () => {
+  const card = (q: InboxQuestion, kind: 'questions' | 'actions' = 'questions') => threadTickEntries([msg('msg_x', AGENT, 'x', { [kind]: [q] })])[0]!;
+  const asked = ask('msg_x', 'Keep the old key on disk for 24 hours?');
+  // Settled questions: the one word only where the state cannot be told otherwise; a plain close is the muted mark alone.
+  expect(card({ ...asked, state: 'superseded' })).toMatchObject({ mark: { kind: 'question', state: 'settled' }, sub: 'Replaced', said: 'Question, replaced' });
+  expect(card({ ...asked, state: 'answered_in_reply' }).sub).toBe('Answered in your reply');
+  expect(card({ ...asked, state: 'closed', set_aside_at: '2026-11-29T10:00:00.000Z' } as InboxQuestion).sub).toBe('Set aside');
+  expect(card({ ...asked, state: 'closed' })).toMatchObject({ mark: { kind: 'question', state: 'settled' }, sub: null, said: 'Question, closed' });
+  // An action item that could not be done: muted box and that word.
+  const cant = { ...action, state: 'sent', action_result: { outcome: 'cant', note: null, at: '2026-11-29T10:00:00.000Z', by: 'person' } } as InboxQuestion;
+  expect(card(cant, 'actions')).toMatchObject({ mark: { kind: 'action', state: 'settled' }, sub: "Can't do it", said: "Action item, can't do it" });
+  // The person's card: the agent's reply carried one question and one action item: both counted.
+  const reply = msg('msg_r', AGENT, 'Two things.', { questions: [ask('msg_r', 'Go now?')], actions: [action] });
+  expect(threadTickEntries([msg('msg_p', PERSON, 'Next step?'), reply])[0]!.carried).toEqual({ files: [], questions: 1, actions: 1 });
+  expect(carriedWords({ files: ['plan.md'], questions: 2, actions: 1 })).toBe('2 questions · 1 action item · plan.md');
+  expect([mergedMark(8), mergedWords(8), mergedWords(2)]).toEqual(['+7', '7 more messages', '1 more message']);
 });
 
 test('a reply with typed words after the store line keeps the words, not "Answered 1 question."', () => {
@@ -73,7 +92,7 @@ test('long threads: at most 24 ticks, 12 px apart, then even merges; a tick grow
   // A short view: closer, down to 8 px, then fewer ticks.
   expect(railLayout(200, 240)).toEqual({ pitch: 10, slots: 24 });
   expect(railLayout(200, 120)).toEqual({ pitch: TICK_PITCH_MIN, slots: 15 });
-  const entries = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, title: `t${i}`, sub: null, carried: null }));
+  const entries = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, title: `t${i}`, mark: null, sub: null, said: null, carried: null }));
   const ticks = mergeTicks(entries, TICK_MAX);
   expect(ticks).toHaveLength(24);
   // Every entry once, in order; each tick stands for eight or nine neighbours.
@@ -91,7 +110,7 @@ test('a reply that sent a pick and typed words: the words lead, the pick and its
     msg('msg_a7', AGENT, 'One call.', { questions: [q] }),
     msg('msg_p7', PERSON, 'Answered 1 question.\n\nAlso rename the branch to hotfix/edge.\n\n## Answers to your questions\n\n1. **Which CA should issue the new edge cert?** Let’s Encrypt'),
   ];
-  expect(threadTickEntries(thread)[1]).toEqual({ id: 'msg_p7', title: 'Also rename the branch to hotfix/edge.', sub: 'Your pick for “Which CA should issue the new edge cert?”: Let’s Encrypt', carried: null });
+  expect(threadTickEntries(thread)[1]).toEqual({ id: 'msg_p7', title: 'Also rename the branch to hotfix/edge.', mark: null, sub: 'Your pick for “Which CA should issue the new edge cert?”: Let’s Encrypt', said: null, carried: null });
 });
 
 test('a message of only files or only a picture is named by its files, never by nothing', () => {

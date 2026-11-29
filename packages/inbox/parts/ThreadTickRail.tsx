@@ -24,7 +24,43 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { atEnd } from '../seenOnSight';
 import { drawnMessages } from '../thread/drawnMessages';
-import { mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, TICK_REST, type Tick } from '../thread/tickEntries';
+import { carriedWords, mergeTicks, mergedMark, mergedWords, railLayout, threadTickEntries, tickLength, TICK_REST, type Carried, type Tick, type TickMark } from '../thread/tickEntries';
+import { Icon } from '../icons';
+
+/**
+ * The Inbox's own marks, as the list row's badges draw them (components/RowBadge.tsx: `questionBubble`, `todoOpen`)
+ * and an action checklist's ticked box (`todo`), at the card text's size. The card is hidden from readers (the tick's
+ * description says it in words); each mark still carries its words as a name.
+ */
+function MarkIcon({ mark, size }: { mark: TickMark; size: number }) {
+  const name = mark.kind === 'question' ? 'questionBubble' : mark.state === 'done' ? 'todo' : 'todoOpen';
+  return (
+    <span className="ib-tickcard-m" role="img" aria-label={mark.kind === 'question' ? 'Question' : 'Action item'} data-mark={mark.kind} data-state={mark.state}>
+      <Icon name={name} size={size} className={mark.kind === 'question' ? 'ib-qbub' : undefined} />
+    </span>
+  );
+}
+
+/** The last line: the counts as the row badges read them (mark, number), then the files, then a merged tick's "+N". */
+function CarriedLine({ carried, merged }: { carried: Carried | null; merged: number }) {
+  const files = carried?.files ?? [];
+  return (
+    <div className="ib-tickcard-c ib-tickcard-last" dir="auto">
+      {carried && carried.questions > 0 && (
+        <span className="ib-tickcard-n" role="img" aria-label={`${carried.questions} question${carried.questions === 1 ? '' : 's'}`}>
+          <Icon name="questionBubble" size={12} className="ib-qbub" />{carried.questions}
+        </span>
+      )}
+      {carried && carried.actions > 0 && (
+        <span className="ib-tickcard-n" role="img" aria-label={`${carried.actions} action item${carried.actions === 1 ? '' : 's'}`}>
+          <Icon name="todoOpen" size={12} />{carried.actions}
+        </span>
+      )}
+      {files.length > 0 && <span className="ib-tickcard-f">{files.join(' · ')}</span>}
+      {merged > 1 && <span className="ib-tickcard-more" aria-label={mergedWords(merged)}>{mergedMark(merged)}</span>}
+    </div>
+  );
+}
 
 /** The reading line, under the thread's top: an entry whose top passed it is where the person is. */
 const READ_LINE = 80;
@@ -185,7 +221,9 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
   if (!box || ticks.length < 2) return null;
   const describe = (tick: Tick) => {
     const first = tick.entries[0]!;
-    const lines = [first.sub, first.carried, tick.entries.length > 1 ? mergedWords(tick.entries.length) : null].filter((line): line is string => !!line);
+    // In full words: the mark's state, the muted words, what the message carried, how many more the tick stands for.
+    const said = first.said && first.sub && !first.said.toLowerCase().endsWith(first.sub.toLowerCase()) ? `${first.said}. ${first.sub}` : (first.said ?? first.sub);
+    const lines = [said, first.carried ? carriedWords(first.carried) : null, tick.entries.length > 1 ? mergedWords(tick.entries.length) : null].filter((line): line is string => !!line);
     // One description, its lines as sentences: a line that ends without a stop gets one.
     return lines.map((line, i) => (i < lines.length - 1 && !/[.!?…”"]$/.test(line) ? `${line}.` : line)).join(' ');
   };
@@ -279,10 +317,9 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
       </div>
       {shownTick && first && (
         <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TEXT_GAP - box.shift }}>
-          <div className="ib-tickcard-t" dir="auto">{first.title}</div>
+          <div className="ib-tickcard-t" dir="auto">{first.mark && <MarkIcon mark={first.mark} size={13} />}{first.title}</div>
           {first.sub && <div className="ib-tickcard-s" dir="auto">{first.sub}</div>}
-          {first.carried && <div className="ib-tickcard-c" dir="auto">{first.carried}</div>}
-          {shownTick.entries.length > 1 && <div className="ib-tickcard-c">{mergedWords(shownTick.entries.length)}</div>}
+          {(first.carried || shownTick.entries.length > 1) && <CarriedLine carried={first.carried} merged={shownTick.entries.length} />}
         </div>
       )}
     </div>

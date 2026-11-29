@@ -21,4 +21,14 @@
 .ib-tickcard-s { margin-top: 4px; color: var(--muted-foreground); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .ib-tickcard-c { margin-top: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-tickcard-s + .ib-tickcard-c, .ib-tickcard-t + .ib-tickcard-c { margin-top: 8px; }
-.ib-tickcard-c + .ib-tickcard-c { margin-top: 2px; }
+/* The Inbox's own marks at the text's size, on its baseline: an open question or action item in the waiting colour,
+   a done or settled one muted. The last line's counts read as the row badges do (mark, number). */
+.ib-tickcard-m { display: inline-block; margin-right: 6px; vertical-align: -2px; line-height: 0; color: var(--muted-foreground); }
+.ib-tickcard-m[data-state="open"] { color: var(--ib-wait-fg, var(--primary)); }
+.ib-tickcard-m svg.ib-qbub, .ib-tickcard-n svg.ib-qbub { stroke-width: 1.8; }
+.ib-tickcard-last { display: flex; align-items: center; gap: 10px; }
+.ib-tickcard-n { flex: none; display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.ib-tickcard-n svg { flex: none; }
+/* Long file names give way; a merged tick's "+N" never does. */
+.ib-tickcard-f { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-tickcard-more { flex: none; font-variant-numeric: tabular-nums; }
