@@ -137,7 +137,7 @@ if (argv[0] === "agent" && argv[1] === "launch") {
     hanging = true;
     setTimeout(() => process.exit(0), 60000);
   } else if (state.terminal) {
-    // No chat here (agent-launch-intent.ts `isAgentLaunchChatFallback`): Orca opens it in a terminal and types the prompt.
+    // No chat here (agent-launch-intent.ts, isAgentLaunchChatFallback): Orca opens it in a terminal and types the prompt.
     out({ id: "x", ok: true, result: { outcome: { kind: "terminal", handle: "term_1" }, worktreeId: "wt-1", receipt: { mode: "terminal", preferred: "structured", reason: "chat_runtime_not_installed", detail: "Opened in a terminal because the chat runtime is not installed." }, prompt: { delivery: "submit", outcome: "handed-to-terminal" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
   } else out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId, handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: state.promptOutcome === "not-delivered" || state.promptOutcome === "unconfirmed" ? { delivery: "submit", outcome: state.promptOutcome } : { delivery: "submit", outcome: "journaled", messageId: "m1" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
 }
