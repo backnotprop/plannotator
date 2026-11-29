@@ -32,7 +32,7 @@ import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
 import { gridShown, useGridOn } from './gridOn';
 import { useGridHidden } from './gridHide';
-import { gridLineMatches, NO_GRID_FILTER, type GridFilter } from './gridFilter';
+import { gridLineMatches, gridPickCount, NO_GRID_FILTER, type GridFilter } from './gridFilter';
 import { GridFilterButton } from './GridFilterButton';
 import { GridLineView, type GridClock } from './GridLine';
 
@@ -131,11 +131,12 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
     },
     [setHidden],
   );
-  const kept = (lines: GridLine[]) => (filter.states.length + filter.pulls.length > 0 ? lines.filter((line) => gridLineMatches(line, filter)) : lines);
+  // The filter narrows the groups and Earlier; the counts line stays the whole page's.
+  const filtered = gridPickCount(filter) > 0;
+  const kept = (lines: GridLine[]) => (filtered ? lines.filter((line) => gridLineMatches(line, filter)) : lines);
   const allLines = useMemo(() => (model ? [...model.groups.flatMap((g) => g.lines), ...model.earlier] : []), [model]);
   const shownGroups = model ? model.groups.map((g) => ({ id: g.id, lines: kept(g.lines) })).filter((g) => g.lines.length > 0) : [];
   const shownEarlier = model ? kept(model.earlier) : [];
-  const filtered = filter.states.length + filter.pulls.length > 0;
   const landedLines = model?.groups.find((g) => g.id === 'land')?.lines ?? [];
   const landedWord = gridLandedWord(
     landedLines.map((l) => l.merged!),
