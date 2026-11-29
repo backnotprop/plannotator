@@ -15,6 +15,11 @@ export interface FakeOpenCodeLaunchState {
   turnMs?: number;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
+  /**
+   * `POST /api/session` refused with this status and body (raw text when a string, else JSON); `{HOME}` and
+   * `{PASSWORD}` in it become the server's HOME and its own password, as an error that quotes them would.
+   */
+  sessionRefusal?: { status: number; body: unknown };
 }
 
 export type FakeOpenCodeLaunchCall =
@@ -147,6 +152,11 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/model/default") { const m = models()[0]; return send(200, { data: m }); }
   if (url.pathname === "/api/session" && req.method === "POST") {
     if (now.sessionMs) await new Promise((r) => setTimeout(r, now.sessionMs));
+    if (now.sessionRefusal) {
+      const raw = typeof now.sessionRefusal.body === "string" ? now.sessionRefusal.body : JSON.stringify(now.sessionRefusal.body);
+      res.writeHead(now.sessionRefusal.status, { "content-type": typeof now.sessionRefusal.body === "string" ? "text/plain" : "application/json" });
+      return res.end(raw.split("{HOME}").join(process.env.HOME || "").split("{PASSWORD}").join(process.env.OPENCODE_SERVER_PASSWORD || ""));
+    }
     const id = "ses_" + Math.random().toString(36).slice(2, 14);
     sessions.set(id, { busy: false, model: body && body.model });
     emit("session.created", { sessionID: id, location: body && body.location });
