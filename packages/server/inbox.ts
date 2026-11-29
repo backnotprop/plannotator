@@ -1945,10 +1945,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await antigravityWake.wakes(host, session, meta)),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
-    sessionOff: (session) => {
-      sessionsOff.seen(session);
-      return live.inboxOff(session) || offHold(session);
-    },
+    sessionOff: (session) => live.inboxOff(session) || offHold(session),
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
@@ -5453,6 +5450,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     launch.sweep(deliveryListeners.size > 0);
+    sessionsOff.check();
     if (deliveryListeners.size === 0) return;
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.

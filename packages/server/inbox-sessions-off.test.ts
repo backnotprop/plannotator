@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
-import { INBOX_SESSION_OFF_UNSEEN_MS, readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
+import { readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxSessionsOff } from "./inbox-sessions-off";
 
@@ -27,30 +27,20 @@ const scratch = () => {
 const CODEX = "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6a7b";
 
 describe("a CLI agent's session with its Inbox turned off", () => {
-  test("it lasts while the session does something, never because the window or a wake looked, and ends when the session is gone", () => {
+  test("it never lapses by time, and ends at once when the session is reported ended", () => {
     const dataDir = join(scratch(), "data");
-    const day = 24 * 60 * 60 * 1000;
-    let clock = 1_000_000;
     let status: "alive" | "dead" | null = "alive";
     const applied: [string, boolean][] = [];
-    const off = createInboxSessionsOff({ dataDir, statusOf: () => status, apply: (session, value) => applied.push([session, value]), now: () => clock });
-    writeInboxSessionOff(dataDir, "codex", CODEX, true, clock);
+    const off = createInboxSessionsOff({ dataDir, statusOf: () => status, apply: (session, value) => applied.push([session, value]) });
+    writeInboxSessionOff(dataDir, "codex", CODEX, true, Date.now() - 30 * 24 * 60 * 60 * 1000);
     expect(off.refresh(CODEX)).toBe(true);
+    off.check();
     expect(applied).toEqual([[CODEX, true]]);
-    clock += 6 * day;
-    off.seen(CODEX);
-    clock += 6 * day;
-    expect(off.isOff(CODEX)).toBe(true);
-    clock += INBOX_SESSION_OFF_UNSEEN_MS - 6 * day - 1;
-    expect(off.isOff(CODEX)).toBe(true);
-    clock += 1;
-    expect(off.isOff(CODEX)).toBe(false);
 
-    writeInboxSessionOff(dataDir, "codex", CODEX, true, clock);
-    expect(off.isOff(CODEX)).toBe(true);
     status = "dead";
-    expect(off.isOff(CODEX)).toBe(false);
-    expect(readInboxSessionsOff(dataDir, clock)).toEqual({});
+    off.check();
+    expect(applied).toEqual([[CODEX, true], [CODEX, false]]);
+    expect(readInboxSessionsOff(dataDir)).toEqual({});
     status = "alive";
     expect(off.isOff(CODEX)).toBe(false);
   });

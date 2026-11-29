@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
-import { INBOX_SESSION_OFF_UNSEEN_MS, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
+import { readInboxSessionsOff, writeInboxSessionOff } from "@plannotator/shared/inbox/session-off-file";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
@@ -138,33 +138,22 @@ describe("a Codex thread with its Inbox turned off", () => {
     expect(queuesFor(fake, THREAD)).toHaveLength(2);
   }, 30_000);
 
-  test("off that lapses after 7 days with nothing seen leaves the window at once: the row no longer says Inbox off", async () => {
+  test("off for a thread Codex reports ended is removed and the route says it is not off", async () => {
     const w = world();
-    const failFile = join(w.fake.root, "fail");
-    writeFileSync(failFile, "1");
-    const { server, client } = await w.start({ FAKE_CODEX_QUEUE_FAIL_FILE: failFile });
-    const sent = (await client.callTool({ name: "send_message", arguments: { body: "Ship it?", project_path: w.project, agent_session: THREAD, agent_host: "codex", agent_name: "Codex" }, _meta: meta(THREAD) })).structuredContent as { message_id: string; thread_id: string };
-    writeInboxSessionOff(w.dataDir, "codex", THREAD, true, Date.now() - INBOX_SESSION_OFF_UNSEEN_MS + 1_500);
-    await fetch(`http://127.0.0.1:${server.port}/api/inbox/control/session-off`, {
+    const unknownFile = join(w.fake.root, "unknown");
+    writeFileSync(unknownFile, THREAD);
+    const { server, client } = await w.start({ FAKE_CODEX_UNKNOWN_FILE: unknownFile });
+    await askAndReply(server, client, w.project, THREAD, "k1");
+    await server.codexWake.sweep();
+    expect(server.codexWake.status(THREAD)).toBe("dead");
+
+    writeInboxSessionOff(w.dataDir, "codex", THREAD, true);
+    const said = await fetch(`http://127.0.0.1:${server.port}/api/inbox/control/session-off`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
       body: JSON.stringify({ session: THREAD }),
     });
-    await fetch(`http://127.0.0.1:${server.port}/api/inbox/messages/${sent.message_id}/reply`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: "k1", words: "Yes." }),
-    });
-    const reason = async () => {
-      const rows = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; delivery: { reason?: string } | null }[] }[] };
-      return rows.sections.flatMap((section) => section.threads).find((t) => t.thread_id === sent.thread_id)?.delivery?.reason ?? null;
-    };
-    expect(await reason()).toBe("inbox_off");
-    let now = await reason();
-    for (let waited = 0; waited < 5000 && now === "inbox_off"; waited += 100) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      now = await reason();
-    }
-    expect(now).not.toBe("inbox_off");
+    expect(await said.json()).toEqual({ off: false });
+    expect(readInboxSessionsOff(w.dataDir)).toEqual({});
   }, 30_000);
 });
