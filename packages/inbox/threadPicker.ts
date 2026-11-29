@@ -6,6 +6,7 @@
  * Pure: where a trigger stands, how a title matches a query, and which threads a query offers in which order. The
  * hook is `useThreadPicker.ts`, the list `components/ThreadPickerMenu.tsx`.
  */
+import { INBOX_REPLY_MENTIONS_MAX } from '@plannotator/core/inbox-thread-mention';
 import { inboxHashtagMayFollow } from '@plannotator/core/inbox-types';
 
 export interface ThreadTrigger {
@@ -34,6 +35,18 @@ export function findThreadTrigger(text: string, caret: number): ThreadTrigger | 
   // A run of three brackets is not a trigger: its first `[` is where the run starts.
   if (prior === '[' || !inboxHashtagMayFollow(prior)) return null;
   return { start: open, query };
+}
+
+/**
+ * The trigger in a reply that already holds `standing` mentions: none once it holds INBOX_REPLY_MENTIONS_MAX (core
+ * keeps no more, so a pick could not stand), and none inside a mention's label (a title can hold a `[[`; those are
+ * the mention's words, never a query).
+ */
+export function replyThreadTrigger(text: string, caret: number, standing: readonly { at: number; label: string }[]): ThreadTrigger | null {
+  const found = findThreadTrigger(text, caret);
+  if (!found || standing.length >= INBOX_REPLY_MENTIONS_MAX) return null;
+  const end = found.start + 2 + found.query.length;
+  return standing.some((m) => found.start < m.at + m.label.length && end > m.at) ? null : found;
 }
 
 const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);

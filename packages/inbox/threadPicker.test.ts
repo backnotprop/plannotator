@@ -5,7 +5,8 @@
  * an open one; the thread being replied in, or one already mentioned, being offered.
  */
 import { expect, test } from 'bun:test';
-import { findThreadTrigger, fuzzyTitleScore, pickableThreads, type PickableThread } from './threadPicker';
+import { INBOX_REPLY_MENTIONS_MAX } from '@plannotator/core/inbox-thread-mention';
+import { findThreadTrigger, fuzzyTitleScore, pickableThreads, replyThreadTrigger, type PickableThread } from './threadPicker';
 
 const at = (text: string) => findThreadTrigger(text, text.length);
 
@@ -101,6 +102,21 @@ test('a reply with no known project puts every open thread in one group', () => 
   const rows = [thread('msg_a', 'Ship', { project: 'api', projectId: 'prj_api' }), thread('msg_b', 'Ship', { project: null, projectId: null })];
   const picked = pickableThreads(rows, { query: 's', replyThread: 'msg_reply', replyProjectId: null, mentioned: new Set() });
   expect(new Set(picked.map((p) => p.group))).toEqual(new Set(['elsewhere']));
+});
+
+test("in a reply: no trigger inside a standing mention's label, and none once the reply holds the most mentions", () => {
+  const label = 'Review [[Rate draft';
+  const text = `See ${label} x`;
+  const standing = [{ at: 4, label }];
+  // Typing on after a chip whose title holds `[[`: the label's own `[[` is no query.
+  expect(findThreadTrigger(text, text.length)).not.toBeNull();
+  expect(replyThreadTrigger(text, text.length, standing)).toBeNull();
+  // A fresh `[[` after the chip is a query as ever.
+  const fresh = `${text} [[ship`;
+  expect(replyThreadTrigger(fresh, fresh.length, standing)?.query).toBe('ship');
+  const full = Array.from({ length: INBOX_REPLY_MENTIONS_MAX }, (_, i) => ({ at: 1000 + i * 10, label: `T${i}` }));
+  expect(replyThreadTrigger('see [[ship', 10, full)).toBeNull();
+  expect(replyThreadTrigger('see [[ship', 10, full.slice(1))?.query).toBe('ship');
 });
 
 test('two projects that share a name are told apart by their id: only the reply\'s own is "this project"', () => {

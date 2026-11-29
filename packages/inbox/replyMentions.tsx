@@ -253,6 +253,9 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       const field = fieldRef.current;
       if (!field || field.readOnly || field.disabled) return false;
       const now = field.value;
+      // The `[[query` is read from the words the picker saw; when the field has moved on since (dictation, an edit not
+      // yet through React), it is no longer at `[from, to)`, and nothing is written.
+      if (over && !now.slice(over.from, over.to).startsWith('[[')) return false;
       const there = new Set(mentionsFor(threadId, now).map((m) => m.thread_id));
       const seen = new Set<string>();
       const fresh = refs.filter((ref) => ref.id !== threadId && !there.has(ref.id) && !seen.has(ref.id) && seen.add(ref.id));
@@ -274,14 +277,17 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       // Typed in first (the field's onChange moves the mentions already there), then the new ones join at their ranges.
       // A typed pick is the browser's own edit wherever it can be (touch screens too: ui's `replaceUndoably`, as the `#`
       // picker writes its tag), so ⌘Z takes it back to the typed `[[query`; else as a drop is typed in.
-      if (!over || !replaceUndoably(field, over.from, over.to, put.insert)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
+      // `replaceUndoably` can write and still answer false (the words came out different): typed in again only while
+      // the field holds the words it had, so a pick never lands twice.
+      if (!over || (!replaceUndoably(field, over.from, over.to, put.insert) && field.value === now)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
       if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
-      noteReplyThread(threadId);
+      // A floating draft (`taker` false) is never the reply a phone's Mention in reply goes to.
+      if (taker) noteReplyThread(threadId);
       requestAnimationFrame(() => flash(fresh.map((ref) => ref.id)));
       sayThreadDrag(`Mentioned ${fresh.map((ref) => spokenMention(ref, !mentionReadable(threadId, ref))).join(', ')} in your reply.`);
       return true;
     },
-    [client, fieldRef, flash, threadId],
+    [client, fieldRef, flash, threadId, taker],
   );
   const putInRef = useRef(putIn);
   putInRef.current = putIn;
@@ -430,7 +436,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
     </>
   );
   const describedBy = [standing.length > 0 ? describedId : null, unreadable.length > 0 ? noteId : null].filter(Boolean).join(' ') || undefined;
-  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy, replaceWithMention };
+  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy, replaceWithMention, mentions };
 }
 
 /** A spot inside a mention's label moves to the label's nearer edge: nothing goes in inside a token. */

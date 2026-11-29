@@ -16,7 +16,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxComposerField } = (hasDom ? await import('./components/ComposerField') : {}) as typeof import('./components/ComposerField');
-const { addReplyMentions, mentionAt, mentionsFor, mentionTakerOpen, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
+const { addReplyMentions, mentionAt, mentionsFor, mentionTakerOpen, mentionTarget, resetReplyMentionsForTests } = (hasDom ? await import('./threadMentions') : {}) as typeof import('./threadMentions');
 const { resetMachineRoutes, setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
 const { inboxKeys } = (hasDom ? await import('./data/keys') : {}) as typeof import('./data/keys');
@@ -228,6 +228,21 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     key('ArrowDown');
     key('Enter');
     expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
+    // Nor is it the reply a phone's Mention in reply goes to: the pick leaves the phone's last reply alone.
+    expect(mentionTarget(true, () => true)).toBeNull();
+  });
+
+  test('a fresh `[[` reads the archived threads again once the last read is a minute old; typing on in one query does not', async () => {
+    client.setQueryData(['inbox', 'thread-picker', 'archived'], { threads: [] }, { updatedAt: Date.now() - 61_000 });
+    draw();
+    await type('see [[cook');
+    await act(async () => {
+      for (let i = 0; i < 5 && titles().length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(archivedReads).toBe(1);
+    expect(titles()).toEqual(['Cookie domains in staging']);
+    await type('see [[cooki');
+    expect(archivedReads).toBe(1);
   });
 
   test("a `[[` inside a mention's own label opens nothing, whatever is typed after it", async () => {

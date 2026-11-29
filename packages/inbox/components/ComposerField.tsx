@@ -248,7 +248,7 @@ export function InboxComposerField({
   const [hashShown, setHashShown] = useState(false);
   const hashMenuShown = hashMenu !== null && hashShown;
   // `[[` names a thread (issue #4102): a reply's field only, and the pick is the thread mention a drag puts in.
-  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, replace: threadMentions.replaceWithMention });
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, replace: threadMentions.replaceWithMention, mentions: threadMentions.mentions });
   const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
   const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
   const [threadShown, setThreadShown] = useState(false);
