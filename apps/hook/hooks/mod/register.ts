@@ -9,9 +9,10 @@
  *
  * Loaded from `hooks/hooks.json` ("modules") only where Claude Code runs
  * hooks modules (function hooks, CLI), and loaded from Claude Code 2.1.326:
- * 2.1.287-2.1.325 refuse it for its `tool.run` hook (#3915). Elsewhere the
- * same plugin's classic command hooks and the `/plannotator-*` skills behave
- * exactly as before. It runs in every session, interactive or not (what it does in each
+ * 2.1.287-2.1.325 refuse it for its `tool.run` hook (#3915). Where no module
+ * runs, the same plugin's classic command hooks and the `/plannotator-*` skills
+ * behave exactly as before (on 2.1.287-2.1.325, after the refusal, that is
+ * expected of the command hooks and not tested). It runs in every session, interactive or not (what it does in each
  * kind of session: `SESSION_KIND_FEATURES` in enabled.ts), and stands down in
  * Plannotator's own Ask AI children and where it finds no shell for its
  * scripts (shell.ts), leaving those classic paths in place.
@@ -1429,8 +1430,9 @@ export function register(on: On) {
   // that has it: from 2.1.329 the engine no longer raises it for `tool.*`,
   // `*` or a negation (#3915). The one hook on the event, so a call is opened
   // here once. An engine before 2.1.326 has no `tool.run` and refuses this
-  // whole module for naming it, leaving the plugin's classic ExitPlanMode
-  // hook and the `/plannotator-*` skills as without mods. So the mod needs
+  // whole module for naming it. The `/plannotator-*` skills are installed
+  // outside the plugin and stay; the plugin's classic ExitPlanMode hook should
+  // stay too (same hooks.json; not tested on those engines). So the mod needs
   // Claude Code 2.1.326 or later (claude-code-mod.md, "Version skew").
   // A string and a function literal: the engine reads the source and takes
   // nothing else in on(); `$` goes only to functions declared at the top of

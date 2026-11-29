@@ -644,10 +644,12 @@ linked documents, every message in multi-message annotate-last;
 later** (#3915; "Behind Claude Code's guard"). Claude Code 2.1.287-2.1.325 runs
 hooks modules but has no `tool.run`, so it refuses the mod's module ("hooks
 module did not load: ... "tool.run" is not an event"; a debug-log line, or a
-dim transcript line where the plugin folder hot-reloads) and the plugin runs as
-it does without mods: the classic PermissionRequest hook (the blocking plan
-review) and the `/plannotator-*` skills, which the installer puts in the
-user's skills folder, not the plugin. No `plannotator` tool, no
+dim transcript line where the plugin folder hot-reloads). What is left there:
+the `/plannotator-*` skills, which the installer puts in the user's skills
+folder, not the plugin, and the CLI. The classic PermissionRequest hook (the
+blocking plan review) is declared in the same hooks.json as the module and is
+expected to keep running, but nothing tests that on those engines: the test
+kit runs no command hook. No `plannotator` tool, no
 `plannotator_inbox` tool, no Inbox reply wake there. Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
@@ -1055,8 +1057,9 @@ holds each call from `tool.call` to `tool.run` sees the tool and a taken-over
 Bash command each refused once and then opened once, at `tool.run`, and a
 second stand-in that refuses every launch while the tool's call is held sees
 `annotate`, `review` and `last` each opened once there. On 2.1.287 and 2.1.325
-the script expects the module refused: every test must fail with the
-`"tool.run" is not an event` refusal and none may pass. The harness cannot show
+the script expects the module refused: the run must fail, the mod's module
+must be refused with `"tool.run" is not an event`, and no module may be refused
+for another reason (a test that never loads the module may pass). The harness cannot show
 the rest of the plugin there (the kit runs no command hook from hooks.json and
 no skill). The bun tests raise `tool.run` only to a hook registered by that
 name, as 2.1.329+ does, and `hooks/mod/register.test.ts` holds the one

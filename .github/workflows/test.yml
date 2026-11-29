@@ -515,7 +515,7 @@ jobs:
   # (tool.run and the guard's early-run rule, hooks/mod/early-run.ts) and
   # 2.1.330 run the full suite. 2.1.287 (the first with hooks modules) and
   # 2.1.325 have no tool.run and refuse the module: there the script checks
-  # that every test fails with that refusal and nothing else.
+  # that the run fails with that refusal and no module is refused for another reason.
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan
