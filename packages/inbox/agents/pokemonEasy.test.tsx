@@ -49,6 +49,7 @@ const faces = (hasDom ? await import('./agentFaces') : {}) as typeof import('./a
 const motion = (hasDom ? await import('./motion') : {}) as typeof import('./motion');
 const iconSets = (hasDom ? await import('./iconSets') : {}) as typeof import('./iconSets');
 const random = (hasDom ? await import('./randomSetFace') : {}) as typeof import('./randomSetFace');
+const toasts = (hasDom ? await import('./faceToasts') : {}) as typeof import('./faceToasts');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { setSelfMachine } = await import('../inboxUrl');
 const { machinesModel } = await import('../machines');
@@ -65,8 +66,14 @@ let there: ReturnType<typeof createInboxAgentFacesFile>;
 /** Every request the two Inboxes made outside, and whether the outside is reachable. */
 let outside: string[] = [];
 let offline = false;
+/** The site no longer offers the set: its list names none, its manifest is a 404. */
+let gone = false;
 let news: import('./randomSetFace').RandomFaceNews[] = [];
 let theirSets: (path: string) => Promise<Response>;
+/** While `holding`, each "A Pokémon" request waits in `held` until let go (a slow link); `answered`: each answer's face, in answer order. */
+let holding = false;
+let held: (() => void)[] = [];
+let answered: string[] = [];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const readBody = async (req: Request) => (await req.json()) as Record<string, unknown>;
@@ -77,6 +84,8 @@ const site = (async (input: URL | string) => {
   const url = new URL(String(input));
   outside.push(`${url.host}${url.pathname}`);
   if (offline) throw new TypeError('fetch failed');
+  if (gone && url.pathname.endsWith('/index.json')) return Response.json({ v: 1, sets: [] });
+  if (gone && url.pathname.endsWith('/pokemon.json')) return new Response('gone', { status: 404 });
   if (url.host === 'plannotator.ai' && url.pathname.startsWith('/assets/')) return new Response(readFileSync(join(SITE, url.pathname)));
   const at = /\/(\d+)\.png$/.exec(url.pathname);
   if (at) return new Response(creature(Number(at[1])) as Uint8Array<ArrayBuffer>);
@@ -108,8 +117,11 @@ function inboxes() {
       const forwardedUrl = new URL('/api/inbox/agent-faces', url);
       return (await theirs(new Request(forwardedUrl, { method, body: init?.body ?? null }), forwardedUrl)) ?? json({ error: 'not here' }, 404);
     }
+    if (holding && method === 'POST' && url.pathname === '/api/inbox/icon-sets') await new Promise<void>((go) => held.push(go));
     const req = new Request(url, { method, ...(init?.body ? { body: init.body } : {}) });
-    return (await own(req, url)) ?? (await ownSets.route(req, url)) ?? json({ error: 'not here' }, 404);
+    const res = (await own(req, url)) ?? (await ownSets.route(req, url)) ?? json({ error: 'not here' }, 404);
+    if (method === 'POST' && url.pathname === '/api/inbox/icon-sets') answered.push(((await res.clone().json()) as { face?: string }).face ?? '');
+    return res;
   }) as typeof fetch;
 }
 
@@ -118,7 +130,11 @@ beforeEach(() => {
   realFetch = globalThis.fetch;
   outside = [];
   offline = false;
+  gone = false;
   news = [];
+  holding = false;
+  held = [];
+  answered = [];
   window.localStorage.clear();
   motion.agentMotionOptions.simulatedDom = true;
   motion.setAgentFaceArt(ART);
@@ -271,6 +287,74 @@ test.skipIf(!hasDom)('one press gives this agent a random Pokémon at once; Anot
   expect(faces.agentFaceOf('ses_a')).toBe('glass-blue');
 });
 
+/** A Pokémon on ses_a (it had glass-blue), then the news of that first press. */
+async function firstPokemon() {
+  here.change({ agent: 'ses_a', face: 'glass-blue' });
+  await act(async () => faces.readAgentFaces());
+  listed();
+  mount();
+  await settle();
+  await openFan('ses_a');
+  await press('[data-face-choice="random-set"]');
+  await until(() => news.length === 1, 'the toast news');
+  const said = news[0]!;
+  if (!said.ok) throw new Error('expected a Pokémon');
+  return said;
+}
+
+test.skipIf(!hasDom)('Undo pressed while Another is still on its way stays undone: the late answer changes nothing and says nothing', async () => {
+  const said = await firstPokemon();
+  holding = true;
+  await act(async () => said.another());
+  await until(() => held.length === 1, 'Another asked');
+  await act(async () => said.undo());
+  await until(() => here.wire().faces.ses_a?.face === 'glass-blue', 'the face before');
+  // Another answers now, late.
+  await act(async () => held.shift()!());
+  await until(() => answered.length === 2, 'the late answer');
+  await settle();
+  expect(faces.agentFaceOf('ses_a')).toBe('glass-blue');
+  expect(here.wire().faces.ses_a?.face).toBe('glass-blue');
+  expect(news).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('two quick Anothers: the second press is the face, whichever answer comes last', async () => {
+  const said = await firstPokemon();
+  holding = true;
+  await act(async () => said.another());
+  await act(async () => said.another());
+  await until(() => held.length === 2, 'both asked');
+  // The second press is answered first, the first press last.
+  await act(async () => held[1]!());
+  await until(() => news.length === 2, "the second press's news");
+  const second = answered[1]! as `set:${string}/${string}`;
+  expect(second).toMatch(/^set:pokemon\/\d+$/);
+  await act(async () => held[0]!());
+  await until(() => answered.length === 3, "the first press's late answer");
+  await settle();
+  expect(faces.agentFaceOf('ses_a')).toBe(second);
+  expect(here.wire().faces.ses_a?.face).toBe(second);
+  expect(news).toHaveLength(2);
+  const shown = news[1]!;
+  if (!shown.ok) throw new Error('expected a Pokémon');
+  expect(shown.art).toBe(`/api/inbox/icon-sets/pokemon/${second.split('/')[1]}`);
+});
+
+test.skipIf(!hasDom)('a set the site no longer offers: "A Pokémon" keeps the face and does not blame the connection', async () => {
+  listed();
+  mount();
+  await settle();
+  gone = true;
+  await openFan('ses_a');
+  await press('[data-face-choice="random-set"]');
+  await until(() => news.length === 1, 'the toast news');
+  const said = news[0]!;
+  if (said.ok) throw new Error('expected a failure');
+  expect(faces.agentFaceOf('ses_a')).toBe('agent');
+  expect(toasts.randomFaceToast(said, () => {})).toMatchObject({ lead: "Couldn't get a Pokémon" });
+  expect(toasts.randomFaceToast(said, () => {}).detail).toBeUndefined();
+});
+
 test.skipIf(!hasDom)('offline, "A Pokémon" keeps the face and says so; Try again gives one once the link is back', async () => {
   listed();
   mount();
@@ -284,6 +368,7 @@ test.skipIf(!hasDom)('offline, "A Pokémon" keeps the face and says so; Try agai
   expect(faces.agentFaceOf('ses_a')).toBe('agent');
   offline = false;
   if (said.ok) throw new Error('expected a failure');
+  expect(toasts.randomFaceToast(said, () => {}).detail).toBe('Check the connection.');
   await act(async () => said.again());
   await until(() => news.length === 2, 'Try again');
   expect(news[1]!.ok).toBe(true);
@@ -320,4 +405,18 @@ test.skipIf(!hasDom)('a Get that cannot reach the pictures says so, with Try aga
   await until(() => dialog.querySelector('.am-sets-get[data-state="failed"]') !== null, 'the failure');
   expect(dialog.querySelector('.am-sets-get [role="status"]')!.textContent).toBe("Couldn't download. Check the connection.");
   expect(dialog.querySelector('[data-get-again="pokemon"]')!.textContent).toBe('Try again');
+});
+
+test.skipIf(!hasDom)('a Get of a set the site no longer has says it could not download, without blaming the connection', async () => {
+  listed();
+  mount();
+  await settle();
+  const dialog = await openSets('ses_a');
+  await press('.am-sets-tab[data-set="pokemon"]');
+  await until(() => dialog.querySelector('[data-get="pokemon"]') !== null, 'Get');
+  // The pointer is read; then the site drops the set's manifest before Get.
+  gone = true;
+  await press('[data-get="pokemon"]');
+  await until(() => dialog.querySelector('.am-sets-get[data-state="failed"]') !== null, 'the failure');
+  expect(dialog.querySelector('.am-sets-get [role="status"]')!.textContent).toBe("Couldn't download.");
 });

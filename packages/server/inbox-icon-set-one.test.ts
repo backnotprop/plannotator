@@ -192,6 +192,83 @@ test("A Pokémon: one random icon in the set, fetched alone and named; `not` is 
   expect((await post({ random: "nope" })).status).toBe(404);
 });
 
+/** A gate that holds what waits on it until opened. */
+function gate() {
+  let open = () => {};
+  const shut = new Promise<void>((done) => {
+    open = done;
+  });
+  return { shut, open: () => open() };
+}
+
+test("a stalled link never holds a draw past the short wait; the fetch goes on and the next draw has the icon", async () => {
+  const stand = site();
+  const stalled = gate();
+  // The picture's host answers nothing until the gate opens (a link that stalls without closing).
+  let pictureAsks = 0;
+  const stallFetch = (async (input: URL | string, init?: RequestInit) => {
+    if (String(input).endsWith(".png")) {
+      pictureAsks++;
+      await stalled.shut;
+    }
+    return stand.fetch(input, init);
+  }) as unknown as typeof fetch;
+  const fetcher = createIconSetFetcher({ dir: scratch(), pointer: INBOX_ICON_SETS_POINTER_DEFAULT, builtIn: new Set(), fetch: stallFetch, classify: async () => "public", oneWaitMs: 60 });
+  const ask = routeFor(fetcher);
+  const started = performance.now();
+  const res = await ask("/api/inbox/icon-sets/pokemon/25");
+  // Answered as a missing icon is (the window draws the agent's own mark), within the wait.
+  expect(res.status).toBe(404);
+  expect(performance.now() - started).toBeLessThan(2_000);
+  // Asked again while it is still fetching: the same fetch, no second request, still within the wait.
+  expect((await ask("/api/inbox/icon-sets/pokemon/25")).status).toBe(404);
+  expect(pictureAsks).toBe(1);
+  // The link comes back: the fetch finishes by itself, and the wait was not taken for a failure (no two-minute pause).
+  stalled.open();
+  expect((await ask("/api/inbox/icon-sets/pokemon/25")).status).toBe(200);
+  expect(pictureAsks).toBe(1);
+});
+
+test("many faces drawn at once on a stalled lookup each answer within the wait, not one after another", async () => {
+  const stand = site();
+  const stalled = gate();
+  // The pictures' host does not resolve until the gate opens (a lookup outside any one GET's deadline).
+  const classify = async (host: string) => {
+    if (host === "raw.githubusercontent.com") await stalled.shut;
+    return "public" as const;
+  };
+  const fetcher = createIconSetFetcher({ dir: scratch(), pointer: INBOX_ICON_SETS_POINTER_DEFAULT, builtIn: new Set(), fetch: stand.fetch, classify, oneWaitMs: 200 });
+  const ask = routeFor(fetcher);
+  const started = performance.now();
+  const answers = await Promise.all([1, 4, 7, 25, 39, 52, 133, 151].map((n) => ask(`/api/inbox/icon-sets/pokemon/${n}`)));
+  expect(answers.map((res) => res.status)).toEqual(Array(8).fill(404));
+  // Eight waits side by side, not eight in a row (1.6 s).
+  expect(performance.now() - started).toBeLessThan(1_200);
+  stalled.open();
+  expect((await ask("/api/inbox/icon-sets/pokemon/151")).status).toBe(200);
+});
+
+test("a Get that fails says whether the link was why (the window says to check the connection only then)", async () => {
+  const stateAfterGet = async (answer: (url: URL) => Response | null) => {
+    const stand = site();
+    const fetchSome = (async (input: URL | string, init?: RequestInit) => answer(new URL(String(input))) ?? stand.fetch(input, init)) as unknown as typeof fetch;
+    const fetcher = createIconSetFetcher({ dir: scratch(), pointer: INBOX_ICON_SETS_POINTER_DEFAULT, builtIn: new Set(), fetch: fetchSome, classify: async () => "public", retryWaitsMs: [1, 1, 1] });
+    await fetcher.list(true);
+    await fetcher.get("pokemon");
+    await fetcher.running("pokemon");
+    return (await fetcher.list(false)).find((set) => set.id === "pokemon")!.get;
+  };
+  // The site no longer has the set's manifest, or one icon (anywhere): not the link.
+  expect(await stateAfterGet((url) => (url.pathname.endsWith("/pokemon.json") ? new Response("gone", { status: 404 }) : null))).toEqual({ state: "failed", have: 0 });
+  expect(await stateAfterGet((url) => (url.pathname.endsWith("/7.png") ? new Response("gone", { status: 404 }) : null))).toEqual({ state: "failed", have: 1024 });
+  // The link down for the manifest, or for the pictures: said.
+  const down = (url: URL): Response | null => {
+    throw new TypeError(`fetch failed: ${url.host}`);
+  };
+  expect(await stateAfterGet((url) => (url.pathname.endsWith("/pokemon.json") ? down(url) : null))).toEqual({ state: "failed", have: 0, unreachable: true });
+  expect(await stateAfterGet((url) => (url.pathname.endsWith(".png") ? down(url) : null))).toEqual({ state: "failed", have: 0, unreachable: true });
+});
+
 test("the default pointer's known sets are the ones the site serves", () => {
   const served = JSON.parse(readFileSync(join(SITE, "assets/icon-sets/v1/index.json"), "utf8")) as { sets: unknown[] };
   expect(KNOWN_DEFAULT_ICON_SETS).toEqual(served.sets as typeof KNOWN_DEFAULT_ICON_SETS);

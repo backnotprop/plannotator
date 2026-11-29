@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { InboxIconSet } from '@plannotator/core/inbox-types';
-import { getIconSet, iconSetGetRefused, iconSetsUnreachable, readIconSets, useIconSetsVersion } from './iconSets';
+import { getIconSet, iconSetGetLinkDown, iconSetGetRefused, iconSetsUnreachable, readIconSets, useIconSetsVersion } from './iconSets';
 
 const n = (value: number) => value.toLocaleString('en-US');
 
@@ -33,7 +33,9 @@ export function SetsStatus({ set }: { set: InboxIconSet }) {
     );
   }
   if (host || failed) {
-    const why = host ? `Can't reach ${host}.` : have > 0 ? `Stopped at ${n(have)} of ${n(set.count)}. Check the connection.` : "Couldn't download. Check the connection.";
+    // "Check the connection." only when the link was why: not for an icon or the set missing, or the size cap.
+    const link = iconSetGetLinkDown(set) ? ' Check the connection.' : '';
+    const why = host ? `Can't reach ${host}.` : have > 0 ? `Stopped at ${n(have)} of ${n(set.count)}.${link}` : `Couldn't download.${link}`;
     return (
       <div className="am-sets-get" data-state={host ? 'unreachable' : 'failed'}>
         <button type="button" className="am-sets-getb" data-get-again={set.id} disabled={trying} onClick={() => again(host ? () => readIconSets(true, true) : () => getIconSet(set.id))}>

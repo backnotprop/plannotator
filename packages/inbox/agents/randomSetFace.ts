@@ -10,7 +10,7 @@
  * The toast is the window's one toast (App.tsx, components/Toast.tsx); App hears it through `onRandomFaceNews`.
  */
 import { isInboxSetFace, type InboxIconSetRandom } from '@plannotator/core/inbox-types';
-import { post } from '../api';
+import { InboxApiError, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { keepAgentFace, type AgentFaceRef } from './agentFaces';
 import type { AgentFace } from './faceChoices';
@@ -19,7 +19,7 @@ import { getIconSet, iconSetsNow, randomIconSet, readIconSets, setFaceParts, set
 /** What the toast says after a press. */
 export type RandomFaceNews =
   | { ok: true; agent: string; name: string; art: string; another: () => void; choose: () => void; undo: () => void }
-  | { ok: false; set: string; again: () => void };
+  | { ok: false; set: string; /** The link (true), or the set or icon no longer there (false). */ unreachable: boolean; again: () => void };
 
 let listener: ((news: RandomFaceNews) => void) | null = null;
 /** App's toast hears every press's news (one listener; null takes it away). */
@@ -31,18 +31,34 @@ export function onRandomFaceNews(next: ((news: RandomFaceNews) => void) | null):
 export const randomFaceLabel = (setName: string) => `A ${setName}`;
 
 /**
- * Ask the Inbox for a random icon of `set` (not `not`), then keep it for the agent. Resolves to the icon kept, or null
- * when it could not be fetched (the agent keeps its face).
+ * Each agent's last press (a roll, Another, Try again, Undo): only that press's answer may change the face or tell the
+ * toast, so an answer that comes late (a slow link) never undoes an Undo or a later Another.
  */
-export async function pickRandomSetFace(agent: AgentFaceRef, set: string, not?: string): Promise<InboxIconSetRandom | null> {
+const presses = new Map<string, number>();
+function pressFor(agent: AgentFaceRef): () => boolean {
+  const key = typeof agent === 'string' ? agent : agent.id;
+  const turn = (presses.get(key) ?? 0) + 1;
+  presses.set(key, turn);
+  return () => presses.get(key) === turn;
+}
+
+/**
+ * Ask the Inbox for a random icon of `set` (not `not`), then keep it for the agent while `current()` (still the last
+ * press). Resolves to the icon kept; `{ unreachable }` when it could not be fetched (the agent keeps its face; true: the
+ * link, false: the set or the icon is not there); null for an answer a later press took over.
+ */
+export async function pickRandomSetFace(agent: AgentFaceRef, set: string, not?: string, current: () => boolean = () => true): Promise<InboxIconSetRandom | { unreachable: boolean } | null> {
+  let picked: InboxIconSetRandom | null = null;
+  let unreachable = true;
   try {
-    const picked = await post<InboxIconSetRandom>(inboxUrl('/icon-sets'), { random: set, ...(not ? { not } : {}) });
-    if (!picked || !isInboxSetFace(picked.face)) return null;
-    keepAgentFace(agent, picked.face);
-    return picked;
-  } catch {
-    return null;
+    picked = await post<InboxIconSetRandom>(inboxUrl('/icon-sets'), { random: set, ...(not ? { not } : {}) });
+  } catch (cause) {
+    unreachable = !(cause instanceof InboxApiError) || cause.code === 'icon_set_unreachable';
   }
+  if (!current()) return null;
+  if (!picked || !isInboxSetFace(picked.face)) return { unreachable };
+  keepAgentFace(agent, picked.face);
+  return picked;
 }
 
 /**
@@ -54,9 +70,10 @@ export async function giveRandomSetFace(input: { agent: AgentFaceRef; agentName:
   const set = randomIconSet();
   if (!set) return;
   const roll = async (not?: string): Promise<void> => {
-    const picked = await pickRandomSetFace(input.agent, set.id, not);
-    if (!picked) {
-      listener?.({ ok: false, set: set.name, again: () => void roll(not) });
+    const picked = await pickRandomSetFace(input.agent, set.id, not, pressFor(input.agent));
+    if (!picked) return;
+    if ('unreachable' in picked) {
+      listener?.({ ok: false, set: set.name, unreachable: picked.unreachable, again: () => void roll(not) });
       return;
     }
     const { icon } = setFaceParts(picked.face);
@@ -71,7 +88,11 @@ export async function giveRandomSetFace(input: { agent: AgentFaceRef; agentName:
         if ((iconSetsNow()?.find((s) => s.id === set.id)?.get?.state ?? 'none') === 'none') void getIconSet(set.id);
         input.choose();
       },
-      undo: () => keepAgentFace(input.agent, input.before),
+      undo: () => {
+        // A press too: a roll still on its way is dropped when it answers.
+        pressFor(input.agent);
+        keepAgentFace(input.agent, input.before);
+      },
     });
   };
   await roll();

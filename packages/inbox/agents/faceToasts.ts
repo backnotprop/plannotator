@@ -14,7 +14,8 @@ type Toast = Omit<InboxToastModel, 'id'>;
 
 /** The toast for a press of "A Pokémon": what the agent is now, or why it is not. */
 export function randomFaceToast(news: RandomFaceNews, dismiss: () => void): Toast {
-  if (!news.ok) return { icon: 'warn', lead: `Couldn't get a ${news.set}`, detail: 'Check the connection.', action: { label: 'Try again', onPress: news.again } };
+  // "Check the connection." only when it was the link: not when the site no longer has the set or the icon.
+  if (!news.ok) return { icon: 'warn', lead: `Couldn't get a ${news.set}`, ...(news.unreachable ? { detail: 'Check the connection.' } : {}), action: { label: 'Try again', onPress: news.again } };
   return {
     icon: 'check',
     art: news.art,

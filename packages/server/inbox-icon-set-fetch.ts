@@ -62,6 +62,12 @@ const POINTER_FRESH_MS = 60 * 60 * 1000;
 const POINTER_MISSING_MS = 10 * 60 * 1000;
 /** How long one icon that could not be fetched by itself is not asked for again (a face drawn many times). */
 const ONE_MISSING_MS = 2 * 60 * 1000;
+/**
+ * How long a draw waits for one icon fetched by itself (the pointer, the manifest, the icon, its mirror, each host's
+ * lookup): past it the draw answers as for a missing icon and the fetch finishes on its own, so a stalled link never
+ * holds a window's connection (its thread reads queue behind a few of them). The window asks again (useImageRetry).
+ */
+const ONE_WAIT_MS = 4_000;
 
 const SET_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const EXT: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg" };
@@ -354,7 +360,7 @@ export interface IconSetFetcher {
   list(remote: boolean, again?: boolean): Promise<InboxIconSet[]>;
   /** The pointer's host when its last read failed (the window says it cannot reach it), else null. */
   unreachable(): string | null;
-  /** One icon not kept here yet, fetched by itself (the pointer, the manifest, that icon); whether it is here now. */
+  /** One icon not kept here yet, fetched by itself (the pointer, the manifest, that icon); whether it is here within a few seconds. */
   one(id: string, icon: string): Promise<boolean>;
   /** A random icon of a fetchable set (not `not`), fetched by itself when it is not kept yet. */
   random(id: string, not?: string): Promise<RandomIcon>;
@@ -379,8 +385,11 @@ export function createIconSetFetcher(options: {
   now?: () => number;
   /** Tests: shorter waits before an unreachable icon is tried again. */
   retryWaitsMs?: readonly number[];
+  /** Tests: a shorter wait for one icon drawn (ONE_WAIT_MS). */
+  oneWaitMs?: number;
 }): IconSetFetcher {
   const { dir, pointer, builtIn } = options;
+  const oneWait = options.oneWaitMs ?? ONE_WAIT_MS;
   const doFetch = options.fetch ?? fetch;
   const classify = options.classify ?? classifyHost;
   const now = options.now ?? Date.now;
@@ -389,6 +398,8 @@ export function createIconSetFetcher(options: {
   let reading: Promise<void> | null = null;
   const runs = new Map<string, Promise<void>>();
   const failed = new Set<string>();
+  /** Failed downloads the link was why (the window says to check the connection only then). */
+  const linkDown = new Set<string>();
 
   const setDir = (id: string) => join(dir, id);
   const keptOf = (id: string): KeptSet | null => {
@@ -417,8 +428,9 @@ export function createIconSetFetcher(options: {
   const stateOf = (id: string, kept: KeptSet | null): NonNullable<InboxIconSet["get"]> => {
     const have = kept ? haveOf(id).size : 0;
     if (runs.has(id)) return { state: "getting", have };
-    if (!kept) return { state: failed.has(id) ? "failed" : "none", have: 0 };
-    if (existsSync(join(setDir(id), ".getting")) || failed.has(id)) return { state: "failed", have };
+    const link = linkDown.has(id) ? { unreachable: true as const } : {};
+    if (!kept) return failed.has(id) ? { state: "failed", have: 0, ...link } : { state: "none", have: 0 };
+    if (existsSync(join(setDir(id), ".getting")) || failed.has(id)) return { state: "failed", have, ...link };
     return { state: "done", have };
   };
   const summary = (id: string, kept: KeptSet | null, entry?: PointerEntry): InboxIconSet => ({
@@ -473,9 +485,14 @@ export function createIconSetFetcher(options: {
   };
 
   /** A set's manifest, read (no names yet), or null when it cannot be read or is not one. */
-  const readManifest = async (entry: PointerEntry): Promise<ReadManifest | null> => {
+  const readManifestOr = async (entry: PointerEntry): Promise<ReadManifest | "unreachable" | null> => {
     const got = await carefulGet(entry.manifest, ICON_SET_CAPS.manifestBytes, policy());
-    return got.ok ? manifestOf(got.bytes, entry, offered?.private === true) : null;
+    if (!got.ok) return got.reason === "network" ? "unreachable" : null;
+    return manifestOf(got.bytes, entry, offered?.private === true);
+  };
+  const readManifest = async (entry: PointerEntry): Promise<ReadManifest | null> => {
+    const read = await readManifestOr(entry);
+    return read === "unreachable" ? null : read;
   };
   /** The manifest's names, fetched when it names a file (none: numbers only). */
   const namesOf = async (read: ReadManifest): Promise<string[]> => {
@@ -491,11 +508,11 @@ export function createIconSetFetcher(options: {
   };
 
   /** The set's manifest, read and kept (names resolved) the first time; later runs use the kept copy. */
-  const keepManifest = async (entry: PointerEntry): Promise<KeptSet | null> => {
+  const keepManifest = async (entry: PointerEntry): Promise<KeptSet | "unreachable" | null> => {
     const already = keptOf(entry.id);
     if (already) return already;
-    const read = await readManifest(entry);
-    if (!read) return null;
+    const read = await readManifestOr(entry);
+    if (!read || read === "unreachable") return read;
     const kept: KeptSet = { ...read.set, icons: iconsOf(read, await namesOf(read)) };
     mkdirSync(setDir(entry.id), { recursive: true, mode: 0o700 });
     writeFileSync(join(setDir(entry.id), ".getting"), "", { mode: 0o600 });
@@ -528,8 +545,8 @@ export function createIconSetFetcher(options: {
     return unreachable ? "unreachable" : "refused";
   };
 
-  /** Every icon not yet here, a few at a time; each one sniffed, capped and written whole. */
-  const fetchIcons = async (kept: KeptSet): Promise<boolean> => {
+  /** Every icon not yet here, a few at a time; each one sniffed, capped and written whole. Whether all are here, or the link was why not. */
+  const fetchIcons = async (kept: KeptSet): Promise<boolean | "unreachable"> => {
     const folder = setDir(kept.id);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(folder, ".getting"), "", { mode: 0o600 });
@@ -570,7 +587,7 @@ export function createIconSetFetcher(options: {
     };
     await Promise.all(Array.from({ length: Math.min(ICON_SET_CAPS.together, todo.length) }, worker));
     if (complete && !over) rmSync(join(folder, ".getting"), { force: true });
-    return complete && !over;
+    return down ? "unreachable" : complete && !over;
   };
 
   const run = (entry: PointerEntry | null, id: string): Promise<void> => {
@@ -578,12 +595,16 @@ export function createIconSetFetcher(options: {
     if (running) return running;
     const task = (async () => {
       failed.delete(id);
+      linkDown.delete(id);
       const kept = keptOf(id) ?? (entry ? await keepManifest(entry) : null);
-      if (!kept) {
+      if (!kept || kept === "unreachable") {
         failed.add(id);
+        if (kept) linkDown.add(id);
         return;
       }
-      if (!(await fetchIcons(kept))) failed.add(id);
+      const got = await fetchIcons(kept);
+      if (got !== true) failed.add(id);
+      if (got === "unreachable") linkDown.add(id);
     })()
       .catch(() => {
         failed.add(id);
@@ -663,7 +684,17 @@ export function createIconSetFetcher(options: {
       // A set nobody offers (the window's own bundled ones, a face from elsewhere) reads no pointer for it: the default
       // pointer's sets are known before it is read.
       if (!offered && pointer === INBOX_ICON_SETS_POINTER_DEFAULT && !offeredSets().some((set) => set.id === id) && !keptOf(id)) return false;
-      return (await fetchOne(id, n)) === "kept";
+      // Past the wait, answered as missing; the fetch goes on (shared with the next ask), and only its own failure, not
+      // the wait, keeps it from being asked for again for a while.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<boolean>((done) => {
+        timer = setTimeout(() => done(false), oneWait);
+      });
+      try {
+        return await Promise.race([fetchOne(id, n).then((got) => got === "kept"), waited]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     async random(id, not) {
       if (!SET_ID.test(id) || builtIn.has(id)) return null;

@@ -12,7 +12,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { inboxSetFaceParts, isInboxSetFace, type InboxIconSet, type InboxIconSetListing, type InboxSetFace } from '@plannotator/core/inbox-types';
-import { get, inboxApi } from '../api';
+import { get, inboxApi, InboxApiError } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import viewChoiceBlastoise from '../assets/view-choice/blastoise.png';
 
@@ -168,9 +168,11 @@ export function useSetListing(id: string | null): InboxIconSetListing | null {
   return id ? (listings.get(id) ?? null) : null;
 }
 
-/** Sets whose last Get the Inbox refused or never answered: Sets says the download did not start. */
-const getRefused = new Set<string>();
+/** Sets whose last Get the Inbox refused or never answered: Sets says the download did not start (true: the link was why). */
+const getRefused = new Map<string, boolean>();
 export const iconSetGetRefused = (id: string) => getRefused.has(id);
+/** Whether the link was why a set's last Get failed (Sets says to check the connection only then). */
+export const iconSetGetLinkDown = (set: InboxIconSet) => getRefused.get(set.id) ?? set.get?.unreachable === true;
 
 /** "Get": download a fetchable set; the picker reads it again while it fills in. */
 export async function getIconSet(id: string): Promise<void> {
@@ -183,9 +185,9 @@ export async function getIconSet(id: string): Promise<void> {
       sets = sets.map((s) => (s.id === id ? { ...s, ...set } : s));
       tell();
     }
-  } catch {
+  } catch (cause) {
     // Refused (offline, the pointer changed): Sets says so, with Try again.
-    getRefused.add(id);
+    getRefused.set(id, !(cause instanceof InboxApiError && cause.status === 404));
     tell();
   }
 }
