@@ -28,15 +28,18 @@ export function gridStateMatches(line: Pick<GridLine, 'group'>, pick: GridStateP
   return line.group === pick;
 }
 
-/** As the list's: a PR whose state is not known yet is kept by Has a PR alone. */
-export function gridPullMatches(line: Pick<GridLine, 'pull'>, pick: PullPick): boolean {
-  if (pick === 'none') return line.pull === null;
-  if (pick === 'any') return line.pull !== null;
-  return line.pull?.state === pick;
+/**
+ * As the list's, on the thread's own PR (`rowPull`): a thread whose PR is another line's work still has a PR, so No PR
+ * and Has a PR keep what the Inbox list keeps. A PR whose state is not known yet is kept by Has a PR alone.
+ */
+export function gridPullMatches(line: Pick<GridLine, 'rowPull'>, pick: PullPick): boolean {
+  if (pick === 'none') return line.rowPull === null;
+  if (pick === 'any') return line.rowPull !== null;
+  return line.rowPull === pick;
 }
 
 /** The line is kept by the filter; `skip`: one section left out (a menu row's count says what its own pick would keep). */
-export function gridLineMatches(line: Pick<GridLine, 'group' | 'pull'>, filter: GridFilter, skip?: 'states' | 'pulls'): boolean {
+export function gridLineMatches(line: Pick<GridLine, 'group' | 'rowPull'>, filter: GridFilter, skip?: 'states' | 'pulls'): boolean {
   if (skip !== 'states' && filter.states.length > 0 && !filter.states.some((pick) => gridStateMatches(line, pick))) return false;
   if (skip !== 'pulls' && filter.pulls.length > 0 && !filter.pulls.some((pick) => gridPullMatches(line, pick))) return false;
   return true;

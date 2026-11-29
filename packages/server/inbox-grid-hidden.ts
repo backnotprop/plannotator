@@ -10,8 +10,9 @@
  * `hid` is when it was last hidden, `shown` when it was last brought back (ms); it is hidden while `hid` is the later.
  * Each keeps its larger value, so a write held in an outbox lands as of then, never over a later one. A time ahead of
  * this machine's clock is now. Kept while this Inbox holds the thread. Written whole to a temp file, then renamed,
- * 0600; a file that cannot be read is moved aside, never written over. Nothing is written until a window with Grid
- * on hides a line.
+ * 0600; a file that cannot be read is moved aside, never written over. Nothing is written until a Grid window hides a
+ * line. That window may be another computer's: the route takes a hide from a linked computer's Grid, or a phone's,
+ * whether or not Grid is on here, as `grid/seen` does (the thread's choice lives with the thread).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +34,22 @@ export function gridHiddenOf(body: Record<string, unknown>, now: number): { thre
     throw new InboxError("validation_error", "{ thread (a thread id), hidden (true or false), at (ms) }.", { field: "hidden" });
   }
   return { thread, hidden, at: Math.min(at, now) };
+}
+
+/**
+ * `POST /api/inbox/grid/hidden`'s answer to a body: 404 `thread_not_found` for a thread this Inbox does not hold, else
+ * what is kept now (`{ thread, hidden }`, the later choice: it can be the other one than asked). A change calls
+ * `changed` (the windows' `event: grid-seen`). A bad body throws the 422 `validation_error`.
+ */
+export function gridHiddenAnswer(
+  body: Record<string, unknown>,
+  deps: { store: InboxGridHiddenStore; holds: (thread: string) => boolean; changed: () => void; now: number },
+): { status: 200; body: { thread: string; hidden: boolean } } | { status: 404; body: { error: string; code: "thread_not_found" } } {
+  const pick = gridHiddenOf(body, deps.now);
+  if (!deps.holds(pick.thread)) return { status: 404, body: { error: "No such thread.", code: "thread_not_found" } };
+  const { hidden, changed } = deps.store.set(pick.thread, pick.hidden, pick.at);
+  if (changed) deps.changed();
+  return { status: 200, body: { thread: pick.thread, hidden } };
 }
 
 export interface InboxGridHiddenStore {

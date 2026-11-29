@@ -9,8 +9,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxListRow } from "@plannotator/core/inbox-types";
-import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { createInboxGridHidden, gridHiddenOf, INBOX_GRID_HIDDEN_FILE } from "./inbox-grid-hidden";
+import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
+import { createInboxGridHidden, gridHiddenAnswer, gridHiddenOf, INBOX_GRID_HIDDEN_FILE } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "inbox-grid-hidden-"));
@@ -32,6 +32,31 @@ test("a time ahead of this machine's clock is now; a bad body is refused", () =>
   expect(() => gridHiddenOf({ thread: "../x", hidden: true, at: 1 }, 1)).toThrow();
   expect(() => gridHiddenOf({ thread: "msg_a", hidden: "yes", at: 1 }, 1)).toThrow();
   expect(() => gridHiddenOf({ thread: "msg_a", hidden: true }, 1)).toThrow();
+});
+
+test("the route: 404 for a thread this Inbox does not hold, 422 for a bad body, the kept choice, and the event only on a change", () => {
+  const store = createInboxGridHidden(scratch());
+  let events = 0;
+  const deps = { store, holds: (thread: string) => thread === "msg_a", changed: () => events++, now: 10_000 };
+  expect(gridHiddenAnswer({ thread: "msg_gone", hidden: true, at: 1_000 }, deps)).toEqual({ status: 404, body: { error: "No such thread.", code: "thread_not_found" } });
+  expect(events).toBe(0);
+  let refused: unknown = null;
+  try {
+    gridHiddenAnswer({ thread: "msg_a", hidden: "yes", at: 1_000 }, deps);
+  } catch (error) {
+    refused = error;
+  }
+  expect(refused).toBeInstanceOf(InboxError);
+  // The server answers a `validation_error` with 422 (inbox.ts ERROR_STATUS).
+  expect((refused as InboxError).code).toBe("validation_error");
+  // A hide: kept and told to the windows once; the same again changes nothing and tells nobody.
+  expect(gridHiddenAnswer({ thread: "msg_a", hidden: true, at: 2_000 }, deps)).toEqual({ status: 200, body: { thread: "msg_a", hidden: true } });
+  expect(events).toBe(1);
+  gridHiddenAnswer({ thread: "msg_a", hidden: true, at: 1_500 }, deps);
+  expect(events).toBe(1);
+  // An Unhide from a clock that runs behind (earlier than the hide): the hide stays, and the answer says so.
+  expect(gridHiddenAnswer({ thread: "msg_a", hidden: false, at: 1_800 }, deps)).toEqual({ status: 200, body: { thread: "msg_a", hidden: true } });
+  expect(events).toBe(1);
 });
 
 test("nothing is written until a hide comes; a file that cannot be read is moved aside, never written over", () => {

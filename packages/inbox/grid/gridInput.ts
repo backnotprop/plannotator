@@ -54,6 +54,8 @@ function pullOwners(rows: readonly InboxListRow[]): Map<string, string> {
 
 export interface GridInputs {
   sections: readonly InboxListSection[];
+  /** `gridRows(sections)` when the caller has it already. */
+  rows?: readonly InboxListRow[];
   groups: readonly InboxAgentsGroup[] | null;
   machines: MachinesModel;
   labels?: Readonly<Record<string, string>>;
@@ -63,8 +65,8 @@ export interface GridInputs {
   hiddenOf?: (row: InboxListRow) => boolean;
 }
 
-export function gridThreads({ sections, groups, machines, labels, seenOf, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
-  const rows = gridRows(sections);
+export function gridThreads({ sections, rows: given, groups, machines, labels, seenOf, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
+  const rows = given ?? gridRows(sections);
   const find = agentFinder({ sections, groups, machines, labels });
   const agents = rows.map((row) => find(row));
   const owners = pullOwners(rows);
@@ -112,6 +114,7 @@ export function gridThreads({ sections, groups, machines, labels, seenOf, hidden
         sent: row.sent ? { at: local(row.sent.at), checked_at: local(row.sent.checked_at) } : null,
         session_ended: row.session_ended === true,
         pulls,
+        rowPull: row.pulls?.headline.state ?? null,
         steps: steps ? { done: steps.done, total: steps.total, doing: steps.doing, at: local(steps.at) } : null,
         seen: seen ? { through: seen.through - clock, at: seen.at - clock } : null,
         hidden: hiddenOf(row),

@@ -4,10 +4,11 @@
  * inbox-grid-hidden.ts), reached as a look is (gridSeen.ts): this Inbox's threads here, a linked computer's through the
  * forward (held in its outbox while it sleeps), a phone's through the door, so a hide anywhere hides it everywhere.
  *
- * The line goes at the press: what was asked is held here until the list's rows say the same (`grid_hidden`), and a
- * write that is refused puts the line back. Only Grid's page calls this, so nothing of it runs while Grid is off.
+ * The line goes at the press: what was asked is held here until the list's rows say the same (`grid_hidden`). A write
+ * that is refused, or that its computer answers with the other choice (a later one from another device won), lets go
+ * of what was asked, so the line shows what is kept. Only Grid's page calls this, so nothing of it runs while Grid is off.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { post } from '../api';
 import { inboxUrl } from '../inboxUrl';
@@ -32,19 +33,26 @@ export function useGridHidden(
 
   const hiddenOf = useCallback((row: InboxListRow) => asked.get(row.thread_id) ?? row.grid_hidden === true, [asked]);
 
+  // The list's machines are new on each read: held here, so `setHidden` (and every line given it) stays the same.
+  const clock = useRef(clockOf);
+  clock.current = clockOf;
   const setHidden = useCallback(
     (thread: string, machine: string | null, hidden: boolean) => {
-      setAsked((was) => new Map(was).set(thread, hidden));
-      void send(machine, { thread, hidden, at: Date.now() + clockOf(machine) }).catch(() => {
+      // The line shows what the rows say again: the write was refused, or its computer kept a later choice.
+      const letGo = () =>
         setAsked((was) => {
           if (was.get(thread) !== hidden) return was;
           const next = new Map(was);
           next.delete(thread);
           return next;
         });
-      });
+      setAsked((was) => new Map(was).set(thread, hidden));
+      void send(machine, { thread, hidden, at: Date.now() + clock.current(machine) }).then((answer) => {
+        const kept = (answer as { hidden?: unknown } | null)?.hidden;
+        if (typeof kept === 'boolean' && kept !== hidden) letGo();
+      }, letGo);
     },
-    [send, clockOf],
+    [send],
   );
   return { hiddenOf, setHidden };
 }

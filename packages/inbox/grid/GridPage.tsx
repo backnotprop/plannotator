@@ -16,7 +16,7 @@
  * bold stays bold while the person reads it; a sitting begins when the page opens, or when the tab shows again after
  * five minutes away. What it shows is sent as seen (gridSeen.ts).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { createGridModel, GRID_GROUPS, GRID_HOUR, gridLandedWord, type GridGroup, type GridLine } from '../../shared/inbox/grid';
@@ -27,6 +27,7 @@ import { machinesModel } from '../machines';
 import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
 import { SidebarTrigger } from '../shell/sidebar';
+import { TOUCH_QUERY } from '../phone';
 import { Icon } from '../icons';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
@@ -72,6 +73,20 @@ function useClock(): { now: number; sitting: number } {
   return { now, sitting };
 }
 
+/** A touch screen (a finger, no pointing): nothing shows on hover, so a tap opens a line's readout, as on a phone. */
+function useTouch(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+      const mql = window.matchMedia(TOUCH_QUERY);
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    },
+    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_QUERY).matches,
+    () => false,
+  );
+}
+
 export function GridRoute({ on, settingsKnown, phone, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; onOpen: (thread: string) => void }) {
   useEffect(() => {
     if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
@@ -109,7 +124,11 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const clockOf = useCallback((machine: string | null) => gridClockOf(machine, machines), [machines]);
   const rows = useMemo(() => (sections ? gridRows(sections) : null), [sections]);
   const { hiddenOf, setHidden } = useGridHidden(rows, clockOf);
-  const model = useMemo(() => (sections ? derive(gridThreads({ sections, groups, machines, labels, seenOf, hiddenOf }), now) : null), [derive, sections, groups, machines, labels, seenOf, hiddenOf, now]);
+  const model = useMemo(
+    () => (sections && rows ? derive(gridThreads({ sections, rows, groups, machines, labels, seenOf, hiddenOf }), now) : null),
+    [derive, sections, rows, groups, machines, labels, seenOf, hiddenOf, now],
+  );
+  const tap = useTouch() || phone;
   const seen = useGridSeen(model, clockOf);
   // The window's open is a new function on each of its draws: the lines keep one, so they draw only when they change.
   const opener = useRef(onOpen);
@@ -120,14 +139,17 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const page = useRef<HTMLElement>(null);
   const onHide = useCallback(
     (line: GridLine) => {
-      // Focus goes on to the next line (or the page's heading), as the line it was on leaves.
+      // From the keyboard, focus goes on to the next line (or the page's heading), as the line it was on leaves. From
+      // a pointer it goes nowhere: a click does not put the next line in focus.
       const here = page.current?.querySelector<HTMLElement>(`[data-grid-line="${line.id}"]`);
       const lines = [...(page.current?.querySelectorAll<HTMLElement>('[data-grid-line]') ?? [])];
       const at = here ? lines.indexOf(here) : -1;
       const next = (at >= 0 ? (lines[at + 1] ?? lines[at - 1]) : null)?.querySelector<HTMLElement>('.ib-grid-name') ?? page.current?.querySelector<HTMLElement>('h1');
-      const hadFocus = !!here && here.contains(document.activeElement);
+      const focused = document.activeElement;
+      const keyboard = !!here && !!focused && here.contains(focused) && focused.matches(':focus-visible');
       setHidden(line.id, line.machine, !line.hidden);
-      if (hadFocus) requestAnimationFrame(() => next?.isConnected && next.focus({ preventScroll: true }));
+      if (keyboard) requestAnimationFrame(() => next?.isConnected && next.focus({ preventScroll: true }));
+      else if (here?.contains(focused)) (focused as HTMLElement).blur();
     },
     [setHidden],
   );
@@ -137,6 +159,9 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const allLines = useMemo(() => (model ? [...model.groups.flatMap((g) => g.lines), ...model.earlier] : []), [model]);
   const shownGroups = model ? model.groups.map((g) => ({ id: g.id, lines: kept(g.lines) })).filter((g) => g.lines.length > 0) : [];
   const shownEarlier = model ? kept(model.earlier) : [];
+  // The menu's counts take in Earlier: when only Earlier holds what the filter keeps, it opens, so the page shows
+  // what the count says.
+  const earlierShown = earlierOpen || (filtered && shownGroups.length === 0 && shownEarlier.length > 0);
   const landedLines = model?.groups.find((g) => g.id === 'land')?.lines ?? [];
   const landedWord = gridLandedWord(
     landedLines.map((l) => l.merged!),
@@ -154,10 +179,10 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const since = model?.since;
   const sinceWords = since ? [since.merged ? `${since.merged} merged` : '', since.dropped ? `${since.dropped} dropped` : ''].filter(Boolean).join(' · ') : '';
   const computerOf = (line: GridLine) => (line.machine ? (machines.names.get(line.machine) ?? null) : machines.all.length > 0 ? (machines.all.find((m) => m.self)?.name ?? null) : null);
-  const lineOf = (line: GridLine) => <GridLineView key={line.id} line={line} clock={clock} phone={phone} computer={computerOf(line)} open={tapped === line.id} onOpen={open} onTap={onTap} onHide={onHide} observe={line.hidden ? undefined : seen.line} />;
+  const lineOf = (line: GridLine) => <GridLineView key={line.id} line={line} clock={clock} phone={phone} tap={tap} computer={computerOf(line)} open={tapped === line.id} onOpen={open} onTap={onTap} onHide={onHide} observe={line.hidden ? undefined : seen.line} />;
 
   return (
-    <section ref={page} className="ib-dpage ib-grid" aria-label="Grid" data-grid-page="" data-phone={phone ? '' : undefined}>
+    <section ref={page} className="ib-dpage ib-grid" aria-label="Grid" data-grid-page="" data-phone={phone ? '' : undefined} data-tap={tap ? '' : undefined}>
       <div className="ib-dh ib-grid-h">
         <SidebarTrigger />
         <h1 tabIndex={-1}>Grid</h1>
@@ -195,8 +220,8 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
             </div>
           );
         })}
-        {model && model.groups.length === 0 && <p className="ib-grid-empty">No agent work in flight.</p>}
-        {model && model.groups.length > 0 && filtered && shownGroups.length === 0 && (
+        {model && !filtered && model.groups.length === 0 && <p className="ib-grid-empty">No agent work in flight.</p>}
+        {model && filtered && shownGroups.length === 0 && shownEarlier.length === 0 && (
           <div className="ib-grid-empty ib-lflt-empty" data-grid-filter-empty="">
             <b>No threads match</b>
             <button type="button" className="ib-btn" onClick={() => setFilter(NO_GRID_FILTER)}>
@@ -207,10 +232,10 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
       </div>
       {shownEarlier.length > 0 && (
         <div className="ib-grid-earlier" data-grid-earlier="">
-          <button type="button" className="ib-grid-door" aria-expanded={earlierOpen} onClick={() => setEarlierOpen((was) => !was)}>
-            Earlier <Icon name={earlierOpen ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" aria-expanded={earlierShown} onClick={() => setEarlierOpen(!earlierShown)}>
+            Earlier <Icon name={earlierShown ? 'chevD' : 'chevR'} />
           </button>
-          {earlierOpen && (
+          {earlierShown && (
             <div className="ib-grid-list" role="list" aria-label="Earlier">
               {shownEarlier.map(lineOf)}
             </div>
@@ -238,9 +263,12 @@ function GridCounts({ counts }: { counts: { id: GridGroup; words: string }[] }) 
   if (counts.length === 0) return null;
   return (
     <p className="ib-grid-ans" data-grid-counts="">
-      {counts.map((c, i) => (
+      {counts.map((c) => (
+        // Every count brings its dot; the first of each row is cut off (grid.css), so a wrapped row starts with words.
         <span key={c.id} className="ib-grid-a" data-you={c.id === 'you' ? '' : undefined}>
-          {i > 0 && <i className="ib-grid-dot">·</i>}
+          <i className="ib-grid-dot" aria-hidden="true">
+            ·
+          </i>
           {c.words}
         </span>
       ))}

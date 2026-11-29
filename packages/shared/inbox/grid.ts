@@ -2,7 +2,7 @@
  * Grid (approval "inbox-agent-grid", 2026-11-24, round 3; the bars taken out
  * 2026-11-29): one list of the pieces of work agents carry, grouped Needs you,
  * Moving, Not moving, Landed, Not started and Dropped, each with its PR's state
- * and how long it has been where it is ("Needs you 32 min", "Quiet 3 h").
+ * and how long it has been where it is ("Needs you 32 min", "Not moving 3 h").
  *
  * A piece of work is a thread with an agent, as the window's list already has
  * it (every linked computer's rows included), with the PRs put on it. A PR on
@@ -53,7 +53,7 @@ export interface GridPiece {
   from: number;
   to: number;
 }
-export const GRID_PIECE_NAMES: Readonly<Record<GridPieceKind, string>> = { work: "Working", pr: "PR", wait: "Needs you", idle: "Quiet" };
+export const GRID_PIECE_NAMES: Readonly<Record<GridPieceKind, string>> = { work: "Working", pr: "PR", wait: "Needs you", idle: "Not moving" };
 
 /** A line's PR state, as the list's row mark draws it: the PR still in play, else merged or closed. */
 export type GridPrState = "open" | "draft" | "merged" | "closed" | "unknown";
@@ -84,7 +84,7 @@ export interface GridPullIn {
   key: string;
   label: string | null;
   state: "open" | "draft" | "merged" | "closed" | "unknown";
-  /** When it was put on the thread (its start on the bar); null from an Inbox before the summary's items. */
+  /** When it was put on the thread (where its PR piece starts); null from an Inbox before the summary's items. */
   added_at: string | null;
   /** For a merged or closed PR: when the Inbox saw that state. */
   read_at: string | null;
@@ -130,6 +130,11 @@ export interface GridThreadIn {
   session_ended: boolean;
   /** The PRs that are this line's work, the one to name first. */
   pulls: readonly GridPullIn[];
+  /**
+   * The thread's own PR as the Inbox list's filter reads it (its summary's headline), even when that PR is another
+   * line's work and so not in `pulls`; null: the thread has no PR. The filter's PR picks read this.
+   */
+  rowPull: GridPrState | null;
   steps: GridStepsIn | null;
   /** The person's last look at this line (`through`: its last landing or drop that look showed; `at`: when), ms. */
   seen: { through: number; at: number } | null;
@@ -144,6 +149,8 @@ export interface GridLine {
   pr: string | null;
   /** Its PRs as one mark: the state and how many (null: no PR). */
   pull: { state: GridPrState; count: number } | null;
+  /** The thread's own PR state for the filter (`GridThreadIn.rowPull`). */
+  rowPull: GridPrState | null;
   hidden: boolean;
   machine: string | null;
   agent: GridThreadIn["agent"];
@@ -175,7 +182,10 @@ export interface GridModel {
   counted: GridLine[];
   /** What left Grid in the last 7 days, newest first. */
   earlier: GridLine[];
-  /** The lines the person hid (wherever they would be), newest first. */
+  /**
+   * The lines the person hid, newest first: open work for as long as it is open, and ended work (landed or dropped)
+   * for 7 days after it ended, as Earlier keeps it. After that it is no longer listed, and still hidden.
+   */
   hidden: GridLine[];
 }
 
@@ -256,7 +266,7 @@ export function gridPlace(t: GridThreadIn, now: number): GridPlace | null {
 
 /**
  * `gridPlace`, and `until`: the first time after `now` its answer can change with the clock alone (its inputs the
- * same). A line whose bar runs to now changes each minute; a landed, dropped or not started one only when it crosses
+ * same). An open line, whose length runs to now, changes each minute; a landed, dropped or not started one only when it crosses
  * one of its marks (3 h, 12 h, 3 days, a week); nothing drawn stays so.
  */
 export function gridPlaceTimed(t: GridThreadIn, now: number): { placed: GridPlace | null; until: number } {
@@ -278,6 +288,7 @@ export function gridPlaceTimed(t: GridThreadIn, now: number): { placed: GridPlac
     name: t.name,
     pr: pr?.label ?? null,
     pull: pr ? { state: pr.mark, count: t.pulls.length } : null,
+    rowPull: t.rowPull,
     hidden: t.hidden,
     machine: t.machine,
     agent: t.agent,
@@ -400,7 +411,7 @@ export function createGridModel(): (threads: readonly GridThreadIn[], now: numbe
       if (t.seen && (look === null || t.seen.at > look)) look = t.seen.at;
       const was = held.get(t.id);
       // Kept, the same object (a memoized line does not draw again), while its inputs are the same and the clock has
-      // not reached a mark that changes it: a minute for a bar that runs to now, else 3 h, 12 h, 3 days or a week.
+      // not reached a mark that changes it: a minute for an open line (its length runs to now), else 3 h, 12 h, 3 days or a week.
       let entry = was && now >= was.now && now < was.until && gridSameIn(was.input, t) ? was : null;
       if (!entry) {
         const { placed, until } = gridPlaceTimed(t, now);
@@ -410,11 +421,11 @@ export function createGridModel(): (threads: readonly GridThreadIn[], now: numbe
       if (entry.placed) placedAll.push(entry.placed);
     }
     held = next;
-    return assemble(placedAll, look);
+    return assemble(placedAll, look, now);
   };
 }
 
-function assemble(placed: readonly GridPlace[], look: number | null): GridModel {
+function assemble(placed: readonly GridPlace[], look: number | null, now: number): GridModel {
   const shown = new Map<GridGroup, GridLine[]>(GRID_GROUPS.map((g) => [g.id, []]));
   const earlier: GridLine[] = [];
   const counted: GridLine[] = [];
@@ -422,9 +433,11 @@ function assemble(placed: readonly GridPlace[], look: number | null): GridModel 
   let mergedSince = 0;
   let droppedSince = 0;
   for (const { line, place } of placed) {
-    // Hidden for good: in no group, count or Since line, only in Hidden (new messages do not bring it back).
+    // Hidden for good: in no group, count or Since line, only in Hidden (new messages do not bring it back). Ended
+    // work leaves the Hidden list 7 days after it ended, as it leaves Earlier; it stays hidden.
     if (line.hidden) {
-      hidden.push(line);
+      const ended = line.merged ?? line.dropped?.at ?? null;
+      if (ended === null || now - ended < GRID_EARLIER_MS) hidden.push(line);
       continue;
     }
     if (line.unseen && line.merged !== null) mergedSince++;
@@ -486,8 +499,8 @@ export interface GridWaited {
 }
 
 /**
- * A line's one state in words, where its bar was: "Needs you 32 min" (since it began to wait), "Working 2 h" (since it
- * began), "Quiet 3 h" (since it last moved), "Planned 2 h ago", "Merged 3 h ago", "Dropped 3 h ago".
+ * A line's one state in words: "Needs you 32 min" (since it began to wait), "Working 2 h" (since it began),
+ * "Not moving 3 h" (since it last moved), "Planned 2 h ago", "Merged 3 h ago", "Dropped 3 h ago".
  */
 export function gridWaited(line: GridLine, now: number): GridWaited {
   const since = (at: number, word: string, ago = false): GridWaited => ({ word, length: gridRounded(Math.max(0, now - at)), ago });

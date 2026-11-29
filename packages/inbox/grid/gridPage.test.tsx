@@ -31,6 +31,7 @@ const { gridHeard } = (hasDom ? await import('./gridOn') : {}) as typeof import(
 const { listGridAsked } = (hasDom ? await import('../listRead') : {}) as typeof import('../listRead');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { putList } = (hasDom ? await import('../data/queries/list') : {}) as typeof import('../data/queries/list');
+const { TOUCH_QUERY } = (hasDom ? await import('../phone') : {}) as typeof import('../phone');
 const { readRoute } = (hasDom ? await import('../app/route') : {}) as typeof import('../app/route');
 const { writeSidebarLayout, resetSidebarLayoutForTests, SIDEBAR_LAYOUT_COOKIE } = (hasDom ? await import('../sidebarLayout') : {}) as typeof import('../sidebarLayout');
 const { INBOX_SIDEBAR_DEFAULT } = (hasDom ? await import('@plannotator/core/inbox-sidebar') : {}) as typeof import('@plannotator/core/inbox-sidebar');
@@ -250,7 +251,8 @@ test.skipIf(!hasDom)("on: every computer's work in its groups, the question unde
   await settle();
   const page = host.querySelector('[data-grid-page]')!;
   expect([...page.querySelectorAll('.ib-grid-gh')].map((h) => h.textContent)).toEqual(['Needs you1', 'Moving2']);
-  expect(page.querySelector('[data-grid-counts]')!.textContent).toBe('1 needs you·2 moving');
+  // Each count brings its dot (the first of each row is cut off on screen, grid.css).
+  expect(page.querySelector('[data-grid-counts]')!.textContent).toBe('·1 needs you·2 moving');
   const asks = page.querySelector('[data-grid-line="msg_page"]')!;
   expect(asks.querySelector('.ib-grid-q')!.textContent).toBe('Keep the old page param?');
   // How long each has been where it is, where the bar was; the PR's state mark and number, from the row's summary,
@@ -263,10 +265,14 @@ test.skipIf(!hasDom)("on: every computer's work in its groups, the question unde
   expect(rate.querySelector('[data-grid-pr]')!.textContent).toBe('#418');
   expect(rate.querySelector('[data-grid-waited]')!.textContent).toBe('Working 2 h · tests running');
   expect(asked).toEqual([]);
-  // The linked computer's thread is here, moving by its own clock, and its readout names its computer.
+  // The linked computer's thread is here, moving by its own clock; its agent's tooltip names its computer.
   const farLine = page.querySelector('[data-grid-line="msg_push"]')!;
   expect(farLine.getAttribute('data-group')).toBe('move');
-  expect(farLine.querySelector('[data-grid-readout]')!.textContent).toContain('ledger · Mac mini');
+  expect(farLine.querySelector('.ib-grid-who')!.getAttribute('title')).toBe('ledger · Mac mini');
+  // On a computer no pop-up opens under a line (it said what the line says and covered the next lines): what only it
+  // said, each piece's clock time, is the length's tooltip.
+  expect(page.querySelector('[data-grid-readout]')).toBeNull();
+  expect(rate.querySelector('[data-grid-waited]')!.getAttribute('title')).toMatch(/^\d{1,2}:\d{2}\s?[AP]M {2}Working/);
   act(() => rate.querySelector<HTMLButtonElement>('.ib-grid-name')!.click());
   expect(opened).toEqual(['msg_rate']);
 });
@@ -429,8 +435,115 @@ test.skipIf(!hasDom)('the filter: No PR keeps the lines without one, Needs you t
   await press(host.querySelector<HTMLElement>('[data-grid-filter-empty] button')!);
   expect(lineIds(host)).toEqual(['msg_page', 'msg_rate', 'msg_push', 'msg_done']);
   // The counts line is the whole page's, filtered or not; nothing was read or written.
-  expect(host.querySelector('[data-grid-counts]')!.textContent).toMatch(/^1 needs you·2 moving·1 landed/);
+  expect(host.querySelector('[data-grid-counts]')!.textContent).toMatch(/^·1 needs you·2 moving·1 landed/);
   expect(asked).toEqual([]);
+});
+
+const onePull = (n: number, state: 'open' | 'draft' | 'merged' | 'closed', added: number, read: number | null) => ({
+  count: 1,
+  headline: { key: `github.com/ada/harbor#${n}`, state },
+  items: [{ key: `github.com/ada/harbor#${n}`, state, added_at: ago(added), read_at: read === null ? null : ago(read), checks: null, review: null }],
+});
+const earlierIds = (host: HTMLElement) => [...host.querySelectorAll('[data-grid-earlier] [data-grid-line]')].map((el) => el.getAttribute('data-grid-line'));
+
+test.skipIf(!hasDom)('every pick keeps what its count says: Draft, Open, Closed, Not moving, Merged (opening Earlier), and a PR on two threads', async () => {
+  fakeScreen();
+  requests();
+  const quietly = { last_at: ago(40), last_agent_at: ago(40), sent: { at: ago(45), checked_at: ago(44) } };
+  const { host } = mount({
+    on: true,
+    rows: [
+      ...baseRows(),
+      row({ thread_id: 'msg_draft', thread_name: 'Draft cursors', pulls: onePull(90, 'draft', 30, null) }),
+      row({ thread_id: 'msg_still', thread_name: 'Sitting still', ...quietly }),
+      row({ thread_id: 'msg_closed', thread_name: 'Closed one', section: 'quiet', sent: null, pulls: onePull(40, 'closed', 60, 20) }),
+      // Merged 5 hours ago and seen since: in Earlier only.
+      row({ thread_id: 'msg_old', thread_name: 'Merged long ago', section: 'quiet', sent: null, pulls: onePull(12, 'merged', 400, 300), grid_seen: { through: NOW, at: Date.parse(ago(240)) } }),
+      // #418 is msg_rate's work (put there first); this thread has it too, so its line shows no PR, and the filter
+      // still counts it as a thread with a PR, as the Inbox list does.
+      row({ thread_id: 'msg_twin', thread_name: 'Twin of the export', pulls: { count: 1, headline: { key: 'github.com/ada/harbor#418', state: 'open' }, items: [{ key: 'github.com/ada/harbor#418', state: 'open', added_at: ago(10), read_at: null, checks: null, review: null }] } }),
+    ],
+  });
+  await settle();
+  expect(host.querySelector('[data-grid-line="msg_twin"] [data-grid-pr]')).toBeNull();
+  expect(earlierIds(host)).toEqual([]);
+  await press(host.querySelector<HTMLElement>('[data-grid-filter]')!);
+  const pick = (sel: string) => press(document.querySelector<HTMLElement>(`[data-grid-filter-menu] ${sel}`)!);
+  const count = (sel: string) => document.querySelector(`[data-grid-filter-menu] ${sel}`)!.textContent!.replace(/\D/g, '');
+  const sorted = () => [...lineIds(host)].sort();
+  expect(count('[data-grid-filter-pull="draft"]')).toBe('1');
+  await pick('[data-grid-filter-pull="draft"]');
+  expect(lineIds(host)).toEqual(['msg_draft']);
+  await pick('[data-grid-filter-pull="draft"]');
+  expect(count('[data-grid-filter-pull="open"]')).toBe('2');
+  await pick('[data-grid-filter-pull="open"]');
+  expect(sorted()).toEqual(['msg_rate', 'msg_twin']);
+  await pick('[data-grid-filter-pull="open"]');
+  await pick('[data-grid-filter-pull="closed"]');
+  expect(lineIds(host)).toEqual(['msg_closed']);
+  await pick('[data-grid-filter-pull="closed"]');
+  await pick('[data-grid-filter-pull="none"]');
+  expect(sorted()).toEqual(['msg_page', 'msg_push', 'msg_still']);
+  await pick('[data-grid-filter-pull="none"]');
+  await pick('[data-grid-filter-state="quiet"]');
+  expect(lineIds(host)).toEqual(['msg_still']);
+  await pick('[data-grid-filter-state="quiet"]');
+  // Merged 1: its one line is in Earlier, which opens; the page never says nothing matches.
+  expect(count('[data-grid-filter-pull="merged"]')).toBe('1');
+  await pick('[data-grid-filter-pull="merged"]');
+  expect(lineIds(host)).toEqual([]);
+  expect(earlierIds(host)).toEqual(['msg_old']);
+  expect(host.querySelector('[data-grid-filter-empty]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('everything in Earlier: unfiltered it says no work in flight; a filter that keeps the Earlier line shows it instead', async () => {
+  fakeScreen();
+  requests();
+  const { host } = mount({ on: true, rows: [row({ thread_id: 'msg_old', thread_name: 'Merged long ago', section: 'quiet', sent: null, pulls: onePull(12, 'merged', 400, 300), grid_seen: { through: NOW, at: Date.parse(ago(240)) } })] });
+  await settle();
+  expect(host.querySelector('.ib-grid-empty')!.textContent).toBe('No agent work in flight.');
+  await press(host.querySelector<HTMLElement>('[data-grid-filter]')!);
+  await press(document.querySelector<HTMLElement>('[data-grid-filter-menu] [data-grid-filter-pull="merged"]')!);
+  expect(host.querySelector('.ib-grid-empty')).toBeNull();
+  expect(earlierIds(host)).toEqual(['msg_old']);
+});
+
+test.skipIf(!hasDom)("Hide answered with the other choice (a later one won on the thread's computer): the line shows what is kept", async () => {
+  fakeScreen();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    const answer = String(input).includes('/grid/hidden') ? { thread: body.thread, hidden: false } : { seen: {} };
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const { host } = mount({ on: true });
+  await settle();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-grid-line="msg_rate"] [data-grid-hide="hide"]')!.click());
+  await settle();
+  expect(lineIds(host)).toEqual(['msg_page', 'msg_rate', 'msg_push']);
+  expect(host.querySelector('[data-grid-hidden]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a touch screen wider than a phone (an iPad): a tap opens the readout with Open thread and Hide', async () => {
+  fakeScreen();
+  const asked = requests();
+  const was = window.matchMedia;
+  window.matchMedia = ((query: string) => ({ matches: query === TOUCH_QUERY, media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  try {
+    const opened: string[] = [];
+    const { host } = mount({ on: true, opened });
+    await settle();
+    const line = () => host.querySelector('[data-grid-line="msg_rate"]')!;
+    expect(line().querySelector('[data-grid-hide]')).toBeNull();
+    act(() => line().querySelector<HTMLButtonElement>('.ib-grid-name')!.click());
+    expect(opened).toEqual([]);
+    const readout = line().querySelector('[data-grid-readout]')!;
+    await act(async () => readout.querySelector<HTMLButtonElement>('[data-grid-hide="hide"]')!.click());
+    await settle();
+    expect(lineIds(host)).toEqual(['msg_page', 'msg_push']);
+    expect(asked.filter((r) => r.url.includes('/grid/hidden')).map((r) => (r.body as { thread: string }).thread)).toEqual(['msg_rate']);
+  } finally {
+    window.matchMedia = was;
+  }
 });
 
 test.skipIf(!hasDom)('Hide: the line goes at once and stays gone, kept on its own computer; Hidden N lists it with Unhide', async () => {
@@ -444,7 +557,7 @@ test.skipIf(!hasDom)('Hide: the line goes at once and stays gone, kept on its ow
   await act(async () => hide('msg_push').click());
   await settle();
   expect(lineIds(host)).toEqual(['msg_page']);
-  expect(host.querySelector('[data-grid-counts]')!.textContent).toBe('1 needs you');
+  expect(host.querySelector('[data-grid-counts]')!.textContent).toBe('·1 needs you');
   // Each to the thread's own computer: the linked one's through its forward, at a time on its own clock.
   const posts = asked.filter((r) => r.url.includes('/grid/hidden'));
   expect(posts.map((p) => p.url)).toEqual(['/api/inbox/grid/hidden', `/api/inbox/m/${MINI}/grid/hidden`]);

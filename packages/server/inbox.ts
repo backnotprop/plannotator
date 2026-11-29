@@ -375,7 +375,7 @@ import { prCommandRuntime } from "./pr";
 import { createInboxPullLinks } from "./inbox-pull-links";
 import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
-import { createInboxGridHidden, gridHiddenOf } from "./inbox-grid-hidden";
+import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { createShipReader } from "./inbox-ship-read";
@@ -8366,11 +8366,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const pick = gridHiddenOf(body, Date.now());
-        if (!store.message(pick.thread)) return json({ error: "No such thread.", code: "thread_not_found" }, 404);
-        const { hidden, changed } = gridHidden.set(pick.thread, pick.hidden, pick.at);
-        if (changed) for (const listener of gridSeenListeners) listener();
-        return json({ thread: pick.thread, hidden });
+        const answer = gridHiddenAnswer(body, {
+          store: gridHidden,
+          holds: (thread) => store.message(thread) !== null,
+          changed: () => {
+            for (const listener of gridSeenListeners) listener();
+          },
+          now: Date.now(),
+        });
+        return json(answer.body, answer.status);
       }
 
       const seenMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/seen$/.exec(path);

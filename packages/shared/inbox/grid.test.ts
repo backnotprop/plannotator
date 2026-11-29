@@ -29,6 +29,7 @@ function thread(over: Partial<GridThreadIn> = {}): GridThreadIn {
     sent: { at: ago(10), checked_at: ago(9) },
     session_ended: false,
     pulls: [],
+    rowPull: null,
     steps: null,
     seen: null,
     hidden: false,
@@ -130,7 +131,7 @@ describe("groups", () => {
     expect(closed.line.dropped).toEqual({ at: NOW - 40 * GRID_MIN, why: "PR closed" });
     const ended = gridPlace(thread({ session_ended: true, created_at: ago(300), last_agent_at: ago(230), sent: { at: ago(240), checked_at: ago(230) }, agentEndedAt: ago(110) }), NOW)!;
     expect(ended.line.dropped).toEqual({ at: NOW - 110 * GRID_MIN, why: "agent ended" });
-    // Its pieces (the readout's) stop where it was dropped: Working, then Quiet up to the end.
+    // Its pieces (the readout's) stop where it was dropped: Working, then Not moving up to the end.
     expect(ended.line.pieces.map((p) => p.kind)).toEqual(["work", "idle"]);
     expect(ended.line.pieces.at(-1)!.to).toBe(NOW - 110 * GRID_MIN);
     const quiet = gridPlace(thread({ created_at: ago(5000), last_agent_at: ago(4400), sent: { at: ago(4410), checked_at: ago(4400) }, pulls: [pull({ added_at: ago(4405) })] }), NOW)!;
@@ -207,6 +208,21 @@ describe("the page", () => {
     expect(gridModel([{ ...asks, hidden: false }], NOW).groups.map((g) => g.id)).toEqual(["you"]);
   });
 
+  test("Hidden lists open work while it is open, and ended work for 7 days after it ended; it stays hidden after", () => {
+    const derive = createGridModel();
+    // Seen just now, so neither would leave Earlier on its own clock before the week from the look runs out.
+    const seen = { through: NOW, at: NOW };
+    const landed = thread({ id: "land", hidden: true, seen, pulls: [pull({ state: "merged", added_at: ago(90), read_at: ago(60) })] });
+    const asks = thread({ id: "asks", hidden: true, section: "stopped", waiting_since: ago(30), open: 1 });
+    const ids = (m: ReturnType<typeof derive>) => m.hidden.map((l) => l.id).sort();
+    expect(ids(derive([landed, asks], NOW))).toEqual(["asks", "land"]);
+    // Six days on: still listed. Seven days after it merged: no longer listed, and in no group either.
+    expect(ids(derive([landed, asks], NOW + 6 * GRID_DAY))).toEqual(["asks", "land"]);
+    const week = derive([landed, { ...asks }], NOW - 60 * GRID_MIN + 7 * GRID_DAY);
+    expect(ids(week)).toEqual(["asks"]);
+    expect([...week.groups.flatMap((g) => g.lines), ...week.earlier].map((l) => l.id)).toEqual([]);
+  });
+
   test("Hide and Unhide are seen between reads: a kept model places the thread again", () => {
     const derive = createGridModel();
     const a = thread({ id: "a" });
@@ -280,7 +296,8 @@ describe("words", () => {
     const words = (t: GridThreadIn) => gridWaitedWords(gridWaited(gridPlace(t, NOW)!.line, NOW));
     expect(words(thread({ section: "stopped", waiting_since: ago(32), open: 1, pulls: [pull()] }))).toBe("Needs you 32 min");
     expect(words(thread({ created_at: ago(130), running: true }))).toBe("Working 2 h");
-    expect(words(thread({ last_agent_at: ago(185), sent: { at: ago(190), checked_at: ago(185) } }))).toBe("Quiet 3 h");
+    // The group's own words: a line under Not moving says "Not moving", never another word for it.
+    expect(words(thread({ last_agent_at: ago(185), sent: { at: ago(190), checked_at: ago(185) } }))).toBe("Not moving 3 h");
     expect(words(thread({ last_agent_at: null, sent: { at: ago(95), checked_at: null } }))).toBe("Planned 1.5 h ago");
     expect(words(thread({ pulls: [pull({ state: "merged", read_at: ago(11) })] }))).toBe("Merged 11 min ago");
     expect(words(thread({ pulls: [pull({ state: "closed", read_at: ago(40) })] }))).toBe("Dropped 40 min ago");
