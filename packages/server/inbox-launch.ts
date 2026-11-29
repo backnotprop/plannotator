@@ -1849,7 +1849,7 @@ ${result.text}`);
    * switch (Claude Code's words, `settingsState`) and the scratch root. Off, those rows are hidden, so nothing else is
    * read (no Claude settings, no login shell).
    */
-  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
+  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
     // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
     ...(options.platform === "win32" ? { unsupported: true } : {}),
     ...(enabled()
@@ -1877,7 +1877,8 @@ ${result.text}`);
           t3_agents: hostList.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
           // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
           // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
-          ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}) } : {}),
+          // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
+          ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
           orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
         }
       : { enabled: false, full_permissions: false }),
@@ -2997,6 +2998,11 @@ ${result.text}`);
           return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
+    },
+
+    /** The `orca` an Orca start runs, with its env (the Orca wake sends a reply through the same one); null when none. */
+    orcaCall(): Promise<{ command: string; env: Record<string, string> } | null> {
+      return orca.call();
     },
 
     /** "Start new agents in" is Rex: every agent of this computer's in a Rex pane gets its place line, marks and Show. */

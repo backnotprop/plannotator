@@ -48,6 +48,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { AgentEnvironment } from "./inbox-agents";
 import { orcaAnswerOf, orcaChildEnv, orcaFor } from "./inbox-launch-orca";
+import { noteOrcaOld, orcaUnknownCommandAnswer } from "./inbox-orca-version";
 
 /** The host an Orca chat's Claude writes as: the mod's. */
 const CLAUDE = "claude-code";
@@ -71,10 +72,15 @@ export function orcaWakeArgs(chat: string): string[] {
   return ["orchestration", "send", "--from", ORCA_WAKE_SENDER, "--to", `orca_session_id:${chat}`, "--type", "status", "--subject", ORCA_WAKE_SUBJECT, "--body-file", "-", "--json"];
 }
 
-/** Whether `agent show`'s answer is a chat open in a workspace now. */
+/**
+ * Whether `agent show`'s answer is a chat Orca has in a workspace now, with nothing there waiting on the person. Not
+ * whether it is awake: Orca's `agent show` has no such field (a sleeping chat still lists its place with its last
+ * state; a closed one lists none), so the sign that its Claude sleeps is the mod no longer polling. A place `blocked`
+ * (a permission waits in Orca's window, as the probe of Orca 1.4.282 saw) takes no mail: it would only wait behind it.
+ */
 export function orcaChatOpenOf(result: unknown): boolean {
   const said = result as { kind?: unknown; places?: unknown } | null;
-  return said?.kind === "chat" && Array.isArray(said.places) && said.places.length > 0;
+  return said?.kind === "chat" && Array.isArray(said.places) && said.places.length > 0 && !said.places.some((place: { state?: unknown } | null) => place?.state === "blocked");
 }
 
 export interface InboxOrcaWake {
@@ -104,6 +110,11 @@ export function createInboxOrcaWake(options: {
   polls: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  /**
+   * The `orca` to run and its env: the one a start in Orca runs (the Inbox's launch: the person's login PATH, the Mac
+   * app's own command). When it has none (or there is no such option), the one found in `environment`.
+   */
+  orcaCall?: () => Promise<{ command: string; env: Record<string, string> } | null>;
   now?: () => number;
   log?: (line: string) => void;
   sendTimeoutMs?: number;
@@ -142,18 +153,30 @@ export function createInboxOrcaWake(options: {
   const asking = new Map<string, Promise<boolean>>();
   /** The sessions not polling whose chat was asked about since they stopped. */
   const quiet = new Set<string>();
-  const orca = () => orcaFor(environment, environment.platform);
-  const run = (command: string, args: string[], timeoutMs: number, stdin?: string) =>
-    environment.run([command, ...args], { timeoutMs, env: orcaChildEnv(environment), cleanEnv: true, ...(stdin === undefined ? {} : { stdin }) });
+  type Call = { command: string; env: Record<string, string> };
+  const orca = async (): Promise<Call | null> => {
+    const started = options.orcaCall ? await options.orcaCall().catch(() => null) : null;
+    if (started) return started;
+    const command = orcaFor(environment, environment.platform);
+    return command ? { command, env: orcaChildEnv(environment) } : null;
+  };
+  const run = (call: Call, args: string[], timeoutMs: number, stdin?: string) =>
+    environment.run([call.command, ...args], { timeoutMs, env: call.env, cleanEnv: true, ...(stdin === undefined ? {} : { stdin }) });
+  /** What Orca's answer to a newer command said of its age (Settings → Agents says to update an old one). */
+  const noteAge = (call: Call, answer: ReturnType<typeof orcaAnswerOf>) => {
+    if (answer?.ok === true) noteOrcaOld(call.command, false);
+    else if (orcaUnknownCommandAnswer(answer)) noteOrcaOld(call.command, true);
+  };
   const look = (chat: string): Promise<boolean> => {
     const pending = asking.get(chat);
     if (pending) return pending;
     const asked = (async () => {
-      const command = orca();
+      const call = await orca();
       let open = false;
-      if (command) {
-        const said = await run(command, ["agent", "show", `orca_session_id:${chat}`, "--json"], LOOK_TIMEOUT_MS).catch(() => null);
+      if (call) {
+        const said = await run(call, ["agent", "show", `orca_session_id:${chat}`, "--json"], LOOK_TIMEOUT_MS).catch(() => null);
         const answer = said && !said.timedOut ? orcaAnswerOf(said.stdout) : null;
+        noteAge(call, answer);
         open = answer?.ok === true && orcaChatOpenOf(answer.result);
       }
       looks.set(chat, { open, at: now() });
@@ -200,16 +223,17 @@ export function createInboxOrcaWake(options: {
       store.handover.giveBack(id, session);
       return;
     }
-    const command = orca();
-    if (!command) {
+    const call = await orca();
+    if (!call) {
       store.handover.giveBack(id, session);
       rmSync(claim, { recursive: true, force: true });
       return;
     }
     inFlight.add(key);
-    const said = await run(command, orcaWakeArgs(chat), options.sendTimeoutMs ?? SEND_TIMEOUT_MS, inboxWakeText(options.commandOf(item, session))).catch(() => null);
+    const said = await run(call, orcaWakeArgs(chat), options.sendTimeoutMs ?? SEND_TIMEOUT_MS, inboxWakeText(options.commandOf(item, session))).catch(() => null);
     inFlight.delete(key);
     const answer = said && !said.timedOut ? orcaAnswerOf(said.stdout) : null;
+    noteAge(call, answer);
     if (answer?.ok === true) {
       try {
         store.recordDelivery(id, { host: CLAUDE, session });

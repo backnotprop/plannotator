@@ -50,6 +50,14 @@ export interface FakeOrcaState {
   refuseSend?: string;
   /** `agent launch --surface chat` runs it in a terminal instead (as Orca does with no chat runtime). */
   terminal?: true;
+  /** `orca status` reports this as `runtime.appVersion` (as a running Orca may). */
+  version?: string;
+  /**
+   * An Orca older than 1.4.265 (github.com/stablyai/orca at v1.4.259, src/cli/arguments/args.ts): no `agent show`
+   * ("Unknown command: …") and no `orchestration send --body-file` ("Unknown flag --body-file for command: …"), both
+   * `invalid_argument`. Starting a chat works as on a newer one.
+   */
+  old?: true;
 }
 
 /** One mail `orchestration send` took (`mail.jsonl`): the body as it arrived (`--body-file -`: from stdin). */
@@ -58,6 +66,8 @@ export interface FakeOrcaMail {
   from?: string;
   subject?: string;
   body?: string;
+  /** The turn the chat gets: the body in Orca's mail banner, with its `[Reply: orca orchestration reply …]` line. */
+  turn?: string;
 }
 
 export interface FakeOrcaCall {
@@ -83,7 +93,7 @@ const command = argv.filter((a) => !a.startsWith("--")).slice(0, 2).join(" ");
 if (command === "status") {
   // A slow Orca: the answer comes after this long (a wait, not a busy loop).
   if (state.statusDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.statusDelayMs);
-  out({ id: "x", ok: true, result: { app: { running: state.running, pid: state.running ? 1 : null }, runtime: { state: state.running ? "ready" : "not_running", reachable: state.running, runtimeId: state.running ? "r1" : null }, graph: { state: state.running ? "ready" : "not_running" } }, _meta: { runtimeId: "r1" } });
+  out({ id: "x", ok: true, result: { app: { running: state.running, pid: state.running ? 1 : null }, runtime: { state: state.running ? "ready" : "not_running", reachable: state.running, runtimeId: state.running ? "r1" : null, ...(state.running && state.version ? { appVersion: state.version } : {}) }, graph: { state: state.running ? "ready" : "not_running" } }, _meta: { runtimeId: "r1" } });
 }
 if (!state.running) refuse("runtime_unavailable", "Orca isn't running right now.");
 if (command === "repo list") out({ id: "x", ok: true, result: { repos: state.repos }, _meta: { runtimeId: "r1" } });
@@ -139,9 +149,11 @@ if (argv[0] === "agent" && argv[1] === "launch") {
   } else if (state.terminal) {
     // No chat here (agent-launch-intent.ts, isAgentLaunchChatFallback): Orca opens it in a terminal and types the prompt.
     out({ id: "x", ok: true, result: { outcome: { kind: "terminal", handle: "term_1" }, worktreeId: "wt-1", receipt: { mode: "terminal", preferred: "structured", reason: "chat_runtime_not_installed", detail: "Opened in a terminal because the chat runtime is not installed." }, prompt: { delivery: "submit", outcome: "handed-to-terminal" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
-  } else out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId, handle: "term_1", tabId: "tab-1" }, worktreeId: "wt-1", receipt: { mode: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: state.promptOutcome === "not-delivered" || state.promptOutcome === "unconfirmed" ? { delivery: "submit", outcome: state.promptOutcome } : { delivery: "submit", outcome: "journaled", messageId: "m1" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
+  } else out({ id: "x", ok: true, result: { outcome: { kind: "structured", sessionId, handle: "structured-agent-session-" + sessionId, tabId: "structured-agent-session-" + sessionId }, worktreeId: "wt-1", receipt: { mode: "structured", preferred: "structured", reason: "requested", detail: "Opened as a chat because you asked for one." }, prompt: state.promptOutcome === "not-delivered" || state.promptOutcome === "unconfirmed" ? { delivery: "submit", outcome: state.promptOutcome } : { delivery: "submit", outcome: "journaled", messageId: "m1" }, ...(op ? { operationId: op } : {}) }, _meta: { runtimeId: "r1" } });
 }
 const chatOf = (address) => (address && address.startsWith("orca_session_id:") ? (state.chats || {})[address.slice(16)] : undefined);
+if (state.old && argv[0] === "agent" && argv[1] === "show") refuse("invalid_argument", "Unknown command: " + argv.filter((a) => !a.startsWith("--")).join(" "));
+if (state.old && argv[0] === "orchestration" && argv[1] === "send" && argv.includes("--body-file")) refuse("invalid_argument", "Unknown flag --body-file for command: orchestration send");
 if (argv[0] === "agent" && argv[1] === "show") {
   const address = argv.slice(2).find((a) => !a.startsWith("--"));
   const chat = chatOf(address);
@@ -158,15 +170,24 @@ if (argv[0] === "orchestration" && argv[1] === "send") {
   if (state.refuseSend) refuse(state.refuseSend, "Orca said no.");
   const chat = chatOf(flag("to"));
   if (!chat || !chat.open) refuse("recipient_not_found", "No agent " + flag("to"));
-  appendFileSync(join(dir, "mail.jsonl"), JSON.stringify({ to: flag("to"), from: flag("from"), subject: flag("subject"), body }) + "\n");
-  out({ id: "x", ok: true, result: { messageId: "msg_" + Date.now() }, _meta: { runtimeId: "r1" } });
+  // Orca makes it mail, not a plain turn: the chat's turn is the body inside Orca's banner and its reply line
+  // (src/main/runtime/orchestration/mailbox/formatting/message-formatting.ts; the probe of Orca 1.4.282 saw the same).
+  const messageId = "msg_" + Date.now();
+  const sender = flag("from") || "unknown";
+  const turn = ["──── From: " + sender.toUpperCase() + " (" + sender + ") (" + (flag("type") || "status") + ") ────", "Subject: " + flag("subject"), ...(body ? [body] : []), "[Reply: orca orchestration reply --id " + messageId + " --from " + flag("to") + ' --body "..."]', "─".repeat(60)].join("\n");
+  appendFileSync(join(dir, "mail.jsonl"), JSON.stringify({ to: flag("to"), from: flag("from"), subject: flag("subject"), body, turn }) + "\n");
+  // The answer as Orca 1.4.282 gives it: no id, no _meta.
+  out({ ok: true, result: { messageId } });
 }
 if (!hanging) refuse("invalid_argument", "Unknown command " + command);
 `;
 
-/** Writes the stand-in as `<binDir>/<name>` (`orca`, or Linux's `orca-ide`) and its state in `dir`. */
-export function makeFakeOrca(root: string, state: FakeOrcaState, name = process.platform === "linux" ? "orca-ide" : "orca") {
-  const binDir = join(root, "orca-bin");
+/**
+ * Writes the stand-in as `<binDir>/<name>` (`orca`, or Linux's `orca-ide`) and its state in `dir`. `binFolder`: the
+ * folder under `root` it goes in (`bin` with root `<home>/Applications/Orca.app/Contents/Resources`: the Mac app's own).
+ */
+export function makeFakeOrca(root: string, state: FakeOrcaState, name = process.platform === "linux" ? "orca-ide" : "orca", binFolder = "orca-bin") {
+  const binDir = join(root, binFolder);
   const dir = join(root, "orca-state");
   for (const d of [binDir, dir]) mkdirSync(d, { recursive: true });
   const bin = join(binDir, name);

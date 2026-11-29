@@ -42,13 +42,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_AGENTS, INBOX_ORCA_HOST, INBOX_ORCA_NAME, INBOX_ORCA_TOO_OLD } from "@plannotator/core/inbox-orca";
 import { inboxLaunchTokenOk } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchInner, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { shellQuote } from "./inbox-launch-claude";
 import type { LaunchEnv } from "./inbox-launch-env";
+import { noteOrcaOld, orcaKnownOld, orcaStatusVersion, orcaUnknownCommandAnswer, orcaVersionTooOld } from "./inbox-orca-version";
 import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResult, LaunchLive, LaunchStartAway } from "./inbox-launch-host";
 
 /** How long the run line waits for the chat's agent to reach the Inbox before it says it isn't connected (T3 Code's). */
@@ -122,10 +123,24 @@ export function orcaSchemaRefusalIn(message: string): boolean {
   return message.startsWith(`${ORCA_LAUNCH_UNKNOWN_MESSAGE} `) && message.slice(ORCA_LAUNCH_UNKNOWN_MESSAGE.length).trim().length > 0;
 }
 
-/** The `orca` to run, or null. A test run (PLANNOTATOR_TEST_SANDBOX) takes only one in its scratch home's temp folder. */
+/**
+ * The Mac app's own command (Orca.app/Contents/Resources/bin/orca, the file Orca's installer links from
+ * /usr/local/bin): found when the person never set up Orca's shell command. /Applications never under the test
+ * sandbox; ~/Applications is in the scratch home there.
+ */
+export function orcaAppCommands(e: Pick<AgentEnvironment, "homeDir" | "env">): string[] {
+  const bundled = ["Orca.app", "Contents", "Resources", "bin", "orca"];
+  const sandboxed = !!(e.env.PLANNOTATOR_TEST_SANDBOX || process.env.PLANNOTATOR_TEST_SANDBOX);
+  return [...(sandboxed ? [] : [join("/Applications", ...bundled)]), join(e.homeDir, "Applications", ...bundled)];
+}
+
+/**
+ * The `orca` to run, or null: the one on PATH, else Orca's installer's, else the Mac app's own. A test run
+ * (PLANNOTATOR_TEST_SANDBOX) takes only one in its scratch home's temp folder.
+ */
 export function orcaFor(e: AgentEnvironment, platform: NodeJS.Platform): string | null {
   if (platform === "win32") return null;
-  const command = platform === "linux" ? e.which("orca-ide") : (e.which("orca") ?? (platform === "darwin" && existsSync(ORCA_MAC_COMMAND) ? ORCA_MAC_COMMAND : null));
+  const command = platform === "linux" ? e.which("orca-ide") : (e.which("orca") ?? (platform === "darwin" ? ([ORCA_MAC_COMMAND, ...orcaAppCommands(e)].find((file) => existsSync(file)) ?? null) : null));
   if (!command || !agentHomeAllowed(e)) return null;
   return agentHomeAllowed({ homeDir: command, env: e.env }) ? command : null;
 }
@@ -175,12 +190,23 @@ const real = (folder: string) => {
   }
 };
 
+/**
+ * The path of `repo list`'s project at exactly `folder`, as Orca keeps it (Orca stores a folder as it was given, so
+ * `/tmp/shop` and `/private/tmp/shop` are one folder but only Orca's own form selects it); null when none. The same
+ * form, exactly, before one that is the same folder by another name.
+ */
+export function orcaRepoPathOf(result: unknown, folder: string): string | null {
+  const repos = (result as { repos?: unknown } | null)?.repos;
+  if (!Array.isArray(repos)) return null;
+  const paths = repos.map((repo: { path?: unknown } | null) => repo?.path).filter((path): path is string => typeof path === "string");
+  if (paths.includes(folder)) return folder;
+  const want = real(folder);
+  return paths.find((path) => real(path) === want) ?? null;
+}
+
 /** Whether `repo list`'s answer has a project at exactly `folder`. */
 export function orcaHasRepo(result: unknown, folder: string): boolean {
-  const repos = (result as { repos?: unknown } | null)?.repos;
-  if (!Array.isArray(repos)) return false;
-  const want = real(folder);
-  return repos.some((repo: { path?: unknown }) => typeof repo?.path === "string" && (repo.path === folder || real(repo.path) === want));
+  return orcaRepoPathOf(result, folder) !== null;
 }
 
 /**
@@ -188,10 +214,11 @@ export function orcaHasRepo(result: unknown, folder: string): boolean {
  * effort only with a model, as Orca requires) and the launch's operation id. The same on every call of one launch, as
  * Orca's replay requires (it refuses a changed request under one id).
  */
-export function orcaLaunchArgs(launch: Pick<InboxLaunchRecord, "folder" | "model" | "effort">, agent: string, retry: string): string[] {
+export function orcaLaunchArgs(launch: Pick<InboxLaunchRecord, "folder" | "model" | "effort">, agent: string, retry: string, orcaPath: string = launch.folder): string[] {
   const model = inboxLaunchTokenOk(launch.model) ? launch.model : null;
   const effort = model && inboxLaunchTokenOk(launch.effort) ? launch.effort : null;
-  return ["agent", "launch", "--agent", agent, "--worktree", `path:${launch.folder}`, "--prompt", ORCA_FIRST_PROMPT, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), "--surface", "chat", "--retry-launch", retry, "--json"];
+  // `orcaPath`: the folder as Orca keeps its project (orcaRepoPathOf), so the selector names what Orca has.
+  return ["agent", "launch", "--agent", agent, "--worktree", `path:${orcaPath}`, "--prompt", ORCA_FIRST_PROMPT, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), "--surface", "chat", "--retry-launch", retry, "--json"];
 }
 
 /** A command as start.log shows it: quoted where a shell would need it. */
@@ -210,11 +237,18 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
   const runOrca = (found: Found, args: string[], opts: { cwd?: string; timeoutMs?: number; login?: LaunchEnv; stdin?: string } = {}) =>
     found.e.run([found.orca, ...args], { timeoutMs: opts.timeoutMs ?? ORCA_READ_TIMEOUT_MS, ...(opts.cwd ? { cwd: opts.cwd } : {}), env: { ...orcaChildEnv(found.e), ...(opts.login?.PATH ? { PATH: opts.login.PATH } : {}) }, cleanEnv: true, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) });
   const said = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`.trim().slice(-2000);
-  /** Orca is open now: `orca status --json` reaches its runtime. */
+  /** Orca is open now: `orca status --json` reaches its runtime. A version it reports says whether Orca is too old. */
   const open = async (found: Found): Promise<boolean> => {
     const status = await runOrca(found, ["status", "--json"]).catch(() => null);
     const answer = !status || status.timedOut ? null : orcaAnswerOf(status.stdout);
+    const tooOld = answer?.ok === true ? orcaVersionTooOld(orcaStatusVersion(answer.result)) : null;
+    if (tooOld !== null) noteOrcaOld(found.orca, tooOld);
     return answer?.ok === true && (answer.result as { runtime?: { reachable?: unknown } } | null)?.runtime?.reachable === true;
+  };
+  /** What a call of a newer command (`agent show`, `orchestration send --body-file`) said of Orca's age. */
+  const noteAnswer = (found: Found, answer: ReturnType<typeof orcaAnswerOf>): void => {
+    if (answer?.ok === true) noteOrcaOld(found.orca, false);
+    else if (orcaUnknownCommandAnswer(answer)) noteOrcaOld(found.orca, true);
   };
   const away = (why: LaunchStartAway, text: string) => ({ ok: false as const, code: "failed" as const, text, away: why });
 
@@ -268,7 +302,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
      * page never waits longer than `waitMs` for it: a slow answer reads as the last one (null before any), and lands
      * for the next read.
      */
-    async here(waitMs: number = ORCA_SETTINGS_WAIT_MS): Promise<{ installed: boolean; open: boolean | null }> {
+    async here(waitMs: number = ORCA_SETTINGS_WAIT_MS): Promise<{ installed: boolean; open: boolean | null; old?: true }> {
       const found = await command();
       // No `orca` here: whether Orca is open isn't known, so Settings says nothing of it.
       if (!found) return { installed: false, open: null };
@@ -283,7 +317,8 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
         (timer as { unref?: () => void }).unref?.();
       });
       const value = await Promise.race([asked, late]).finally(() => clearTimeout(timer));
-      return { installed: true, open: value ?? lastOpen };
+      // `old`: this Orca is too old for the commands a reply to its chat needs (the row says to update it).
+      return { installed: true, open: value ?? lastOpen, ...(orcaKnownOld(found.orca) ? { old: true as const } : {}) };
     },
 
     /** `orca agent show`: whether the chat's turn is over (every place `done`); null when Orca can't say. */
@@ -292,7 +327,17 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       if (!found || !/^[\w.:-]{1,200}$/.test(ref)) return null;
       const result = await runOrca(found, ["agent", "show", `orca_session_id:${ref}`, "--json"]).catch(() => null);
       const answer = !result || result.timedOut ? null : orcaAnswerOf(result.stdout);
+      noteAnswer(found, answer);
       return answer?.ok === true ? orcaTurnEndedOf(answer.result) : null;
+    },
+
+    /**
+     * The `orca` a start runs and the env it runs with (the launch's: the person's login PATH too), for the Orca wake,
+     * so a reply reaches a chat through the same command its start used; null when there is none.
+     */
+    async call(): Promise<{ command: string; env: Record<string, string> } | null> {
+      const found = await command();
+      return found ? { command: found.orca, env: orcaChildEnv(found.e) } : null;
     },
 
     /** A start the Inbox closed during whose `agent launch` Orca may have run: asking again with its id is safe. */
@@ -324,6 +369,8 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       const repos = listed.timedOut ? null : orcaAnswerOf(listed.stdout);
       ctx.startLog(launch.id, `${shown(["repo", "list", "--json"])}\nexit ${listed.timedOut ? "timed out" : listed.exitCode}`);
       if (repos?.ok !== true) return repos?.code === "runtime_unavailable" ? away("absent", "Orca isn't open on this computer.") : away("refused", "Orca didn't list its projects.");
+      // The folder as Orca keeps it: its project's own path, or the folder as it is added now (Orca keeps it as given).
+      const orcaPath = orcaRepoPathOf(repos.result, launch.folder) ?? launch.folder;
       if (!orcaHasRepo(repos.result, launch.folder)) {
         const addArgs = ["repo", "add", "--path", launch.folder, ...(existsSync(join(launch.folder, ".git")) ? [] : ["--kind", "folder"]), "--json"];
         const added = await runOrca(found, addArgs, { cwd: launch.folder });
@@ -335,7 +382,7 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       // The launch's id, written down before Orca is asked: every later call (Try again, a restarted Inbox) uses it.
       const attempt = readAttempt(launch.id) ?? { retry: orcaOperationId() };
       if (!attempt.answered) writeAttempt(launch.id, attempt);
-      const args = orcaLaunchArgs(launch, agent, attempt.retry);
+      const args = orcaLaunchArgs(launch, agent, attempt.retry, orcaPath);
       const result = await runOrca(found, args, { cwd: launch.folder, timeoutMs: startTimeoutMs, login: input.login });
       // Only the command (its prompt is the fixed one) and what Orca said: none of it is the person's.
       ctx.startLog(launch.id, `${shown(args)} (in ${launch.folder})\nexit ${result.timedOut ? "timed out" : result.exitCode}\n${said(result)}`);
@@ -361,6 +408,12 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       if (made.chat && answer.prompt === "not-delivered") {
         const sent = await runOrca(found, ["orchestration", "send", "--from", "plannotator-inbox", "--to", `orca_session_id:${made.session}`, "--type", "status", "--subject", "Plannotator Inbox", "--body-file", "-", "--json"], { timeoutMs: ORCA_READ_TIMEOUT_MS, stdin: ORCA_FIRST_PROMPT }).catch(() => null);
         ctx.startLog(launch.id, `Orca didn't put the first prompt in; sent it as mail: ${sent ? `exit ${sent.timedOut ? "timed out" : sent.exitCode}\n${said(sent)}` : "not run"}`);
+        const mailed = !sent || sent.timedOut ? null : orcaAnswerOf(sent.stdout);
+        noteAnswer(found, mailed);
+        // An Orca too old for the mail: the chat is there with no first turn, so its Claude never reaches the Inbox.
+        // Nothing else starts (the chat is made); the line says to update Orca, and Try again asks Orca again for the
+        // same chat and sends the mail then.
+        if (orcaUnknownCommandAnswer(mailed)) return { ok: false as const, code: "failed" as const, text: INBOX_ORCA_TOO_OLD };
       } else if (answer.prompt === "unconfirmed") ctx.startLog(launch.id, "Orca didn't confirm the first prompt went in; it is not sent again.");
       const inner: InboxLaunchInner | undefined = inboxLaunchTokenOk(launch.model) ? { provider: agent, model: launch.model, agent: "Claude Code" } : undefined;
       ctx.startLog(launch.id, `Orca ${made.chat ? "chat" : "terminal"} ${made.session}`);
@@ -380,5 +433,5 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     terminal: (launch: InboxLaunchRecord): string => `cd ${shellQuote(launch.folder)}`,
     // Its prompts wait in Orca's own window.
     permissions: () => ({ sweep() {}, withdrawAll() {} }),
-  } satisfies LaunchHost & { here(waitMs?: number): Promise<{ installed: boolean; open: boolean | null }>; replayable(launchId: string): boolean };
+  } satisfies LaunchHost & { here(waitMs?: number): Promise<{ installed: boolean; open: boolean | null; old?: true }>; replayable(launchId: string): boolean; call(): Promise<{ command: string; env: Record<string, string> } | null> };
 }

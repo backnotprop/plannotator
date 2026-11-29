@@ -9,14 +9,15 @@
  * folder, with the agents' own hosts standing in (tests/helpers/t3-launch.ts). No Inbox server, no Orca and no agent run.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
+import { INBOX_ORCA_TOO_OLD, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-orca";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -121,6 +122,40 @@ describe("Start new agents in Orca", () => {
     expect(t.store.message(root.id)!.delivery).toBeUndefined();
   });
 
+  // The prep report: Orca 1.4.259 answers `orchestration send --body-file` with "Unknown flag --body-file".
+  test("an Orca too old for the mail: the chat is made, nothing starts in the background, and the line and Settings say to update Orca", async () => {
+    const t = setup({ promptOutcome: "not-delivered", old: true });
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
+    const error = await until("the failed start", () => t.store.message(root.id)!.launch!.error);
+    expect(error.text).toBe(INBOX_ORCA_TOO_OLD);
+    expect(launches(t.orca!)).toHaveLength(1);
+    expect(t.orca!.mail()).toEqual([]);
+    expect(t.background).toHaveLength(0);
+    expect(await t.settings()).toMatchObject({ orca_here: true, orca_old: true });
+    // Updated, Try again asks Orca for the same chat and the mail goes in.
+    t.orca!.set({ old: undefined });
+    await t.route(t.store.message(root.id)!.launch!.id, "retry");
+    await until("the mail", () => t.orca!.mail().length > 0);
+    expect(new Set(launches(t.orca!).map((c) => flag(c.argv, "--retry-launch"))).size).toBe(1);
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(await t.settings()).not.toHaveProperty("orca_old");
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("an older Orca still starts the chat as a newer one does, and a version `orca status` reports says whether it is too old", async () => {
+    const t = setup({ old: true });
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(t.store.message(root.id)!.launch!.error ?? null).toBeNull();
+    expect(t.background).toHaveLength(0);
+    // Nothing has said it is old yet: Settings says nothing of it.
+    expect(await t.settings()).not.toHaveProperty("orca_old");
+    t.orca!.set({ version: "1.4.259" });
+    expect(await until("Orca's version", async () => (await t.settings()).orca_old === true)).toBe(true);
+    t.orca!.set({ version: "1.4.282" });
+    expect(await until("Orca's newer version", async () => !("orca_old" in (await t.settings())))).toBe(true);
+  });
+
   test("Orca can't confirm the first prompt (unconfirmed): it is never sent again", async () => {
     const t = setup({ promptOutcome: "unconfirmed" });
     const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
@@ -178,6 +213,19 @@ describe("Start new agents in Orca", () => {
     await until("the second chat", () => t.store.message(second.id)!.launch!.session_ref);
     expect(adds(t.orca!)).toHaveLength(1);
     expect(launches(t.orca!)).toHaveLength(2);
+  });
+
+  // The probe: Orca keeps a folder as it was given (`/tmp/…`, not `/private/tmp/…`) and selects it only that way.
+  test("a project Orca keeps under another name for the folder (a link) is used as Orca names it, and not added again", async () => {
+    const t = setup();
+    const link = join(t.root, "shop-link");
+    symlinkSync(t.shop, link);
+    t.orca!.set({ repos: [{ id: "repo-1", displayName: "shop", path: link }] });
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(adds(t.orca!)).toHaveLength(0);
+    expect(flag(launches(t.orca!)[0]!.argv, "--worktree")).toBe(`path:${link}`);
+    expect(t.background).toHaveLength(0);
   });
 
   test("a git repository's top is added as a git project", async () => {
@@ -343,6 +391,37 @@ describe("the orca command", () => {
   test("an Inbox started inside an Orca chat never hands Orca's CLI that chat's identity", () => {
     const e = createAgentEnvironmentFor({ platform: "darwin", homeDir: "/tmp/h", env: { HOME: "/tmp/h", PATH: "/usr/bin", ORCA_AGENT_SESSION_ID: "chat-1", ORCA_TERMINAL_HANDLE: "term_1", ORCA_STRUCTURED_SESSION: "1", ORCA_USER_DATA_PATH: "/tmp/h/orca" } });
     expect(orcaChildEnv(e)).toEqual({ HOME: "/tmp/h", PATH: "/usr/bin", ORCA_USER_DATA_PATH: "/tmp/h/orca" });
+  });
+
+  // The prep report: Orca installed as an app whose shell command was never set up was not offered at all.
+  test("on a Mac with Orca's app but no `orca` on PATH, the app's own command is found; one on PATH comes first", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-app-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const home = join(root, "home");
+    const app = makeFakeOrca(join(home, "Applications", "Orca.app", "Contents", "Resources"), { running: true, repos: [] }, "orca", "bin");
+    const env = (path: string) => createAgentEnvironmentFor({ platform: "darwin", homeDir: home, env: { HOME: home, PATH: path, PLANNOTATOR_TEST_SANDBOX: "1" } });
+    expect(orcaFor(env("/usr/bin:/bin"), "darwin")).toBe(app.bin);
+    const onPath = makeFakeOrca(join(root, "shell"), { running: true, repos: [] }, "orca");
+    expect(orcaFor(env(`${onPath.binDir}:/usr/bin:/bin`), "darwin")).toBe(onPath.bin);
+    // Only a Mac's app: Linux never looks there.
+    expect(orcaFor(env("/usr/bin:/bin"), "linux")).toBeNull();
+  });
+
+  test("a sandboxed Inbox never looks in the real /Applications, nor takes an app outside its scratch home", () => {
+    const e = createAgentEnvironmentFor({ platform: "darwin", homeDir: "/tmp/h", env: { HOME: "/tmp/h", PATH: "", PLANNOTATOR_TEST_SANDBOX: "1" } });
+    expect(orcaAppCommands(e)).toEqual(["/tmp/h/Applications/Orca.app/Contents/Resources/bin/orca"]);
+    // Even unmarked in its own env, the test run's mark keeps /Applications out.
+    expect(orcaAppCommands({ homeDir: "/tmp/h", env: {} })).toEqual(["/tmp/h/Applications/Orca.app/Contents/Resources/bin/orca"]);
+  });
+
+  test("a version is too old below 1.4.265 and not from it on; anything else says nothing", () => {
+    expect(orcaVersionTooOld("1.4.259")).toBe(true);
+    expect(orcaVersionTooOld("1.3.999")).toBe(true);
+    expect(orcaVersionTooOld("1.4.265")).toBe(false);
+    expect(orcaVersionTooOld("v1.4.282-beta.1")).toBe(false);
+    expect(orcaVersionTooOld("2.0.0")).toBe(false);
+    expect(orcaVersionTooOld("dev")).toBeNull();
+    expect(orcaVersionTooOld(undefined)).toBeNull();
   });
 
   test("on Linux only `orca-ide` is Orca's: a bare `orca` there is GNOME's screen reader", () => {

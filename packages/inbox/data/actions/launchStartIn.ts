@@ -24,6 +24,8 @@ declare module '../../api' {
     orca_here?: boolean;
     /** With `orca_here`: Orca is open now; new agents start in the background until it is. */
     orca_open?: boolean;
+    /** With `orca_here`: this Orca is too old for the commands a reply to its chat needs (the row says to update it). */
+    orca_old?: true;
     /** The agents that can start in Orca. */
     orca_agents?: string[];
   }

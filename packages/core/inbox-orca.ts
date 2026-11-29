@@ -19,6 +19,15 @@ export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-cod
 /** Settings → Agents, with Orca chosen while it is closed (T3 Code's sentence with Orca's name). */
 export const INBOX_ORCA_NOT_HERE_SETTINGS = "Orca isn't open on this computer now, so new agents start in the background until it is.";
 
+/** The oldest Orca whose command line has `agent show` and `orchestration send --body-file` (1.4.265, stablyai/orca). */
+export const INBOX_ORCA_MIN_VERSION = "1.4.265";
+
+/**
+ * Settings → Agents with Orca chosen, and the run line of a chat whose first prompt Orca left for the Inbox to send,
+ * while this computer's Orca is too old for those commands (new words: for the owner). Starting a chat works on it.
+ */
+export const INBOX_ORCA_TOO_OLD = `Update Orca to ${INBOX_ORCA_MIN_VERSION} or later so it can take messages from the Inbox.`;
+
 /** Stop, Open in Terminal and Try again of an agent Orca runs: Orca has no public command for these (T3 Code's words). */
 export const INBOX_RUN_IN_ORCA_STOP = "This agent runs in Orca. Stop it in its chat there.";
 export const INBOX_RUN_IN_ORCA_OPEN = "This agent runs in Orca. Open its chat there.";

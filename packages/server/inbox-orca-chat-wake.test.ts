@@ -17,6 +17,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxOrcaWake, LOOK_BACKOFF_MS, LOOK_FRESH_MS, type InboxOrcaWake } from "./inbox-orca-chat-wake";
+import { orcaKnownOld } from "./inbox-orca-version";
 
 const SESSION = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
 const CHAT = "3540ecf3-47c3-4876-b825-81bf5d6b3595";
@@ -32,7 +33,7 @@ afterEach(() => {
 const commandOf = (item: InboxMessage): InboxReplyCommand => ({ type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: "Ship it?", body: item.body, url: "http://127.0.0.1/#thread" });
 
 /** A Claude Code session that asked in a thread, an Orca stand-in on PATH (`orca-ide`, Linux's name), and the wake. */
-function world(orca: Partial<FakeOrcaState> = {}) {
+function world(orca: Partial<FakeOrcaState> = {}, env: { PATH?: string } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-wake-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const fake = makeFakeOrca(root, { running: true, repos: [], chats: { [CHAT]: { kind: "chat", open: true } }, ...orca }, "orca-ide");
@@ -42,14 +43,14 @@ function world(orca: Partial<FakeOrcaState> = {}) {
   const asked = store.sendMessage({ project_id: project.id, author, subject: "Ship it?", body: "Ship the worker today?", wakes: true }).message;
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
-  const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: `${fake.binDir}:/usr/bin:/bin`, HOME: home } });
+  const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { PATH: env.PATH ?? `${fake.binDir}:/usr/bin:/bin`, HOME: home } });
   const state = { polls: false };
   /** The wake's clock (`now`), this far ahead of real time: a test moves it past how long Orca's last word stands. */
   const clock = { ahead: 0 };
   const logs: string[] = [];
   const wakes: InboxOrcaWake[] = [];
-  const start = (polls: (session: string) => boolean = () => state.polls) => {
-    const wake = createInboxOrcaWake({ store, environment, commandOf, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line) });
+  const start = (polls: (session: string) => boolean = () => state.polls, extra: Pick<Parameters<typeof createInboxOrcaWake>[0], "orcaCall"> = {}) => {
+    const wake = createInboxOrcaWake({ store, environment, commandOf, polls, now: () => Date.now() + clock.ahead, log: (line) => logs.push(line), ...extra });
     wakes.push(wake);
     cleanup.push(() => wake.stop());
     return wake;
@@ -58,7 +59,7 @@ function world(orca: Partial<FakeOrcaState> = {}) {
   const reply = (words = WORDS) => store.sendReply(asked.id, { words, idempotency_key: `k${++n}` }).reply!;
   const sends = () => fake.calls().filter((call) => call.argv[0] === "orchestration" && call.argv[1] === "send");
   const shows = (chat?: string) => fake.calls().filter((call) => call.argv[0] === "agent" && call.argv[1] === "show" && (!chat || call.argv.includes(`orca_session_id:${chat}`)));
-  return { fake, store, start, reply, sends, shows, state, clock, logs, asked, project };
+  return { fake, store, start, reply, sends, shows, state, clock, logs, asked, project, home };
 }
 
 const waitFor = async (check: () => boolean, ms = 4000) => {
@@ -286,4 +287,46 @@ test("a restarted Inbox still knows the chat, and the reply that waited goes in"
   expect(second.chatOf(SESSION)).toBe(CHAT);
   expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
   expect(w.sends()).toHaveLength(1);
+});
+
+// The prep report: a sandboxed Inbox's wake searched its own empty PATH, and a real one its own PATH only, while a start
+// found Orca on the person's login PATH or in the Mac app: the reply then waited for a chat the Inbox had started.
+test("the wake runs the `orca` a start in Orca runs, though its own PATH has none", async () => {
+  const w = world({}, { PATH: "" });
+  const wake = w.start(undefined, { orcaCall: async () => ({ command: w.fake.bin, env: { HOME: w.home, PATH: "/usr/bin:/bin" } }) });
+  wake.noteChat(SESSION, CHAT);
+  const sent = w.reply();
+  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+  expect(w.sends()).toHaveLength(1);
+});
+
+// The probe: a chat whose place is `blocked` (a permission waits in Orca's window) is still listed with its place.
+test("a chat waiting on a permission in Orca takes no mail: the reply waits in the Inbox", async () => {
+  const w = world({ chats: { [CHAT]: { kind: "chat", open: true, state: "blocked" } } });
+  const wake = w.start();
+  wake.noteChat(SESSION, CHAT);
+  const sent = w.reply();
+  expect(await waitFor(() => w.shows(CHAT).length > 0)).toBe(true);
+  await wake.sweep();
+  expect(wake.status(SESSION)).toBeNull();
+  expect(w.sends()).toHaveLength(0);
+  expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+});
+
+test("an Orca too old for `agent show`: nothing is sent, the reply waits, and that Orca reads as too old until it answers", async () => {
+  const w = world({ old: true });
+  const wake = w.start();
+  wake.noteChat(SESSION, CHAT);
+  const sent = w.reply();
+  expect(await waitFor(() => w.shows(CHAT).length > 0)).toBe(true);
+  expect(await waitFor(() => orcaKnownOld(w.fake.bin))).toBe(true);
+  expect(wake.status(SESSION)).toBeNull();
+  expect(w.sends()).toHaveLength(0);
+  expect(w.store.message(sent.id)!.delivery).toBeUndefined();
+  // Orca updated in place (the same file here): its next answer clears it, and the reply goes in.
+  w.fake.set({ old: undefined });
+  w.clock.ahead = LOOK_BACKOFF_MS + 1;
+  w.reply("And the docs.");
+  expect(await waitFor(() => !!w.store.message(sent.id)?.delivery)).toBe(true);
+  expect(orcaKnownOld(w.fake.bin)).toBe(false);
 });

@@ -5166,6 +5166,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
   const openCodeSpec = createOpenCodeSpecReader(agentEnvironment);
   let offWakeStatus: (session: string) => "alive" | "dead" | null = () => null;
+  /** The launch's `orca` and its env (`launch.orcaCall`), for the Orca wake: set once the launch is made below. */
+  let orcaCallOfLaunch: (() => Promise<{ command: string; env: Record<string, string> } | null>) | null = null;
   const sessionsOff = createInboxSessionsOff({
     dataDir,
     statusOf: (session) => offWakeStatus(session),
@@ -5314,6 +5316,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const orcaWake = createInboxOrcaWake({
     store,
     environment: agentEnvironment,
+    // The `orca` a start in Orca runs, with the launch's env (the login PATH; a sandbox's fakes), once the launch is up.
+    orcaCall: async () => (orcaCallOfLaunch ? orcaCallOfLaunch() : null),
     commandOf: wakeCommandOf,
     polls: (session) => live.pollsNow("claude-code", session),
     skip: (item) => withdrawnTidy(item),
@@ -5645,6 +5649,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // (`codexQueueMessage` of the bridge command), launched lines and all.
     firstTurn: (root) => codexQueueMessage(replyCommand(root, false, root.to?.session ?? null)),
   });
+  orcaCallOfLaunch = () => launch.orcaCall();
   launchReady = true;
   // Routines (inbox-scheduled.ts): a run is a launch. The clock and the login item follow the switch.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
