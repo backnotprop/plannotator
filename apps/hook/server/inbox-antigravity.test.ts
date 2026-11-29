@@ -15,7 +15,10 @@ import {
   INBOX_ANTIGRAVITY_PRINT_TEXT,
   agyArgsPrint,
   agyPrintRunAbove,
+  AGY_PS_CALL_TIMEOUT_MS,
+  AGY_PS_WALK_MS,
   runInboxAntigravityCommand,
+  walkAgyAncestors,
   type AgyAncestor,
 } from "./inbox-antigravity-command";
 import { antigravityPrintRun } from "@plannotator/core/inbox-types";
@@ -150,7 +153,55 @@ test("the shim marks a CLI call from an agy print run, asking about the processe
   expect(marked(app, true)).toBe(false);
   expect(marked({}, true)).toBe(false);
   expect(asked).toBe(2);
-  // Read from the processes above, as the hand-over command reads them.
-  expect(agyPrintRunAbove(1, () => [{ pid: 2, args: ["plannotator", "inbox", "mcp"] }, { pid: 3, args: ["/u/.local/bin/agy", "-p", "fix it"] }])).toBe(process.platform !== "win32");
-  expect(agyPrintRunAbove(1, () => AGY)).toBe(false);
+});
+
+describe("the shim's print-run look at the processes above it (a stand-in ps; the real one is never run)", () => {
+  /** Each pid's `ps -o ppid=,command=` line, or null for a call that failed or ran out of time; every call noted. */
+  const fakePs = (table: Record<number, string | null>, clock?: { at: number; perCall: number }) => {
+    const calls: { pid: number; timeoutMs: number }[] = [];
+    const read = (pid: number, timeoutMs: number) => {
+      calls.push({ pid, timeoutMs });
+      if (clock) clock.at += clock.perCall;
+      return table[pid] ?? null;
+    };
+    return { calls, read, now: clock ? () => clock.at : undefined };
+  };
+  const onPosix = process.platform !== "win32";
+
+  test("agy -p above: a print run, and the walk stops there; an interactive agy: not one", () => {
+    const print = fakePs({ 500: "400 plannotator inbox mcp", 400: "300 /u/.local/bin/agy -p fix it", 300: "1 zsh" });
+    expect(agyPrintRunAbove(500, print)).toBe(onPosix);
+    if (onPosix) expect(print.calls.map((c) => c.pid)).toEqual([500, 400]);
+    const normal = fakePs({ 500: "400 plannotator inbox mcp", 400: "1 /u/.local/bin/agy --dangerously-skip-permissions" });
+    expect(agyPrintRunAbove(500, normal)).toBe(false);
+  });
+
+  test("each ps call is bounded, and any failure before agy -p answers 'not a print run'", () => {
+    const failing = fakePs({ 500: "400 plannotator inbox mcp", 400: null, 300: "1 /u/.local/bin/agy -p fix it" });
+    expect(agyPrintRunAbove(500, failing)).toBe(false);
+    for (const call of failing.calls) expect(call.timeoutMs).toBeLessThanOrEqual(AGY_PS_CALL_TIMEOUT_MS);
+    expect(agyPrintRunAbove(500, fakePs({}))).toBe(false);
+  });
+
+  test("the whole walk has a cap: ps calls that each use their whole time stop it, and the answer is 'not a print run'", () => {
+    // A long chain with agy -p far up; each call takes its full time.
+    const table: Record<number, string> = {};
+    for (let pid = 100; pid > 90; pid--) table[pid] = `${pid - 1} sh`;
+    table[90] = "1 /u/.local/bin/agy -p fix it";
+    const slow = fakePs(table, { at: 0, perCall: AGY_PS_CALL_TIMEOUT_MS });
+    expect(agyPrintRunAbove(100, slow)).toBe(false);
+    if (!onPosix) return;
+    expect(slow.calls.length).toBe(Math.ceil(AGY_PS_WALK_MS / AGY_PS_CALL_TIMEOUT_MS));
+    // The last call is given only what is left of the walk's time.
+    expect(slow.calls.at(-1)!.timeoutMs).toBe(AGY_PS_WALK_MS - (slow.calls.length - 1) * AGY_PS_CALL_TIMEOUT_MS);
+  });
+
+  test("at most 12 levels are read", () => {
+    const table: Record<number, string> = {};
+    for (let pid = 100; pid > 70; pid--) table[pid] = `${pid - 1} sh`;
+    const deep = fakePs(table);
+    expect(agyPrintRunAbove(100, deep)).toBe(false);
+    if (onPosix) expect(deep.calls.length).toBe(12);
+    expect(walkAgyAncestors(100, { read: deep.read }).ancestors).toHaveLength(12);
+  });
 });

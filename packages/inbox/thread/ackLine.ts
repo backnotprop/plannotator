@@ -2,7 +2,7 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { INBOX_AUTO_SEND_ACK_NOTES, wholeMinutes } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
-import { autoAfterText, deliveryLine, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
+import { autoAfterText, deliveryLine, deliveryLinePlainText, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
 
 /** Where a 👍 Looks good is on its way to the agent (amended 2026-10-16: it is sent through). */
 export type AckPillState = 'pending' | 'queued' | 'sending' | 'saved' | 'delivered' | 'not-sent';
@@ -54,7 +54,8 @@ export function ackPillLine(
       ...(INBOX_AUTO_SEND_ACK_NOTES ? {} : { autoSendAfterMs: null }),
       now,
     });
-    return { state: line.state === 'sending' ? 'sending' : 'queued', text: `${you}${line.text}` };
+    // An agy conversation not linked yet: saved, with the command that links it inline (a one-line summary).
+    return { state: line.state === 'sending' ? 'sending' : line.command ? 'saved' : 'queued', text: `${you}${deliveryLinePlainText(line)}` };
   }
   return { state: 'saved', text: `${you}Saved for ${agent}. It sees it when it next reads this thread.` };
 }

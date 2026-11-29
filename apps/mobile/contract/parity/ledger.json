@@ -18462,7 +18462,6 @@
         "enum:InboxDeliveryReason.ended",
         "enum:InboxDeliveryReason.handed",
         "enum:InboxDeliveryReason.idle",
-        "enum:InboxDeliveryReason.link",
         "enum:InboxDeliveryReason.next_turn",
         "enum:InboxDeliveryReason.reads",
         "enum:InboxDeliveryReason.sending_now",
@@ -24353,6 +24352,20 @@
       "title": "field:InboxComposeSession.inbox_off",
       "surface": [
         "field:InboxComposeSession.inbox_off"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdeliveryreason-link",
+      "title": "enum:InboxDeliveryReason.link",
+      "surface": [
+        "enum:InboxDeliveryReason.link"
       ],
       "flows": [],
       "mobile": "undecided",

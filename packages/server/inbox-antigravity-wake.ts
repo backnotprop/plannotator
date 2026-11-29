@@ -181,9 +181,12 @@ export interface InboxAntigravityWake {
   uncertainItems(session: string): string[];
   /**
    * Whether a reply waits only on this conversation's hand-over: its calls say it is an agy CLI conversation, not a
-   * print run (`agy -p`), with no hand-over file and no server found for it. False again once it hands over.
+   * print run (`agy -p`), with no hand-over file and no server found for it. False again once it hands over. A
+   * hand-over file that is there but cannot be reached now (no agent API client, a timeout) is not this: the person's
+   * line is the plain saved one and the agent is not told to run the command again. The one rule for both: the
+   * agent's results (`meta`: the call's own `_meta`, noted first) and the window's line.
    */
-  linkNeeded(session: string): boolean;
+  linkNeeded(session: string, meta?: unknown): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
   sweep(): Promise<void>;
@@ -695,8 +698,10 @@ export function createInboxAntigravityWake(options: {
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
-    linkNeeded: (session) =>
-      products.get(session) === "cli" && !printRuns.has(session) && !found.has(session) && !dead.has(session) && !existsSync(linkPath(session)),
+    linkNeeded: (session, meta) => {
+      if (meta !== undefined) remember(session, meta);
+      return products.get(session) === "cli" && !printRuns.has(session) && !found.has(session) && !dead.has(session) && !existsSync(linkPath(session));
+    },
     canWake: () => clientFor(null) !== null,
     sweep,
     stop: () => {

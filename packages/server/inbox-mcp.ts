@@ -30,7 +30,7 @@ import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, 
 import { inboxBodyWithBro, inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
-import { withAntigravityLink } from "./inbox-mcp-antigravity-link";
+import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
 import { bodyShowsLocalImages, captureInboxInlineImages, INBOX_INLINE_IMAGES_MAX, type InlineImageFailure } from "@plannotator/shared/inbox/inline-images";
 import { inboxMessageImageRefsInOrder, inboxMessageRemoteImageRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
@@ -342,6 +342,11 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    */
   sessionWakes?: (host: unknown, session: unknown, meta: unknown) => Promise<boolean>;
   /**
+   * Whether an agy CLI conversation has not handed over (`InboxAntigravityWake.linkNeeded`, the rule the person's
+   * line reads): its results start with the step that links it, and its sends end with it. Absent: never told.
+   */
+  antigravityLinkNeeded?: AntigravityLinkNeeded;
+  /**
    * Whether the T3 wake itself can put a reply into this T3 thread (a saved
    * sign-in reaches it and covers its mode). A thread whose Claude runs the
    * Claude Code mod is woken by the mod only while T3 keeps that Claude.
@@ -535,14 +540,18 @@ export const INBOX_REPLY_T3_WHILE_RUNNING_TEXT =
 export const INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT =
   "Run `plannotator inbox antigravity` in your terminal now (once per agy launch) so the person's reply starts a turn here; otherwise call read_thread with this thread_id later.";
 
-/** Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over. */
-export function antigravityHandsOver(ctx: unknown, wakes: boolean, input: { agent_host?: string; agent_session?: string }): boolean {
+/**
+ * Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over.
+ * `linkNeeded`: and only while it has not handed over (the person's line's rule): a hand-over that is there but
+ * cannot be reached now reads the thread later instead.
+ */
+export function antigravityHandsOver(ctx: unknown, wakes: boolean, input: { agent_host?: string; agent_session?: string }, linkNeeded?: AntigravityLinkNeeded): boolean {
   if (wakes || input.agent_host?.trim() !== INBOX_ANTIGRAVITY_HOST) return false;
   const meta = (ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta;
   // An agy print run (`agy -p`) ends after its turn: nothing links it, so it is told to read the thread later.
   if (antigravityPrintRun(meta)) return false;
   const call = antigravityConversationOfCall(meta);
-  return call !== null && call.conversation === input.agent_session?.trim() && call.product === "cli";
+  return call !== null && call.conversation === input.agent_session?.trim() && call.product === "cli" && (!linkNeeded || linkNeeded(call.conversation, meta));
 }
 
 /**
@@ -1336,7 +1345,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     register(name, config, async (input: Record<string, unknown>, ctx: unknown) =>
       offFor(context, name, input)
         ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
-        : withAntigravityLink(context.sessionWakes, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
+        : withAntigravityLink(context.antigravityLinkNeeded, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
 
   server.registerTool(
     "send_message",
@@ -1515,7 +1524,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),

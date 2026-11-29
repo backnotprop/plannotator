@@ -207,6 +207,14 @@ export function inboxAntigravityLinkText(name: string): string {
 /** The line's Copy for that command: its name and what it says once copied. Proposed words. */
 export const INBOX_LINK_COMMAND_COPY = { label: 'Copy the command for the agent', announcement: 'Command copied.' } as const;
 
+/**
+ * A delivery line as one plain sentence, its command inline: for a place that cannot draw code with Copy (a 👍's
+ * one-line summary, the list row's tooltip). Never a sentence that ends in "run:" with nothing after it.
+ */
+export function deliveryLinePlainText(line: Pick<DeliveryLine, 'text' | 'command'>): string {
+  return line.command ? `${line.text} ${line.command}` : line.text;
+}
+
 /** The parts of the "Undelivered" band at `now`: "Undelivered 3 min", and what happens next. */
 export interface UndeliveredWords {
   /** "Undelivered 3 min" (whole minutes, then hours, then days; "Undelivered" under a minute). */
@@ -402,7 +410,7 @@ export function deliveryText(
     case 'handed':
       return `Handed to ${name}; it takes this at its next step.`;
     case 'link':
-      return `${inboxAntigravityLinkText(name)} ${INBOX_ANTIGRAVITY_LINK_COMMAND}`;
+      return deliveryLinePlainText({ text: inboxAntigravityLinkText(name), command: INBOX_ANTIGRAVITY_LINK_COMMAND });
   }
 }
 

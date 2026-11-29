@@ -84,8 +84,9 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords 
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { debugNote } from '../debugLog';
-import { deliveryLine, handedItem, INBOX_LINK_COMMAND_COPY, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { CopyCommand, RestartLine } from './RestartNote';
+import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
+import { RestartLine } from './RestartNote';
+import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
@@ -5142,18 +5143,16 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
                     <li data-tag-line={replySession ?? ''} data-delivery={delivered.state} data-owner="">
                       <HostMark host={ownerHost} agent={replySession} />
-                      {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <span className="ib-dl-text">{delivered.text}</span>}
+                      {delivered.wait ? <UndeliveredText wait={delivered.wait} name={ownerLineName} /> : <DeliveryLineText line={delivered} />}
                       {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                       {delivered.sendNow && (
-                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
-                          Send now
-                        </button>
+                        <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>
                       )}
                     </li>
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
                         <HostMark host={tag.host} agent={tag.session} />
-                        {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <span className="ib-dl-text">{line.text}</span>}
+                        {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
                         {line.sendNow && (
                           <button
                             type="button"
@@ -5197,9 +5196,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                         name={delivered.state === 'undelivered' ? 'warn' : delivered.ended || delivered.state === 'queued' ? 'clock' : delivered.state === 'sending' ? 'send' : 'check'}
                         size={14}
                       />
-                      <span className="ib-dl-text">{delivered.text}{delivered.command && <> <code className="ib-rl-wrap">{delivered.command}</code></>}</span>
+                      <DeliveryLineText line={delivered} />
                     </span>
-                    {delivered.command && <CopyCommand text={delivered.command} label={INBOX_LINK_COMMAND_COPY.label} announcement={INBOX_LINK_COMMAND_COPY.announcement} />}{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
+                    {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                     {delivered.sendNow && (
                       <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
                         <button
