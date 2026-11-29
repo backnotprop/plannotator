@@ -36,20 +36,23 @@ export function windowProjectNames(input: {
 }
 
 /**
- * Project labels across machines (owner's pick: no setting): a project reads its bare name unless another
- * project on screen reads the same name, on any machine; then each of another machine's carries that machine
- * ("fern-api · Laptop"). Names compare as core's clash rule compares folders: case and Unicode form aside.
+ * Project labels across machines (owner's pick: no setting): a project reads its bare name unless a project
+ * on another machine on screen has the same name; then each of another machine's carries that machine
+ * ("fern-api · Laptop"). The name compared is the project's own, before any folder a machine added to tell its
+ * own same-named projects apart ("api · work" is "api"), so one machine's "api" still says where it is beside
+ * another's "api · work" and "api · srv". Names compare as core's clash rule compares folders: case and
+ * Unicode form aside.
  */
 export function projectMachineLabels(groups: readonly { names: ReadonlyMap<string, string>; machine?: string }[]): Map<string, string> {
-  const counts = new Map<string, number>();
-  const key = (name: string) => name.normalize('NFC').toLocaleLowerCase();
+  const key = (label: string) => (label.split(' · ')[0] ?? label).normalize('NFC').toLocaleLowerCase();
+  const groupsWith = new Map<string, number>();
   for (const { names } of groups) {
-    for (const name of names.values()) counts.set(key(name), (counts.get(key(name)) ?? 0) + 1);
+    for (const name of new Set([...names.values()].map(key))) groupsWith.set(name, (groupsWith.get(name) ?? 0) + 1);
   }
   const out = new Map<string, string>();
   for (const { names, machine } of groups) {
     for (const [id, name] of names) {
-      const showMachine = machine && (counts.get(key(name)) ?? 0) > 1;
+      const showMachine = machine && (groupsWith.get(key(name)) ?? 0) > 1;
       out.set(id, showMachine ? `${name} · ${machine}` : name);
     }
   }
