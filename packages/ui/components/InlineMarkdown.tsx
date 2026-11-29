@@ -4,6 +4,7 @@ import { BARE_MR_REF, findCrossRepoRef, forgeRefLinks, gitlabHostsSnapshot, matc
 import { CodeSnippetPreview } from "./CodeSnippetPreview";
 import { useHoverPreview } from "../hooks/useHoverPreview";
 import { matchInlineHtml } from '../utils/inlineHtmlTags';
+import { inlineScan } from '../utils/inlineScan';
 import { transformPlainText } from "../utils/inlineTransforms";
 import { hasLinkedDocExtension } from "../utils/markdownExtensions";
 import { getImageSrc } from "./ImageThumbnail";
@@ -722,13 +723,17 @@ export const InlineMarkdown: React.FC<{
   let remaining = text;
   let key = 0;
   let previousChar = "";
+  // The closer searches below, over the whole text (utils/inlineScan): one forward scan.
+  const scan = inlineScan(text);
 
   while (remaining.length > 0) {
+    // Where `remaining` starts in `text`.
+    const at = text.length - remaining.length;
     // HTML comments: skip entirely — they should be invisible per CommonMark.
     // The parser doesn't recognize <!-- --> as a block-level construct, so
     // comments inside paragraphs land here. Without this, path detection
     // would linkify paths inside comments.
-    let match = remaining.match(/^<!--[\s\S]*?-->/);
+    let match = scan.comment(at);
     if (match) {
       remaining = remaining.slice(match[0].length);
       previousChar = ">";
@@ -763,7 +768,7 @@ export const InlineMarkdown: React.FC<{
     // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
     // draws nothing, its words kept where they are prose. A bare `<iframe>`
     // mention stays text. Never markup: React elements and text only.
-    const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining) : null;
+    const html = remaining[0] === '<' && !sourceLike && scan.hasTagEnd(at + 1) ? matchInlineHtml(remaining) : null;
     if (html) {
       if (html.kind !== 'drop') {
         const inner = (
@@ -796,14 +801,9 @@ export const InlineMarkdown: React.FC<{
     // Inline math: \( ... \) or $...$ — require non-space content and avoid
     // display fences.
     if (remaining.startsWith('\\(')) {
-      let end = -1;
-      for (let i = 2; i < remaining.length - 1; i++) {
-        if (remaining[i] === '\\' && remaining[i + 1] === ')') {
-          if (i > 0 && remaining[i - 1] === '\\') continue;
-          end = i;
-          break;
-        }
-      }
+      // The first `\)` after the opener not itself after a backslash.
+      const close = scan.mathClose(at);
+      const end = close < 0 ? -1 : close - at;
       if (end > 1) {
         const tex = remaining.slice(2, end);
         if (tex.trim()) {
@@ -970,7 +970,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Autolinks: <https://url> or <email@domain.com>
-    match = remaining.match(/^<(https?:\/\/[^>]+)>/);
+    match = scan.urlAutolink(at);
     if (match && !linkLabel) {
       const url = match[1];
       parts.push(
@@ -989,7 +989,7 @@ export const InlineMarkdown: React.FC<{
       previousChar = ">";
       continue;
     }
-    match = remaining.match(/^<([^@>\s]+@[^>\s]+)>/);
+    match = scan.emailAutolink(at);
     if (match && !linkLabel) {
       parts.push(renderMailLink(match[1], key++));
       remaining = remaining.slice(match[0].length);
@@ -1275,7 +1275,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Wikilinks: [[filename]] or [[filename|display text]]
-    match = remaining.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/);
+    match = scan.wikiLink(at);
     if (match && !linkLabel) {
       const target = match[1].trim();
       const storedLabel = match[2]?.trim();
@@ -1340,7 +1340,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = inlineImageTags && resolveImage ? remaining.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i) : null;
+    match = inlineImageTags && resolveImage && remaining[0] === '<' && scan.hasTagEnd(at + 1) ? remaining.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i) : null;
     if (match) {
       const tag = imgTagAttributes(match[0]);
       const resolved = tag.src ? resolveImage!(tag.src) : null;
@@ -1362,7 +1362,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Images: ![alt](path)
-    match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
+    match = scan.image(at);
     if (match) {
       const alt = match[1];
       const src = match[2];
@@ -1432,33 +1432,14 @@ export const InlineMarkdown: React.FC<{
     // inner close-paren, so we scan the destination manually tracking depth.
     const linkParsed = (() => {
       if (linkLabel || remaining[0] !== '[') return null;
-      let i = 1;
-      let depth = 1;
-      while (i < remaining.length && depth > 0) {
-        const ch = remaining[i];
-        if (ch === '\\' && i + 1 < remaining.length) { i += 2; continue; }
-        if (ch === '[') depth++;
-        else if (ch === ']') depth--;
-        if (depth === 0) break;
-        i++;
-      }
-      if (depth !== 0 || remaining[i + 1] !== '(') return null;
-      const textEnd = i;
-      let j = i + 2;
-      let parenDepth = 1;
-      while (j < remaining.length && parenDepth > 0) {
-        const ch = remaining[j];
-        if (ch === '\\' && j + 1 < remaining.length) { j += 2; continue; }
-        if (ch === '(') parenDepth++;
-        else if (ch === ')') { parenDepth--; if (parenDepth === 0) break; }
-        else if (ch === '\n') return null;
-        j++;
-      }
-      if (parenDepth !== 0) return null;
-      const linkText = remaining.slice(1, textEnd);
-      const linkUrl = remaining.slice(i + 2, j);
+      // A backslash skips the next character; brackets nest, and so do the
+      // url's parentheses; a line break in the url means no link.
+      const found = scan.link(at);
+      if (!found) return null;
+      const linkText = text.slice(at + 1, found.textEnd);
+      const linkUrl = text.slice(found.textEnd + 2, found.urlEnd);
       if (!linkText || !linkUrl) return null;
-      return { linkText, linkUrl, consumed: j + 1 };
+      return { linkText, linkUrl, consumed: found.urlEnd + 1 - at };
     })();
     if (linkParsed) {
       const { linkText, linkUrl, consumed } = linkParsed;
@@ -1638,9 +1619,9 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Hard line break: two+ trailing spaces + newline, or backslash + newline
-    match = remaining.match(/ {2,}\n|\\\n/);
-    if (match && match.index !== undefined) {
-      const before = remaining.slice(0, match.index);
+    const hardBreak = scan.hardBreak(at);
+    if (hardBreak) {
+      const before = remaining.slice(0, hardBreak.index - at);
       if (before) {
         parts.push(
           <InlineMarkdown
@@ -1658,7 +1639,7 @@ export const InlineMarkdown: React.FC<{
         );
       }
       parts.push(<br key={key++} />);
-      remaining = remaining.slice(match.index + match[0].length);
+      remaining = remaining.slice(hardBreak.index - at + hardBreak.length);
       previousChar = "\n";
       continue;
     }

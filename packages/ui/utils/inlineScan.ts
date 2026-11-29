@@ -1,0 +1,199 @@
+/**
+ * The closer searches of InlineMarkdown's loop, over one whole text and at absolute positions. The loop tries each
+ * construct at every opener it stops at; a search that ran to the end of the text from every opener made the time
+ * grow with the square of the text's length. Here each search remembers its last answer (the loop only moves
+ * forward), and the bracket and parenthesis matches are worked out once for the whole text, so a whole render is
+ * one forward scan: time grows with the text's length.
+ *
+ * Every function answers exactly as the anchored pattern or scan it replaces did at that position (each one names
+ * it); `inlineScan.test.ts` compares them with those on many texts.
+ */
+
+/** The first index at or after a position where `find` succeeds, remembered while the position stays at or before it. */
+function forwardFinder(find: (from: number) => number): (from: number) => number {
+  let askedFrom = -1;
+  let found = -1;
+  return (from) => {
+    if (askedFrom < 0 || from < askedFrom || (found >= 0 && found < from)) {
+      askedFrom = from;
+      found = find(from);
+    }
+    return found;
+  };
+}
+
+/** A match array shaped as `remaining.match(pattern)` returns it: the whole match, then each group (undefined when it took no part). */
+function asMatch(parts: Array<string | undefined>): RegExpMatchArray {
+  const match = parts as unknown as RegExpMatchArray;
+  match.index = 0;
+  return match;
+}
+
+export interface InlineScan {
+  /** `/^<!--[\s\S]*?-->/` at `at`. */
+  comment(at: number): RegExpMatchArray | null;
+  /** `/^<(https?:\/\/[^>]+)>/` at `at`. */
+  urlAutolink(at: number): RegExpMatchArray | null;
+  /** `/^<([^@>\s]+@[^>\s]+)>/` at `at`. */
+  emailAutolink(at: number): RegExpMatchArray | null;
+  /** Whether a `>` comes at or after `from` (a tag can only end at one). */
+  hasTagEnd(from: number): boolean;
+  /** `/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/` at `at`. */
+  wikiLink(at: number): RegExpMatchArray | null;
+  /** `/^!\[([^\]]*)\]\(([^)]+)\)/` at `at`. */
+  image(at: number): RegExpMatchArray | null;
+  /** The `\)` closing a `\(` at `at`: the index of its backslash (the first `\)` after the opener not itself after a backslash), or -1. */
+  mathClose(at: number): number;
+  /** The first hard line break at or after `from` (`/ {2,}\n|\\\n/`): where it starts and its length, or null. */
+  hardBreak(from: number): { index: number; length: number } | null;
+  /**
+   * A `[text](url)` link at `at`, by the link scan's rules (a backslash skips the next character; brackets and the
+   * url's parentheses nest; a line break in the url ends it): the index of the `]` and of the url's `)`, or null.
+   */
+  link(at: number): { textEnd: number; urlEnd: number } | null;
+}
+
+export function inlineScan(text: string): InlineScan {
+  const n = text.length;
+  const nextOf = (needle: string) => forwardFinder((from) => text.indexOf(needle, from));
+  const nextIn = (chars: RegExp) => forwardFinder((from) => {
+    chars.lastIndex = from;
+    return chars.exec(text)?.index ?? -1;
+  });
+  // One finder per call site, so each is asked at positions that only move forward.
+  const commentClose = nextOf("-->");
+  const autolinkClose = nextOf(">");
+  const tagEnd = nextOf(">");
+  const imageAltEnd = nextOf("]");
+  const wikiLabelEnd = nextOf("]");
+  const parenClose = nextOf(")");
+  const squareCloseOrBar = nextIn(/[\]|]/g);
+  const emailStop = nextIn(/[@>\s]/g);
+  const emailDomainStop = nextIn(/[>\s]/g);
+  const mathCloser = forwardFinder((from) => {
+    let at = text.indexOf("\\)", from);
+    while (at >= 0 && text[at - 1] === "\\") at = text.indexOf("\\)", at + 1);
+    return at;
+  });
+  const hardBreakAt = forwardFinder((from) => {
+    for (let nl = text.indexOf("\n", from); nl >= 0; nl = text.indexOf("\n", nl + 1)) {
+      let start = nl;
+      while (start > from && text[start - 1] === " ") start--;
+      if (nl - start >= 2) return start;
+      if (nl - 1 >= from && text[nl - 1] === "\\") return nl - 1;
+    }
+    return -1;
+  });
+
+  // The link scan, for the whole text at once. A backslash skips the next character, and the scan from any opener
+  // reads the characters after it in the same pairs as a scan from the start (an opener is never a backslash), so
+  // a running depth over the whole text serves every opener: an opener's closer is the first place after it where
+  // the depth falls below the depth at the opener. Built on the first link.
+  let links: { squareCloseOf: Int32Array; parenCloseOf: Int32Array; nextNewline: Int32Array } | null = null;
+  const linkTables = () => {
+    if (links) return links;
+    const square = new Int32Array(n);
+    const paren = new Int32Array(n);
+    const escaped = new Uint8Array(n);
+    let s = 0;
+    let p = 0;
+    for (let i = 0; i < n; ) {
+      if (text[i] === "\\" && i + 1 < n) {
+        square[i] = square[i + 1] = s;
+        paren[i] = paren[i + 1] = p;
+        escaped[i + 1] = 1;
+        i += 2;
+        continue;
+      }
+      const ch = text[i];
+      if (ch === "[") s++;
+      else if (ch === "]") s--;
+      else if (ch === "(") p++;
+      else if (ch === ")") p--;
+      square[i] = s;
+      paren[i] = p;
+      i++;
+    }
+    const squareCloseOf = new Int32Array(n).fill(-1);
+    const parenCloseOf = new Int32Array(n).fill(-1);
+    const nextNewline = new Int32Array(n + 1).fill(-1);
+    const squareAt = new Map<number, number>();
+    const parenAt = new Map<number, number>();
+    for (let i = n - 1; i >= 0; i--) {
+      nextNewline[i] = text[i] === "\n" && !escaped[i] ? i : nextNewline[i + 1]!;
+      const ch = text[i];
+      if (ch === "[") squareCloseOf[i] = squareAt.get(square[i]! - 1) ?? -1;
+      if (ch === "(") parenCloseOf[i] = parenAt.get(paren[i]! - 1) ?? -1;
+      const before = i > 0 ? square[i - 1]! : 0;
+      if (square[i] !== before) squareAt.set(square[i]!, i);
+      const parenBefore = i > 0 ? paren[i - 1]! : 0;
+      if (paren[i] !== parenBefore) parenAt.set(paren[i]!, i);
+    }
+    links = { squareCloseOf, parenCloseOf, nextNewline };
+    return links;
+  };
+
+  return {
+    comment(at) {
+      if (!text.startsWith("<!--", at)) return null;
+      const close = commentClose(at + 4);
+      return close < 0 ? null : asMatch([text.slice(at, close + 3)]);
+    },
+    urlAutolink(at) {
+      const scheme = text.startsWith("<https://", at) ? 9 : text.startsWith("<http://", at) ? 8 : 0;
+      if (!scheme) return null;
+      const close = autolinkClose(at + scheme);
+      if (close <= at + scheme) return null;
+      return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
+    },
+    emailAutolink(at) {
+      if (text[at] !== "<") return null;
+      const atSign = emailStop(at + 1);
+      if (atSign <= at + 1 || text[atSign] !== "@") return null;
+      const close = emailDomainStop(atSign + 1);
+      if (close <= atSign + 1 || text[close] !== ">") return null;
+      return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
+    },
+    hasTagEnd(from) {
+      return tagEnd(from) >= 0;
+    },
+    wikiLink(at) {
+      if (!text.startsWith("[[", at)) return null;
+      const stop = squareCloseOrBar(at + 2);
+      if (stop <= at + 2) return null;
+      if (text[stop] === "]") {
+        return text[stop + 1] === "]" ? asMatch([text.slice(at, stop + 2), text.slice(at + 2, stop), undefined]) : null;
+      }
+      const close = wikiLabelEnd(stop + 1);
+      if (close <= stop + 1 || text[close + 1] !== "]") return null;
+      return asMatch([text.slice(at, close + 2), text.slice(at + 2, stop), text.slice(stop + 1, close)]);
+    },
+    image(at) {
+      if (!text.startsWith("![", at)) return null;
+      const altEnd = imageAltEnd(at + 2);
+      if (altEnd < 0 || text[altEnd + 1] !== "(") return null;
+      const close = parenClose(altEnd + 2);
+      if (close <= altEnd + 2) return null;
+      return asMatch([text.slice(at, close + 1), text.slice(at + 2, altEnd), text.slice(altEnd + 2, close)]);
+    },
+    mathClose(at) {
+      return mathCloser(at + 2);
+    },
+    hardBreak(from) {
+      const index = hardBreakAt(from);
+      if (index < 0) return null;
+      return { index, length: text.indexOf("\n", index) - index + 1 };
+    },
+    link(at) {
+      if (text[at] !== "[") return null;
+      const { squareCloseOf, parenCloseOf, nextNewline } = linkTables();
+      const textEnd = squareCloseOf[at]!;
+      if (textEnd < 0 || text[textEnd + 1] !== "(") return null;
+      const urlEnd = parenCloseOf[textEnd + 1]!;
+      if (urlEnd < 0) return null;
+      const newline = nextNewline[textEnd + 2]!;
+      if (newline >= 0 && newline < urlEnd) return null;
+      return { textEnd, urlEnd };
+    },
+  };
+}
