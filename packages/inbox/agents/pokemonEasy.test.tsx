@@ -33,9 +33,42 @@ if (hasDom) {
   const query = (media: string) => ({ media, matches: false, addEventListener: () => {}, removeEventListener: () => {} });
   (window as unknown as { matchMedia: unknown }).matchMedia = query;
   (globalThis as unknown as { matchMedia: unknown }).matchMedia = query;
-  Element.prototype.animate = function () {
-    const finished = Promise.resolve();
-    return { currentTime: 0, playbackRate: 1, finished, playState: 'running', play() {}, pause() {}, cancel() {}, finish() {} } as unknown as Animation;
+  Element.prototype.animate = function (_frames: unknown, options?: number | KeyframeAnimationOptions) {
+    if (!turning) {
+      const finished = Promise.resolve();
+      return { currentTime: 0, playbackRate: 1, finished, playState: 'running', play() {}, pause() {}, cancel() {}, finish() {} } as unknown as Animation;
+    }
+    // A real swap takes about 300 ms: this one runs until `endTurns()` (or a cancel, which rejects as the browser does).
+    let state = 'running';
+    let ok!: () => void;
+    let no!: (cause: unknown) => void;
+    const finished = new Promise<void>((resolve, reject) => {
+      ok = resolve;
+      no = reject;
+    });
+    finished.catch(() => {});
+    const an = {
+      currentTime: 0,
+      playbackRate: 1,
+      finished,
+      get playState() {
+        return state;
+      },
+      play() {},
+      pause() {},
+      cancel() {
+        if (state !== 'running') return;
+        state = 'idle';
+        no(new DOMException('cancelled', 'AbortError'));
+      },
+      finish() {
+        if (state !== 'running') return;
+        state = 'finished';
+        ok();
+      },
+    };
+    if (typeof options !== 'object' || options.iterations !== Infinity) runningTurns.push(an);
+    return an as unknown as Animation;
   } as typeof Element.prototype.animate;
   (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
     observe() {}
@@ -74,6 +107,18 @@ let theirSets: (path: string) => Promise<Response>;
 let holding = false;
 let held: (() => void)[] = [];
 let answered: string[] = [];
+/** While `turning`, a face's swap is still under way until `endTurns()`, as in a browser, where it takes about 300 ms. */
+let turning = false;
+let runningTurns: { finish: () => void }[] = [];
+async function endTurns() {
+  await act(async () => {
+    while (runningTurns.length > 0) for (const an of runningTurns.splice(0)) an.finish();
+    for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+/** What the agent's mark in the sidebar shows: every face drawn on it now, not hidden (the motion module's layers). */
+const drawnFaces = (id: string) =>
+  [...markOf(id).querySelectorAll<HTMLElement>('.am-face')].filter((f) => !f.hidden).map((f) => f.querySelector<HTMLImageElement>('img[data-set]')?.dataset.set ?? f.className.replace(/^am-face am-f-/, ''));
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const readBody = async (req: Request) => (await req.json()) as Record<string, unknown>;
@@ -135,6 +180,8 @@ beforeEach(() => {
   holding = false;
   held = [];
   answered = [];
+  turning = false;
+  runningTurns = [];
   window.localStorage.clear();
   motion.agentMotionOptions.simulatedDom = true;
   motion.setAgentFaceArt(ART);
@@ -305,6 +352,7 @@ async function firstPokemon() {
 test.skipIf(!hasDom)('Undo pressed while Another is still on its way stays undone: the late answer changes nothing and says nothing', async () => {
   const said = await firstPokemon();
   holding = true;
+  turning = true;
   await act(async () => said.another());
   await until(() => held.length === 1, 'Another asked');
   await act(async () => said.undo());
@@ -313,14 +361,39 @@ test.skipIf(!hasDom)('Undo pressed while Another is still on its way stays undon
   await act(async () => held.shift()!());
   await until(() => answered.length === 2, 'the late answer');
   await settle();
+  await endTurns();
   expect(faces.agentFaceOf('ses_a')).toBe('glass-blue');
   expect(here.wire().faces.ses_a?.face).toBe('glass-blue');
   expect(news).toHaveLength(1);
+  // And the sidebar draws it: the face before, alone.
+  expect(drawnFaces('ses_a')).toEqual(['glass-blue']);
+});
+
+test.skipIf(!hasDom)("Undo pressed while Another's Pokémon is still turning in: the sidebar draws the face before alone, no Pokémon left beside it", async () => {
+  const said = await firstPokemon();
+  const first = faces.agentFaceOf('ses_a');
+  await endTurns();
+  expect(drawnFaces('ses_a')).toEqual([first]);
+  turning = true;
+  await act(async () => said.another());
+  await until(() => news.length === 2, "Another's news");
+  const rolled = faces.agentFaceOf('ses_a');
+  expect(rolled).not.toBe(first);
+  // The card is turning from the first Pokémon to Another's (both on show) when Undo comes.
+  expect(drawnFaces('ses_a').sort()).toEqual([first, rolled].sort());
+  const another = news[1]!;
+  if (!another.ok) throw new Error('expected a Pokémon');
+  await act(async () => another.undo());
+  await until(() => here.wire().faces.ses_a?.face === 'glass-blue', 'the face before');
+  await endTurns();
+  expect(faces.agentFaceOf('ses_a')).toBe('glass-blue');
+  expect(drawnFaces('ses_a')).toEqual(['glass-blue']);
 });
 
 test.skipIf(!hasDom)('two quick Anothers: the second press is the face, whichever answer comes last', async () => {
   const said = await firstPokemon();
   holding = true;
+  turning = true;
   await act(async () => said.another());
   await act(async () => said.another());
   await until(() => held.length === 2, 'both asked');
@@ -332,12 +405,49 @@ test.skipIf(!hasDom)('two quick Anothers: the second press is the face, whicheve
   await act(async () => held[0]!());
   await until(() => answered.length === 3, "the first press's late answer");
   await settle();
+  await endTurns();
   expect(faces.agentFaceOf('ses_a')).toBe(second);
   expect(here.wire().faces.ses_a?.face).toBe(second);
   expect(news).toHaveLength(2);
   const shown = news[1]!;
   if (!shown.ok) throw new Error('expected a Pokémon');
   expect(shown.art).toBe(`/api/inbox/icon-sets/pokemon/${second.split('/')[1]}`);
+  expect(drawnFaces('ses_a')).toEqual([second]);
+  // Another again, answered, and once more while that one is still turning in: the last alone is drawn.
+  holding = false;
+  await act(async () => shown.another());
+  await until(() => news.length === 3, 'a third Pokémon');
+  const third = news[2]!;
+  if (!third.ok) throw new Error('expected a Pokémon');
+  await act(async () => third.another());
+  await until(() => news.length === 4, 'a fourth Pokémon');
+  await endTurns();
+  const last = here.wire().faces.ses_a?.face;
+  expect(faces.agentFaceOf('ses_a')).toBe(last as `set:${string}/${string}`);
+  expect(drawnFaces('ses_a')).toEqual([last]);
+});
+
+test.skipIf(!hasDom)("a linked machine's agent: Another, then Undo while it is still turning in: that machine keeps the face before and the sidebar draws it alone", async () => {
+  there.change({ agent: 'ses_m', face: 'glass-blue' });
+  listed();
+  mount();
+  await settle();
+  await openFan('ses_m');
+  await press('[data-face-choice="random-set"]');
+  await until(() => news.length === 1 && /^set:/.test(faces.agentFaceOf('ses_m')), 'the first Pokémon there');
+  await endTurns();
+  const said = news[0]!;
+  if (!said.ok) throw new Error('expected a Pokémon');
+  turning = true;
+  await act(async () => said.another());
+  await until(() => news.length === 2 && faces.agentFaceOf('ses_m') === there.wire().faces.ses_m?.face && there.wire().faces.ses_m?.face !== answered[0], "Another's Pokémon drawn");
+  const rolled = news[1]!;
+  if (!rolled.ok) throw new Error('expected a Pokémon');
+  await act(async () => rolled.undo());
+  await until(() => there.wire().faces.ses_m?.face === 'glass-blue' && faces.agentFaceOf('ses_m') === 'glass-blue', 'the face before, there and here');
+  await endTurns();
+  expect(here.wire().faces.ses_m).toBeUndefined();
+  expect(drawnFaces('ses_m')).toEqual(['glass-blue']);
 });
 
 test.skipIf(!hasDom)('a set the site no longer offers: "A Pokémon" keeps the face and does not blame the connection', async () => {
