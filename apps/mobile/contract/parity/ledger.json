@@ -20082,6 +20082,7 @@
       "title": "Settings keys for managing the computer or not in the phone yet",
       "surface": [
         "setting:auto_update",
+        "setting:auto_reload",
         "setting:update_check",
         "setting:inbox_tool",
         "setting:tailscale",
@@ -24309,20 +24310,6 @@
       "title": "field:InboxQuestion.answered_in_reply",
       "surface": [
         "field:InboxQuestion.answered_in_reply"
-      ],
-      "flows": [],
-      "mobile": "undecided",
-      "why": "",
-      "since": "2026-11-29",
-      "ios": {
-        "state": "not-started"
-      }
-    },
-    {
-      "id": "undecided-setting-auto-reload",
-      "title": "setting:auto_reload",
-      "surface": [
-        "setting:auto_reload"
       ],
       "flows": [],
       "mobile": "undecided",
