@@ -742,11 +742,11 @@ Do NOT proceed with implementation until your plan is approved.`;
   // OpenCode 1 gets the tool only: it has no way to wake an idle session, so
   // replies are read with read_thread, and the description
   // says nothing about them arriving by themselves.
+  readInboxStartOff(process.env);
   try {
     const inbox = await findInboxConnection();
     const spec = inbox ? inboxAgentTool(inbox.tools, { wakes: false, words: inboxAgentWords(loadConfig()) }) : null;
     if (inbox && spec) {
-      readInboxStartOff(process.env);
       const inboxParentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: ctx.directory } }))?.data?.parentID;
       plugin.tool = {
         ...(plugin.tool ?? {}),

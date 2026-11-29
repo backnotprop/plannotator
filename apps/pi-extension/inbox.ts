@@ -180,6 +180,7 @@ export class PiTerminalPrompts {
  * Inbox connection applies to this Pi; undefined (and nothing done) otherwise.
  */
 export function setupPiInbox(pi: InboxPi, options: PiInboxOptions): Promise<void> | undefined {
+	readInboxStartOff(process.env);
 	const dataDir = getPlannotatorDataDir();
 	if (!existsSync(inboxRegistryFileOf(dataDir))) return undefined;
 	// With the Inbox tool on or off: the Inbox must never start a second Pi on a session this one runs.
@@ -190,7 +191,6 @@ export function setupPiInbox(pi: InboxPi, options: PiInboxOptions): Promise<void
 	const toolOn = resolvePiInboxTool(config, process.env, host);
 	// Only once the person turned the Inbox on here (turned-on.ts), in Oh My Pi as in Pi.
 	if (!toolOn || !isInboxTurnedOn(dataDir)) return undefined;
-	readInboxStartOff(process.env);
 	// Decided with the tool, once per extension instance (each session, /reload), and again at each
 	// session OMP switches to (piReminderFollower): the line (the person's own from config.json
 	// prompts.inbox, else INBOX_REMINDER_TEXT), or null when the reminder is off.

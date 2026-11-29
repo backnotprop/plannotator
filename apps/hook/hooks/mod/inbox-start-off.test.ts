@@ -18,15 +18,16 @@ async function freshHooks(name: string) {
   return (event: string) => held.get(event)!
 }
 
-function engineOver(env: Record<string, string>, options: { refuseInboxTool?: boolean } = {}) {
+function engineOver(env: Record<string, string>, options: { refuseInboxTool?: boolean; notTurnedOn?: boolean } = {}) {
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
-    [`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}'],
   ])
+  if (!options.notTurnedOn) files.set(`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}')
   const timers = new Set<{ ms: number; fn: () => void; due: number }>()
   let clock = 1_000_000
   const world = {
+    files,
     sessionId: 'sess-start-off',
     tools: [] as string[],
     envSet: new Map<string, string | undefined>(),
@@ -201,6 +202,24 @@ describe('PLANNOTATOR_INBOX=off: a Claude Code session that starts with the Inbo
     expect(world.polls.length).toBeGreaterThan(0)
     for (const poll of world.polls) expect(poll[INBOX_OFF_POLL_FIELD]).toBe(true)
     await hook('session.end')(world.$, {}, pass)
+  })
+
+  test('before the Inbox was turned on here: a bare /plannotator-inbox opens it without briefing, and the next load keeps the session silent', async () => {
+    const hook = await freshHooks('start-off-not-turned-on')
+    const world = engineOver({ PLANNOTATOR_INBOX: 'off' }, { notTurnedOn: true })
+    await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    const opened = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: '' }, pass)
+    expect(opened.text).toContain('http://127.0.0.1:4100/')
+    expect(opened.context).toBeUndefined()
+    await hook('session.end')(world.$, {}, pass)
+
+    world.files.set(`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}')
+    const reloaded = await freshHooks('start-off-turned-on-later')
+    await reloaded('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    await prompt(reloaded, world, 'Go on.')
+    expect(world.tools).not.toContain(INBOX_TOOL)
+    expect(world.contexts).toEqual([null])
+    await reloaded('session.end')(world.$, {}, pass)
   })
 
   test('without the setting the tool registers and the first prompt carries the reminder', async () => {

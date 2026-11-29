@@ -1124,7 +1124,7 @@ export async function handleCliCommand(input: {
       // on, with no turn; OpenCode 1 in the command's own turn, which it runs
       // anyway (the command turn client records this prompt).
       if (typeof input.client.briefInbox === "function") input.client.briefInbox();
-      if (input.commandTurn && !(input.sessionId && inboxStartedOff(input.sessionId))) {
+      if (input.commandTurn) {
         await injectSessionPrompt(input.client, input.sessionId, inboxCommandTurnText(text));
       }
       return;

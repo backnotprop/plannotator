@@ -220,13 +220,13 @@ const serverPlugin = {
     // only where the inbox tool switch allows it for OpenCode and an Inbox was
     // found, decided here once per plugin setup (the tool list is part of the
     // prompt). Wrapped like the tool above: a failure must not take the plugin down.
+    readInboxStartOff(process.env);
     if (hasToolTransform) {
       let inboxFound = false;
       try {
         const inbox = await findInboxConnection();
         if (inbox) {
           inboxFound = true;
-          readInboxStartOff(process.env);
           await registerInboxOpenCode2(ctx.tool as unknown as InboxToolDomainLike, v2, inbox, (sessionID) => resolveRootSession(v2, sessionID), {
             signal: lifetime.signal,
             launch: openCodeLaunchWatch(process.env),

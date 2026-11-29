@@ -1217,7 +1217,7 @@ export function register(on: On) {
       if (decided) await applyPlanSwitch($, decided)
       // Before `allowed` is set: a turn.start that beats this hook (a
       // --reply-on-resume launch) would build the instance without the Inbox link.
-      if (decided?.inboxTool) readInboxStartOff(await $.env.get('PLANNOTATOR_INBOX'))
+      if (decided) readInboxStartOff(await $.env.get('PLANNOTATOR_INBOX'))
       if (decided?.inboxTool) await registerInboxTool($, decided)
       allowed = decided
       modDecided = true
