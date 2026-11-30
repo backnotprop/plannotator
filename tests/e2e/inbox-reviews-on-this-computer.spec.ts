@@ -310,6 +310,11 @@ test.describe('desktop at 1440', () => {
     // Read by ref: still on main, its own changes as they were.
     expect(world.git(['symbolic-ref', '--short', 'HEAD'])).toBe('main');
     expect(world.git(['status', '--porcelain'])).toBe(status);
+    // The page stands in the list's place: Close brings the list back with the group open, for the next row's click.
+    await pane.locator('[data-local-close]').click();
+    await expect(page.locator('[data-local-page]')).toHaveCount(0);
+    await expect(group(page).locator('[data-reviews-fold="local"]')).toHaveAttribute('aria-expanded', 'true');
+    await expect(group(page).locator('[data-local-row]')).toHaveCount(3);
   });
 
   test("the Uncommitted row opens the folder's own changes; Close returns to the list with the group open", async () => {
