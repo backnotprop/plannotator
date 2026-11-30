@@ -96,12 +96,22 @@ async function settle() {
   for (let spin = 0; spin < 50; spin += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-/** The engine beneath the mod, with the guard's early-run rule on when `guarded`. */
-function engine(guarded: boolean) {
+/**
+ * The engine beneath the mod, with the guard's early-run rule on when `guarded`. One engine is one Claude Code
+ * process: its environment is its own; `store` is `$.store`, which processes share (pass one Map to two engines).
+ */
+function engine(guarded: boolean, options: { store?: Map<string, unknown>; env?: Record<string, string> } = {}) {
   const files = new Map<string, string>([['/bin/sh', '']])
-  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, PLANNOTATOR_INBOX_TOOL: '0' }))
-  const store = new Map<string, unknown>()
+  const env = new Map<string, string>(Object.entries({ HOME: '/home/me', PLANNOTATOR_DATA_DIR: DATA, PLANNOTATOR_INBOX_TOOL: '0', ...options.env }))
+  const store = options.store ?? new Map<string, unknown>()
   const world = {
+    /** The session the process is in now: `/clear` and an in-process `/resume` change it without a session.start. */
+    sessionId: SESSION,
+    /** `$.store` fails from now on for run-live's keys (`plannotatorRun.*`; the rest of the mod needs its store). */
+    storeFails: false,
+    /** The live mark's variable fails to read or write from now on. */
+    markFails: { read: false, write: false },
+    env,
     files,
     /** The model's calls the guard holds: from their tool.call until tool.run (or, refused, until the next prompt). */
     held: new Set<string>(),
@@ -110,7 +120,16 @@ function engine(guarded: boolean) {
     /** The CLI argv of every start that went ahead. */
     launched: [] as string[][],
     $: {
-      env: { get: async (name: string) => env.get(name), set: async (name: string, value: string) => void env.set(name, value) },
+      env: {
+        get: async (name: string) => {
+          if (name === 'PLANNOTATOR_RUN_LOAD' && world.markFails.read) throw new Error('env: revoked')
+          return env.get(name)
+        },
+        set: async (name: string, value: string) => {
+          if (name === 'PLANNOTATOR_RUN_LOAD' && world.markFails.write) throw new Error('env: revoked')
+          env.set(name, value)
+        },
+      },
       fs: {
         exists: async (path: string) => files.has(path),
         read: async (path: string) => {
@@ -122,7 +141,7 @@ function engine(guarded: boolean) {
         stat: async (path: string) => (files.has(path) ? { kind: 'file', size: files.get(path)!.length } : null),
       },
       session: {
-        id: async () => SESSION,
+        id: async () => world.sessionId,
         cwd: async () => '/w',
         root: async () => '/w',
         messages: async () => [],
@@ -133,7 +152,16 @@ function engine(guarded: boolean) {
         sleep: () => new Promise<void>((resolve) => setTimeout(resolve, 5)),
         every: () => ({ cancel: () => undefined }),
       },
-      store: { get: async (key: string) => store.get(key), set: async (key: string, value: unknown) => void store.set(key, value) },
+      store: {
+        get: async (key: string) => {
+          if (world.storeFails && key.startsWith('plannotatorRun.')) throw new Error('store: revoked')
+          return store.get(key)
+        },
+        set: async (key: string, value: unknown) => {
+          if (world.storeFails && key.startsWith('plannotatorRun.')) throw new Error('store: revoked')
+          store.set(key, value)
+        },
+      },
       process: {
         run: async (argv: string[]) => {
           const [, , , tag, dir] = argv
@@ -161,9 +189,9 @@ function engine(guarded: boolean) {
   return world
 }
 
-async function started(name: string, guarded: boolean) {
+async function started(name: string, guarded: boolean, options: Parameters<typeof engine>[1] = {}) {
   const hooks = await freshHooks(name)
-  const world = engine(guarded)
+  const world = engine(guarded, options)
   await hooks.hook('session.start')(world.$, TERMINAL_START, async () => ({ cwd: '/w' }))
   await settle()
   return { ...hooks, world }
@@ -429,6 +457,92 @@ describe('a module reload (/reload-plugins, the auto reload after an update): th
     expect(again).toEqual({ ran: TOOL_CALL })
     expect(JSON.stringify(await first)).toContain('Opened notes.md in Plannotator')
     expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+})
+
+// On 2.1.329+ behind the guard only the companion hears tool.run (modelCall's default chain). The live module must
+// open every legitimate call wherever the process goes on under another session id with no session.start, and in
+// a second process on the same session; only a module that knows a reload replaced it stands down.
+describe('the live module opens after /resume, /clear, a second process and a broken store; once each', () => {
+  const core = () => Object.assign(async (e: unknown) => ({ ran: e }), { event: 'tool.run' })
+  const opened = (answer: unknown) => JSON.stringify(answer).includes('Opened notes.md in Plannotator')
+  /** The same call reaching the companion again (a second hearer, a repeat): answered, never launched again. */
+  const again = (setup: Awaited<ReturnType<typeof started>>, call: object) => atRun(setup)(setup.world.$, call, core())
+
+  test.each([
+    ['an in-process /resume to a session an earlier process started', 'sess-earlier'],
+    ['/clear', 'sess-cleared'],
+    ['a fork (a branched conversation, a new id)', 'sess-forked'],
+  ])('%s: opens once', async (_name, nextSession) => {
+    // What an earlier round's per-session mark left in the shared store must not matter.
+    const store = new Map<string, unknown>([['plannotatorRun.live', { 'sess-earlier': { token: 'earlier-process-load', at: 1 } }]])
+    const setup = await started(`live-${nextSession}`, true, { store })
+    setup.world.sessionId = nextSession
+    const call = { ...TOOL_CALL, tool_use_id: `toolu_${nextSession}` }
+
+    const { answer, reached } = await modelCall(setup, call)
+    expect(opened(answer)).toBe(true)
+    expect(reached.core).toEqual([])
+    expect(opened(await again(setup, call))).toBe(true)
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('a second process on the same session id (claude --resume in another terminal): each opens the calls it hears, once', async () => {
+    const store = new Map<string, unknown>()
+    const first = await started('live-two-first', true, { store })
+    const second = await started('live-two-second', true, { store })
+    const call = (id: string) => ({ ...TOOL_CALL, tool_use_id: id })
+
+    expect(opened((await modelCall(first, call('toolu_first'))).answer)).toBe(true)
+    expect(opened((await modelCall(second, call('toolu_second'))).answer)).toBe(true)
+    // The first process again, after the second started on its session.
+    expect(opened((await modelCall(first, call('toolu_first_again'))).answer)).toBe(true)
+    expect(opened(await again(first, call('toolu_first_again')))).toBe(true)
+
+    expect(first.world.launched).toHaveLength(2)
+    expect(second.world.launched).toHaveLength(1)
+  })
+
+  test('the store failing and the mark unreadable: the live module still opens, once', async () => {
+    const setup = await started('live-broken-store', true)
+    setup.world.storeFails = true
+    setup.world.markFails.read = true
+    setup.world.sessionId = 'sess-resumed'
+
+    expect(opened((await modelCall(setup, TOOL_CALL)).answer)).toBe(true)
+    expect(opened(await again(setup, TOOL_CALL))).toBe(true)
+    expect(setup.world.launched).toHaveLength(1)
+  })
+
+  test("a mark this load never wrote (a parent Claude Code's, inherited; its own write refused): the live module still opens, once", async () => {
+    const hooks = await freshHooks('live-foreign-mark')
+    const world = engine(true, { env: { PLANNOTATOR_RUN_LOAD: 'parent-process-load' } })
+    world.markFails.write = true
+    await hooks.hook('session.start')(world.$, TERMINAL_START, async () => ({ cwd: '/w' }))
+    await settle()
+    const setup = { ...hooks, world }
+
+    expect(opened((await modelCall(setup, TOOL_CALL)).answer)).toBe(true)
+    expect(opened(await again(setup, TOOL_CALL))).toBe(true)
+    expect(world.launched).toHaveLength(1)
+  })
+
+  test('after a reload and then a /resume: the replaced module stands down, the live one opens, once', async () => {
+    const old = await started('live-reload-old', true)
+    const oldEngine$ = await old.hook('engine.create')(old.world.$, {}, async () => old.world.$)
+    const live = { ...(await freshHooks('live-reload-new')), world: old.world }
+    await live.hook('session.start')(old.world.$, TERMINAL_START, async () => ({ cwd: '/w' }))
+    await settle()
+
+    // The replaced module, same session: it knows it was replaced.
+    expect(await companionHooks().hook('tool.run')!(oldEngine$, TOOL_CALL, core())).toEqual({ ran: TOOL_CALL })
+    expect(old.world.launched).toEqual([])
+
+    old.world.sessionId = 'sess-resumed'
+    const call = { ...TOOL_CALL, tool_use_id: 'toolu_after_reload' }
+    expect(opened((await modelCall(live, call)).answer)).toBe(true)
+    expect(await companionHooks().hook('tool.run')!(oldEngine$, call, core())).toEqual({ ran: call })
+    expect(old.world.launched).toHaveLength(1)
   })
 })
 

@@ -172,7 +172,7 @@ import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER }
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
-import { isRunLive, markRunLive, newModuleLoadToken, noteTaken, takenElsewhere, type RunLiveStore } from './run-live'
+import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
@@ -743,6 +743,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     const continuedIn = new TranscriptContinuedIn(host, String(sessionId), transcriptCandidatesOf($, String(sessionId)))
     const offState = inboxOffState()
     offState.off = inboxOffCarriesAcrossClear(offState.off)
+    // Before the instance is reachable: this load is the live one in the process (run-live.ts), so a module a reload
+    // replaced stops opening calls, and this one opens after `/clear`, a resume or a fork.
+    await markLiveHere($)
     const instance = new PlannotatorMod(host, {
       sessionId,
       dataDir: settings.dataDir,
@@ -1267,15 +1270,30 @@ function openAtRunOnce(e: any, open: () => Promise<object | undefined>): Promise
 }
 
 /**
- * This module load's live mark (run-live.ts), and the store of the `$` its last `session.start` ran with (`$` itself
- * can't be kept: the engine refuses a module that binds it).
+ * This module load's live mark (run-live.ts), and the store and mark of the `$` its last new instance was made with
+ * (`$` itself can't be kept: the engine refuses a module that binds it). `markedLive`: that write went through, so a
+ * mark naming another load means this one was replaced.
  */
 const MODULE_LOAD = newModuleLoadToken()
 let runStore: RunLiveStore | null = null
+let runLive: RunLiveMark | null = null
+let markedLive = false
 
 /** `$.store` for run-live.ts (the engine refuses `$.store` passed as a value). */
 function runStoreOf($: Engine): RunLiveStore {
   return { get: (key) => $.store.get(key), set: (key, value) => $.store.set(key, value) }
+}
+
+/** The process's live mark for run-live.ts, in its environment (each variable named as a literal). */
+function runLiveMarkOf($: Engine): RunLiveMark {
+  return { read: () => $.env.get('PLANNOTATOR_RUN_LOAD'), write: (token) => $.env.set('PLANNOTATOR_RUN_LOAD', token) }
+}
+
+/** This load takes the process's live mark: each new instance (session.start, `/clear`, a resume, a fork). */
+async function markLiveHere($: Engine): Promise<void> {
+  runStore = runStoreOf($)
+  runLive = runLiveMarkOf($)
+  markedLive = await markRunLive(runLive, MODULE_LOAD)
 }
 
 /**
@@ -1338,10 +1356,10 @@ async function openForCompanion(input: any): Promise<object | undefined> {
   if (!instance) return undefined
   if (typeof e.tool_use_id === 'string' && e.tool_use_id) instance.onToolRan(e.tool_use_id)
   if (!servesAtRun(e)) return undefined
-  // A module a reload replaced (the engine kept its action): the live load's mark is another, so this one opens
-  // nothing from its old state and the companion passes the call on (run-live.ts).
+  // A module a reload replaced (the engine kept its action): the process's mark names the newer load, so this one
+  // opens nothing from its old state and the companion passes the call on. Any doubt opens (run-live.ts).
+  if (markedLive && runLive && (await replacedInThisProcess(runLive, MODULE_LOAD))) return undefined
   const store = runStore
-  if (!store || !(await isRunLive(store, String(input.sessionId), MODULE_LOAD))) return undefined
   if (await takenByAnotherLoad(store, e)) return undefined
   noteTakenHere(store, e)
   return openAtRunOnce(e, async () => {
@@ -1388,9 +1406,6 @@ export function register(on: On) {
     }
     const instance = await currentMod($)
     if (!instance) return result
-    // This load is the live one for the session (run-live.ts): a module a reload replaced stops opening calls.
-    runStore = runStoreOf($)
-    await markRunLive(runStore, String(instance.session.sessionId), MODULE_LOAD, Date.now())
     // A module the auto reload loaded says so first (auto-reload.ts); off the hook's path.
     const checkedIn = instance.checkInAfterReload()
     // A headless session keeps the `/plannotator-*` skills: their CLI waits for the decision inside the run.
