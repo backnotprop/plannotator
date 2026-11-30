@@ -13,12 +13,14 @@
  *
  * Used by the update's downloads (packages/server/update-prepare.ts), the
  * release check before an update (update-check.ts) and the Call flow install
- * (call-flow.ts), whose downloads are also checked against pinned SHA-512s.
- * Node-only (node:tls, node:fs, node:crypto), vendored to Pi.
+ * (call-flow.ts), whose downloads are also checked against pinned SHA-512s;
+ * its `npm ci` gets the same roots through NODE_EXTRA_CA_CERTS
+ * (childTrustingThisComputer). Node-only (node:tls, node:fs, node:crypto), vendored to Pi.
  */
 
 import { X509Certificate } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
 
@@ -185,4 +187,50 @@ export function fetchTrustingThisComputer(
       return f(input, { ...init, tls: { ca: added } } as RequestInit);
     }
   }) as typeof fetch;
+}
+
+/** npm's words for a refused certificate (its error code, or Node's message); never a revoked one. */
+export function isChildCertificateFailure(output: string): boolean {
+  if (/CERT_REVOKED|certificate revoked/i.test(output)) return false;
+  return /SELF_SIGNED|UNABLE_TO_GET_ISSUER|UNABLE_TO_VERIFY_LEAF|\bCERT_[A-Z_]+|certificate/i.test(output);
+}
+
+interface ChildResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * The same retry for a Node child (npm): Node trusts its own roots and never
+ * reads this computer's store, so behind a company proxy `npm ci` fails on
+ * the certificate just as the download did (#2701). After such a failure the
+ * child runs once more with NODE_EXTRA_CA_CERTS naming a temp file of Bun's
+ * roots plus this computer's (systemTrustedCa; Bun's include the caller's own
+ * NODE_EXTRA_CA_CERTS). Node adds those to its roots; verification stays on.
+ * Later runs through the same object keep the file; `dispose` removes it.
+ */
+export function childTrustingThisComputer(systemCa: () => string[] | null = () => systemTrustedCa()) {
+  let caDir: string | null = null;
+  let caFile: string | null = null;
+  const withRoots = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => (caFile ? { ...env, NODE_EXTRA_CA_CERTS: caFile } : env);
+  return {
+    async run<R extends ChildResult>(attempt: (env: NodeJS.ProcessEnv) => Promise<R>, env: NodeJS.ProcessEnv = process.env): Promise<R> {
+      const first = await attempt(withRoots(env));
+      if (first.exitCode === 0 || caFile || !isChildCertificateFailure(`${first.stderr}\n${first.stdout}`)) return first;
+      const roots = systemCa();
+      if (!roots) return first;
+      caDir = mkdtempSync(join(tmpdir(), "plannotator-roots-"));
+      caFile = join(caDir, "roots.pem");
+      writeFileSync(caFile, `${roots.join("\n")}\n`, { mode: 0o600 });
+      return await attempt(withRoots(env));
+    },
+    dispose(): void {
+      if (!caDir) return;
+      try {
+        rmSync(caDir, { recursive: true, force: true });
+      } catch {}
+      caDir = caFile = null;
+    },
+  };
 }
