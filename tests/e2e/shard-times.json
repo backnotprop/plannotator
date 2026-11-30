@@ -126,6 +126,7 @@
   "inbox-list-view-intro.spec.ts": 1,
   "inbox-list-view.spec.ts": 21,
   "inbox-live-reconnect.spec.ts": 70,
+  "inbox-local-review.spec.ts": 10,
   "inbox-machine-update.spec.ts": 24,
   "inbox-machines-agent-read.spec.ts": 8,
   "inbox-machines.spec.ts": 45,

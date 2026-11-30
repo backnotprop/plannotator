@@ -246,7 +246,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const [linkChosen, setLinkChosen] = useState(() => !!box && !!typed.link);
   const linkKept = useRef(typed.link ?? '');
   const [linkRead, setLinkRead] = useState<InboxReviewLinkAnswer | null>(null);
-  const [reviewChanges, setReviewChanges] = useState<InboxReviewChanges>(box?.branch ? 'branch' : 'uncommitted'); // Branch reviews' "Start a review": that branch, whole.
+  const [reviewChanges, setReviewChanges] = useState<InboxReviewChanges>(box?.changes ?? (box?.branch ? 'branch' : 'uncommitted')); // Branch reviews' "Start a review": that branch, whole; the review page's: its own.
   const [reviewPick, setReviewPick] = useState<ReviewBoxPull | null>(box?.pick ?? typed.pick);
   const [reviewMenu, setReviewMenu] = useState(false);
   // A pick kept or opened earlier that has since gone into review (handed elsewhere, say): its thread answers for it now. The words stay.
@@ -814,7 +814,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           ? walkthroughMessage(body)
           : boxPull || linkOnly
           ? pullHandoffMessage(boxPull?.stack ?? reviewLinkStack(linkOnly!.pull), reviewBoxPullAsk(box.ask, body))
-          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, words: body, ask: box.ask });
+          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, words: body, ask: box.ask, feedback: box.comments?.feedback });
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       const skills = transport ? null : await inboxSkillsBlock([words], INBOX_MESSAGE_SKILL_AUDIENCE);
@@ -868,7 +868,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         : { session: target!.session, host: target!.host, projectName: targetMachineName ? `${target!.project.name} · ${targetMachineName}` : target!.project.name };
       if (box) forgetUnsentReview();
       const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}) };
-      for (const tell of [props.onSent, request.onSent]) tell?.(sent);
+      for (const tell of [props.onSent, request.onSent, reviewKind === 'local' ? box?.comments?.onSent : null]) tell?.(sent); // The review page's comments went with a local review only.
     } catch (cause) {
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
         // That machine's Inbox could not take it now (asleep, or slow): it waits in this Inbox's outbox and starts there
@@ -1373,7 +1373,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }}
       changes={reviewChanges}
       onChanges={setReviewChanges}
-      summary={reviewSummary}
+      summary={reviewSummary} yourReview={box.comments?.count}
       pulls={props.reviewPulls ?? []}
       pullsRead={props.reviewPullsRead ?? 'read'}
       pick={reviewPick}

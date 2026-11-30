@@ -18,7 +18,7 @@ import type { InboxLocalRefProjectsAnswer, InboxLocalRefsAnswer, InboxLocalWork,
 import type { LocalOpen } from './localRoute';
 
 const hasDom = typeof document !== 'undefined';
-if (hasDom) mock.module('#guide-reader', () => ({ default: () => null }));
+if (hasDom) mock.module('#guide-reader', () => ({ default: () => null, PullChangesTree: () => null }));
 const { inboxApi } = (hasDom ? await import('../api') : {}) as typeof import('../api');
 const { PullsPage } = (hasDom ? await import('./PullsPage') : {}) as typeof import('./PullsPage');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
@@ -240,7 +240,8 @@ test.skipIf(!hasDom)('what you open stays in the list: kept, read again with the
   expect(readRoute().local).toEqual({ project: 'prj_harbor', branch: 'release/2.4' });
   await render(readRoute().local!);
   expect(rowsKeys()[0]).toBe('prj_harbor:release/2.4');
-  expect(document.querySelector('[data-local-diff]')).not.toBeNull();
+  // A branch opens the review page (LocalReview.tsx), which says it is the same as main.
+  expect(document.querySelector('[data-local-page="branch"]')).not.toBeNull();
   await render(null);
   expect(rowsKeys()).not.toContain('prj_harbor:release/2.4');
   expect(JSON.parse(window.localStorage.getItem(LOCAL_KEPT_KEY)!).map((item: { key: string }) => item.key)).toEqual(['prj_harbor:release/2.4', 'prj_harbor::/work/harbor-trees/bob-spike']);

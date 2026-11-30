@@ -1,5 +1,5 @@
 /**
- * Reviews' "On this computer" in the window (OnThisComputer.tsx, LocalDiffPane.tsx). What regresses:
+ * Reviews' "On this computer" in the window (OnThisComputer.tsx, LocalReview.tsx, LocalDiffPane.tsx). What regresses:
  *  - the group missing for the whole list (it needs no project filter and no switch), drawn open at first, or its
  *    count wrong; a project filter keeping other projects' rows;
  *  - a row not saying its work (the branch, "Uncommitted on main"), its project or its age;
@@ -32,6 +32,8 @@ if (hasDom) {
       drawn.push({ patch: props.snapshot.review.rawPatch, title: props.snapshot.guide.title });
       return null;
     },
+    // The review page's rail (LocalReview.tsx), in the same chunk.
+    PullChangesTree: () => null,
   }));
 }
 const { inboxApi } = (hasDom ? await import('../api') : {}) as typeof import('../api');
@@ -197,8 +199,9 @@ test.skipIf(!hasDom)("a branch row opens its diff beside the list: that branch's
   // App passes the address's row back in.
   await render(page({ local: readRoute().local }));
   await until(() => drawn.length > 0);
-  const pane = document.querySelector('[data-local-diff]');
-  expect(pane?.getAttribute('data-local-diff')).toBe('branch');
+  // The review page a PR's Open the diff opens (LocalReview.tsx), beside the list.
+  const pane = document.querySelector('[data-local-page]');
+  expect(pane?.getAttribute('data-local-page')).toBe('branch');
   expect(document.querySelector('[data-local-title]')?.textContent).toBe('fix/guide-global-comment-keep-words');
   // Its facts: its commits not on main (the old list's words) in place of "against main".
   expect(document.querySelector('[data-local-facts]')?.textContent).toContain('1 commit not on main');
@@ -211,12 +214,12 @@ test.skipIf(!hasDom)("a branch row opens its diff beside the list: that branch's
   await act(async () => document.querySelector<HTMLButtonElement>('[data-local-close]')!.click());
   expect(readRoute().local).toBeNull();
   await render(page({ local: readRoute().local }));
-  expect(document.querySelector('[data-local-diff]')).toBeNull();
+  expect(document.querySelector('[data-local-page]')).toBeNull();
   expect(toggle().getAttribute('aria-expanded')).toBe('true');
   expect(rows()).toHaveLength(3);
 });
 
-test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Review with an agent only opens New review on that same work", async () => {
+test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Send to an agent only opens New review on that same work", async () => {
   const seen = fetches({ '/reviews/local/diff': { serverSession: 's', project_id: 'prj_plannotator', kind: 'uncommitted', branch: 'main', base: 'HEAD', patch: PATCH }, '/reviews/local': LOCAL });
   const asked: ReviewBoxRequest[] = [];
   await mount(page({ onReviewLocal: (review) => asked.push(review) }));
@@ -227,12 +230,13 @@ test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Review wit
   expect(document.querySelector('[data-local-title]')?.textContent).toBe('Uncommitted on main');
   expect(seen.filter((r) => r.url.includes('/reviews/local/diff')).map((r) => r.url)).toEqual(['/api/inbox/reviews/local/diff?project=prj_plannotator']);
   const before = seen.length;
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-review]')!.click());
-  expect(asked).toEqual([{ project: 'prj_plannotator' }]);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-send]')!.click());
+  expect(asked).toEqual([{ project: 'prj_plannotator', changes: 'uncommitted' }]);
   expect(seen.length).toBe(before);
   // A branch's diff asks for New review on that branch.
   await render(page({ local: { project: 'prj_spaces', branch: 'feat/spaces-share-link' }, onReviewLocal: (review) => asked.push(review) }));
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-review]')!.click());
+  await settle();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-send]')!.click());
   expect(asked.at(-1)).toEqual({ branch: { name: 'feat/spaces-share-link', projectId: 'prj_spaces' } });
 });
 

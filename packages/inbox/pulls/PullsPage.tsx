@@ -30,6 +30,7 @@
 import { reviewBoxPull, type ReviewBoxPull, type ReviewBoxRequest } from '../compose/reviewBox';
 import { OnThisComputer } from './OnThisComputer';
 import { LocalDiffPane } from './LocalDiffPane';
+import { LocalReview } from './LocalReview';
 import { closeLocal, openLocal } from './localNav';
 import { localOpenKey, type LocalOpen } from './localRoute';
 /** App's Reviews list reads PullsPage's address props through here (localRoute.ts). */
@@ -382,7 +383,19 @@ export function PullsPage(given: PullsPageProps) {
         onOpenStack={(key) => props.onOpenStack(key)}
       />
     ) : null;
-  const localPane = localOpen ? (
+  // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, beside the
+  // list where the plain diff opened, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
+  // read-only pane: New review has no folder to send it to.
+  const localPane = localOpen && !localOpen.folder ? (
+    <LocalReview
+      key={localOpenKey(localOpen)}
+      open={localOpen}
+      projectName={props.projectNames.get(localOpen.project) ?? null}
+      phone={phone}
+      onClose={closeLocal}
+      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!({ ...(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project, changes: localOpen.changes === 'last' ? 'last' : 'uncommitted' }), ...(comments.count > 0 ? { comments } : {}) }, opener) : undefined}
+    />
+  ) : localOpen ? (
     <LocalDiffPane
       key={localOpenKey(localOpen)}
       open={localOpen}

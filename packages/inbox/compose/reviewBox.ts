@@ -20,8 +20,18 @@ export interface ReviewBoxRequest {
   branch?: ReviewBoxBranch | null;
   /** Reviews' "On this computer": a project's uncommitted changes, reviewed in that project. */
   project?: string | null;
+  /** Which of the project's changes the box opens on (the review page's Send to an agent); absent: as before. */
+  changes?: InboxReviewChanges;
+  /**
+   * The person's own comments from the review page (pulls/LocalReview.tsx): shown as "Your review: N comments", sent in
+   * the first message after New review's words, only when the person presses Start review. `onSent`: they went.
+   */
+  comments?: { count: number; feedback: string; onSent: () => void } | null;
   ask?: 'picture_it';
 }
+
+/** The New review box's line for the comments it carries: "Your review: 2 comments". */
+export const yourReviewWords = (count: number) => `Your review: ${count === 1 ? '1 comment' : `${count} comments`}`;
 
 export const reviewBoxPullAsk = (ask: ReviewBoxRequest['ask'], body: string): PullHandoffAsk => (ask === 'picture_it' ? { kind: 'picture_it', words: body } : body.trim() ? { kind: 'custom', words: body } : { kind: 'guide' });
 
@@ -137,12 +147,14 @@ const CHANGES_WORDS: Record<InboxReviewChanges, string> = {
 };
 
 /** The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here. */
-export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string; ask?: ReviewBoxRequest['ask'] }): string {
+export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
   const on = input.branch ? (input.changes === 'branch' && input.base ? ` (${input.branch}, against ${input.base})` : ` (on ${input.branch})`) : '';
   const words = input.words.trim();
-  if (input.ask === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.'].filter(Boolean).join('\n\n');
-  return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.']
+  // The person's own comments from the review page come last, as a review's feedback does after its words.
+  const feedback = input.feedback?.trim() ?? '';
+  if (input.ask === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.', feedback].filter(Boolean).join('\n\n');
+  return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.', feedback]
     .filter(Boolean)
     .join('\n\n');
 }
