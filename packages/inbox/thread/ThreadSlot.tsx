@@ -19,7 +19,7 @@ import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
 import { MAIN_PANE, type PaneId } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
-import { PaneScopeContext } from '../panes/scope';
+import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { priorityAction } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
@@ -81,6 +81,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
     reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
+  const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;
   const stepsRead = thread ? threadStepsRead(thread.thread_id, settings?.steps) : null;
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
@@ -88,10 +89,9 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const canvas = useThreadCanvas(thread, host);
   // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
   // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
-  // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back,
-  // in the header's words, closes the pane (on a phone, back to the list).
+  // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
   return (
-    <PaneScopeContext.Provider value={scope}>
+    <DiagramThreadScope scope={scope} thread={thread} side={side} showToast={host.showToast} afterWrite={host.afterWrite}>
       <RegionBoundary name="Thread pane" className="ib-pane ib-pempty" resetKey={threadId} onClose={onClose} closeLabel={`Back to ${backLabel}`}>
       {canvas.layer}
       {/* Beside the list, the thread's place says it is opening (or why not) until its read lands; a phone
@@ -214,7 +214,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} onReplyPartOutcome={canvas.outcome}
           replyPart={host.canvasReply?.threadId === thread.thread_id ? host.canvasReply : null}
           onReplyPartTaken={() => host.setCanvasReply(null)}
-          onSide={host.ask.side}
+          onSide={side}
           onSideWords={host.ask.sideWords}
           replyWords={host.askReply?.threadId === thread.thread_id ? host.askReply.words : null}
           onReplyWordsTaken={() => host.setAskReply(null)}
@@ -293,6 +293,6 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
         />
       )}
       </RegionBoundary>
-    </PaneScopeContext.Provider>
+    </DiagramThreadScope>
   );
 }

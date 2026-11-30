@@ -8,6 +8,8 @@
  * Decision mode too (`decision_mode`, named while it is off and by the save that changed it): every window's Decide
  * row comes or goes at once; the frame carries only `on`, so what the settings read said of the environment stays.
  */
+import type { Dispatch, SetStateAction } from 'react';
+import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
@@ -39,4 +41,12 @@ export function namesCapability(capabilities: InboxCapabilities): boolean {
 export function withCapabilities<S extends CapabilitySettings>(current: S, capabilities: InboxCapabilities): S {
   const { board, decision_mode: decisionMode, steps, bro, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, code_review: codeReview, full_inbox: fullInbox, system, chapter_diagrams: chapterDiagrams, scheduled_threads: scheduled, plans, experimental, canvas } = capabilities;
   return { ...current, ...(board ? { board } : {}), ...(decisionMode ? { decision_mode: { ...current.decision_mode, ...decisionMode } } : {}), ...(steps ? { steps } : {}), ...(bro ? { bro } : {}), ...(floatDrafts ? { float_drafts: floatDrafts } : {}), ...(markReadWarning ? { mark_read_warning: markReadWarning } : {}), ...(splitView ? { split_view: splitView } : {}), ...(codeReview ? { code_review: codeReview } : {}), ...(fullInbox ? { full_inbox: fullInbox } : {}), ...(system ? { system } : {}), ...(chapterDiagrams ? { chapter_diagrams: chapterDiagrams } : {}), ...(scheduled ? { scheduled_threads: { ...current.scheduled_threads, on: scheduled.on } } : {}), ...(plans ? { plans } : {}), ...(experimental ? { experimental } : {}), ...(canvas ? { canvas } : {}) };
+}
+
+export function capabilityListener(setSettings: Dispatch<SetStateAction<SettingsModel | null>>, refresh: () => Promise<unknown>) {
+  return (capabilities: InboxCapabilities) => {
+    if (capabilities.code_review || capabilities.scheduled_threads) reloadSkillCatalog();
+    if (namesCapability(capabilities)) setSettings((current) => current ? withCapabilities(current, capabilities) : current);
+    else void refresh();
+  };
 }

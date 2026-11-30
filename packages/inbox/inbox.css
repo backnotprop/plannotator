@@ -9674,6 +9674,7 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 /* Ask AI (ask/): the shared chat window floats in this layer, over everything but the toast and the menus. The height
    follows the phone's keyboard (--ib-vvh, phone.ts). The layer lets the page take the clicks around the window. */
 .ib-ask-layer { position: fixed; top: 0; left: 0; right: 0; height: var(--ib-vvh, 100dvh); z-index: 41; pointer-events: none; isolation: isolate; }
+body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-ask-layer [data-chat-window] { pointer-events: auto; border-color: var(--ib-float-line-s, var(--border)); }
 /* The minimized side chat (ask/SideChatCorner.tsx; the owner, 2026-11-20, the 28 px circle): a circle in the window's
    bottom-right corner on the ground, the pane beside it cut inward around it (scoop.ts). The pocket's radius is the
@@ -9925,6 +9926,11 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 @media (hover: hover) { .ib-rpick-row:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); } }
 .pn-inbox .ib-rpick-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .ib-rpick-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* Two titles alike read apart by the bracket the list adds (RecipientRowName.tsx), on the computer's list and the
+   phone's sheet: the title before it gives way first. An inline box, so the name keeps the row's alignment. */
+.ib-rpick-cut { display: inline-flex; max-width: 100%; vertical-align: top; }
+.ib-rpick-h { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-rpick-sfx { flex: 0 1 auto; min-width: 0; margin-inline-start: 0.28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rpick-q { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-rpick-ol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
 .pn-inbox .ib-rpick-name:has(.ib-rpick-ol) { height: 44px; }
