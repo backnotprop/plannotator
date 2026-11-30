@@ -548,6 +548,23 @@ export function claudeAppDir(e: AgentEnvironment): string {
   if (e.platform === "win32") return join(envDir(e, "APPDATA") ?? join(e.homeDir, "AppData", "Roaming"), "Claude");
   return join(xdgConfigHome(e), "Claude");
 }
+/**
+ * VS Code's user `mcp.json`, the default profile's (where `code --add-mcp` writes): its user data folder as VS Code
+ * finds it (src/vs/platform/environment/node/userDataPath.ts: `VSCODE_PORTABLE`, then `VSCODE_APPDATA`, then the
+ * platform's own), then `User/mcp.json`.
+ */
+export function vscodeMcpConfig(e: AgentEnvironment): string {
+  const portable = envDir(e, "VSCODE_PORTABLE");
+  if (portable) return join(portable, "user-data", "User", "mcp.json");
+  const appData =
+    envDir(e, "VSCODE_APPDATA") ??
+    (e.platform === "darwin"
+      ? join(e.homeDir, "Library", "Application Support")
+      : e.platform === "win32"
+        ? (envDir(e, "APPDATA") ?? join(e.homeDir, "AppData", "Roaming"))
+        : xdgConfigHome(e));
+  return join(appData, "Code", "User", "mcp.json");
+}
 
 /** `~/.codex/config.toml` for display: the home folder as `~`. */
 export function displayPath(path: string | null, e: Pick<AgentEnvironment, "homeDir">): string | null {
@@ -1371,6 +1388,13 @@ const VERSION_SHAPES: Record<string, { line: RegExp; min?: [number, number, numb
   },
   devin: { line: /^devin (\d+)\.(\d+)\.(\d+)\b/, manual: "this devin did not answer like Devin" },
   amp: { line: /^(\d+)\.(\d+)\.(\d+)-g[0-9a-f]+\b/, manual: "this amp did not answer like Sourcegraph Amp" },
+  // `code --version`: the version, the commit, the architecture. User MCP servers moved to mcp.json in 1.102.
+  code: {
+    line: /^(\d+)\.(\d+)\.(\d+)$/,
+    min: [1, 102, 0],
+    older: "VS Code before 1.102 has no user mcp.json; update VS Code, or add plannotator-inbox with its MCP: Add Server command",
+    manual: "this code did not answer like VS Code",
+  },
   pi: {
     line: /^(\d+)\.(\d+)\.(\d+)(?:-[\w.]+)?$/,
     min: [0, 99, 0],
@@ -1632,6 +1656,17 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
     way: async () => ({ kind: "json", keys: ["mcpServers"] }),
     file: (e) => join(claudeAppDir(e), "claude_desktop_config.json"),
     raw: (e, read) => rawJsonEntry(join(claudeAppDir(e), "claude_desktop_config.json"), ["mcpServers"], false, read),
+  },
+  {
+    // VS Code: `code --add-mcp` adds the server to the default profile's mcp.json (VS Code's own `servers` format,
+    // which its chat forwards to Copilot sessions). VS Code has no command that removes one, so taking it out edits
+    // that file (JSON with comments: jsonFileFor).
+    id: "vscode",
+    detect: (e) => !!e.which("code"),
+    way: (e, probe) =>
+      cliWay(e, "code", (cmd) => ["--add-mcp", JSON.stringify({ name: NAME, type: "stdio", command: cmd[0], args: cmd.slice(1) })], [], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
+    file: (e) => vscodeMcpConfig(e),
+    raw: (e, read) => rawJsonEntry(vscodeMcpConfig(e), ["servers"], true, read),
   },
 ];
 
@@ -2500,6 +2535,7 @@ export function planInboxAgentRemoval(dataDir: string, e: AgentEnvironment, ourC
 function jsonFileFor(id: InboxAgentId, path: string | null = null): { keys: readonly string[]; rules: JsonFileRules } | null {
   if (id === "qwen") return { keys: ["mcpServers"], rules: QWEN_SETTINGS_RULES };
   if (id === "muse") return { keys: museKeys(path), rules: MUSE_SETTINGS_RULES };
+  if (id === "vscode") return { keys: ["servers"], rules: { comments: true } };
   return id === "cursor" || id === "kiro" || id === "claude-app" || id === "antigravity" ? { keys: ["mcpServers"], rules: {} } : null;
 }
 

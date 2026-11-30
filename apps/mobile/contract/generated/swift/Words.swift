@@ -57,6 +57,8 @@ public enum Words {
   public static let agentAntigravity = "Antigravity"
   /// agent.claude-app: packages/core/inbox-types.ts INBOX_AGENT_LABELS claude-app
   public static let agentClaudeApp = "Claude app"
+  /// agent.vscode: packages/core/inbox-types.ts INBOX_AGENT_LABELS vscode
+  public static let agentVscode = "VS Code"
   /// label.ack: packages/core/inbox-types.ts INBOX_ACK_LABEL
   public static let labelAck = "Looks good"
   /// label.action_item: packages/core/inbox-actions.ts INBOX_ACTION_LABEL
@@ -173,6 +175,7 @@ public enum Words {
     "hermes": agentHermes,
     "antigravity": agentAntigravity,
     "claude-app": agentClaudeApp,
+    "vscode": agentVscode,
   ]
 
   /// A host's name by its id, as a quoting reply's lead names it (INBOX_HOST_NAMES).

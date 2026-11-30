@@ -26,7 +26,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
+export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp", "code"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
 
 export interface FakeAgents {
@@ -75,7 +75,7 @@ function start() {
       setInterval(() => {}, 1000);
       return;
     }
-    const versions = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 2026.7.16 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1" };
+    const versions = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 2026.7.16 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1", code: "1.106.2\n1e3c50d64110be466c0b4a45222e81d2c9352888\narm64" };
     const override = process.env["FAKE_" + name.toUpperCase().replace(/-/g, "_") + "_VERSION"];
     process.stdout.write((override !== undefined ? override : versions[name] || "1.0.0") + "\n");
     process.exit(0);
@@ -210,6 +210,20 @@ function main() {
     if (delay > 0) setTimeout(finish, delay);
     else finish();
     return;
+  }
+  // code --add-mcp '<json>' (VS Code): the server, without its name, under "servers" in the default profile's
+  // mcp.json, in VS Code's user data folder as VS Code finds it (VSCODE_PORTABLE, VSCODE_APPDATA, the platform's own).
+  if (name === "code" && args[0] === "--add-mcp") {
+    const portable = process.env.VSCODE_PORTABLE;
+    const appData = process.env.VSCODE_APPDATA || (process.platform === "darwin" ? path.join(fakeHome, "Library", "Application Support") : process.platform === "win32" ? process.env.APPDATA : xdg);
+    const file = portable ? path.join(portable, "user-data", "User", "mcp.json") : path.join(appData, "Code", "User", "mcp.json");
+    const { name: server, ...entry } = JSON.parse(args[1]);
+    const config = readJson(file);
+    config.servers = Object.assign({}, config.servers, { [server]: entry });
+    if (!config.inputs) config.inputs = [];
+    writeJson(file, config);
+    process.stdout.write("Added MCP servers: " + server + "\n");
+    process.exit(0);
   }
   if (args[0] !== "mcp") process.exit(0);
   switch (name) {

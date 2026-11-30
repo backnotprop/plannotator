@@ -3108,7 +3108,8 @@ export type InboxAgentId =
   | "openclaw"
   | "hermes"
   | "antigravity"
-  | "claude-app";
+  | "claude-app"
+  | "vscode";
 
 export const INBOX_AGENT_IDS: readonly InboxAgentId[] = [
   "claude-code",
@@ -3129,6 +3130,7 @@ export const INBOX_AGENT_IDS: readonly InboxAgentId[] = [
   "hermes",
   "antigravity",
   "claude-app",
+  "vscode",
 ];
 
 export const INBOX_AGENT_LABELS: Readonly<Record<InboxAgentId, string>> = {
@@ -3150,6 +3152,7 @@ export const INBOX_AGENT_LABELS: Readonly<Record<InboxAgentId, string>> = {
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
   "claude-app": "Claude app",
+  vscode: "VS Code",
 };
 
 /** "Codex", "Codex and Amp", "Codex, Amp and Pi". */

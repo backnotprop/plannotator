@@ -43,6 +43,8 @@ const images: Record<string, { src: string; class?: string }> = {
 // Copied from TAB_GLYPHS (cursor, qwen, dsh, cline, openclaw) and PATHS.code.
 const glyphs: Record<string, string> = {
   cursor: 'M12 2.5 20.5 7.25v9.5L12 21.5 3.5 16.75v-9.5Z M12 12l8.5-4.75 M12 12v9.5 M12 12 3.5 7.25',
+  // A stand-in drawn for the Inbox's picker (TAB_GLYPHS.vscode), not VS Code's own mark.
+  vscode: 'M17 3.5 7.5 12l9.5 8.5 3.5-1.7V5.2Z M17 3.5v17 M7.5 12 3.5 9 M7.5 12 3.5 15',
   'qwen-code':
     'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   'deepseek-harness': 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
