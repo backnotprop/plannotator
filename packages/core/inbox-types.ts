@@ -1435,6 +1435,26 @@ export interface InboxLaunchRecord {
    * token or start), so it started in the background as usual.
    */
   t3?: InboxLaunchT3;
+  /**
+   * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
+   * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
+   * falls back. `unavailable`: Orca was not open on this computer at the start; `refused`: Orca said no (with
+   * `missing`: Orca's command is not on this computer, so Orca was never asked). Either way it started in the background
+   * as usual.
+   */
+  orca?: InboxLaunchOrca;
+}
+
+/** `InboxLaunchRecord.orca`. */
+export interface InboxLaunchOrca {
+  unavailable?: true;
+  refused?: true;
+  missing?: true;
+}
+
+/** The launch runs (or starts) as an Orca chat: it asked for Orca and didn't fall back to the background. */
+export function inboxLaunchInOrca(launch: Pick<InboxLaunchRecord, "orca">): boolean {
+  return !!launch.orca && !launch.orca.unavailable && !launch.orca.refused;
 }
 
 /**
@@ -1594,6 +1614,12 @@ export interface InboxRun {
    * in the background. Absent: not a T3 Code start. Additive.
    */
   t3?: { started?: true; unavailable?: true; refused?: true; why?: "no_model" | "project"; declined?: string; declined_effort?: string };
+  /**
+   * Started in Orca (`InboxLaunchRecord.orca`): `{}` while Orca is asked, `started` once it made the chat;
+   * `unavailable` / `refused`: it started in the background instead (`missing` with `refused`: Orca's command is not on
+   * this computer). Absent: not an Orca start. Additive.
+   */
+  orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -4132,7 +4158,7 @@ export interface InboxAgent {
    * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
    * it did not start: no Delete for it, as for an agent it did not launch. Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; adopted?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
   /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
