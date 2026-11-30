@@ -148,6 +148,7 @@ packages/inbox/components/FieldVoice.test.tsx
 packages/inbox/components/FieldVoiceShows.test.tsx
 packages/inbox/threadHeader.test.tsx
 packages/inbox/threadRename.test.tsx
+packages/inbox/inboxes/inboxCard.test.tsx
 packages/inbox/snoozeBackLine.test.tsx
 packages/inbox/launchMenuTailnet.test.tsx
 packages/inbox/remoteLaunchThread.test.tsx

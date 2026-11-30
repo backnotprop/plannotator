@@ -12,7 +12,7 @@
 .pn-inbox .ib-ibx-mark[data-small] { width: 17px; height: 17px; border-radius: 5px; font-size: 10px; }
 
 .ib-ibx-pos { z-index: 40; }
-.pn-inbox .ib-ibx-card { width: 300px; max-width: calc(100vw - 24px); padding: 6px; background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22); max-height: min(560px, 80vh); overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.pn-inbox .ib-ibx-card { width: 320px; max-width: calc(100vw - 24px); padding: 6px; background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22); max-height: min(760px, calc(100vh - 90px)); overflow-y: auto; overscroll-behavior: contain; outline: none; }
 .pn-inbox .ib-ibx-card .ib-mi { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; align-items: center; }
 .pn-inbox .ib-ibx-card .ib-ibx-row { align-items: flex-start; }
 .pn-inbox .ib-ibx-card .ib-ibx-row[data-current] { background: color-mix(in oklch, var(--primary) 10%, transparent); }
@@ -43,3 +43,15 @@
 .pn-inbox .ib-ibx-empty .ib-tater-strip { display: block; width: 924px; height: 44px; background-size: 924px 44px; background-repeat: no-repeat; background-position: left center; }
 
 .pn-inbox .ib-pmi .ib-ibx-check { margin-left: auto; }
+.pn-inbox .ib-ibx-del[data-confirm] { font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: var(--destructive, #c2410c); white-space: nowrap; padding: 3px 6px; }
+
+/* The phone's list title (InboxPhone.tsx): the mark before the name, the chevron after it (in place of the refresh
+   mark), all in the title's one button; nothing on a wider window. */
+.pn-inbox .ib-lhead-mark:empty { display: none; }
+.pn-inbox .ib-lhead-mark:has(> .ib-ibx-ptitle) { display: contents; }
+.pn-inbox .ib-ibx-ptitle { display: contents; }
+.pn-inbox .ib-ibx-ptitle .ib-ibx-mark { order: 0; margin-right: 8px; width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+.pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) > .ib-lhead-tt { order: 1; }
+.pn-inbox .ib-ibx-pchev { order: 2; flex: none; margin-left: 6px; color: var(--muted-foreground); }
+.pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) .ib-lhead-ic { display: none; }
+.pn-inbox .ib-ibx-sheetbody { width: auto; max-width: none; border: 0; box-shadow: none; background: transparent; max-height: none; padding: 0 8px 8px; }

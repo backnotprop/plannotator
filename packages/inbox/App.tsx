@@ -39,7 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
-import { InboxEmpty, useInboxWindow } from './inboxes/InboxSwitcher';
+import { InboxEmpty, InboxPhoneTitle, useInboxWindow } from './inboxes/InboxSwitcher';
 import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -5320,7 +5320,7 @@ function Inbox() {
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
-          titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
+          titleMark={filterTag ? <TagIcon className="ib-ic" /> : !filterProject && !filterMachine && !filterAgent ? <InboxPhoneTitle /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
           sections={listSections ?? filterShown(listShown ?? shown)}

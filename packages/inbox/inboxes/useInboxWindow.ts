@@ -16,7 +16,8 @@ export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThr
       resetListReads();
       if (!keepThread.current) writeRoute({ page: 'inbox', project: null, thread: null });
       keepThread.current = false;
-      void refreshList(false);
+      // Adopted at once: the rows are the new Inbox's, never "N new · Show" over the old ones.
+      void refreshList(true);
     });
     return () => registerInboxListReader(null);
   }, [refreshList]);

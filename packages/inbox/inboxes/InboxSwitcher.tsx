@@ -5,7 +5,7 @@
  * empty Inbox); Edit Inboxes… (rename, recolour, delete: its threads go back to the first Inbox, none is deleted).
  * Also here: the empty Inbox's words and the thread ⋯ menu's Move to Inbox….
  */
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Menu } from '@base-ui/react/menu';
 import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
@@ -17,6 +17,7 @@ import { TaterMark } from '../components/TaterMark';
 import { inboxesSnapshot, subscribeInboxes, switchInbox } from './current';
 
 export { useInboxWindow } from './useInboxWindow';
+export { InboxPhoneTitle } from './InboxPhone';
 
 export function useInboxes() {
   return useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot);
@@ -140,6 +141,39 @@ function NewInbox({ onMade }: { onMade: (inbox: InboxDef) => void }) {
   );
 }
 
+/**
+ * Delete, asked twice as the product's other deletes are (Settings' "Delete? Click again", Devices' Remove): a slip
+ * would move an Inbox's threads to the first one.
+ */
+function DeleteInbox({ inbox }: { inbox: InboxWithWaits }) {
+  const [state, setState] = useState<'idle' | 'confirm' | 'busy'>('idle');
+  useEffect(() => {
+    if (state !== 'confirm') return;
+    const timer = setTimeout(() => setState('idle'), 4000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return (
+    <button
+      type="button"
+      className="ib-ibx-del"
+      data-confirm={state === 'confirm' ? '' : undefined}
+      disabled={state === 'busy'}
+      aria-label={state === 'confirm' ? `Delete ${inbox.name}: click again to delete` : `Delete ${inbox.name}`}
+      onClick={() => {
+        if (state === 'idle') return setState('confirm');
+        if (state !== 'confirm') return;
+        setState('busy');
+        void change(inbox.id, { deleted: true })
+          .catch(() => {})
+          .finally(() => setState('idle'));
+      }}
+      data-ibx-delete=""
+    >
+      {state === 'confirm' ? 'Delete? Click again' : <Icon name="x" size={14} />}
+    </button>
+  );
+}
+
 function EditRow({ inbox }: { inbox: InboxWithWaits }) {
   const [name, setName] = useState(inbox.name);
   const save = () => {
@@ -150,14 +184,40 @@ function EditRow({ inbox }: { inbox: InboxWithWaits }) {
       <label className="ib-ibx-field">
         <InboxMark inbox={{ name: name || inbox.name, colour: inbox.colour }} small />
         <input value={name} aria-label={inbox.name} maxLength={60} data-ibx-nav="" onChange={(event) => setName(event.target.value)} onBlur={save} onKeyDown={(event) => event.key === 'Enter' && save()} />
-        {inbox.id !== INBOX_FIRST_ID && (
-          <button type="button" className="ib-ibx-del" aria-label="Delete" onClick={() => void change(inbox.id, { deleted: true }).catch(() => {})} data-ibx-delete="">
-            <Icon name="x" size={14} />
-          </button>
-        )}
+        {inbox.id !== INBOX_FIRST_ID && <DeleteInbox inbox={inbox} />}
       </label>
       <Swatches value={inbox.colour} onPick={(colour) => void change(inbox.id, { colour }).catch(() => {})} />
     </div>
+  );
+}
+
+export type InboxCardMode = 'list' | 'new' | 'edit';
+
+/** What the card holds (the desktop popover and the phone's sheet alike): the Inboxes, New Inbox, Edit Inboxes…. */
+export function InboxCardBody({ mode, setMode, onPick }: { mode: InboxCardMode; setMode: (mode: InboxCardMode) => void; onPick: (id: string) => void }) {
+  const { current, wire } = useInboxes();
+  const list = wire?.list ?? [];
+  return (
+    <>
+      {mode === 'edit'
+        ? list.map((inbox) => <EditRow key={`${inbox.id}:${inbox.name}:${inbox.colour}`} inbox={inbox} />)
+        : list.map((inbox) => <Row key={inbox.id} inbox={inbox} current={inbox.id === current} onPick={() => onPick(inbox.id)} />)}
+      {mode === 'new' ? (
+        <NewInbox onMade={(made) => onPick(made.id)} />
+      ) : (
+        mode === 'list' && (
+          <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" onClick={() => setMode('new')} data-ibx-new-open="">
+            <Icon name="plus" size={15} />
+            New Inbox
+          </button>
+        )
+      )}
+      <div className="ib-ibx-sep" role="separator" />
+      <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" aria-pressed={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'list' : 'edit')} data-ibx-edit-open="">
+        <Icon name="pen" size={15} />
+        Edit Inboxes…
+      </button>
+    </>
   );
 }
 
@@ -165,7 +225,7 @@ function EditRow({ inbox }: { inbox: InboxWithWaits }) {
 export function InboxSwitcher() {
   const { current, wire } = useInboxes();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<'list' | 'new' | 'edit'>('list');
+  const [mode, setMode] = useState<InboxCardMode>('list');
   const anchor = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setContainer(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
@@ -174,6 +234,7 @@ export function InboxSwitcher() {
   const name = shown?.name ?? 'Inbox';
   const pick = (id: string) => {
     setOpen(false);
+    setMode('list');
     switchInbox(id);
   };
   return (
@@ -196,24 +257,7 @@ export function InboxSwitcher() {
       <Popover.Portal container={container ?? undefined}>
         <Popover.Positioner className="ib-ibx-pos" anchor={anchor} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
           <Popover.Popup className="ib-menu ib-ibx-card" aria-label="Inboxes" data-ibx-card="" onKeyDown={onCardKeys}>
-            {mode === 'edit'
-              ? list.map((inbox) => <EditRow key={`${inbox.id}:${inbox.name}:${inbox.colour}`} inbox={inbox} />)
-              : list.map((inbox) => <Row key={inbox.id} inbox={inbox} current={inbox.id === current} onPick={() => pick(inbox.id)} />)}
-            {mode === 'new' ? (
-              <NewInbox onMade={(made) => pick(made.id)} />
-            ) : (
-              mode === 'list' && (
-                <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" onClick={() => setMode('new')} data-ibx-new-open="">
-                  <Icon name="plus" size={15} />
-                  New Inbox
-                </button>
-              )
-            )}
-            <div className="ib-ibx-sep" role="separator" />
-            <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" aria-pressed={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'list' : 'edit')} data-ibx-edit-open="">
-              <Icon name="pen" size={15} />
-              Edit Inboxes…
-            </button>
+            <InboxCardBody mode={mode} setMode={setMode} onPick={pick} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
