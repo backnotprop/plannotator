@@ -68,14 +68,14 @@ test("not within the day the first agent connected", () => {
 });
 
 test("a day after the first agent: its sidebar switch goes off, nothing else in the layout moves, once", () => {
-  // The person's own layout: Feedback hidden, Usage moved up.
-  const theirs: InboxSidebarLayout = { top: [...INBOX_SIDEBAR_DEFAULT.top, "usage"], bottom: INBOX_SIDEBAR_DEFAULT.bottom.filter((id) => id !== "usage"), hidden: ["feedback"] };
+  // The person's own layout: Help hidden, Usage moved up.
+  const theirs: InboxSidebarLayout = { top: [...INBOX_SIDEBAR_DEFAULT.top, "usage"], bottom: INBOX_SIDEBAR_DEFAULT.bottom.filter((id) => id !== "usage"), hidden: ["help"] };
   panelSave(theirs);
   const w = inbox(ago(CONNECT_PILL_OFF_AFTER_MS));
   expect(w.off.check()).toBe(true);
   // Exactly the switch: the same layout with the item hidden, saved as a Customize save (the count goes up, so every window takes it).
   expect(w.saves).toEqual([inboxSidebarSetShown(theirs, "copy-prompt", false)]);
-  expect(inboxSidebarState()).toEqual({ sidebar: { ...theirs, hidden: ["copy-prompt", "feedback"] }, rev: 2 });
+  expect(inboxSidebarState()).toEqual({ sidebar: { ...theirs, hidden: ["copy-prompt", "help"] }, rev: 2 });
   // Stamped in state.json (machine state), with the save it made; not the first layout ever saved.
   expect(savedConfig(dataDir).inboxSidebarConnectOff).toEqual({ at: new Date(NOW).toISOString(), rev: 2 });
   expect(w.off.check()).toBe(false);
@@ -182,7 +182,7 @@ test("the Sidebar tip: the switch-off's own first save is not the person customi
   w.off.check();
   expect(savedConfig(dataDir).inboxSidebarConnectOff).toEqual({ at: new Date(NOW).toISOString(), rev: 1, first: true });
   expect(sidebarCustomizedByPerson(loadConfig(), inboxSidebarState().rev)).toBe(false);
-  panelSave(inboxSidebarSetShown(inboxSidebarState().sidebar!, "feedback", false));
+  panelSave(inboxSidebarSetShown(inboxSidebarState().sidebar!, "help", false));
   expect(sidebarCustomizedByPerson(loadConfig(), inboxSidebarState().rev)).toBe(true);
   // A layout the person saved before it: customized, whatever the switch-off did.
   expect(sidebarCustomizedByPerson({ inboxSidebar: INBOX_SIDEBAR_DEFAULT, inboxSidebarConnectOff: { rev: 2 } }, 2)).toBe(true);
