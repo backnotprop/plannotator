@@ -384,7 +384,7 @@ No tool answers, approves or sends anything for you.
 
 ## Cloud agents
 
-An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, or any agent with a webhook (Cloud agent). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
+An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
 
 To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets three short pieces for its settings instead.
 
