@@ -25,7 +25,8 @@ import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
 import type { SessionLabels } from '../sessionLabels';
 import { namesList } from '../tags';
-import { skillMenuHost } from './ComposerField';
+import { skillMenuHost } from './ComposerFieldBase';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { leadMaxWidth } from './FieldLead';
 import { skillListRoom } from '../caretMenu';
 import { recipientNames } from '../thread/recipientNames';
@@ -372,10 +373,12 @@ export function ReplyRecipient({
   onOnly,
   onToggle,
   onTagAnother,
+  onRemove,
   labels = NO_LABELS,
   folderOf = NO_FOLDER,
   noun = 'reply',
   chip = false,
+  max,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -388,6 +391,8 @@ export function ReplyRecipient({
   onToggle?: (row: RecipientRow) => void;
   /** The last row, "Tag another agent". Absent: no such row. */
   onTagAnother?: () => void;
+  /** Remove a row's agent from the thread (a row with `removable`). Absent: no Remove. */
+  onRemove?: (row: RecipientRow) => void;
   /** Each session's title, where it has one: the pill and the list show it over the fallback name. */
   labels?: SessionLabels;
   /** The folder a session works in, as the thread knows it. */
@@ -396,8 +401,10 @@ export function ReplyRecipient({
   noun?: 'reply' | 'message';
   /** The chip at the start of the words (a thread's reply box, drawn as the field's lead), not the pill in the row. */
   chip?: boolean;
+  /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
+  max?: number;
 }) {
-  const listId = useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
+  const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const spot = useListSpot(pillRef, open, rows.some((row) => row.start), chip);
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
@@ -412,7 +419,7 @@ export function ReplyRecipient({
       if (!target?.closest?.('[data-recipient-list], [data-recipient]')) onOpen(false);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || isImeCompositionKey(event)) return;
       event.preventDefault();
       event.stopPropagation();
       onOpen(false);
@@ -504,6 +511,13 @@ export function ReplyRecipient({
                 </span>
               </span>
             </button>
+            {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
+                circle, which never moves; one press, no dialog. */}
+            {row.removable && onRemove && (
+              <button type="button" className="ib-rpick-rm" data-recipient-remove={row.session} aria-label={`Remove ${nameOf(row)} from this thread`} onClick={() => onRemove(row)}>
+                Remove
+              </button>
+            )}
             <button
               type="button"
               role="checkbox"
@@ -511,7 +525,7 @@ export function ReplyRecipient({
               aria-label={`Also send to ${nameOf(row)}`}
               className="ib-rpick-tick"
               data-recipient-tick={row.session}
-              disabled={!canAddRecipient(row, chosenIds, rows)}
+              disabled={!canAddRecipient(row, chosenIds, rows, max)}
               onClick={() => onToggle!(row)}
             >
               <span>

@@ -43,11 +43,14 @@ configurePlannotatorUI({
   touchSelectionToolbar,       // true: on a touch screen the selection toolbar goes below the selection (clear of iOS's edit menu), inside the screen, with 44px buttons (default false)
   refCardTransport,            // (href, ref, signal) => card data for an issue / PR / MR link; with one, useRefHoverCards(rootRef) draws hover cards (default: none, no card, no request). refCardRouteTransport(route) builds one over a server route
   refCardBitbucket,            // true: Bitbucket Cloud pull request links get a hover card too (default: false, plain links); only for a host whose transport reads them
+  refCardAction,               // (ref, result) => { label, open } | null: the host's own link on a ref card, left of "Open on GitHub", asked when a card draws, on refreshRefCardAction() and on the press (default: none, the forge's link alone). The Inbox's "Open in Reviews"
+  refCardClick,                // true: a plain click / tap / Enter / Space on a ref written in prose (InlineMarkdown's #12, owner/repo#12, a bare URL to the page itself) opens its card pinned instead of following it (default false: a click follows the link). Any other link follows its href either way
   deferOffscreenCodeHighlight, // true: a code fence off screen stays plain until it comes near (highlighted before it shows), the rest in idle time (default false)
   codeHighlightWorker,         // { html(code, lang, theme) }: with deferOffscreenCodeHighlight, a waiting fence's markup made off the main thread (default: none)
   loadSettingsFromBackend,     // true: re-hydrate settings from your (synchronous) storageBackend after install, applied last
   pageMarks,                   // true: <body data-pn-popout> while a PopoutDialog is open, <html data-pn-selection-chooser> while the code review's selection chooser shows, so a host's build can key theme.css's / comments.css's html:has(…) / body:has(…) on them (default false)
   clickAWord,                  // false: a click on a word in the Viewer's Select input method makes nothing, as before (default true: it highlights the word); the Viewer's own clickAWord prop wins
+  diagramRemoteLoads,          // false: labels, styles, directives and front matter keep only #fragments and data: pictures. For every source tested nothing loaded from a fence Pele drew, but that is not a guarantee; in a fence that falls back to Mermaid (the source can decide which engine draws a fence, and Pele failing to load sends every fence to Mermaid), a diagram's own style / classDef statements, which Mermaid applies itself (seen in state, class, block and treemap diagrams), plus picture nodes and sequence actor icons still load unless your page CSP blocks them, so an enforced CSP is REQUIRED for a guarantee (a Content-Security-Policy-Report-Only policy does not block): img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: (HANDOFF "Diagrams that load nothing from another host"). Default true, as before
 });
 ```
 
@@ -114,7 +117,8 @@ Hover cards beyond GitHub and GitLab, added for the Inbox's Linear cards (#3063)
 
 - **`registerRefCardProvider({ parse, owns, View?, label? })`** returns an unregister function. `refCardTarget(href)` (`utils/refCard.ts`) asks the providers after `parseForgeRefUrl`, so a provider's links get the same controller, delay, pinning, phone sheet and client cache as a forge link, fetched through the host's own `refCardTransport` (no transport, no card, as before). Its refs travel as `ForgeRef` objects whose `platform` names the provider at runtime. `RefCardView` hands a ref the provider `owns` to its `View` (same `RefCardViewProps`); `label` names the card for screen readers ("Linear issue ENG-123"). `components/RefHoverCard` also exports the card's parts for a provider's own card: `RefCardAvatar`, `RefCardMarkdown` (the safe body renderer: no images, links behind Open · Cancel), `RefCardStateIcon`, `refCardTimeAgo`.
 - **`registerPlainTextLinker((text, previousChar) => spans)`** returns an unregister function. `InlineMarkdown` adds the spans beside bare URLs and code paths, never over one, never inside code or a link's label. Text already on screen re-renders when a linker comes or goes (`usePlainTextLinkers`).
-- **`components/LinearRefCardView`** is the Linear card (`@plannotator/core/linear-ref-card` holds the link parser, `findLinearIdentifiers` and the card fields). Its optional `noKeyText` replaces the no-key line ("Add a Linear API key to see details here.") with the host's own words, such as where its key is set. The description and latest comment go through `htmlAsText` first: a line that would open a raw HTML block or a directive (`:::question`, `:::note`), also inside a quote, list item, alert or heading, is shown as code, so nothing from Linear reaches the HTML renderer or draws a callout or an answerable question card. It then parses the result as the renderer does, checking the content of every block except code and math (so a block type added later is covered), and falls back to one code block for the whole text. The Inbox registers it in `packages/inbox/linearCards.tsx`; no other Plannotator surface does.
+- **`components/LinearRefCardView`** is the Linear card (`@plannotator/core/linear-ref-card` holds the link parser, `findLinearIdentifiers` and the card fields). Its optional `noKeyText` replaces the no-key line ("Add a Linear API key to see details here.") with the host's own words, such as where its key is set. The description and latest comment go through `htmlAsText` first: a line that would open a raw HTML block or a directive (`:::question`, `:::note`), also inside a quote, list item, alert or heading, is shown as code, so nothing from Linear reaches the HTML renderer or draws a callout or an answerable question card. It then parses the result as the renderer does, checking the content of every block except code and math (so a block type added later is covered), and falls back to one code block for the whole text. The Inbox registers it in `packages/inbox/linearCards.tsx`.
+- **`utils/linearLinkCards`** exports `linearLinkCardProvider`, a provider for Linear issue links (`https://linear.app/<workspace>/issue/ENG-123`) that draws the card with `LinearRefCardView`. A bare `ENG-123` stays text. A host whose `refCardTransport` reads Linear issue links registers it with `registerRefCardProvider(linearLinkCardProvider)`. Plan review and annotate register it in `packages/editor/App.tsx`, code review in `packages/review-editor/App.tsx`.
 
 ### Frozen markdown diff (`MarkdownDiff`)
 
@@ -435,6 +439,10 @@ See HANDOFF.md § "Viewer `belowTitle` (published in ui 0.54.0)".
 
 One renderer slot and one canvas render every Mermaid and Graphviz diagram — the fences in `Viewer` (`MermaidBlock`, `GraphvizBlock`), their popout, and whatever a host renders itself. `DiagramViewer` from `@plannotator/ui/components/diagram` takes `kind`, `source`, `theme` (`{ colorTheme, mode, shadowAmount? }`), `comments: DiagramComment[]` and `onCreateComment(anchor, text, additionalTargets)`; pass `onSave(source) => Promise<{ status: 'ok' } | { status: 'stale', currentSource }>` to get the Source pane (left of the canvas on desktop, under it on the phone; `readOnlySource` shows it without Save), and `sourceOpen` to toggle it. Zoom, pan and fit are the canvas's (wheel, drag, `+` `-` `0`, arrow keys); a click opens the composer at the part beneath while a drag pans (4 px threshold, 10 px for a finger), nothing highlights on a plain mouse-over (the ring under the pointer needs the platform modifier held), every edge carries an invisible 14 px hit path in one top layer and a click is resolved by priority over everything under the pointer (node, then edge, then cluster; an edge label is its edge), a click on no part comments on the whole diagram (kind `diagram`), sequence diagrams are addressable (actors, messages, notes, frames), a saved comment paints a ring and a numbered badge from the array order, and every comment re-resolves against each render through the engine's finder (id, then label, then unanchored — reported through `onUnanchoredChange`). The anchor is `DiagramAnchor` from `@plannotator/core/diagram-anchor` (`{ v: 1, family, kind, id | from + to, label, sourceLine }`, document lines), and Plannotator stores it as `Annotation.diagramAnchor`. Runtime slots: `utils/mermaid` (as before) and `utils/graphviz` (new, same shape, `@viz-js/viz` pinned `3.31.0`), each lazy on first use or filled by the host. `DiagramPopout` is the full-size viewer in the `PopoutDialog` chrome. See HANDOFF.md § "Diagram engine (0.41.0)" for every export, the adapter, the sanitizer and the migration notes.
 
+### Pele engine (on, where it can)
+
+`pele` 1.13.0 is a dependency and the engine switch (`DIAGRAM_ENGINE_MODE` in `utils/diagram-engine.ts`) is `'pele-where-safe'`: `utils/diagram-render` draws every Mermaid fence it can with Pele, loaded lazily through `pele/lazy`, and a fence Pele cannot parse or does not know falls back to Mermaid, whose runtime is loaded only then. A host gets this with nothing to do; a host that fills the Mermaid slot still has it used for the fences that fall back. Under `'mermaid'` no build carries any of Pele (its one import is behind `PELE_IN_BUILD` in `utils/pele.ts`, a constant the bundler folds). See [PELE.md](PELE.md) for the switch, what Pele costs, the capability map and the theme adapter.
+
 ### Host toolbar seams (0.43.0)
 
 Two opt-in props for hosts that want their own commands and their own people
@@ -586,6 +594,19 @@ Neither prop reaches `CodeAnnotation` cards (the review-editor shape), which
 take no `renderCardFooter` either. See HANDOFF.md § "Annotation card header
 slot and mentions on the edit box (0.45.0)".
 
+- **The card on its own: `components/AnnotationCard`** (ui 0.69.0) — the
+  card the panel draws for each plan comment, exported for a host that lays
+  cards out itself. Same component as the panel's: `header`, `body` and
+  `footer` slots, `parts` (the panel's `cardParts`), `isSelected` and
+  `onSelect` from the host, no `onEdit` means no edit pencil, a forwarded ref
+  to its outer element, a host-set `role` / `tabIndex` / `rootAria`, and
+  `React.memo`. It never scrolls and fetches nothing. Without `onEdit` it
+  reads and writes no browser storage; with `onEdit`, opening the edit box
+  reads the shared settings store, which on an unconfigured page writes its
+  defaults (cookies, a generated name included). `bodyOnGlobal` draws the
+  host's `body` on a Global comment too. See HANDOFF.md § "The comment card
+  on its own".
+
 - **`compareAnnotations?: (a, b) => number`** (ui 0.53.0) — the order of the
   comment timeline and of each All-files group, for comments with an order of
   their own (the Inbox sorts a video's comments by the moment they are at).
@@ -703,7 +724,7 @@ See HANDOFF.md § "Decision toggle on any question, and an opener for the host's
 
 **File paths in words, decided by the host (unreleased; the Inbox's "every file a message names opens").** All opt-in, in `components/LocalLinkContext.tsx`; with no provider every path renders exactly as before.
 - `LocalLinkMatchContext`: which link targets `LocalLinkContext`'s resolver is asked about (default `isLocalLinkTarget`, local paths only), in `InlineMarkdown`, raw HTML (`HtmlBlock`) and `PlanCleanDiffView`'s inline text. A host that must keep every non-web link from doing anything (`mailto:`, an editor's scheme) gives a wider test and answers those `unavailable`; an email autolink (`<a@b.com>`) is asked about as `mailto:…` too. `PlanCleanDiffView`'s inline text also reads `ImageResolverContext` and `LocalLinkContext` now (it read neither); with no provider it renders as before.
-- `DiagramSvgAcceptContext` (`components/diagramSvgAccept`): a host's check of every drawn diagram svg (Mermaid and Graphviz) before it reaches the page. `renderDiagram(kind, id, source, theme, { accept })` calls it on the parsed root while it is still in DOMPurify's inert document (before `adoptNode`). A refusal is a `DiagramRenderError` with `refused: true`, and `DiagramBlock` shows the fence's source as code. Absent: every render is exactly as before. The Inbox's Plans page passes one.
+- `DiagramSvgAcceptContext` (`components/diagramSvgAccept`): a host's check of every drawn diagram svg (Pele, Mermaid and Graphviz) before it reaches the page. `renderDiagram(kind, id, source, theme, { accept })` calls it on the parsed root while it is still in DOMPurify's inert document (before `adoptNode`) and before the post-pass (`scrubDiagramSvg`). It is handed the svg, never the source, and never the final svg (the post-pass and, for a Pele svg, Plannotator's style pass and added style sheets run after it). A refusal is a `DiagramRenderError` with `refused: true`, and `DiagramBlock` shows the fence's source as code; a refusal of a fence Pele drew does not fall back to Mermaid. **What it sees depends on the engine and on `diagramRemoteLoads`** (ui 0.65.0 onward, `'pele-where-safe'`): in the cases tested, Pele's own output held no reference to another site, so a check that refuses such references lets a fence Pele draws through, without them. Down the Mermaid fallback, with the option on, the check gets the http(s) references Mermaid kept; with it off, Mermaid's label pass has already removed a label's picture, so it may see none. Never use it to detect what a source names: a host that must refuse a fence for what its source names checks the source itself, before the markdown reaches the `Viewer`. Nor is it a network guard: what Mermaid fetches while it draws is fetched before the check runs; for that, `diagramRemoteLoads: false` and an enforced page CSP (HANDOFF "Diagrams that load nothing from another host"). Absent: every render is exactly as before. The Inbox's Plans page passes one. Pinned by `utils/hostDiagramSafety.test.ts`.
 - `CodeSpanMatchContext`: which code spans `CodeSpanContext`'s wrap is asked about (default `isCodeFilePath`); a host that opens documents, pictures and films gives its own test.
 - `BarePathContext` (`{ find, wrap }`): file paths written as plain words. InlineMarkdown asks `find` for each plain run (after cross-repo refs), stops a chunk where a found path starts so a `_` or `@` in it does not cut it, and draws each through `wrap`. Never inside code, links or markup.
 - An `'open'` resolution's `wrap?: (link) => ReactNode`: draws the link inside the host's own hover (its code, say), without the tooltip; the click still calls `open`.
@@ -779,6 +800,52 @@ import { DocumentContents } from "@plannotator/ui/components/DocumentContents";
 - The headings come from `tocHeadings(blocks, 4)` (`utils/annotationHelpers`), the function `buildTocHierarchy`, plan review's "has entries" check (levels 1 to 3, the default) and the contents rail use.
 - `TableOfContents` takes two optional seams: `scrollViewport`, the element a click scrolls (default: the `ScrollViewportProvider` context, as before), and `maxLevel` (default 3). Plan review passes neither and is unchanged.
 - Used by the Inbox's sheet (a phone, or where the rail yields) and the phone surface; plan review keeps `SidebarContainer`.
+
+### Comments beside the text (`components/comments`, ui 0.69.0)
+
+Comment cards beside the words they are about, in the page's own scroll element, or packed as one list in the margin. Screen code only: the host owns the comments, draws each card and keeps the remembered view. Everything comes in as props; there is no seam in `configurePlannotatorUI`.
+
+```tsx
+import { AnnotationCard } from "@plannotator/ui/components/AnnotationCard";
+import { CommentsBeside, CommentsViewControl, openThreadCount, useCommentsView } from "@plannotator/ui/components/comments";
+import "@plannotator/ui/comments.css";
+
+const state = useCommentsView({ store, listOpen, setListOpen, restoreList: true, inPage: true, pageKey });
+
+<CommentsViewControl view={state.view} onChoose={state.choose} count={openThreadCount(threads)} />
+{state.view !== "hidden" && (
+  <CommentsBeside
+    arrangement={state.view}
+    threads={threads}            // { id, resolved, anchorless?, placeAtTop?, markLabel? }, a stable array
+    loaded={loaded}
+    listKey={pageKey}
+    scrollViewport={scrollElement}   // positioned; the text column sits in a wrapper inside it
+    selectedId={selectedId}
+    onSelect={select}
+    onDeselect={deselect}
+    renderThread={renderThread}  // stable; draws AnnotationCard with data-annotation-id = the thread's id
+  />
+)}
+```
+
+- **`renderThread`** renders the package's card (`AnnotationCard`) inside 8 px of padding on every side (`<div style={{ padding: 8 }}>`): the layout's widths and heights count on it, and a card drawn bare is 16 px too wide. The layout knows a card only by its `data-annotation-id`; it does not mount `AnnotationPanel`.
+- **Where the page's parts are.** `selectors` names the text column (`[data-document-read-content]`), the element the marks are painted in (`[data-doc-text-root]`, the `Viewer`'s) and an optional header; `marksOf` finds a thread's marks (default: the package highlighter's `data-bind-id` / `data-highlight-id`).
+- **Three modes.** With room, `beside`: a 282 px card in a 300 px gutter, level with its words. Without, `sheet`: nothing beside the text, a thread's words are a button, and the selected thread goes to the host's own bottom sheet through `renderSheet` (the package ships no sheet). The card in the sheet sits in an element with `data-comments-beside="sheet"`, so a host rule on `[data-comments-beside]` reaches it there too. `arrangement="list"`: one box of cards in the margin, above the text on a phone.
+- **Side effects.** The layout writes on the scroll element and on the marks and undoes every write on unmount; the doc comment on `CommentsBeside` lists them. It touches no inline style but its own `padding-right` and `padding-bottom`, and no attribute but its own and three on the host's painted marks: on a thread's first mark it writes `tabindex` (`0` in `sheet`, where the words are a button, `-1` otherwise), and in `sheet` also `role` and `aria-label`, all taken off on unmount. Until the page is measured once it draws nothing, opens no sheet and reports no own scroll. In both arrangements it puts `data-comments-tight` on one element, the content's frame (the parent of the element `selectors.content` finds, which must not be the scroll element itself), while the text gives up its side room, so point a host rule at `[data-comments-tight]` on that wrapper; it takes off only a mark it put on, and sends one `resize` on `window` each time the gutter or the tight mark changes, and one when the arrangement switches between `beside` and `list` while either is on (never on a measure that changed nothing of these, and the last one on unmount, after its writes are back). In `list` it writes no padding: `onRoomChange({ gutter, tight })`, called only in `list` and before that `resize` (`{ gutter: 0, tight: false }` when the list needs no room, on leaving `list` and on unmount), tells the host how much room to keep at the right of the scroll element. `tight` says the text gives up its side room, and is reported even when no tight mark can be put on. It is not called again only because `scrollViewport` changed: a host that keeps the room per element moves it itself. Keep the room with a class, a custom property or a wrapper of your own, never with inline `padding-right` on the scroll element; the list sits over that padding. To be measured by the `resize` that follows, write the room into the document inside `onRoomChange` itself, as the custom property below does; a class applied through the host's React state lands one commit later, after that `resize`. A custom property set from `onRoomChange` is the intended way to carry the number:
+
+  ```tsx
+  onRoomChange={({ gutter }) => viewport.style.setProperty("--harbor-list-room", `${gutter}px`)}
+  // harbor.css
+  .harbor-page { padding-right: var(--harbor-list-room, 0px); }
+  ```
+
+  One layout per scroll element: two on the same element are not supported. `onOwnScrollChange` says when the layout scrolls to a thread's words itself, so the host's viewer should not also centre them. Once cards are beside the text they stay until the page is `BESIDE_HOLD` (24) px narrower than the width that brought them.
+- **Escape.** While a thread is selected beside the text or in the list, Escape lets go of it, except in a text field inside the cards (the field keeps it), inside a dialog (a `<dialog>` element too), menu or list of choices that is not the layout's, for an Escape that ends an input method's composition, or when something already used the key. Escape in a field outside the cards, such as the page's own text being written, lets go of the thread and leaves focus in the field. Pass `keepsEscape={(target) => …}` to keep Escape for an element of your own (a search box): when it returns true the layout leaves the key alone.
+- **A rail that gives way.** Pass `rail` (`roomNow`, `gain`, `ask` and `overruled`, plain values the host reads from its own state; `overruled` is a boolean, or a plain function, not a hook, that reads the host's state when the layout calls it, outside render, at each measure, so a measure that runs after the host's state changed and before it renders again does not ask the rail to close once more) and the layout asks it to close when the cards need its room; `onGiveWay` fires when `overruled` turns true, that is when the reader opened it again by hand. `rail` may be passed on one render and left out on the next.
+- **Threads with no words.** `anchorless` is a comment on the whole page; `placeAtTop` is one on a part of the page that has no words (a figure, say). Without a painted mark, both are placed at the top of the text; with one, both sit at the mark.
+- **Arrival.** `arrivalId` is opened once it is placed (its words painted, or at the top for `placeAtTop`) and handed back through `onArrivalHandled`; the page scrolls to its first mark if it has one. A gone, resolved or `anchorless` one goes to the list (`onArrivalElsewhere`).
+- **Copy.** English defaults, each replaceable through `labels` (both components).
+- **Styles.** `comments.css` is plain CSS on the layout's and the card's attributes. No token is added; the lit highlight colours are the package's own unless the host sets `--comments-mark-near`, `--comments-mark-active`, `--comments-mark-active-line`. Add this folder and `components/ui/{button,dropdown-menu}.tsx` to your `@source`.
 
 ### Floating chat window (`components/chat`; ui 0.56.0)
 
@@ -904,7 +971,7 @@ npm install @plannotator/ui @plannotator/core
 - `@plannotator/core` — pure utils + types, zero deps, browser-safe (CI enforces no `node:` imports). Published.
 - `@plannotator/ui` — React components/hooks + theme + `configure()`. Depends on an exact published `@plannotator/core` version. Published.
 - `@plannotator/shared`, `@plannotator/ai` — stay private to the monorepo; `shared` re-exports `core`'s modules via shims so Plannotator's internals are untouched.
-- Currently `@plannotator/ui` 0.63.0 (unreleased; 0.62.0 is published) depends exactly on `@plannotator/core` 0.25.22 (unreleased; 0.25.21 is published). `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
+- Currently `@plannotator/ui` 0.69.0 (not yet published) depends exactly on `@plannotator/core` 0.25.37 (not yet published). The newest on npm are ui 0.68.0 on core 0.25.36. Publish `core` 0.25.37 before `ui` 0.69.0: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
 
 ## The one rule
 

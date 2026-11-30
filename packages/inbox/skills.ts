@@ -30,7 +30,7 @@
  * instead ("read SKILL.md in …"), the export's fallback wording.
  */
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, type SkillBlockAudience } from '@plannotator/core/skill-reference-block';
-import { composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
+import { CANVAS_SKILL, composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { fetchSkillCatalog, normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import {
@@ -65,17 +65,6 @@ export interface InboxSkillSources {
 }
 
 /**
- * Shape's switch as this window last read it (App.tsx sets it from the settings). The review skills' drawing lines
- * go only while it is on (approval "code-review-029-shape-off"); off until the settings say otherwise.
- */
-let reviewSkillsShape = false;
-
-/** The window read Shape's switch: the review skills pasted from now on carry their drawing lines only while on. */
-export function setReviewSkillsShape(on: boolean): void {
-  reviewSkillsShape = on;
-}
-
-/**
  * Chapter diagrams as this window last read it (App.tsx sets it from the settings, Settings → Capabilities): the review
  * skills' chapter diagram lines go only while it is on. On until the settings say otherwise.
  */
@@ -88,12 +77,12 @@ export function setReviewSkillsDiagrams(on: boolean): void {
 
 /**
  * A Plannotator skill's instructions (root `plannotator`: the review skills the
- * Inbox lists while Code review is on, `/shape` while Shape is on, `/create-routine` while Routines are on, and `/picture-it` always), from the window's own text, never read
- * from disk. Undefined for any other skill. A review skill's drawing lines ride `shape` (Shape's switch), and its
- * chapter diagram lines `diagrams` (Chapter diagrams).
+ * Inbox lists while Code review is on, `/create-routine` while Routines are on, `/picture-it` always, and `/canvas`
+ * where the thread's canvas is), from the window's own text, never read from disk. Undefined for any other skill. A
+ * review skill's chapter diagram lines ride `diagrams` (Chapter diagrams); `/canvas`'s text names `threadId`.
  */
-export function builtinSkillContent(ref: SkillCatalogEntry, shape: boolean = reviewSkillsShape, diagrams: boolean = reviewSkillsDiagrams): SkillExportContent | undefined {
-  return inboxBuiltinSkillContent(ref, shape, diagrams);
+export function builtinSkillContent(ref: SkillCatalogEntry, diagrams: boolean = reviewSkillsDiagrams, threadId?: string): SkillExportContent | undefined {
+  return inboxBuiltinSkillContent(ref, diagrams, threadId);
 }
 
 /**
@@ -111,10 +100,12 @@ export function verdictRecheckBlock(verdict: 'approved' | 'changes_requested', t
 
 /**
  * What a composer may offer and match in this thread: `/review-recheck` only
- * where a review already happened (`reviewed`), every other entry as listed.
+ * where a review already happened (`reviewed`), the built-in `/canvas` only
+ * where the thread's canvas is available (`canvas`: the reply box's + → Canvas
+ * is there), every other entry as listed.
  */
-export function inboxSkillFilter(reviewed: boolean): (entry: SkillCatalogEntry) => boolean {
-  return (entry) => reviewed || entry.root !== 'plannotator' || inboxReviewSkill(entry.name)?.afterReview !== true;
+export function inboxSkillFilter(reviewed: boolean, canvas = false): (entry: SkillCatalogEntry) => boolean {
+  return (entry) => entry.root !== 'plannotator' || (entry.name === CANVAS_SKILL.name ? canvas : reviewed || inboxReviewSkill(entry.name)?.afterReview !== true);
 }
 
 const windowSources: InboxSkillSources = {
@@ -141,6 +132,8 @@ export async function inboxSkillsBlock(
   sources: InboxSkillSources = windowSources,
   /** Which catalog entries count here (`inboxSkillFilter`); by default no skill that needs a reviewed thread. */
   filter: (entry: SkillCatalogEntry) => boolean = inboxSkillFilter(false),
+  /** The thread the Send goes to: `/canvas`'s text names it. */
+  threadId?: string,
 ): Promise<string> {
   const written = texts.filter((t) => t.trim() !== '');
   if (written.length === 0) return '';
@@ -157,7 +150,7 @@ export async function inboxSkillsBlock(
     refs
       .filter((ref) => ref.humanOnly)
       .map(async (ref) => {
-        const content = builtinSkillContent(ref) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name).catch(() => undefined));
+        const content = builtinSkillContent(ref, undefined, threadId) ?? (ref.root === 'plannotator' ? undefined : await sources.content(ref.name).catch(() => undefined));
         if (content) contents.set(ref.name, content);
       }),
   );
