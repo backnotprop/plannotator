@@ -26,6 +26,9 @@ export interface CommentCardLayout {
   pane?: string;
   /** Things at a pane's foot the card never covers (a reply bar, a floating composer): it ends above them. */
   foot?: string;
+  /** The element the words are in (a text column, a pane): a card under or over the words stays inside its left and
+   *  right edges, 8 px in, and on screen; narrower than the card, the window's edges as before (absent: the window's). */
+  bounds?: string;
 }
 let layout: CommentCardLayout = {};
 

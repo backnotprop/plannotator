@@ -3377,6 +3377,18 @@ Pinned by `components/ImageLightbox.single.test.tsx`.
 
 Pinned by `reply/recipients/ReplyBoxRecipients.test.tsx` (no `rename`: the row is name, Remove, circle; with it: the ⋯, its one item, the host's field, Escape, focus back) and the Inbox's `renameInToList.test.tsx`.
 
+## The comment card stays inside a host's column: `commentCard: { bounds }` (next ui release after 0.69.0; additive, opt-in, no core change)
+
+Only for a host that turned the card on (`configurePlannotatorUI({ commentCard })`). A card under or over the words was kept inside the window less 16 px and nothing else; `pane` bounds only the docked card (and a `placement: 'side'` card with `keepAbove`). In a host whose text column sits inset from the window's left edge, words at the column's left put the card at the window's edge, outside the column.
+
+- **New `CommentCardLayout.bounds?: string`**, a CSS selector, beside `pane` and `foot`: `configurePlannotatorUI({ commentCard: { bounds: '.my-column' } })`. The element is found as `pane` is: up from the words' element (`closest`), else under the words' start (`elementFromPoint`), measured on each of the card's own updates (scroll, resize), with no new listener.
+- **What it does:** a card under or over the words stays inside that element's left and right edges, `COMMENT_CARD_WITHIN_INSET` (8 px, exported) in, and inside the window (the two are intersected). It still goes under the words, else over them, at the same height, width and pointer aim. A column narrower than the card (352 px): the window's edges, as before; the card is never squeezed.
+- **Unchanged:** the docked card, a phone's card, a card opened to full, and a card placed beside the words (`placement: 'side'`).
+- **`computeCommentCardGeometry`** takes it as `within?: Pick<DOMRect, 'left' | 'right'> | null`. Absent or null: the same numbers as before.
+- **A host that passes nothing sees no change.** The Plannotator Inbox passes `pane` and `foot`, not `bounds`.
+
+Pinned by `components/CommentPopover.within.test.ts` (the geometry, and today's numbers without it) and `components/CommentPopover.within.dom.test.tsx` (the option reaching the card).
+
 ## `resetCommentDrafts()`: forget every unsent comment (next ui release after 0.69.0; additive, a no-op until a host calls it, no core change)
 
 The words of a comment not sent yet outlive its box, in this window's memory. Before, nothing a host could call cleared them; `utils/commentDraftShelf`'s `resetCommentDraftShelf()` cleared only where the "Draft" marks go. A host that ends one person's session and starts another's in the same window could show the next person the last person's words.
