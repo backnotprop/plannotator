@@ -39,6 +39,7 @@ import { basename, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
+import { vscodeByHand } from "./inbox-agents-vscode";
 import {
   CLAUDE_CODE_MOD_MIN_VERSION,
   claudeCodeTooOldForMod,
@@ -744,8 +745,12 @@ export function readCodexEntry(path: string, ours: readonly (readonly string[])[
 
 /** How a found agent is connected. */
 type ConnectWay =
-  /** Run the agent's own `mcp add`; remove with its `mcp remove`. */
-  | { kind: "cli"; bin: string; add: (command: readonly string[]) => string[]; remove: string[] }
+  /**
+   * Run the agent's own `mcp add`; remove with its `mcp remove`. `says`: the add as the terminal names it (default
+   * `<bin> mcp add`). `seen`: the program's `--version` answer; an add that failed is not run again by an Inbox start
+   * under the same answer and the same Plannotator (`install_failed`), only by Settings' switch.
+   */
+  | { kind: "cli"; bin: string; add: (command: readonly string[]) => string[]; remove: string[]; says?: string; seen?: string }
   /** One key in a JSON file (`json`: how it is edited). */
   | { kind: "json"; keys: readonly string[]; json?: JsonFileRules; entry?: (command: readonly string[]) => Record<string, unknown> }
   /**
@@ -1475,6 +1480,24 @@ export function agentVersionRun(e: AgentEnvironment, path: string, options: { ti
   return answer;
 }
 
+/** VS Code's mcp.json: JSON with comments; a read-only one is left alone (Settings off, uninstall). */
+const VSCODE_MCP_RULES: JsonFileRules = { comments: true, keepReadOnly: true };
+
+/**
+ * VS Code: `code --add-mcp` where it can run (vscodeByHand: never on Windows or with a remote terminal's `code`, decided
+ * before anything runs). Probed: its `--version` answer, so an add that failed under it is not run at every start.
+ */
+async function vscodeWay(e: AgentEnvironment, probe: boolean): Promise<ConnectWay> {
+  const byHand = vscodeByHand(e.platform, e.env, e.which("code"));
+  if (byHand) return { kind: "manual", why: byHand };
+  const add = (cmd: readonly string[]) => ["--add-mcp", JSON.stringify({ name: NAME, type: "stdio", command: cmd[0], args: cmd.slice(1) })];
+  const way = await cliWay(e, "code", add, [], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe);
+  if (way.kind !== "cli") return way;
+  const path = probe ? e.which("code") : null;
+  const seen = path ? (await agentVersionRun(e, path, { timeoutMs: 5_000 })).stdout.trim() : undefined;
+  return { ...way, says: "code --add-mcp", ...(seen ? { seen } : {}) };
+}
+
 /** Qwen Code's settings.json: JSON with comments, edited by Plannotator itself; a read-only one is left alone. */
 const QWEN_SETTINGS_RULES: JsonFileRules = { comments: true, keepReadOnly: true };
 
@@ -1663,8 +1686,7 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
     // that file (JSON with comments: jsonFileFor).
     id: "vscode",
     detect: (e) => !!e.which("code"),
-    way: (e, probe) =>
-      cliWay(e, "code", (cmd) => ["--add-mcp", JSON.stringify({ name: NAME, type: "stdio", command: cmd[0], args: cmd.slice(1) })], [], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
+    way: (e, probe) => vscodeWay(e, probe === true),
     file: (e) => vscodeMcpConfig(e),
     raw: (e, read) => rawJsonEntry(vscodeMcpConfig(e), ["servers"], true, read),
   },
@@ -1847,9 +1869,11 @@ export interface InboxAgentsFile {
   /** Each agent last said to be connected in another file than the environment names (`recorded -> now`): said once. */
   elsewhere_said?: Partial<Record<InboxAgentId, string>>;
   /**
-   * An install the connect step ran that did not finish connecting the agent (Oh My Pi's `omp plugin install`), under
-   * which Plannotator (`version`) and with what was there (`seen`): not run again at each start until either changes,
-   * so a release npm does not carry yet is not fetched at every start. Settings' switch runs it whatever this says.
+   * An install the connect step ran that did not finish connecting the agent (Oh My Pi's `omp plugin install`), or a
+   * CLI's add that failed (VS Code's `code --add-mcp`), under which Plannotator (`version`) and with what was there
+   * (`seen`; for the add, the CLI's `--version` answer): not run again at each start until either changes, so a release
+   * npm does not carry yet is not fetched, and a failing add not run, at every start. Settings' switch runs it whatever
+   * this says.
    */
   install_failed?: Partial<Record<InboxAgentId, { version: string; seen: string | null; reason: string }>>;
   /** What the shared `inboxTool` key held before Settings turned an agent sharing it (Oh My Pi) off: put back on. */
@@ -1904,6 +1928,8 @@ export interface ConnectOptions {
   version?: string;
   /** Internal: the connect step hands an install back (`installing`) to run outside its total limit. */
   installInBackground?: boolean;
+  /** Internal: the connect step's `install_failed`, so a CLI's add that failed is not run again (ConnectWay `seen`). */
+  addFailed?: InboxAgentsFile["install_failed"];
   /**
    * A Claude Code session has polled this Inbox since it started (live now or not: a laptop that slept, a session
    * that ended), so the mod loads in the person's Claude Code: its version is then not asked (`claudeCodeTooOld`).
@@ -1958,7 +1984,7 @@ type AgentOutcome =
   | { kind: "added"; record: InboxAgentRecord; granted?: ToolGrant }
   | { kind: "already"; record: InboxAgentRecord | null; granted?: ToolGrant }
   | { kind: "foreign"; record: InboxAgentRecord; path: string | null }
-  | { kind: "failed"; reason: string; path: string | null }
+  | { kind: "failed"; reason: string; path: string | null; seen?: string }
   | { kind: "manual"; why: string }
   | { kind: "off"; record: InboxAgentRecord }
   | { kind: "installing"; step: ToolConnectStep }
@@ -2026,15 +2052,20 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string):
   }
   const bin = e.which(way.bin);
   if (!bin) return { kind: "manual", why: `${way.bin} is not on PATH` };
+  const says = way.says ?? `${way.bin} mcp add`;
+  const seen = way.seen !== undefined ? { seen: way.seen } : {};
+  // Failed before under this program's answer and this Plannotator: not run again at each start (Settings' switch does).
+  const failedBefore = way.seen !== undefined ? options.addFailed?.[spec.id] : undefined;
+  if (failedBefore && failedBefore.version === (options.version ?? "dev") && failedBefore.seen === way.seen) return { kind: "failed", reason: failedBefore.reason, path: file, ...seen };
   const ran = await e.run([bin, ...way.add(command)], { timeoutMs });
-  if (ran.timedOut) return { kind: "failed", reason: `${way.bin} mcp add did not finish within ${formatSeconds(timeoutMs)}`, path: file };
+  if (ran.timedOut) return { kind: "failed", reason: `${says} did not finish within ${formatSeconds(timeoutMs)}`, path: file, ...seen };
   if (ran.exitCode !== 0) {
     const why = firstLine(ran.stderr) || firstLine(ran.stdout);
-    return { kind: "failed", reason: `${way.bin} mcp add exited with code ${ran.exitCode}${why ? ` (${why})` : ""}`, path: file };
+    return { kind: "failed", reason: `${says} exited with code ${ran.exitCode}${why ? ` (${why})` : ""}`, path: file, ...seen };
   }
   const after = classify(spec.raw(e) ?? { kind: "absent" }, [command], false);
   if (after.kind !== "ours") {
-    return { kind: "failed", reason: `${way.bin} mcp add ran, but ${displayPath(file, e)} does not have the entry`, path: file };
+    return { kind: "failed", reason: `${says} ran, but ${displayPath(file, e)} does not have the entry`, path: file, ...seen };
   }
   return { kind: "added", record: { state: "added", reach: "mcp", path: file, command, at } };
 }
@@ -2192,7 +2223,7 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
   // behind (a hung CLI in its own process group would otherwise outlive us).
   const runs = new AbortController();
   const scoped: AgentEnvironment = { ...e, run: (argv, runOptions) => e.run(argv, { ...runOptions, signal: runs.signal }) };
-  const stepOptions: ConnectOptions = { ...options, environment: scoped, installInBackground: true };
+  const stepOptions: ConnectOptions = { ...options, environment: scoped, installInBackground: true, addFailed: file.install_failed ?? {} };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   await Promise.race([
@@ -2270,6 +2301,8 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
         // A lasting failure is said once; tried again every run.
         if (failures[spec.id] !== outcome.reason) report.failed.push({ agent: spec.id, reason: outcome.reason, path: displayPath(outcome.path, e) });
         failures[spec.id] = outcome.reason;
+        // VS Code's add: not run again at each start until VS Code (its `--version` answer) or Plannotator changes.
+        if (outcome.seen !== undefined) (file.install_failed ??= {})[spec.id] = { version: options.version ?? "dev", seen: outcome.seen, reason: outcome.reason };
         break;
       case "manual":
         report.manual.push(spec.id);
@@ -2383,7 +2416,9 @@ export function formatConnectReport(report: InboxConnectReport): string[] {
     lines.push(`${INBOX_AGENT_LABELS[failure.agent]} won't get your replies by itself: ${failure.reason}. Plannotator tries again at the next plannotator inbox.`);
   }
   for (const failure of report.failed) {
-    lines.push(`Couldn't connect ${INBOX_AGENT_LABELS[failure.agent]}: ${failure.reason}. Plannotator tries again at the next plannotator inbox.`);
+    // VS Code's add is not run again at each start under the same VS Code (`install_failed`).
+    const again = failure.agent === "vscode" ? "Plannotator tries again once VS Code or Plannotator is updated, or when you turn it on in Settings → Agents." : "Plannotator tries again at the next plannotator inbox.";
+    lines.push(`Couldn't connect ${INBOX_AGENT_LABELS[failure.agent]}: ${failure.reason}. ${again}`);
   }
   for (const manual of report.manual_why ?? []) {
     lines.push(`${INBOX_AGENT_LABELS[manual.agent]} needs connecting by hand: ${manual.why}.`);
@@ -2535,7 +2570,7 @@ export function planInboxAgentRemoval(dataDir: string, e: AgentEnvironment, ourC
 function jsonFileFor(id: InboxAgentId, path: string | null = null): { keys: readonly string[]; rules: JsonFileRules } | null {
   if (id === "qwen") return { keys: ["mcpServers"], rules: QWEN_SETTINGS_RULES };
   if (id === "muse") return { keys: museKeys(path), rules: MUSE_SETTINGS_RULES };
-  if (id === "vscode") return { keys: ["servers"], rules: { comments: true } };
+  if (id === "vscode") return { keys: ["servers"], rules: VSCODE_MCP_RULES };
   return id === "cursor" || id === "kiro" || id === "claude-app" || id === "antigravity" ? { keys: ["mcpServers"], rules: {} } : null;
 }
 
@@ -2924,6 +2959,8 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
     }
     if ("record" in outcome && outcome.record) file.agents[id] = keepStrays(previous, outcome.record);
     else if (previous) delete file.agents[id];
+    // Connected now: an add that failed before (VS Code) no longer holds back a start.
+    if (file.install_failed?.[id]) delete file.install_failed[id];
     // Turned on by the person: also a trusted sender again, even after a revoke in Qwen (its grant moves with the
     // entry, to this Qwen home). A failure leaves it reached through MCP, and is said.
     if (id === "qwen" && INBOX_QWEN_TRUST_ON_CONNECT) {

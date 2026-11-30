@@ -1521,9 +1521,15 @@ export const AGENTS: Agent[] = [
       openInbox('The terminal says `Connected VS Code … to the Inbox`. Settings → Agents lists VS Code through `MCP server`.'),
     ],
     other: [
-      { title: 'Install in VS Code', steps: [{ do: 'Settings → Agents in the Inbox has an Install in VS Code link. VS Code asks you to trust the server the first time it starts.' }] },
+      { title: 'Install in VS Code', steps: [{ do: 'Settings → Agents in the Inbox has an Install in VS Code link under `Not found on this computer`.' }] },
       { title: 'Connect the Inbox yourself', steps: [{ do: 'Run it in a terminal.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      onWindows,
+      {
+        title: 'On Windows',
+        steps: [
+          { do: 'Install Plannotator from PowerShell.', code: INSTALL_WIN },
+          { do: 'Plannotator doesn’t connect VS Code for you on Windows: Settings → Agents lists it as `Connect yourself`. Open `Not found on this computer` at the foot of the list and use Install in VS Code.' },
+        ],
+      },
     ],
     check: readCheck('VS Code’s chat'),
     trouble: [
@@ -1532,13 +1538,18 @@ export const AGENTS: Agent[] = [
         fix: 'The Inbox looks for the `code` command on your `PATH`. In VS Code run Shell Command: Install ‘code’ command in PATH from the Command Palette, or use Install in VS Code.',
         src: 'AG (vscode)',
       },
-      notConnected('VS Code'),
+      {
+        symptom: '`plannotator inbox` says it couldn’t connect VS Code',
+        fix: 'It prints why. It tries again once VS Code or Plannotator is updated, or when you turn VS Code on in Settings → Agents. To connect it now follow Connect the Inbox yourself under Other ways.',
+        src: 'packages/server/inbox-agents.ts formatConnectReport, install_failed',
+      },
       dockPath,
       neverWoken('VS Code’s chat'),
     ],
     limits: [
       { text: 'Plannotator for VS Code is a different extension. It opens plan and code reviews in an editor tab for agents that run in VS Code’s terminal. It doesn’t connect VS Code’s chat to the Inbox.', src: 'apps/vscode-extension/README.md' },
       { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to VS Code.', src: 'apps/hook/server/cli.ts' },
+      { text: 'In a terminal of a remote window (Remote-SSH, WSL, a dev container), `code` can’t add a server, so Plannotator leaves VS Code to you there: add `plannotator-inbox` with VS Code’s MCP: Add Server command.', src: 'packages/server/inbox-agents-vscode.ts' },
     ],
     examples: ['Ask VS Code’s chat to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
@@ -1562,7 +1573,7 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Windsurf and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('Windsurf, VS Code and the Claude app are connected if it finds them. Zed, JetBrains and Goose are never changed.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [

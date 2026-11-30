@@ -4,10 +4,10 @@
  * (tests/helpers/fake-agents.ts) records its arguments and writes that file as VS Code does; the real one is never run.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { connectInboxAgents, createAgentEnvironmentFor, formatConnectReport, planInboxAgentRemoval, readInboxAgents, setInboxAgentReach, vscodeMcpConfig } from "./inbox-agents";
+import { connectInboxAgents, createAgentEnvironmentFor, formatConnectReport, inboxAgentReach, planInboxAgentRemoval, readInboxAgents, setInboxAgentReach, vscodeMcpConfig } from "./inbox-agents";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const OURS = [...SELF, "inbox", "mcp"];
@@ -120,6 +120,81 @@ describe("VS Code", () => {
     expect(JSON.parse(readFileSync(join(appData, "Code", "User", "mcp.json"), "utf8")).servers["plannotator-inbox"].command).toBe(SELF[0]);
     const portable = join(fake.root, "portable");
     expect(mcpJson({ VSCODE_PORTABLE: portable, VSCODE_APPDATA: appData })).toBe(join(portable, "user-data", "User", "mcp.json"));
+  });
+
+  // Every run of a fake `code`, `--version` included (calls.log records only the others).
+  const everyRun = () => join(fake.root, "runs.log");
+  const codeRuns = () => (existsSync(everyRun()) ? readFileSync(everyRun(), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { name: string; args: string[] }) : []).filter((run) => run.name === "code");
+
+  test("Windows: VS Code is connected by hand (Install in VS Code in Settings → Agents), `code` is never run, said once, not retried", async () => {
+    fake.install("code");
+    const windows = { dataDir, selfCommand: SELF, environment: createAgentEnvironmentFor({ platform: "win32", homeDir: fake.home, env: { ...fake.env, APPDATA: join(fake.home, "AppData", "Roaming"), FAKE_AGENT_CWD_LOG: everyRun() } }) };
+    const first = await connectInboxAgents(windows);
+    expect(first.manual).toEqual(["vscode"]);
+    expect(first.failed).toEqual([]);
+    expect(formatConnectReport(first).join("\n")).toContain("Install in VS Code");
+    const again = await connectInboxAgents(windows);
+    expect(again.failed).toEqual([]);
+    expect(formatConnectReport(again)).toEqual([]);
+    expect(await inboxAgentReach("vscode", windows)).toMatchObject({ kind: "manual", on: false, state: "manual" });
+    expect(codeRuns()).toEqual([]);
+  });
+
+  test("a remote window's terminal (VSCODE_IPC_HOOK_CLI, or a `code` under remote-cli/): connected by hand, `code` never run", async () => {
+    fake.install("code");
+    const marked = await connect({ VSCODE_IPC_HOOK_CLI: join(fake.root, "vscode-ipc.sock"), FAKE_AGENT_CWD_LOG: everyRun() });
+    expect(marked.manual).toEqual(["vscode"]);
+    expect(marked.manual_why?.find((m) => m.agent === "vscode")?.why).toContain("remote");
+
+    // No marker, but the `code` on PATH is VS Code's remote CLI (~/.vscode-server/bin/<commit>/bin/remote-cli/code).
+    const remoteCli = join(fake.root, "vscode-server", "bin", "remote-cli");
+    mkdirSync(remoteCli, { recursive: true });
+    writeFileSync(join(remoteCli, "code"), readFileSync(join(fake.bin, "code")));
+    chmodSync(join(remoteCli, "code"), 0o755);
+    const byPath = await connect({ PATH: `${remoteCli}:${fake.env.PATH}`, FAKE_AGENT_CWD_LOG: everyRun() });
+    expect(byPath.manual).toEqual(["vscode"]);
+    expect(codeRuns()).toEqual([]);
+    expect(existsSync(mcpJson())).toBe(false);
+  });
+
+  test("an add that failed is not run again at each start under the same VS Code; a new VS Code, or Settings' switch, tries again", async () => {
+    fake.install("code");
+    const failFile = join(fake.root, "fail");
+    writeFileSync(failFile, "code");
+    const failing = { FAKE_AGENT_FAIL_FILE: failFile };
+    const first = await connect(failing);
+    expect(first.failed.map((f) => f.agent)).toEqual(["vscode"]);
+    expect(formatConnectReport(first).join("\n")).toContain("code --add-mcp exited with code 3");
+    expect(formatConnectReport(first).join("\n")).not.toContain("at the next plannotator inbox");
+    expect(codeCalls()).toHaveLength(1);
+
+    const second = await connect(failing);
+    expect(second.failed).toEqual([]);
+    expect(codeCalls()).toHaveLength(1);
+
+    // VS Code updated: its add is tried once more.
+    await connect({ ...failing, FAKE_CODE_VERSION: "1.107.0\nabc\narm64" });
+    expect(codeCalls()).toHaveLength(2);
+
+    // The person turns it on in Settings: run whatever the record says, and once it works a start is no longer held back.
+    writeFileSync(failFile, "");
+    expect(await setInboxAgentReach("vscode", true, options(failing))).toBeNull();
+    expect(codeCalls()).toHaveLength(3);
+    expect(readInboxAgents(dataDir).install_failed?.vscode).toBeUndefined();
+  });
+
+  test("a read-only mcp.json is left as it is when VS Code is turned off, and the reason is said", async () => {
+    fake.install("code");
+    await connect();
+    const before = readFileSync(mcpJson(), "utf8");
+    chmodSync(mcpJson(), 0o444);
+    try {
+      expect(await setInboxAgentReach("vscode", false, options())).toContain("read-only");
+      expect(readFileSync(mcpJson(), "utf8")).toBe(before);
+      expect(statSync(mcpJson()).mode & 0o777).toBe(0o444);
+    } finally {
+      chmodSync(mcpJson(), 0o644);
+    }
   });
 
   test("each platform's own user data folder", () => {

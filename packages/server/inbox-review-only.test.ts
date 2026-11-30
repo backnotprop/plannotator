@@ -352,7 +352,7 @@ describe("the notes, out with code review only and back with the full Inbox", ()
     const onlyCodex = join(fake.root, "only-codex");
     mkdirSync(onlyCodex, { recursive: true });
     symlinkSync(join(fake.bin, "codex"), join(onlyCodex, "codex"));
-    const away = computer(one.config(), { env: { PATH: `${onlyCodex}:/usr/bin:/bin` } });
+    const away = computer(one.config(), { env: { PATH: `${onlyCodex}:${fake.systemBin}` } });
     await away.reviewOnly.save({ on: true });
     expect(read(real)).toBe(edited);
     // In the full Inbox the person deletes the section; then Pi is installed again and the Inbox starts.
