@@ -26,6 +26,7 @@ export function OpenedCard({
   onMove,
   dropAsk,
   onSend,
+  onLaunch,
   onChanged,
   onOpenThread,
   onCreateThread,
@@ -52,6 +53,7 @@ export function OpenedCard({
   /** Drop… from the card's right-click menu (a new number each time): the reason field opens, focused. */
   dropAsk: number;
   onSend: () => void;
+  onLaunch?: (opener: HTMLElement) => void;
   onChanged: (card?: InboxCardWire) => void;
   onOpenThread: (threadId: string) => void;
   onCreateThread: (session: string | null, opener: HTMLElement) => void;
@@ -152,6 +154,7 @@ export function OpenedCard({
       onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}
       dropAsk={dropAsk}
       onSend={onSend}
+      onLaunch={onLaunch}
       onStart={async () => {
         // Start: the card's agent (else a live session in its project) is told to begin, in the card's
         // thread when that agent is the card's own; the card shows "Sent to <agent>" until it moves.

@@ -20,6 +20,7 @@ import type { InboxAgent } from '@plannotator/core/inbox-types';
 import { createInboxAgentFacesFile } from '../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../server/inbox-agent-faces';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import type { ComposeRequest } from './compose/ComposeDialog';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
@@ -91,7 +92,7 @@ function Probe({ session }: { session: string }) {
   return <i data-probe-label={labels.labelOf(labels.useSessionLabels(), session) ?? ''} />;
 }
 
-async function open(phone = false) {
+async function open(phone = false, request: ComposeRequest = {}, throughApi = false) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -100,7 +101,7 @@ async function open(phone = false) {
     root.render(
       <>
         <ComposeDialog
-          request={{}}
+          request={request}
           phone={phone}
           current={{ id: PROJECT.id, root: PROJECT.root, name: PROJECT.name }}
           lastSent={null}
@@ -109,7 +110,7 @@ async function open(phone = false) {
           onSaved={() => {}}
           onDeleted={() => {}}
           onClose={() => {}}
-          transport={{
+          transport={throughApi ? undefined : {
             sessions: async () => ({
               serverSession: 's',
               home: '/Users/me',
@@ -154,6 +155,35 @@ function send() {
   type(inDialog<HTMLTextAreaElement>('textarea')!, 'Take a second look at the rollback notes.');
   act(() => inDialog('[data-compose-send]')!.click());
 }
+
+test.skipIf(!hasDom)('starting a Board card sends its brief through the existing-card launch route', async () => {
+  const card = { id: 'crd_backup', title: 'Check backups' };
+  const project = { ...PROJECT, id: 'prj_dev', name: 'dev' };
+  const api = globalThis.fetch;
+  const launches: unknown[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname === '/api/inbox/sessions') {
+      return Response.json({
+        serverSession: 's', home: '/Users/me', projects: [],
+        launch: { agents: [{ agent: 'codex', name: 'Codex' }], projects: [PROJECT, project] },
+      });
+    }
+    if (url.pathname === `/api/inbox/cards/${card.id}/launch`) {
+      launches.push(JSON.parse(String(init?.body)));
+      return Response.json({ thread_id: 'thr_1', launch: { id: LAUNCH, state: 'starting' } });
+    }
+    return api(input, init);
+  }) as typeof fetch;
+  await open(true, {
+    card, body: 'Check backup coverage.', launchCard: true,
+    start: { agent: 'codex', projectId: project.id, machine: null },
+  }, true);
+  await until(() => field()?.placeholder === 'New Codex session', 'the new session');
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => launches.length === 1, 'the card launch');
+  expect(launches[0]).toMatchObject({ to: { launch: { agent: 'codex', project_id: project.id } }, body: 'Check backup coverage.' });
+});
 
 /** The started session in the agents' list, as the Inbox lists a launch (its id is the launch's). */
 const listed = (agent = 'claude-code'): InboxAgent => ({ id: LAUNCH, session: 'ses_started', host: agent, project: { id: PROJECT.id, name: PROJECT.name }, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null, launch: { id: LAUNCH, thread_id: 'thr_1', started: true, run: 'working', scratch: null } }) as InboxAgent;

@@ -40,6 +40,7 @@ import { machineHeldWords } from "./inbox-machines";
 import { createInboxDevices, takeDownInboxTailnet, UNLINKED_REFUSAL_KEPT_MS } from "./inbox-devices";
 import { readTailnetDoorRecord, writeTailnetDoorRecord } from "./inbox-tailnet-door";
 import { savedConfig } from "../../tests/helpers/saved-config";
+import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import {
   createInboxWorld,
   destroyInboxWorld,
@@ -2515,7 +2516,7 @@ describe("linked machines through the forward, over the tailnet", () => {
    * A's window published on the tailnet (ALLOWED in `inboxTailscaleAllow`, which names the owner only on a tagged
    * machine), and an agent's question waiting on B.
    */
-  async function linkedPair(prefix: string, tagged: boolean, far: Partial<Parameters<typeof startInboxServer>[0]> = {}) {
+  async function linkedPair(prefix: string, tagged: boolean, far: Partial<Parameters<typeof startInboxServer>[0]> = {}, near: Partial<Parameters<typeof startInboxServer>[0]> = {}) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
     roots.push(root);
     const dataA = join(root, "macbook");
@@ -2530,7 +2531,7 @@ describe("linked machines through the forward, over the tailnet", () => {
       else process.env.PLANNOTATOR_DATA_DIR = previous;
     });
     const tsB = ownedTailscale();
-    const a = await startInboxServer({ dataDir: dataA, binaryPath: null, phones: false, tailscale: ownedTailscale(tagged).run });
+    const a = await startInboxServer({ dataDir: dataA, binaryPath: null, phones: false, tailscale: ownedTailscale(tagged).run, ...near });
     const b = await startInboxServer({ dataDir: dataB, binaryPath: null, phones: false, tailscale: tsB.run, ...far });
     const client = new Client({ name: "inbox-forward-owner", version: "1.0.0" });
     const stop = async () => {
@@ -2596,6 +2597,46 @@ describe("linked machines through the forward, over the tailnet", () => {
   }
 
   const delivered = async (answer: Response) => [answer.status, answer.headers.get("x-plannotator-outbox")];
+
+  test("a window launches a Board card on the machine that owns it, in either direction", async () => {
+    const options = { board: true, launchHosts: () => [fakeLaunchHost().host] };
+    const w = await linkedPair("plannotator-machines-board-launch-", false, options, options);
+    try {
+      const remote = await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/machines`);
+      const macbook = ((await remote.json()) as Json).machines.find((machine: Json) => !machine.self).id as string;
+      for (const [viewer, owner, machine, folder] of [
+        [w.a, w.b, w.mini, w.dataB],
+        [w.b, w.a, macbook, w.dataA],
+      ] as const) {
+        const project = owner.store.ensureProject({ root: folder, name: "board project" });
+        const card = owner.store.createCard({ project_id: project.id, title: "Check backups", column: "backlog", by: { kind: "person" } }).card;
+        const origin = `http://127.0.0.1:${viewer.port}`;
+        const payload = {
+          serverSession: await w.sessionOf(viewer.port),
+          to: { launch: { agent: FAKE, project_id: project.id } },
+          body: "Check the backups.",
+          idempotency_key: `board-launch-${card.id}`,
+        };
+        const path = `${origin}/api/inbox/m/${machine}/cards/${card.id}/launch`;
+        const send = (headers: Record<string, string>) => fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify(payload),
+        });
+        expect((await send({})).status).toBe(403);
+        const response = await send({ Origin: origin });
+        if (!response.ok) throw new Error(`Board launch failed (${response.status}): ${await response.text()}`);
+        await waitFor("the card assigned to the launched session on its own machine", () => {
+          const sent = owner.store.card(card.id)?.sent;
+          return !!sent && sent.to.kind === "agent" && !sent.to.session.startsWith("launch:");
+        });
+        expect(owner.store.card(card.id)?.column).toBe("todo");
+        expect(viewer.store.card(card.id)).toBeNull();
+      }
+    } finally {
+      await w.stop();
+    }
+  });
 
   test("Update on a linked machine: the owner from any path, never another site, the generic forward or the outbox", async () => {
     const w = await linkedPair("plannotator-machines-update-gates-", false);

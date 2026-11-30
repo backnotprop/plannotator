@@ -138,6 +138,8 @@ export interface ComposeRequest {
    * it later from Drafts still links the thread.
    */
   card?: { id: string; title: string } | null;
+  /** Dispatch the existing card in a fresh session in the project named by start. */
+  launchCard?: true;
   /**
    * Pull requests' Launch an agent: the PRs (a stack's open layers) the new thread is for, with the hand-off's words
    * in `body`. The window keeps the sent thread as their agent's (`ComposeSent.pullKeys`). Not kept with a draft.
@@ -230,7 +232,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const { request, phone, current, lastSent, home, transport } = props;
   // New review keeps no draft: its words are a few, and what it reviews is chosen again in a moment.
   const box = request.review ?? null;
-  const keepsDrafts = (transport?.drafts ?? true) && !box;
+  const fixedStart = request.launchCard ? request.start : null;
+  const keepsDrafts = (transport?.drafts ?? true) && !box && !fixedStart;
   const takesFiles = transport?.uploads ?? true;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -402,9 +405,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }, [model?.launch, pulls, onlyProjects?.join(), box, linkScratch, grouped, machineGroups, there.reads]);
   // A fresh Inbox has no projects yet: its scratch folder is where a first agent starts (the start block names it).
   const startLaunch = useMemo(() => (launch && launch.projects.length === 0 && launch.scratch ? { ...launch, projects: [scratchProject(launch.scratch.root)] } : launch), [launch]);
-  const canStart = !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
   // The launch block of the machine a pick is on: this computer's, or that machine's last good read.
   const blockOf = (machine: string | null) => (machine ? there.reads.get(machine)?.launch : model?.launch);
+  const fixedLaunch = fixedStart ? blockOf(fixedStart.machine) : null;
+  const canStart = fixedStart
+    ? !!fixedLaunch?.agents.length && fixedLaunch.projects.some((project) => project.id === fixedStart.projectId && project.exists)
+    : !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
   const start: (ComposeStart & { machine: string | null }) | null = useMemo(() => {
     if (!startPick) return null;
     const block = startPick.machine ? there.reads.get(startPick.machine)?.launch : model?.launch;
@@ -783,6 +789,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(anyLive || canStart ? 'Nothing sent: choose a live agent first.' : box ? 'Nothing sent: no live agent is chosen.' : NOTHING_SENT_NO_AGENT);
       return;
     }
+    if (fixedStart && !start) {
+      setError('Choose a new session in the card’s project.');
+      return;
+    }
     if (box && reviewKind === 'pr' && !boxPull && !linkOnly) {
       setError('Nothing sent: choose a pull request first.');
       return;
@@ -870,7 +880,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(boardChip && boardRequest ? { board_request: true as const } : {}),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
-      const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
+      const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine, fixedStart ? card?.id : undefined);
       // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
       // A launch's answer names its launch (the window's own startThread; a transport never starts one); a name typed over To's words is its given name.
@@ -886,7 +896,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }
         : { session: target!.session, host: target!.host, projectName: targetMachineName ? `${target!.project.name} · ${targetMachineName}` : target!.project.name };
       if (box) forgetUnsentReview();
-      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}) };
+      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: fixedStart ? null : (card?.id ?? null), pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}) };
       for (const tell of [props.onSent, request.onSent, reviewWork.comments?.onSent]) tell?.(sent); // The review page's comments, only when they went (their own work).
     } catch (cause) {
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
@@ -1118,7 +1128,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const loading = !model;
   // Save draft only for something written: an empty compose offers none.
   const saveOffered = keepsDrafts && !sendable && !loading && !empty;
-  const title = box ? 'New review' : draft ? 'Draft' : 'New message';
+  const title = fixedStart ? 'Start new session' : box ? 'New review' : draft ? 'Draft' : 'New message';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
   // Linked machines: the folder menu's groups, each scratch row named for its own machine's root and the thread's name.
@@ -1157,8 +1167,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const afterPicker = () => (phone && transport ? toRef.current : textRef.current)?.focus();
 
   // Where a new session starts: the button that opens the folder menu (a computer's To line, a phone's line over the row).
-  const folderButton = (className: string, chevron: number) =>
-    start && (
+  const folderButton = (className: string, chevron: number) => {
+    if (!start) return null;
+    if (fixedStart) return <span className={className}>{start.project.name}{startMachineName ? ` · ${startMachineName}` : ''}</span>;
+    return (
       <button
         type="button"
         className={className}
@@ -1189,6 +1201,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         <Icon name="chevD" size={chevron} />
       </button>
     );
+  };
 
   // The Launch tip: beside or under To on a computer, over the foot's row on a phone.
   const tipCard = tipUp && (
@@ -1339,7 +1352,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     // To offers every machine's agents: one the caption's machine doesn't have starts on a machine that has it.
     const lacks = grouped && !blockOf((picked.project as MachineLaunchProject).machine ?? null)?.agents.some((a) => a.agent === picked.agent);
     const project = (lacks ? projectWithAgent(groupsFor(picked.agent).groups, picked.project) : null) ?? (picked.project as MachineLaunchProject);
-    setStartPick({ agent: picked.agent, projectId: project.id, machine: project.machine ?? null });
+    setStartPick(fixedStart ? { ...fixedStart, agent: picked.agent } : { agent: picked.agent, projectId: project.id, machine: project.machine ?? null });
     // Reads the login shell ahead, so the Send need not wait on it (answer unused; a phone is refused). Held: no Send to read for.
     if (!heldStartOf(blockOf(project.machine ?? null), picked.agent)) void inboxApi.launchSettingsRead(true).catch(() => {});
     setChosen(null);
@@ -1365,10 +1378,17 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The switch's machines: this computer, then each linked one with its live sessions and what can start there.
   const toMachines = useMemo<ToMachine[]>(() => {
     const here: ToMachine = { key: HERE, machine: null, name: selfView?.name ?? 'This computer', self: true, asleep: false, since: null, home, groups, launch: toStart ? toStart.launch : null, notice: null };
-    if (!otherMachines || !there.machines.some((m) => !m.self && m.state !== 'revoked')) return [here];
-    return linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch);
+    const offered = otherMachines && there.machines.some((m) => !m.self && m.state !== 'revoked')
+      ? linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch)
+      : [here];
+    if (!fixedStart) return offered;
+    return offered.filter((machine) => machine.machine === fixedStart.machine).map((machine) => ({
+      ...machine,
+      groups: [],
+      launch: fixedLaunch ? { agents: fixedLaunch.agents, projects: fixedLaunch.projects.filter((project) => project.id === fixedStart.projectId) } : null,
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
+  }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent, fixedStart, fixedLaunch]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
 
   const reviewRows = box && (
@@ -1682,7 +1702,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {card && (
         <p className="ib-cp-card" data-compose-card={card.id}>
           <span>
-            A thread for the Board card <b dir="auto">{card.title}</b>. Sending links it to the card.
+            {fixedStart ? <>Start <b dir="auto">{card.title}</b> in a fresh session.</> : <>A thread for the Board card <b dir="auto">{card.title}</b>. Sending links it to the card.</>}
           </span>
         </p>
       )}

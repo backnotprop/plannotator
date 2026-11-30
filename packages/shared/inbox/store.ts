@@ -8467,6 +8467,15 @@ export class InboxStore {
       launch: { ...message.launch!, session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.rex ? { rex: outcome.rex } : {}), ...(outcome.t3 ? { t3: outcome.t3 } : {}), ...(outcome.orca ? { orca: outcome.orca } : {}), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
+    // A Board dispatch is saved before launch so the first turn can find its card. Give it the real session before wake.
+    if (placeholder && placeholder !== to.session) {
+      for (const card of this.cards.values()) {
+        if (card.sent?.thread_id !== message.thread_id || card.sent.to.kind !== "agent" || card.sent.to.session !== placeholder) continue;
+        if (card.agent?.kind !== "agent" || card.agent.session !== placeholder) continue;
+        const agent = { ...card.agent, ...to };
+        this.appendCard({ ...card, agent, sent: { ...card.sent, to: agent } }, at);
+      }
+    }
     this.appendMessage(next, at);
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
@@ -10060,6 +10069,18 @@ export class InboxStore {
       lines[i] = { seq: lines[i]!.seq, card: readInboxCard({ ...raw, initiative: kept }) };
     }
     return inboxCardHistory(lines.length > 0 ? lines.map((line) => line.card) : [card]);
+  }
+
+  checkCardLaunch(id: string, projectId: string): void {
+    const card = this.cards.get(id);
+    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    if (!this.sameProject(card.project_id, projectId)) {
+      throw new InboxError("card_other_project", "Start the session in the card's project.");
+    }
+    if ((card.column !== "backlog" && card.column !== "todo") || isInboxCardSentWaiting(card)) {
+      throw new InboxError("validation_error", "Only a Backlog or Todo card waiting for an agent can be started.", { field: "card" });
+    }
+    this.checkLinkCounts(card.threads.length + 1, card.refs.length);
   }
 
   /**

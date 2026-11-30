@@ -16,6 +16,7 @@
  *                                            a new thread (409 `session_not_live`, nothing written). With
  *                                            `to.launch.trust` (Trust and start) only the owner's window: the
  *                                            Send saves the folder's trust, so this form alone is never a plain write
+ *   POST /api/inbox/cards/:id/launch          the same Send to a new session in the card's project, assigning the existing card
  *   POST /api/inbox/messages/:id/to          `{ to }`: "Send to another session" for a message
  *                                            no session took yet (a live session of its project)
  *   GET  /api/inbox/drafts                   the drafts, each with its chip (`status`), and `replies`:
@@ -179,9 +180,10 @@ export function createInboxCompose(options: {
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
-  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null): Promise<Response> => {
-    const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
-    if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
+  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, cardId?: string): Promise<Response> => {
+    const requestKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
+    if (!requestKey) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
+    const key = cardId ? `card-launch:${cardId}:${requestKey}` : requestKey;
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
@@ -200,6 +202,12 @@ export function createInboxCompose(options: {
     if (!launchTarget && body.to && typeof body.to === "object" && "launch" in body.to) {
       // From a linked machine (remote launch), the words that machine's window shows: say whose switch it is.
       throw new InboxError("launch_off", from ? "Starting agents is off on that computer. Turn it on in its Settings → Agents." : "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
+    }
+    if (cardId) {
+      if (!launchTarget || !("project_id" in launchTarget)) {
+        throw new InboxError("validation_error", "Choose a new session in the card's project.", { field: "to" });
+      }
+      store.checkCardLaunch(cardId, launchTarget.project_id);
     }
     // A scratch launch makes its folder here, named from the thread's name (`abandon` removes it if no thread is written).
     const prepared = launchTarget
@@ -236,6 +244,8 @@ export function createInboxCompose(options: {
           }
         });
       }
+      // Preparation can yield to another window dispatching or moving this card.
+      if (cardId && !store.personThreadByKey(key)) store.checkCardLaunch(cardId, project.id);
       result = store.startPersonThread({
         project_id: project.id,
         body: body.body,
@@ -255,6 +265,7 @@ export function createInboxCompose(options: {
         ...(prepared ? { launch: prepared.launch } : {}),
         sent_from: sentFrom,
       });
+      if (cardId && !result.replayed) store.sendCard(cardId, { thread_id: result.message.id });
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
@@ -349,12 +360,14 @@ export function createInboxCompose(options: {
         ...(options.launch ? { launch: await options.launch.composeBlock(owner && !isCrossSiteRequest(req) ? { pick: trustPick(url) } : null) } : {}),
       });
     }
-    if (path === "/api/inbox/messages") {
+    const cardLaunch = /^\/api\/inbox\/cards\/(crd_[A-Za-z0-9]+)\/launch$/.exec(path);
+    if (path === "/api/inbox/messages" || cardLaunch) {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (cardLaunch && !boardOn()) return json({ error: "The Board is off.", code: "board_off" }, 409);
       const body = await options.readBody(req);
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
-      if (door?.machine && !door.window && body.to && typeof body.to === "object" && "launch" in body.to) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
-      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body)));
+      if (door?.machine && !door.window && (cardLaunch || (body.to && typeof body.to === "object" && "launch" in body.to))) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body), cardLaunch?.[1]));
     }
     const toMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/to$/.exec(path);
     if (toMatch) {

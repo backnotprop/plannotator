@@ -102,14 +102,14 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** A scripted Inbox: the routes the Board reads and writes, every call recorded. */
-function scriptFetch(sessions: unknown[] = []) {
+function scriptFetch(sessions: unknown[] = [], launch?: unknown) {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://127.0.0.1:1');
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     calls.push({ method, path: url.pathname, body });
-    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/ada', projects: sessions });
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/ada', projects: sessions, launch });
     if (url.pathname === '/api/inbox/board/intro') return json({ show: false });
     if (url.pathname === '/api/inbox/cards/marks') {
       const ids = (body?.cards as string[]) ?? [];
@@ -401,6 +401,30 @@ test.if(hasDom)('a card the person made gets Send to an agent, not Start; no liv
   // The person's own Backlog idea: Send to an agent, no Start.
   expect($('[data-card-start]')).toBeNull();
   expect($('[data-card-panel="crd_poly"] [data-card-send]')).not.toBeNull();
+});
+
+test.if(hasDom)('an ended agent does not strand the card when its project can start a session', async () => {
+  scriptFetch([], {
+    agents: [{ agent: 'codex', name: 'Codex' }],
+    projects: [{ id: 'prj_1', name: 'web', root: '/Users/ada/src/web', exists: true }],
+  });
+  const task = card('crd_backup', { title: 'Check backups', column: 'backlog' });
+  const opened: string[] = [];
+  draw({
+    model: { serverSession: 's', cursor: 1, cards: [task], dropped_unseen: 0, seen_seq: LOOK },
+    openCard: task.id,
+    phone: true,
+    onCreateThread: (target, session, _opener, launch) => {
+      if (!session && launch) opened.push(`thread:${target.id}`);
+    },
+    onLaunch: (target) => opened.push(`start:${target.id}`),
+  });
+  await settle();
+  const create = $('[data-card-create-thread]') as HTMLButtonElement;
+  expect(create.disabled).toBe(false);
+  act(() => create.click());
+  act(() => $('[data-card-launch]')!.click());
+  expect(opened).toEqual([`thread:${task.id}`, `start:${task.id}`]);
 });
 
 test.if(hasDom)('New card into Backlog with its notes', async () => {

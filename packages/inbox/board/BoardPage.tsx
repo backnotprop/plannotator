@@ -113,7 +113,9 @@ export interface BoardPageProps {
   /** A thread of the opened card opens in the Inbox view, with a way back to the card. */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
   /** Create thread (an opened card with no thread): compose to `session` (the card's agent, else a live session in its project), linked to the card on Send. */
-  onCreateThread: (card: InboxCardWire, session: string | null, opener: HTMLElement) => void;
+  onCreateThread: (card: InboxCardWire, session: string | null, opener: HTMLElement, launch?: boolean) => void;
+  /** Start this card in a fresh session on its own project and machine. */
+  onLaunch?: (card: InboxCardWire, opener: HTMLElement) => void;
   /** Read the lane cards' marks (their linked PR's or issue's state). False until the settings are read (and in tests that do not serve them). */
   marks?: boolean;
   /** Tidy (2026-10-28): the header's ⋮ menu (Tidy, Refresh). Absent: no menu. */
@@ -620,6 +622,8 @@ export function BoardPage(props: BoardPageProps) {
   else body = <Lanes cards={cards} {...common} openColumn={open?.column ?? null} onMove={(card, column) => void move(card, { op: 'move', column })} />;
 
   const titleId = useId();
+  const launch = open ? sessionsOf(open)?.launch : null;
+  const canLaunch = !!open && !!launch?.agents.length && launch.projects.some((project) => project.id === open.project_id && project.exists);
   const panel = open ? (
     <OpenedCard
       key={open.id}
@@ -637,10 +641,11 @@ export function BoardPage(props: BoardPageProps) {
       onMove={async (change, fromMenu) => void (await move(open, change, fromMenu))}
       dropAsk={dropAsk?.id === open.id ? dropAsk.n : 0}
       onSend={() => openSend(open)}
+      onLaunch={canLaunch && props.onLaunch ? (opener) => props.onLaunch!(open, opener) : undefined}
       onChanged={props.onChanged}
       onOpenThread={(threadId) => props.onOpenThread(open, threadId)}
       // A linked machine's card: compose opens with To empty, its folder menu offering that machine's agents.
-      onCreateThread={(session, opener) => props.onCreateThread(open, farMachine(open) ? null : session, opener)}
+      onCreateThread={(session, opener) => props.onCreateThread(open, farMachine(open) ? null : session, opener, !session && canLaunch)}
       initiatives={cardInitiatives(model?.initiatives ?? [], initiatives)}
       onInitiative={(next) => void setInitiative(open, next)}
     />

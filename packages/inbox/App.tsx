@@ -270,7 +270,8 @@ import { TabIconChoice } from './components/TabIconChoice';
 import { useTabIconChoice } from './tabIconChoice';
 import { ThemeChooser } from './components/ThemeChooser';
 import { openThemeSettings, useThemeChooser } from './themeChooser';
-import { boardInitiativeOf, cardsInInitiative, liveInitiatives, newCardProject } from './board/model';
+import { boardInitiativeOf, cardMessageBody, cardsInInitiative, liveInitiatives, newCardProject } from './board/model';
+import { farMachine } from './board/farCards';
 import { tagsAcross } from './tagsAcross';
 import { tagById, tagHref, tagListSummary, tagThreadCounts, thisInboxTags, ThreadTagsContext } from './threadTags';
 import { TagIcon } from './components/InitiativePeek';
@@ -5170,7 +5171,17 @@ function Inbox() {
         onOpenThread={(card, threadId) =>
           go({ page: 'inbox', project: null, thread: threadId, card: card.id, board: route.board ?? 'lanes', boardProject: boardFilter, boardInitiative })
         }
-        onCreateThread={(card, session, opener) => openCompose({ session, card: { id: card.id, title: card.title } }, opener)}
+        onCreateThread={(card, session, opener, launch) => openCompose({
+          session,
+          card: { id: card.id, title: card.title },
+          ...(launch ? { start: { projectId: card.project_id, machine: farMachine(card), agent: card.agent?.kind === 'agent' ? card.agent.host : null } } : {}),
+        }, opener)}
+        onLaunch={(card, opener) => openCompose({
+          card: { id: card.id, title: card.title },
+          body: cardMessageBody(card.title, card.notes, card.id),
+          start: { projectId: card.project_id, machine: farMachine(card), agent: card.agent?.kind === 'agent' ? card.agent.host : 'codex' },
+          launchCard: true,
+        }, opener)}
         // The lane marks run this computer's gh / glab: asked once the settings are read.
         marks={settings !== null}
       />

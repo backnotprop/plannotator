@@ -63,6 +63,7 @@ export interface CardPanelProps {
   onSend: () => void;
   /** Start: tell the card's agent (or a live session in its project) to begin; an error to say, or null. */
   onStart: () => Promise<string | null>;
+  onLaunch?: (opener: HTMLElement) => void;
   onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
   onLink: (ref: string) => Promise<string | null>;
@@ -143,7 +144,9 @@ export function CardPanel(props: CardPanelProps) {
   const live = card.column !== 'dropped' && card.column !== 'done';
   const askable = (agent !== null || props.canAsk) && live;
   // Create thread: a card that links no thread, unless it is dropped (nothing is said about a dropped card).
-  const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
+  const canCreate = props.canAsk || props.onLaunch !== undefined;
+  const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || canCreate);
+  const launch = foot.primary === 'start' && !props.canAsk ? props.onLaunch : undefined;
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
   const textSize = useInboxTextSize();
@@ -204,7 +207,7 @@ export function CardPanel(props: CardPanelProps) {
             </button>
           </Tip>
         ) : creatable ? (
-          <CreateThreadButton primary={you !== null} disabled={!props.canAsk} onCreate={props.onCreateThread} />
+          <CreateThreadButton primary={you !== null} disabled={!canCreate} onCreate={props.onCreateThread} />
         ) : null}
         {!phone && (
           <Tip content="Close">
@@ -392,13 +395,19 @@ export function CardPanel(props: CardPanelProps) {
         </form>
       ) : (
         <div className="ib-crdp-foot">
+          {launch && (
+            <button type="button" className="ib-btn ib-pri" data-card-launch="" onClick={(event) => launch(event.currentTarget)}>
+              <Icon name="play" size={15} />
+              Start new session
+            </button>
+          )}
           {foot.primary === 'send' && (
             <button type="button" className="ib-btn ib-pri" onClick={props.onSend} data-card-send="">
               <Icon name="send" size={15} />
               Send to an agent
             </button>
           )}
-          {foot.primary === 'start' && (
+          {foot.primary === 'start' && (props.canAsk || !launch) && (
             <StartButton
               disabled={!props.canAsk}
               onStart={async () => {
