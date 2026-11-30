@@ -424,7 +424,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         onPan={handle.nudgeBy && (dy => {
           const undo = handle.nudgeBy!(0, dy);
           setNotePanned(true);
-          return () => { undo(); setNotePanned(false); };
+          return () => { setNotePanned(false); return undo(); };
         })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>

@@ -133,7 +133,7 @@ export function useDiagramViewport(
   readonly zoomBy: (factor: number, clientX?: number, clientY?: number) => void;
   readonly toggleZoom: (clientX: number, clientY: number) => void;
   readonly panBy: (dx: number, dy: number) => void;
-  readonly nudgeBy: (dx: number, dy: number) => () => void;
+  readonly nudgeBy: (dx: number, dy: number) => () => boolean;
   readonly panIntoView: (rect: ScreenRect) => void;
 } {
   const [viewport, setViewportState] = useState<Viewport>(IDENTITY);
@@ -259,13 +259,14 @@ export function useDiagramViewport(
   }, [setViewport]);
 
   // A move made for the person, not by them (a note making room): a resize still refits, and a double tap still zooms
-  // in. It is instant. The returned undo moves the view back, unless something has moved it since.
+  // in. It is instant. The returned undo moves the view back and says so, unless something has moved it since.
   const nudgeBy = useCallback((dx: number, dy: number) => {
     setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
     const at = movesRef.current;
     return () => {
-      if (movesRef.current !== at) return;
+      if (movesRef.current !== at) return false;
       setViewport((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
+      return true;
     };
   }, [setViewport]);
 

@@ -66,7 +66,7 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
    * With `pinBounds`: moves the drawing by `dy` px, so a part a phone's note would cover shows above it. What it returns
    * runs when the note closes (to move the drawing back).
    */
-  onPan?: (dy: number) => (() => void) | void;
+  onPan?: (dy: number) => (() => boolean) | void;
   heading: string;
   children: ReactNode;
   mode: 'references' | 'write' | 'note';
@@ -124,18 +124,20 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   const y = offset ? anchor.top + offset.y : beside ? anchor.top : below + height <= roomHeight - gap ? below : anchor.top - height - gap;
   const clamp = (value: number, max: number) => Math.max(gap, Math.min(max - gap, value));
   const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls, others) : null;
-  // Once the note has its size, move the drawing at most once, so its part shows beside the note; closing the note
-  // moves it back.
-  const panned = useRef(false);
-  const unpan = useRef<(() => void) | undefined>(undefined);
+  // Once the note has its size, move the drawing so its part shows beside the note. If the note then grows (its words
+  // laid out), the move is redone as one, unless something else has moved the drawing since. Closing the note moves it
+  // back.
+  const moved = useRef({ by: 0, times: 0 });
+  const unpan = useRef<(() => boolean) | undefined>(undefined);
   const pan = width > 0 && roomWidth > 0 ? note?.pan ?? 0 : 0;
   useLayoutEffect(() => {
-    if (panned.current || Math.abs(pan) < 1 || !onPan) return;
-    panned.current = true;
-    const undo = onPan(pan);
+    if (Math.abs(pan) < 1 || !onPan || moved.current.times >= 3) return;
+    if (unpan.current && !unpan.current()) { moved.current.times = 3; unpan.current = undefined; return; }
+    moved.current = { by: moved.current.by + pan, times: moved.current.times + 1 };
+    const undo = onPan(moved.current.by);
     unpan.current = typeof undo === 'function' ? undo : undefined;
   }, [pan, onPan]);
-  useEffect(() => () => { unpan.current?.(); unpan.current = undefined; panned.current = false; }, []);
+  useEffect(() => () => { unpan.current?.(); unpan.current = undefined; moved.current = { by: 0, times: 0 }; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
     data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
     style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
