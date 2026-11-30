@@ -1208,20 +1208,19 @@ function Update-ClaudePluginIfInstalled {
     }
     # The companion plugin, after both commands above, only when one local
     # `claude --version` reads 2.1.326 or later (an unknown version does
-    # nothing). Its failure is a note and never changes the result above.
+    # nothing). It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result above. `--version` gets its own short
+    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
+    # the tests): a check that takes seconds must not hold an install for 11 min.
+    $versionSeconds = 20
+    if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
     $claudeCodeVersion = $null
-    if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $seconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
+    if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
         try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
     }
     if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
         $verb = if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) { "update" } else { "install" }
-        $runFailed = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $seconds
-        if ($runFailed) {
-            Write-Host "Claude Code plugin: could not $verb $claudeRunPluginId ($runFailed). Run this, then restart Claude Code:"
-            Write-Host "  claude plugin $verb $claudeRunPluginId --scope user"
-        } elseif ($verb -eq "install") {
-            Write-Host "Claude Code plugin: installed $claudeRunPluginId (restart Claude Code to load it)."
-        }
+        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $seconds
     }
 }
 try { Update-ClaudePluginIfInstalled } catch { }
