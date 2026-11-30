@@ -30,7 +30,7 @@
  * instead ("read SKILL.md in …"), the export's fallback wording.
  */
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, type SkillBlockAudience } from '@plannotator/core/skill-reference-block';
-import { CANVAS_SKILL, composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
+import { composeInboxSkillsBlock, inboxBuiltinSkillContent, INBOX_SKILL_INSTRUCTIONS_BUDGET } from '@plannotator/core/inbox-skills-compose';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { fetchSkillCatalog, normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
 import {
@@ -38,11 +38,14 @@ import {
   type SkillCatalogEntry,
   type SkillExportContent,
 } from '@plannotator/ui/utils/skillReferences';
-import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from '@plannotator/core/inbox-review';
+import { INBOX_BUILTIN_SKILL_ROOT } from '@plannotator/core/inbox-review';
+import { inboxSkillFilter } from '@plannotator/ui/components/inbox-thread/reply';
 import { inboxApi } from './api';
 import { annotationOf } from './attachments';
 
 export { composeInboxSkillsBlock, INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, INBOX_SKILL_INSTRUCTIONS_BUDGET };
+/** What a composer may offer and match in a thread: with the composer field, in ui (inbox-thread/field/skillFilter.ts). */
+export { inboxSkillFilter };
 
 /** Every skill the texts reference, in first-appearance order across them, once each. */
 export function inboxSkillReferences(texts: readonly string[], catalog: readonly SkillCatalogEntry[]): SkillCatalogEntry[] {
@@ -96,16 +99,6 @@ export function verdictRecheckBlock(verdict: 'approved' | 'changes_requested', t
   const ref: SkillCatalogEntry = { name: 'review-recheck', root: INBOX_BUILTIN_SKILL_ROOT, humanOnly: true };
   const content = builtinSkillContent(ref);
   return content ? composeInboxSkillsBlock([ref], new Map([[ref.name, content]]), INBOX_REPLY_SKILL_AUDIENCE) : '';
-}
-
-/**
- * What a composer may offer and match in this thread: `/review-recheck` only
- * where a review already happened (`reviewed`), the built-in `/canvas` only
- * where the thread's canvas is available (`canvas`: the reply box's + → Canvas
- * is there), every other entry as listed.
- */
-export function inboxSkillFilter(reviewed: boolean, canvas = false): (entry: SkillCatalogEntry) => boolean {
-  return (entry) => entry.root !== 'plannotator' || (entry.name === CANVAS_SKILL.name ? canvas : reviewed || inboxReviewSkill(entry.name)?.afterReview !== true);
 }
 
 const windowSources: InboxSkillSources = {

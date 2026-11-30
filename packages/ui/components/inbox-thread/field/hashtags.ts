@@ -26,10 +26,17 @@ import {
   type InboxInitiative,
   type InboxListRow,
 } from '@plannotator/core/inbox-types';
-import type { SkillCatalogEntry, SkillReferenceToken } from '@plannotator/ui/utils/skillReferences';
-import { replaceUndoably } from '@plannotator/ui/utils/undoableEdit';
-import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import type { TaggedThreads } from './initiativePeek';
+import type { SkillCatalogEntry, SkillReferenceToken } from '../../../utils/skillReferences';
+import { replaceUndoably } from '../../../utils/undoableEdit';
+import { isImeCompositionKey } from '../../../utils/commentSubmitKey';
+
+/** The cards read's tagged threads for one initiative (`initiative_threads`). */
+export interface TaggedThreads {
+  /** The latest-tagged threads no card of it links, newest first: the few the preview may list. */
+  threads: readonly string[];
+  /** How many threads tag it that no card of it links, in all. */
+  total: number;
+}
 
 export interface InitiativeTags {
   /** The live initiatives, in the order they were made. */

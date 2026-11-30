@@ -51,7 +51,29 @@ export type {
 } from './types';
 export { REPLY_BOX_WORDS } from './words';
 
-// The field (../field/).
+// The field (../field/). Its `.tsx` files (ComposerFieldBase, ReplyTextField, FieldLead) resolve by their own paths.
+export type { AnchorBox, VerticalBox } from '../field/caretMenu';
+export { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, overlapBox, PHONE_SKILL_LIST_HEIGHT, phoneSkillListHeight, seenBox, skillListRoom, visibleBox } from '../field/caretMenu';
+export type { HashtagMenu, InitiativeTags, TaggedThreads } from '../field/hashtags';
+export {
+  caretLeft,
+  filterInitiatives,
+  findHashtagTrigger,
+  HASHTAG_MENU_MAX,
+  hashtagMenuLeft,
+  hashtagRows,
+  initiativeHref,
+  InitiativeTagsContext,
+  linkHashtags,
+  LiveInitiativesContext,
+  useHashtagPicker,
+  useInitiativeTags,
+  useLiveInitiatives,
+} from '../field/hashtags';
+export { isPhone, isTouchScreen, PHONE_QUERY, TOUCH_QUERY } from '../field/phone';
+export type { ReplyText } from '../field/replyText';
+export { createReplyText, useReplyHasWords, useReplyText, useReplyTextOr, useReplyTextStore } from '../field/replyText';
+export { inboxSkillFilter } from '../field/skillFilter';
 
 // The shell.
 

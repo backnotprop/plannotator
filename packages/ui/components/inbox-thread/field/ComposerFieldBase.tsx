@@ -27,31 +27,27 @@
  * the caret's line, kept inside the box `caretMenu.bounds` names (compose: the viewport on a desktop, so it floats
  * over the footer; the sheet above its footer on a phone).
  *
- * This file loads no voice code: voice's parts (the note under the words, the painted caret) come in as `voiceParts`.
- * The Inbox's composers render `InboxComposerField` (ComposerField.tsx), which passes VoiceMic.tsx's; the reply box
- * renders this base, its voice parts coming with its voice (reply/replyVoice.ts).
+ * This file loads no voice code: voice's parts (attaching the session, the note under the words, the painted caret)
+ * come in as `voiceParts`. The host's other pieces come in as `parts` (`FieldParts`): the `@` picker and its notes,
+ * thread mentions, the skill row's icon. Absent, `@` is plain text, the words take no thread mentions and the skill
+ * list draws its own icon. The Inbox's old path (packages/inbox/components/ComposerFieldBase.tsx) passes its own;
+ * its composers render `InboxComposerField` (ComposerField.tsx), which also passes VoiceMic.tsx's voice parts.
  */
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ComposerTokenTextarea } from '@plannotator/ui/components/ComposerTokenTextarea';
-import { HumanOnlySkillNotice, SkillReferenceMenu } from '@plannotator/ui/components/SkillReferenceMenu';
-import { useMentionAutocomplete } from '@plannotator/ui/hooks/useMentionAutocomplete';
-import { useSkillReferenceAutocomplete } from '@plannotator/ui/hooks/useSkillReferenceAutocomplete';
-import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
-import type { MentionPerson, MentionSource } from '@plannotator/ui/utils/mentions';
-import { TAG_UPDATE_WORDS, tagPeople, tagPickedWords, type TagOption } from '../tags';
-import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from '../caretMenu';
-import { TagNotes, TagPicker } from './TagPicker';
-import type { VoiceNote, voiceHidesCaret, voicePaint } from './VoiceMic';
-import type { VoiceHandle } from '../voice';
-import type { ThreadMentions } from '../threadMentions';
-import { textareaField } from '../voiceField';
-import { isPhone, isTouchScreen } from '../phone';
-import { inboxSkillFilter } from '../skills';
-import { builtinSkillIcon } from './BuiltinSkillIcon';
-import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { hashtagMenuLeft, useHashtagPicker, useInitiativeTags } from '../hashtags';
-import { useReplyMentions } from '../replyMentions';
+import { ComposerTokenTextarea } from '../../ComposerTokenTextarea';
+import { HumanOnlySkillNotice, SkillReferenceMenu } from '../../SkillReferenceMenu';
+import { useMentionAutocomplete } from '../../../hooks/useMentionAutocomplete';
+import { useSkillReferenceAutocomplete } from '../../../hooks/useSkillReferenceAutocomplete';
+import type { SkillCatalogEntry } from '../../../utils/skillReferences';
+import type { MentionPerson, MentionSource } from '../../../utils/mentions';
+import { holdsImeEscape, isImeCompositionKey } from '../../../utils/commentSubmitKey';
+import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldVoiceHandle, FieldVoiceParts, ReplyBoxWords, ReplyMentionsScope } from '../reply/types';
+import { REPLY_BOX_WORDS } from '../reply/words';
+import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from './caretMenu';
+import { isPhone } from './phone';
+import { inboxSkillFilter } from './skillFilter';
+import { hashtagMenuLeft, useHashtagPicker, useInitiativeTags } from './hashtags';
 import { FieldLead } from './FieldLead';
 
 /** The chip class a tag gets in the composer's highlight layer (inbox.css: colour, background and box-shadow only). */
@@ -66,33 +62,7 @@ export interface CaretMenuOptions {
   maxListHeight?: number;
 }
 
-export interface InboxComposerTags {
-  /** The rows the picker offers (tags.ts `tagOptions`). */
-  options: readonly TagOption[];
-  /** The sessions the text still tags, in order, every time they change. */
-  onChange: (ids: readonly string[]) => void;
-  /**
-   * The reply box's one line under the field (approval "inbox-tag-handoff",
-   * A2), drawn in place of TagNotes while the text tags an agent that does
-   * not own the thread. Absent: TagNotes, as before.
-   */
-  /** `focusField` puts focus back in the field (a link that switched the line is gone after the click). */
-  note?: (props: { id: string; tagged: readonly TagOption[]; focusField: () => void }) => React.ReactNode;
-}
-
-/**
- * A command of the Inbox's own in the `/` list (the reply box's `/side`): a window action, not a skill. Picking it
- * sends nothing to the agent: the typed `/…` leaves the words and `run` gets what is left.
- */
-export interface ComposerCommand {
-  /** The name typed after `/`. */
-  name: string;
-  /** The list's one line. */
-  description: string;
-  run: (words: string) => void;
-}
-
-export interface InboxComposerFieldProps {
+export interface ComposerFieldProps {
   value: string;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
@@ -104,31 +74,32 @@ export interface InboxComposerFieldProps {
   ariaDescribedBy?: string;
   /** What the human-only line says the instructions go with: "your reply", "your message". */
   destination: string;
-  /** Tag agents with `@` (the reply box). Absent: `@` is plain text, as before. */
-  tags?: InboxComposerTags;
+  /** Tag agents with `@` (the reply box), drawn by `parts.tags`. Absent, or no `parts.tags`: `@` is plain text, as before. */
+  tags?: FieldTags;
   /** Open the picker at the caret's line, inside the open dialog that holds the field (see the header). */
   caretMenu?: CaretMenuOptions;
   /** Escape closes an open picker first, even before a query was typed (default true: a bare `/` once closed the box too). */
   escapeClosesMenu?: boolean;
-  /** Voice dictation (voice.ts): the host's session, whose button sits in the host's toolbar. */
-  voice?: VoiceHandle;
-  /** What draws `voice` in the field (VoiceMic.tsx's `fieldVoiceParts`). Absent: the field draws no voice. */
+  /** Voice dictation: the host's session, whose button sits in the host's toolbar. */
+  voice?: FieldVoiceHandle;
+  /** What attaches and draws `voice` in the field (the Inbox's: VoiceMic.tsx's `fieldVoiceParts`). Absent: the field draws no voice. */
   voiceParts?: FieldVoiceParts;
   /** The voice note opens and closes in one motion (the reply box, approval "inbox-reply-box"). */
   voiceNoteGlide?: boolean;
   /** False: no skill list, no skills painted, no catalog read (a host with no skills). Default true. */
   skills?: boolean;
-  /** Which skills this field offers and paints (skills.ts `inboxSkillFilter`); absent, the thread's (`ThreadSkillFilter`). Keep its identity stable. */
+  /** Which skills this field offers and paints (skillFilter.ts `inboxSkillFilter`); absent, the thread's (`ThreadSkillFilter`). Keep its identity stable. */
   skillFilter?: (entry: SkillCatalogEntry) => boolean;
-  /** The Inbox's own commands this field lists with the skills after a `/` (`ComposerCommand`). Absent: none. Keep its identity stable. */
+  /** The host's own commands this field lists with the skills after a `/` (`ComposerCommand`). Absent: none. Keep its identity stable. */
   commands?: readonly ComposerCommand[];
   /**
-   * The reply box (and full screen's reply): the thread it answers, which takes thread mentions (replyMentions.tsx,
-   * approval "inbox-drag-threads"): a dragged row, the row menu's Mention in reply, a pasted thread link. Absent: none.
+   * The reply box (and full screen's reply): the thread it answers, which takes thread mentions through
+   * `parts.useThreadMentions` (the Inbox's replyMentions.tsx, approval "inbox-drag-threads"): a dragged row, the row
+   * menu's Mention in reply, a pasted thread link. Absent, or no such part: none.
    */
   mentionThread?: string;
-  /** Where those mentions are kept (threadMentions.ts `createThreadMentions`). Absent: the Inbox's own. Keep its identity stable. */
-  mentionScope?: ThreadMentions;
+  /** Where those mentions are kept (the Inbox's threadMentions.ts `createThreadMentions`). Absent: the part's own. Keep its identity stable. */
+  mentionScope?: ReplyMentionsScope;
   /**
    * Drawn at the start of the field's first line, the words flowing after it (`FieldLead`): the reply box's recipient
    * chip in a thread with several agents. Absent: the field as ever.
@@ -138,16 +109,16 @@ export interface InboxComposerFieldProps {
   onFocus?: (event: React.FocusEvent<HTMLTextAreaElement>) => void;
   /** The field's rows: 2 by default (the reply box); a file's one-line comment row passes 1. */
   rows?: number;
-}
-
-/** Voice in the field: the note under the words, the painted caret or marker, and whether it hides the field's caret. */
-export interface FieldVoiceParts {
-  Note: typeof VoiceNote;
-  paint: typeof voicePaint;
-  hidesCaret: typeof voiceHidesCaret;
+  /** The host's own pieces (`FieldParts`). Absent: none of them. Keep its identity stable: a hook part runs on every render. */
+  parts?: FieldParts;
+  /** The field's words (its `@` status); the box hands its own. Absent: the Inbox's (`REPLY_BOX_WORDS`). */
+  words?: Partial<ReplyBoxWords>;
 }
 
 const NO_PEOPLE: readonly MentionPerson[] = [];
+/** No thread-mentions part: the words take none, and every key and paste is the field's. */
+const NO_THREAD_MENTIONS: FieldThreadMentions = { tokens: [], commit: () => {}, onSelect: () => {}, onKeyDown: () => false, onPaste: () => {}, overlay: null, describedBy: undefined };
+const useNoThreadMentions = (_host: FieldMentionsHost): FieldThreadMentions => NO_THREAD_MENTIONS;
 /** Where no thread says a review happened (New message, compose, a comment): `/review-recheck` is not offered. */
 const OUTSIDE_A_REVIEW = inboxSkillFilter(false);
 /**
@@ -180,7 +151,9 @@ export function ComposerFieldBase({
   lead,
   onFocus,
   rows = 2,
-}: InboxComposerFieldProps) {
+  parts,
+  words,
+}: ComposerFieldProps) {
   // Voice only with what draws it: without its parts the field neither shows nor takes dictation.
   const voice = voiceParts ? givenVoice : undefined;
   const threadSkillFilter = useContext(ThreadSkillFilter);
@@ -194,16 +167,19 @@ export function ComposerFieldBase({
     [textareaRef],
   );
   // The field going away (the box closed, Reply to Comment in full screen) ends the session's run and drops its clip;
-  // a host with a `late` keeps a take being transcribed (voiceSession.ts `attach`).
+  // a host with a `late` keeps a take being transcribed (the Inbox's voiceSession.ts `attach`). The parts attach it:
+  // once per session, so a new reading of the same session (its view) attaches nothing again.
   const voiceSession = voice?.session;
   useEffect(() => {
-    if (!voiceSession || !innerRef.current) return;
-    return voiceSession.attach(textareaField(innerRef.current, isTouchScreen));
+    if (!voice || !voiceParts || !innerRef.current) return;
+    return voiceParts.attach(voice, innerRef.current);
   }, [voiceSession]);
-  const voiceLive = voice && voiceParts ? voiceParts.hidesCaret(voice.view) : false;
+  const voiceLive = voice && voiceParts ? voiceParts.hidesCaret(voice) : false;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
-  const threadMentions = useReplyMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, scope: mentionScope });
+  // A hook part: the same one for the field's life (`parts` keeps its identity).
+  const useThreadMentions = parts?.useThreadMentions ?? useNoThreadMentions;
+  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, scope: mentionScope });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {
@@ -234,25 +210,29 @@ export function ComposerFieldBase({
     quietOnDelete: true,
   });
   const [announce, setAnnounce] = useState('');
-  const options = tags?.options;
+  // `@` tags need both the host's rows (`tags`) and what draws them (`parts.tags`).
+  const tagsPart = parts?.tags;
+  const options = tagsPart ? tags?.options : undefined;
   const onTagsChange = tags?.onChange;
-  const people = useMemo(() => (options ? tagPeople(options) : NO_PEOPLE), [options]);
+  const tagsNone = words?.tagsNone ?? REPLY_BOX_WORDS.tagsNone;
+  const tagsCount = words?.tagsCount ?? REPLY_BOX_WORDS.tagsCount;
+  const people = useMemo(() => (options && tagsPart ? tagsPart.people(options) : NO_PEOPLE), [options, tagsPart]);
   const source = useMemo<MentionSource | undefined>(
     () =>
-      options
+      options && tagsPart
         ? {
             people,
             kinds: ['agent'],
             matchDetail: false,
             // Only a bare `@` with nobody to offer says so; a query nobody matches closes the picker (prose after a tag).
-            emptyNotice: options.length === 0 ? 'No agent to tag: none is live, and none reads the Inbox yet.' : null,
+            emptyNotice: options.length === 0 ? tagsNone : null,
             tokenClassName: TAG_TOKEN_CLASS,
             onMentionsChange: (ids) => onTagsChange?.(ids),
             // A session on an older Plannotator: nothing is inserted; say why.
-            onPickBlocked: (person) => setAnnounce(`${person.label}: ${TAG_UPDATE_WORDS}.`),
+            onPickBlocked: (person) => setAnnounce(`${person.label}: ${tagsPart.updateWords}.`),
           }
         : undefined,
-    [options, people, onTagsChange],
+    [options, tagsPart, people, onTagsChange, tagsNone],
   );
   const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
@@ -291,7 +271,7 @@ export function ComposerFieldBase({
     const person = tagMenu?.items[index];
     const option = person ? options?.find((o) => o.id === person.id) : undefined;
     mention.select(index);
-    if (option?.taggable) setAnnounce(tagPickedWords(option));
+    if (option?.taggable && tagsPart) setAnnounce(tagsPart.pickedWords(option));
   };
   // Whether the skill list is drawn (FloatingSkillMenu draws it only while the field is in sight): its keys and
   // `aria-expanded` follow what the person sees, so arrows never move through a list nobody can see.
@@ -315,7 +295,7 @@ export function ComposerFieldBase({
               activeIndex={skills.menu!.activeIndex}
               onSelect={skills.select}
               groupHostRows
-              rowIcon={builtinSkillIcon}
+              rowIcon={parts?.skillRowIcon}
               boundary={boundary}
               prefer={caretMenu?.prefer ?? 'above'}
               maxListHeight={maxListHeight}
@@ -346,9 +326,9 @@ export function ComposerFieldBase({
           )}
         </FloatingSkillMenu>
       ) : null}
-      {tagMenu && options && textarea && wrap && host ? (
+      {tagMenu && options && tagsPart && textarea && wrap && host ? (
         <FloatingSkillMenu textarea={textarea} wrap={wrap} host={host} caret={caretMenu ?? null} onShown={setTagShown}>
-          {(boundary) => <TagPicker id={tagListboxId} menu={tagMenu} options={options} onSelect={select} field={textarea} boundary={boundary} />}
+          {(boundary) => <tagsPart.Picker id={tagListboxId} menu={tagMenu} options={options} onSelect={select} field={textarea} boundary={boundary} />}
         </FloatingSkillMenu>
       ) : null}
       {lead ? <FieldLead value={value}>{lead}</FieldLead> : null}
@@ -383,7 +363,7 @@ export function ComposerFieldBase({
           hash.onSelect();
         }}
         placeholder={voiceLive ? '' : placeholder}
-        mirrorPaint={voice && voiceParts ? voiceParts.paint(voice.view, voice.session, value) : undefined}
+        mirrorPaint={voice && voiceParts ? voiceParts.paint(voice, value) : undefined}
         sizeClassName=""
         textClassName=""
         inputClassName="ib-rtext"
@@ -399,10 +379,10 @@ export function ComposerFieldBase({
       {threadMentions.overlay}
       {voice && voiceParts && <voiceParts.Note voice={voice} glide={voiceNoteGlide} />}
       <HumanOnlySkillNotice skills={skills.humanOnlyReferences} destination={destination} />
-      {options && showNotes && (tags?.note ? tags.note({ id: notesId, tagged, focusField: () => innerRef.current?.focus() }) : <TagNotes id={notesId} tagged={tagged} owner={owner} />)}
+      {options && tagsPart && showNotes && (tags?.note ? tags.note({ id: notesId, tagged, focusField: () => innerRef.current?.focus() }) : <tagsPart.Notes id={notesId} tagged={tagged} owner={owner} />)}
       {options && (
         <div className="ib-sr" role="status" aria-live="polite" data-tag-live="">
-          {tagMenu ? `${tagMenu.items.length} ${tagMenu.items.length === 1 ? 'agent' : 'agents'}${announce ? `. ${announce}` : ''}` : announce}
+          {tagMenu ? `${tagsCount(tagMenu.items.length)}${announce ? `. ${announce}` : ''}` : announce}
         </div>
       )}
     </div>
