@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -169,7 +169,7 @@ import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
-import { createInboxBehind } from "./inbox-behind";
+import { createInboxBehind, tidyWakeSubject } from "./inbox-behind";
 import { createInboxListVersions } from "./inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
@@ -5006,9 +5006,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { ...ownerCommand(reply, sendNow, subject), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
   };
   const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
-    // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
+    // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything. A Nudge is about its
+    // one thread: titled with it, as a reply's wake is, so the agent knows which and answers there (`tidyWakeSubject`).
     if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
+      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: tidyWakeSubject(store, reply), body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
     }
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.
@@ -6404,8 +6405,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     rows: () => [...new Map(listModel(null, "exclude").sections.flatMap((section) => section.threads).map((row) => [row.thread_id, row])).values()],
     stepsWaiting: (list) => inboxStepsWaitOnPerson(list, Date.now()),
-    pullLive: (key) => threadPullStates.live(key) ?? null,
+    stepsOn,
+    pullLive: (key) => threadPullStates.live(key),
     isSessionLive: (session) => live.isSessionLive(session),
+    busy: (session) => live.deliveryConnectionOf(session)?.busy === true,
+    idleSince: (session) => live.lastIdleOf(session),
     reachFor: () => tidy.reachFor(),
     resumes: (threadId, session) => launch.resumes(threadId, session),
     serverSession,

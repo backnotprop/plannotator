@@ -4,15 +4,21 @@
  * the person can do about it (Nudge its live agent, or Resume a session that ended).
  *
  * What counts (the owner's marked-up list):
- * - a pull request is stuck: a draft or open PR whose checks fail, with changes requested, or with no movement for a day;
- * - the checklist is unfinished ("two out of seven") and the agent has been idle on it for 2 hours;
+ * - a pull request is stuck: a draft or open PR whose checks fail, or with no movement for a day. Only on what the
+ *   thread-PR reader knows now: a PR it has no current answer for (no read yet, a failed read) is never stuck.
+ *   "Changes requested" is no reason: GitHub keeps it until the reviewer looks again, and the reader cannot tell
+ *   whether the agent pushed since (the quiet-a-day rule still catches a PR nobody touched);
+ * - the checklist is unfinished ("two out of seven") and the agent has been idle on it for 2 hours (the Checklist
+ *   switch off: no checklist is read at all);
  * - nothing has moved for a day while work is plainly unfinished (covered by the two above: an open PR or an
  *   unfinished checklist, quiet that long, is always one of them);
  * - the work is done but the thread is still open: every PR merged or closed and every step done, a day on.
- * Never: an archived or snoozed thread, one that waits on the person (an open question or action item, a step marked
- * waiting), one whose checks are running, one the agent moved in the last 2 hours. "The person wrote last" is no
- * reason by itself. A thread nudged 3 times with no movement since stays listed but is no longer nudged. A thread
- * whose session ended cannot be nudged: it offers Resume when the Inbox can bring that session back.
+ * Never: an archived or snoozed thread, one that waits on the person in any way the list knows (an open question or
+ * action item, a step marked waiting, a session stopped on a permission prompt), one whose session is working now,
+ * one whose open PR's checks are running or not known, one the agent moved in the last 2 hours. "The person wrote
+ * last" is no reason by itself. A thread nudged 3 times with no movement since says so ("Nudged 3×"); a person's
+ * press can still nudge it. A thread whose session ended offers Resume when the Inbox can bring that session back:
+ * the same nudge note, which starts it again.
  *
  * Pure: no runtime APIs, so the server, the window and the tests share it. The server feeds it what the Inbox already
  * stores (packages/server/inbox-behind.ts).
@@ -34,8 +40,9 @@ export interface BehindPullIn {
   /** `#212` (or the key when the number is not known). */
   label: string;
   state: "open" | "draft" | "merged" | "closed" | "unknown";
+  /** The reader has a current answer for this PR (read, not failed). Without one its checks may be running. */
+  known: boolean;
   checks: "passing" | "failing" | "running" | null;
-  review: "approved" | "changes_requested" | "review_required" | null;
 }
 
 /** One thread as the rule reads it. Times are ms on the server's clock. */
@@ -48,7 +55,7 @@ export interface BehindThreadIn {
   snoozed: boolean;
   /** An open question or action item for the person, or a checklist step waiting on them. */
   waitsOnPerson: boolean;
-  /** A launched session's run line says it is starting or working. */
+  /** The session is working now: a launched session's run line says starting or working, or its connection polls busy. */
   running: boolean;
   /** Its session can be nudged now (Tidy's reach), has ended, or nothing owns the thread. */
   session: "live" | "ended" | "none";
@@ -65,9 +72,10 @@ export interface BehindThreadIn {
 }
 
 export type BehindSignal =
-  | { kind: "pr"; state: "open" | "draft"; label: string; why: "failing" | "changes" | "quiet" }
+  | { kind: "pr"; state: "open" | "draft"; label: string; why: "failing" | "quiet" }
   | { kind: "steps"; done: number; total: number }
-  | { kind: "done"; label: string | null; done: number; total: number };
+  /** `state`: the shown PR's own (merged, or closed unmerged), null with no PR. */
+  | { kind: "done"; label: string | null; state: "merged" | "closed" | null; done: number; total: number };
 
 export type BehindAction = "nudge" | "nudged" | "stuck" | "resume" | "none";
 
@@ -107,7 +115,6 @@ const days = (ms: number) => {
 export function behindReason(signal: BehindSignal, quietMs: number): string {
   if (signal.kind === "pr") {
     if (signal.why === "failing") return `the checks on PR ${signal.label} are failing`;
-    if (signal.why === "changes") return `PR ${signal.label} has changes requested`;
     return `PR ${signal.label} has not moved for ${days(quietMs)}`;
   }
   if (signal.kind === "steps") return `its checklist is at ${signal.done} of ${signal.total}`;
@@ -125,11 +132,9 @@ const inPlay = (pull: BehindPullIn) => pull.state === "open" || pull.state === "
 function signalOf(t: BehindThreadIn, now: number): BehindSignal | null {
   const quiet = now - t.movedAt;
   const agentQuiet = now - (t.agentMovedAt ?? t.movedAt);
+  // `behindNever` already left out a thread with an open PR the reader does not know: every one here is known.
   for (const pull of t.pulls) {
-    if (!inPlay(pull)) continue;
-    const state = pull.state as "open" | "draft";
-    if (pull.checks === "failing") return { kind: "pr", state, label: pull.label, why: "failing" };
-    if (pull.review === "changes_requested") return { kind: "pr", state, label: pull.label, why: "changes" };
+    if (inPlay(pull) && pull.checks === "failing") return { kind: "pr", state: pull.state as "open" | "draft", label: pull.label, why: "failing" };
   }
   const quietPull = t.pulls.find(inPlay);
   if (quietPull && quiet >= BEHIND_QUIET_MS) return { kind: "pr", state: quietPull.state as "open" | "draft", label: quietPull.label, why: "quiet" };
@@ -138,17 +143,21 @@ function signalOf(t: BehindThreadIn, now: number): BehindSignal | null {
   const pullsDone = t.pulls.length > 0 && t.pulls.every((pull) => pull.state === "merged" || pull.state === "closed");
   const stepsDone = steps ? steps.done >= steps.total : true;
   if ((pullsDone || steps) && (t.pulls.length === 0 || pullsDone) && stepsDone && quiet >= BEHIND_QUIET_MS) {
-    const merged = t.pulls.find((pull) => pull.state === "merged") ?? t.pulls[0] ?? null;
-    return { kind: "done", label: merged?.label ?? null, done: steps?.done ?? 0, total: steps?.total ?? 0 };
+    const shown = t.pulls.find((pull) => pull.state === "merged") ?? t.pulls[0] ?? null;
+    const state = shown ? (shown.state as "merged" | "closed") : null;
+    return { kind: "done", label: shown?.label ?? null, state, done: steps?.done ?? 0, total: steps?.total ?? 0 };
   }
   return null;
 }
 
-/** Whether the thread is on the never-list: archived, snoozed, waiting on the person, checks running, or moved just now. */
+/**
+ * Whether the thread is on the never-list: archived, snoozed, waiting on the person, its session working, an open PR
+ * whose checks run or are not known (unknown never counts as stuck), or moved just now.
+ */
 export function behindNever(t: BehindThreadIn, now: number): boolean {
   if (t.archived || t.snoozed || t.waitsOnPerson || t.running) return true;
   if (t.session === "none" || !t.agent) return true;
-  if (t.pulls.some((pull) => inPlay(pull) && pull.checks === "running")) return true;
+  if (t.pulls.some((pull) => inPlay(pull) && (!pull.known || pull.checks === "running"))) return true;
   return t.agentMovedAt !== null && now - t.agentMovedAt < BEHIND_IDLE_MS;
 }
 
@@ -162,14 +171,18 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
   const after = t.nudges.filter((at) => at > since);
   const last = after.length > 0 ? after[after.length - 1]! : null;
   const ended = t.session === "ended";
+  const justNudged = last !== null && now - last < BEHIND_NUDGED_HOLD_MS;
+  // Resumed a moment ago (its note waits, the session is starting): "Nudged", never a second Resume meanwhile.
   const action: BehindAction = ended
-    ? t.resumable
-      ? "resume"
-      : "none"
-    : after.length >= BEHIND_NUDGES_MAX
-      ? "stuck"
-      : last !== null && now - last < BEHIND_NUDGED_HOLD_MS
+    ? !t.resumable
+      ? "none"
+      : justNudged
         ? "nudged"
+        : "resume"
+    : justNudged
+      ? "nudged"
+      : after.length >= BEHIND_NUDGES_MAX
+        ? "stuck"
         : "nudge";
   return { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: after.length, reason: behindReason(signal, quietMs) };
 }
@@ -180,7 +193,16 @@ export function behindList(threads: readonly BehindThreadIn[], now: number): Beh
   return out.sort((a, b) => Number(a.ended) - Number(b.ended) || b.quietMs - a.quietMs || a.id.localeCompare(b.id));
 }
 
-/** What still needs the person (the pill's count): every listed thread except the ones just nudged. */
+/**
+ * What the person can act on (the pill's count, design M1 "It counts what still needs the person"): every listed
+ * thread except the ones just nudged and an ended session the Inbox cannot bring back (no button: it stays in the
+ * dialog under the others, but never holds the pill up by itself).
+ */
 export function behindCount(list: readonly BehindVerdict[]): number {
-  return list.filter((v) => v.action !== "nudged").length;
+  return list.filter((v) => v.action !== "nudged" && v.action !== "none").length;
+}
+
+/** Whether a press may send this thread its nudge now: a live session (a stuck one too: 3× stops only nudging on its own), or an ended one the note starts again. */
+export function behindPressable(action: BehindAction): boolean {
+  return action === "nudge" || action === "stuck" || action === "resume";
 }

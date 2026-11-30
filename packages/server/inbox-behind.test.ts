@@ -4,7 +4,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { InboxListRow, InboxMessage, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
-import { createInboxBehind } from "./inbox-behind";
+import { behindNudgeText } from "@plannotator/shared/inbox/behind";
+import { createInboxBehind, tidyWakeSubject } from "./inbox-behind";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -25,11 +26,11 @@ function row(n: number, over: Partial<InboxListRow> = {}): InboxListRow {
   } as unknown as InboxListRow;
 }
 
-function world(rows: InboxListRow[], opts: { pulls?: InboxThreadPull[]; steps?: InboxSteps[]; ended?: Set<string>; resumes?: boolean } = {}) {
-  const notes: InboxMessage[] = [];
+type Read = { checks: "passing" | "failing" | "running" | null; problem?: unknown } | undefined;
+
+function world(rows: InboxListRow[], opts: { pulls?: InboxThreadPull[]; steps?: InboxSteps[]; ended?: Set<string>; resumes?: boolean; stepsOn?: boolean; busy?: Set<string>; idle?: number; read?: Read; notes?: InboxMessage[] } = {}) {
+  const notes: InboxMessage[] = opts.notes ?? [];
   const store = {
-    message: (m: string) => notes.find((n) => n.id === m) ?? null,
-    threadMessageIds: () => [],
     allSteps: () => opts.steps ?? [],
     allThreadPulls: () => opts.pulls ?? [],
     tidyNotes: () => notes,
@@ -44,8 +45,12 @@ function world(rows: InboxListRow[], opts: { pulls?: InboxThreadPull[]; steps?: 
     store,
     rows: () => rows,
     stepsWaiting: () => false,
-    pullLive: () => null,
+    stepsOn: () => opts.stepsOn ?? true,
+    // The reader has a current answer by default: no checks reported.
+    pullLive: () => ("read" in opts ? opts.read : { checks: null }),
     isSessionLive: () => true,
+    busy: (session) => opts.busy?.has(session) ?? false,
+    idleSince: () => opts.idle ?? null,
     reachFor: () => (session) => (opts.ended?.has(session) ? null : "wakes"),
     resumes: () => opts.resumes ?? false,
     serverSession: "srv",
@@ -91,11 +96,64 @@ describe("the list", () => {
     expect(res!.status).toBe(403);
   });
 
-  test("an ended session offers Resume with the message a reply answers, and is never nudged", async () => {
-    const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], ended: new Set([`s-${id(1)}`]), resumes: true });
-    expect(behind.answer().rows[0]?.action).toBe("resume");
+  test("never a thread that waits on the person in any section: stopped on a permission prompt, holding, waiting, tagged", () => {
+    const rows = (["stopped", "holding", "waiting", "tagged"] as const).map((section, i) => row(i + 1, { section }));
+    const { behind } = world(rows, { pulls: rows.map((r) => pull(r.thread_id, "draft")) });
+    expect(behind.answer().rows).toEqual([]);
+  });
+
+  test("never a session working now, nor one whose last turn ended under 2 hours ago", () => {
+    const busy = world([row(1)], { pulls: [pull(id(1), "draft")], busy: new Set([`s-${id(1)}`]) });
+    expect(busy.behind.answer().rows).toEqual([]);
+    const justIdle = world([row(1)], { steps: [steps(id(1), 2, 7)], idle: NOW - 3_600_000 });
+    expect(justIdle.behind.answer().rows).toEqual([]);
+  });
+
+  test("an open PR the reader has no current answer for is never listed: no read yet, or a failed read", () => {
+    for (const read of [undefined, { checks: "failing" as const, problem: "signed_out" }]) {
+      const { behind } = world([row(1)], { pulls: [pull(id(1), "open")], read });
+      expect(behind.answer().rows).toEqual([]);
+    }
+  });
+
+  test("with the Checklist switch off, no checklist is a reason", () => {
+    const { behind } = world([row(1), row(2)], { steps: [steps(id(1), 3, 6), steps(id(2), 4, 4)], stepsOn: false });
+    expect(behind.answer().rows).toEqual([]);
+  });
+
+  test("an ended session the Inbox cannot bring back stays listed but holds no count, and a press sends nothing", () => {
+    const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], ended: new Set([`s-${id(1)}`]), resumes: false });
+    const answer = behind.answer();
+    expect(answer.rows.map((r) => r.action)).toEqual(["none"]);
+    expect(answer.count).toBe(0);
     expect(behind.nudge({ threads: [id(1)], idempotency_key: "k1" })).toEqual({ nudged: [], skipped: [id(1)] });
     expect(notes).toHaveLength(0);
+  });
+});
+
+describe("Resume", () => {
+  test("sends the ended session the same Inbox note a Nudge does (what its launch starts it again for), never a reply in the person's name", () => {
+    const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], ended: new Set([`s-${id(1)}`]), resumes: true });
+    const verdict = behind.answer().rows[0]!;
+    expect(verdict.action).toBe("resume");
+    expect(behind.nudge({ threads: [id(1)], idempotency_key: "r1" })).toEqual({ nudged: [id(1)], skipped: [] });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.to).toEqual({ host: "pi", session: `s-${id(1)}` });
+    expect(notes[0]!.tidy?.id.startsWith("ndg_")).toBe(true);
+    expect(notes[0]!.reply_to ?? null).toBeNull();
+    expect(notes[0]!.body).toBe(behindNudgeText(verdict.reason));
+    // While it starts: Nudged, no second Resume.
+    expect(behind.answer().rows[0]?.action).toBe("nudged");
+  });
+});
+
+describe("the wake's title", () => {
+  const store = { threadShortName: (t: string) => (t === "named" ? "Harbor deploy window" : null), threadSubject: (t: string) => (t === "bare" ? null : "Fix the fern-api build") };
+  test("a Nudge is titled with its thread; a Tidy and a Combine keep their own", () => {
+    expect(tidyWakeSubject(store, { thread_id: "named", tidy: { id: "ndg_x", wake: true } })).toBe("Harbor deploy window");
+    expect(tidyWakeSubject(store, { thread_id: "other", tidy: { id: "ndg_x", wake: true } })).toBe("Fix the fern-api build");
+    expect(tidyWakeSubject(store, { thread_id: "named", tidy: { id: "tdy_x", wake: true } })).toBe("Tidy");
+    expect(tidyWakeSubject(store, { thread_id: "named", tidy: { id: "cmb_x", wake: true } })).toBe("Combine");
   });
 });
 
@@ -108,10 +166,13 @@ describe("Nudge", () => {
     const res = await behind.route(post({ threads: [id(1), id(2)], idempotency_key: "all-1" }), url);
     const body = (await res!.json()) as { nudged: string[]; count: number; rows: { action: string }[] };
     expect(body.nudged).toEqual([id(1), id(2)]);
-    expect(notes.map((n) => [n.thread_id, n.to?.session, n.body])).toEqual([
-      [id(1), `s-${id(1)}`, "This thread looks unfinished: PR #212 has not moved for 4 days. Pick it up, or say here where it stands."],
-      [id(2), `s-${id(2)}`, "This thread looks unfinished: its checklist is at 3 of 6. Pick it up, or say here where it stands."],
+    // Each note carries its own thread's reason, to its own thread's session.
+    expect(notes.map((n) => [n.thread_id, n.to?.session])).toEqual([
+      [id(1), `s-${id(1)}`],
+      [id(2), `s-${id(2)}`],
     ]);
+    expect(notes[0]!.body).toContain("#212");
+    expect(notes[1]!.body).toContain("3 of 6");
     expect(notes.every((n) => n.tidy?.id.startsWith("ndg_"))).toBe(true);
     expect(body.rows.map((r) => r.action)).toEqual(["nudged", "nudged"]);
     expect(body.count).toBe(0);
@@ -130,6 +191,14 @@ describe("Nudge", () => {
     rows[0] = row(1, { last_agent_at: ago(0.5) });
     expect(behind.nudge({ threads: [id(1)], idempotency_key: "k" })).toEqual({ nudged: [], skipped: [id(1)] });
     expect(notes).toHaveLength(0);
+  });
+
+  test("a thread nudged 3 times still takes the person's own press", () => {
+    const old = [30, 20, 5].map((hours, i) => ({ id: `msg_old${i}`, thread_id: id(1), body: "", to: { host: "pi", session: `s-${id(1)}` }, idempotency_key: `old${i}:${id(1)}`, created_at: ago(hours), tidy: { id: `ndg_old${i}`, wake: true } }) as unknown as InboxMessage);
+    const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], notes: old });
+    expect(behind.answer().rows[0]?.action).toBe("stuck");
+    expect(behind.nudge({ threads: [id(1)], idempotency_key: "k" })).toEqual({ nudged: [id(1)], skipped: [] });
+    expect(notes).toHaveLength(4);
   });
 
   test("a thread just nudged is not nudged again", () => {

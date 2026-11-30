@@ -332,11 +332,13 @@ function cardLine(card: InboxCard, idle: number): string {
  * Whether `session` is not asked again now: its last wake is still
  * undelivered (one prompt at a time, whatever happened since), or it was
  * asked within the cool-down and the person has not written to it since.
+ * Exported for its test (inbox-tidy-cooling.test.ts).
  */
-function cooling(store: InboxStore, session: string, now: number): boolean {
+export function cooling(store: Pick<InboxStore, "tidyNotes" | "messageCursor" | "threadIds" | "threadMessageIds" | "message" | "recipientOf">, session: string, now: number): boolean {
   const last = store
     .tidyNotes()
-    .filter((m) => m.tidy?.wake && !isInboxCombineRun(m.tidy.id) && m.to?.session === session)
+    // A Combine's or a Nudge's wake is no Tidy: it never holds Tidy back.
+    .filter((m) => m.tidy?.wake && !isInboxCombineRun(m.tidy.id) && !isInboxNudgeRun(m.tidy.id) && m.to?.session === session)
     .pop();
   if (!last) return false;
   if (!last.delivery) return true;

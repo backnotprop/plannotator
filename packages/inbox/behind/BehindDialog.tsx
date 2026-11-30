@@ -1,6 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
-import { behindNudgeText } from '../../shared/inbox/behind';
-import { inboxApi } from '../api';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { RefMarkIcon } from '../board/RefMark';
 import { Modal } from '../components/Updates';
 import { HostMark, Icon } from '../icons';
@@ -13,7 +11,8 @@ import { BEHIND_HOW_NO, BEHIND_HOW_YES, BEHIND_WORDS } from './behindWords';
 function Signal({ row }: { row: BehindRow }) {
   const s = row.signal;
   if (s.kind === 'pr' || (s.kind === 'done' && s.label)) {
-    const state = s.kind === 'pr' ? s.state : 'merged';
+    // A finished thread's PR shows its own state: merged, or closed unmerged.
+    const state = s.kind === 'pr' ? s.state : (s.state ?? 'merged');
     return (
       <span className="ib-fb-sig">
         <span className="ib-prc" data-state={state}>
@@ -32,6 +31,9 @@ function Signal({ row }: { row: BehindRow }) {
     </span>
   );
 }
+
+/** Where focus goes when the pill that opened the dialog is gone (Nudge all took the count to 0): the sidebar foot. */
+const sidebarFoot = (): HTMLElement | null => document.querySelector<HTMLElement>('.ib-side .ib-cpill') ?? document.querySelector<HTMLElement>('.ib-side button');
 
 let pressSeq = 0;
 const pressKey = (what: string) => `behind-${what}-${Date.now().toString(36)}-${++pressSeq}`;
@@ -52,6 +54,9 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
   const [allSent, setAllSent] = useState<number | null>(null);
   const [said, setSaid] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const howId = useId();
+  const leaving = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => leaving.current.forEach(clearTimeout), []);
   const shown = useRef(answer.rows);
   // Rows stay where they were while the dialog is open; a Resume that started leaves.
   const rows = useMemo(() => {
@@ -81,14 +86,17 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
   };
 
   const resume = async (row: BehindRow) => {
-    if (!row.reply_to || starting.has(row.id)) return;
+    if (starting.has(row.id)) return;
     setError(null);
     setStarting((s) => new Set([...s, row.id]));
     try {
-      // What the thread's own reply does for a session that ended and comes back on a reply: it starts that session
-      // again, and the session gets these words.
-      await inboxApi.reply(row.reply_to, { idempotency_key: pressKey('resume'), words: behindNudgeText(row.reason), questions: [] });
-      setTimeout(() => setLeft((l) => new Set([...l, row.id])), 1200);
+      // The same Inbox note a Nudge sends, to the session that ended: the thread's launch starts that session again
+      // for it (never a message in the person's name).
+      const result = await behindApi.nudge([row.id], pressKey('resume'));
+      if (!result.nudged.includes(row.id)) throw new Error('skipped');
+      onAnswer(result);
+      say(BEHIND_WORDS.starting);
+      leaving.current.push(setTimeout(() => setLeft((l) => new Set([...l, row.id])), 1200));
     } catch {
       setStarting((s) => new Set([...s].filter((id) => id !== row.id)));
       setError(BEHIND_WORDS.failed);
@@ -106,7 +114,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         );
       if (row.action !== 'resume' || !row.agent) return null;
       return (
-        <button type="button" className="ib-btn ib-sm ib-fb-resume" onClick={() => void resume(row)} data-fb-resume={row.id}>
+        <button type="button" className="ib-btn ib-sm ib-fb-resume" onClick={() => void resume(row)} data-fb-resume={row.id} aria-label={`${BEHIND_WORDS.resume(row.agent.name)}: ${row.name}`}>
           <Icon name="restart" size={14} />
           {BEHIND_WORDS.resume(row.agent.name)}
         </button>
@@ -119,21 +127,29 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
           {BEHIND_WORDS.nudged}
         </span>
       );
-    if (row.action === 'stuck') return <span className="ib-fb-stuck">{BEHIND_WORDS.stuck}</span>;
-    return (
+    const button = (
       <button type="button" className="ib-btn ib-sm ib-fb-nudge" disabled={busy.has(row.id)} onClick={() => void nudge([row.id], false)} data-fb-nudge={row.id} aria-label={`${BEHIND_WORDS.nudge} ${row.name}`}>
         {BEHIND_WORDS.nudge}
       </button>
     );
+    // Nudged 3 times with no change: says so at rest; the person's own Nudge still shows on hover or focus.
+    if (row.action === 'stuck')
+      return (
+        <>
+          <span className="ib-fb-stuck">{BEHIND_WORDS.stuck}</span>
+          {button}
+        </>
+      );
+    return button;
   };
 
   const firstEnded = rows.findIndex((r) => r.ended);
   return (
-    <Modal labelledBy={titleId} onClose={onClose} testId="fallen-behind" ownKeys initialFocus=".ib-fb-name" className={`ib-fb-dlg${phone ? ' ib-fb-phone' : ''}`}>
+    <Modal labelledBy={titleId} onClose={onClose} testId="fallen-behind" ownKeys initialFocus=".ib-fb-name" fallbackFocus={sidebarFoot} className={`ib-fb-dlg${phone ? ' ib-fb-phone' : ''}`}>
       <div className="ib-fb-head">
         <h2 id={titleId}>{BEHIND_WORDS.title}</h2>
         <span className="ib-fb-sp" />
-        <button type="button" className="ib-fb-how" aria-expanded={how} onClick={() => setHow((v) => !v)}>
+        <button type="button" className="ib-fb-how" aria-expanded={how} aria-controls={how ? howId : undefined} onClick={() => setHow((v) => !v)}>
           {BEHIND_WORDS.how}
         </button>
         <button type="button" className="ib-iconbtn" aria-label="Close" onClick={onClose}>
@@ -141,7 +157,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         </button>
       </div>
       {how && (
-        <div className="ib-fb-crit" data-fb-how="">
+        <div className="ib-fb-crit" id={howId} data-fb-how="">
           <div>
             <b>{BEHIND_WORDS.howYes}</b>
             <ul>{BEHIND_HOW_YES.map((line) => <li key={line}>{line}</li>)}</ul>

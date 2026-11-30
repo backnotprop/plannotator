@@ -1,8 +1,12 @@
+import { BEHIND_NUDGES_MAX } from '../../shared/inbox/behind';
+
 /**
- * Every word Fallen behind shows the person (design M1, `.ops/keep/janitor-dialog-3-20261130/NOTES.md`), in one place.
+ * Every word Fallen behind shows the person (owner-approved design M1), in one place.
  * What the nudged agent reads is packages/shared/inbox/behind.ts (`behindReason`, `behindNudgeText`).
  */
 export const BEHIND_WORDS = {
+  /** The thread's quiet line for a nudge (behind/NudgeNote.tsx), beside Tidy's "Tidy sent to <agent>". */
+  sentTo: (agent: string) => `Nudge sent to ${agent}`,
   pill: (n: number) => `${n === 1 ? 'thread' : 'threads'} fallen behind`,
   title: 'Fallen behind',
   how: 'How this decides',
@@ -10,7 +14,7 @@ export const BEHIND_WORDS = {
   howNo: 'Never when',
   nudge: 'Nudge',
   nudged: 'Nudged',
-  stuck: 'Nudged 3×',
+  stuck: `Nudged ${BEHIND_NUDGES_MAX}×`,
   ended: 'Session ended',
   resume: (agent: string) => `Resume ${agent}`,
   starting: 'Starting',

@@ -8,23 +8,25 @@
  * questions, the launch's run word), every checklist, each thread's PRs with their checks and review, the session that
  * owns the thread and whether Tidy can reach it, and the nudges already sent. Read only, except Nudge.
  *
- * A nudge travels as Tidy's notes do (`store.sendTidy`, run `ndg_…`): an Inbox note in the thread addressed to its
- * session, which the session's own wake hands it (bridge poll, Codex queue, Pi follow-up, the next MCP result). The
- * notes are also the record: a thread's nudges are its `ndg_` notes, so the count and the 3× stop need no file. Each
- * thread is checked again when Nudge is pressed: one no longer behind, or not nudgeable now, is skipped.
+ * A nudge is an Inbox note in its thread addressed to the thread's session (`store.sendTidy`, run `ndg_…`), never a
+ * message in the person's name. Its wake (inbox.ts `ownerCommand`) is titled with the thread, as a reply's is:
+ * `Plannotator Inbox: <thread title> (<note id>)`, the nudge's words, the closing line; the agent answers in the thread
+ * with reply_to set to that id. The thread draws it as one quiet line, "Nudge sent to <agent>", with its words
+ * (behind/NudgeNote.tsx). It is not the person writing: the row does not move (`store.ts` skips `tidy` notes for
+ * `last_at`), and Tidy's cool-down leaves it out (tidy.ts `cooling`). Resume is the same note to a session that ended:
+ * a waiting note is what the launch's respawn starts a stopped session for (inbox-launch.ts `maybeRespawn`).
+ * The notes are also the record: a thread's nudges are its `ndg_` notes, so the count and the 3× mark need no file.
+ * Each thread is checked again when it is pressed: one no longer behind, or with nothing to press now, is skipped.
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { inboxHostName, inboxId, inboxRowArchived, inboxStepsProgress, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { behindCount, behindList, behindNudgeText, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
+import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 
-/**
- * One row of the answer: the verdict, and for a session that ended and comes back on a reply (`resume`), the agent's
- * last message in the thread, which Resume answers with the nudge's words (a reply starts that session again).
- */
-export type InboxBehindRow = BehindVerdict & { reply_to: string | null };
+/** One row of the answer: the verdict. */
+export type InboxBehindRow = BehindVerdict;
 
 export interface InboxBehindAnswer {
   serverSession: string;
@@ -34,8 +36,6 @@ export interface InboxBehindAnswer {
 
 export interface InboxBehindDeps {
   store: {
-    message(id: string): InboxMessage | null | undefined;
-    threadMessageIds(threadId: string): readonly string[];
     allSteps(): InboxSteps[];
     allThreadPulls(): InboxThreadPull[];
     tidyNotes(): InboxMessage[];
@@ -46,12 +46,21 @@ export interface InboxBehindDeps {
   rows: () => InboxListRow[];
   /** A checklist still waits on the person (the row's amber pause), whatever the Checklist switch says. */
   stepsWaiting: (list: InboxSteps) => boolean;
-  /** A PR's checks and review, from the thread-PR reader's memory (no forge call). */
-  pullLive: (key: string) => { checks: BehindPullIn["checks"]; review: BehindPullIn["review"] } | null;
+  /** The Checklist switch: off, no checklist is a reason (nor shown). */
+  stepsOn: () => boolean;
+  /**
+   * A PR's checks from the thread-PR reader's memory (no forge call): undefined with no read yet, `problem` set after a
+   * failed read. Either way the reader has no current answer.
+   */
+  pullLive: (key: string) => { checks: BehindPullIn["checks"]; problem?: unknown } | null | undefined;
   isSessionLive: (session: string) => boolean;
+  /** The session's connection polls busy now (mid-turn). */
+  busy: (session: string) => boolean;
+  /** When the session last went idle (its last turn ended), or null when not known. */
+  idleSince: (session: string) => number | null;
   /** Tidy's reach: how each session is reached now, or null when it ended. */
   reachFor: () => (session: string) => InboxTidyReach | null;
-  /** A reply starts this ended session again in this thread (the thread's launch). */
+  /** The thread's launch starts this ended session again for what waits on it (a reply, or a nudge note). */
   resumes: (threadId: string, session: string) => boolean;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -63,6 +72,18 @@ const ms = (iso: string | null | undefined): number | null => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) ? t : null;
 };
+
+/**
+ * The title a Tidy note's wake carries (its first line, `Plannotator Inbox: <title> (<note id>)`, and an MCP-only
+ * agent's line before it): "Combine" for a Combine, the thread's own title for a Nudge (its short name, else its
+ * subject, as a reply's wake reads it; "a message" for a thread with neither), "Tidy" for a Tidy.
+ */
+export function tidyWakeSubject(store: { threadShortName(threadId: string): string | null; threadSubject(threadId: string): string | null }, note: Pick<InboxMessage, "thread_id" | "tidy">): string {
+  if (isInboxCombineRun(note.tidy?.id)) return "Combine";
+  if (!isInboxNudgeRun(note.tidy?.id)) return "Tidy";
+  const title = (store.threadShortName(note.thread_id) ?? store.threadSubject(note.thread_id) ?? "").replace(/\s+/g, " ").trim();
+  return title || "a message";
+}
 
 /** `#212` from a PR key (`github.com/o/r#212`; `!12` for a GitLab merge request), else the key. */
 export function behindPullLabel(key: string): string {
@@ -77,11 +98,14 @@ export function createInboxBehind(deps: InboxBehindDeps) {
   /** Every thread as the rule reads it. */
   const inputs = (t: number): BehindThreadIn[] => {
     const latest = new Map<string, InboxSteps>();
-    for (const list of store.allSteps()) {
+    const waiting = new Set<string>();
+    // The Checklist switch off: no checklist is read, so none is a reason, a pie or a nudge's words.
+    const lists = deps.stepsOn() ? store.allSteps() : [];
+    for (const list of lists) {
       const was = latest.get(list.thread_id);
       if (!was || list.updated_at > was.updated_at) latest.set(list.thread_id, list);
+      if (deps.stepsWaiting(list)) waiting.add(list.thread_id);
     }
-    const waiting = new Set(store.allSteps().filter((list) => deps.stepsWaiting(list)).map((list) => list.thread_id));
     const pulls = new Map<string, InboxThreadPull[]>();
     for (const pull of store.allThreadPulls()) {
       if (pull.removed_at) continue;
@@ -105,7 +129,9 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       const progress = steps ? inboxStepsProgress(steps.steps) : null;
       const own = (pulls.get(row.thread_id) ?? []).sort((a, b) => a.added_at.localeCompare(b.added_at));
       const pullMoves = own.flatMap((pull) => [ms(pull.added_at), ms(pull.read_at)]).filter((v): v is number => v !== null);
-      const agentMovedAt = Math.max(ms(row.last_agent_at) ?? 0, ms(steps?.updated_at) ?? 0) || null;
+      // The agent moved: a message, a checklist change, or its last turn ending (a session that worked for hours
+      // without writing here was not idle).
+      const agentMovedAt = Math.max(ms(row.last_agent_at) ?? 0, ms(steps?.updated_at) ?? 0, (owner && deps.idleSince(owner.session)) || 0) || null;
       const movedAt = Math.max(ms(row.last_at) ?? 0, agentMovedAt ?? 0, ...pullMoves, ms(row.created_at) ?? 0);
       const snoozeUntil = ms(row.snoozed?.until);
       const live = owner ? reach(owner.session) !== null : false;
@@ -115,41 +141,35 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         agent: owner?.host ? { host: owner.host, name: inboxHostName(owner.host) } : owner ? { host: null, name: "agent" } : null,
         archived: inboxRowArchived(row),
         snoozed: snoozeUntil !== null && snoozeUntil > t,
-        waitsOnPerson: row.questions.open > 0 || (row.questions.actions ?? 0) > 0 || (row.questions.staged ?? 0) > 0 || waiting.has(row.thread_id),
-        running: row.run === "working" || row.run === "starting" || row.run === "cloning",
+        // Any way the list knows: its own sections (Stopped on you: a permission prompt; Holding, Waiting, Tagged), and
+        // what a row in another section can still hold for the person.
+        waitsOnPerson: inboxSectionWaitsOnPerson(row.section) || row.questions.open > 0 || (row.questions.actions ?? 0) > 0 || (row.questions.staged ?? 0) > 0 || waiting.has(row.thread_id),
+        running: row.run === "working" || row.run === "starting" || row.run === "cloning" || (!!owner && deps.busy(owner.session)),
         session: !owner ? "none" : live ? "live" : "ended",
         resumable: !!owner && !live && deps.resumes(row.thread_id, owner.session),
         agentMovedAt,
         movedAt,
         steps: progress ? { done: progress.done, total: progress.total } : null,
         pulls: own.map((pull) => {
-          const state = deps.pullLive(pull.pull);
-          return { label: behindPullLabel(pull.pull), state: pull.state, checks: state?.checks ?? null, review: state?.review ?? null };
+          const read = deps.pullLive(pull.pull);
+          const known = !!read && read.problem === undefined;
+          return { label: behindPullLabel(pull.pull), state: pull.state, known, checks: known ? (read?.checks ?? null) : null };
         }),
         nudges: nudges.get(row.thread_id) ?? [],
       };
     });
   };
 
-  /** The owner's newest message in the thread (what a reply to that session answers). */
-  const lastAgentMessage = (threadId: string): string | null => {
-    const owner = store.threadOwner(threadId, deps.isSessionLive);
-    const ids = store.threadMessageIds(threadId);
-    for (let i = ids.length - 1; i >= 0; i--) {
-      const m = store.message(ids[i]!);
-      if (m?.author.kind === "agent" && (!owner || m.author.session === owner.session)) return m.id;
-    }
-    return null;
-  };
-
   const answer = (): InboxBehindAnswer => {
     const t = now();
-    const list = behindList(inputs(t), t);
-    const rows = list.map((v): InboxBehindRow => ({ ...v, reply_to: v.action === "resume" ? lastAgentMessage(v.id) : null }));
-    return { serverSession: deps.serverSession, count: behindCount(list), rows };
+    const rows = behindList(inputs(t), t);
+    return { serverSession: deps.serverSession, count: behindCount(rows), rows };
   };
 
-  /** Nudge each named thread still nudgeable now; the rest are skipped. One note per thread, each with its own reason. */
+  /**
+   * Nudge each named thread a press may still reach now (`behindPressable`: Nudge, a "Nudged 3×" thread, Resume); the
+   * rest are skipped. One note per thread, each with its own reason, addressed to the thread's session.
+   */
   const nudge = (body: Record<string, unknown>): { nudged: string[]; skipped: string[] } => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key || key.length > 128) throw new InboxError("validation_error", "idempotency_key: required, at most 128 characters.", { field: "idempotency_key" });
@@ -167,7 +187,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         continue;
       }
       const verdict = byId.get(id);
-      const owner = verdict?.action === "nudge" ? store.threadOwner(id, deps.isSessionLive) : null;
+      const owner = verdict && behindPressable(verdict.action) ? store.threadOwner(id, deps.isSessionLive) : null;
       if (!verdict || !owner) {
         skipped.push(id);
         continue;
