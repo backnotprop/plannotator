@@ -1048,6 +1048,46 @@ function Get-ClaudePluginUserRecord {
     return @($entry) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq "user")) } | Select-Object -First 1
 }
 
+# The person turned the plugin off: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins in Claude Code's user
+# settings (beside the plugins folder). Unreadable reads as not disabled.
+function Test-ClaudePluginDisabled {
+    try {
+        $settingsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $claudePluginRegistry)) "settings.json"
+        if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { return $false }
+        $settings = Get-Content -LiteralPath $settingsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return ($null -ne $settings -and $null -ne $settings.enabledPlugins -and $settings.enabledPlugins.$claudePluginId -eq $false)
+    } catch { return $false }
+}
+
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# in the data dir): companionSeen once the companion was installed by
+# Plannotator or found installed. Absent now and seen before means the person
+# removed it, and it stays removed. Unreadable reads as never.
+function Get-ClaudeRunPluginMarker {
+    try {
+        $path = Join-Path $configDir "claude-run-companion.json"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        return Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch { return $null }
+}
+
+# Note in that record that the companion is installed, keeping the daily
+# check's checkedAt. Written whole to a temp file and moved; never fails.
+function Set-ClaudeRunPluginSeen {
+    try {
+        $marker = Get-ClaudeRunPluginMarker
+        $record = [ordered]@{}
+        if ($null -ne $marker -and $marker.checkedAt -is [ValueType]) { $record.checkedAt = [long]$marker.checkedAt }
+        $record.companionSeen = $true
+        $null = New-Item -ItemType Directory -Force -Path $configDir -ErrorAction Stop
+        $path = Join-Path $configDir "claude-run-companion.json"
+        $temp = "$path.tmp.$PID"
+        Set-Content -LiteralPath $temp -Value ($record | ConvertTo-Json -Compress) -ErrorAction Stop
+        Move-Item -LiteralPath $temp -Destination $path -Force -ErrorAction Stop
+    } catch { }
+}
+
 function Get-ClaudePluginFingerprint {
     param($Record)
     if ($null -eq $Record) { return "||" }
@@ -1194,6 +1234,44 @@ function Update-ClaudePluginIfInstalled {
         Write-ClaudePluginManualUpdate
         return
     }
+    # The companion plugin, after both commands above and before the result
+    # line, only when one local `claude --version` reads
+    # `<x.y.z> (Claude Code)` at 2.1.326 or later (anything else is an unknown
+    # version and does nothing), and only while the person has not disabled
+    # the plugin. Installed only if Plannotator never installed or saw it
+    # before (removed by the person, it stays removed); updated when it is
+    # there. It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result below. `--version` gets its own short
+    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
+    # the tests): a check that takes seconds must not hold an install for 11 min.
+    if (-not (Test-ClaudePluginDisabled)) {
+        $versionSeconds = 20
+        if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
+        $claudeCodeVersion = $null
+        if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput)) {
+            # The first non-empty line, as the daily check reads it.
+            $firstLine = @("$($script:claudeOutput)" -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Select-Object -First 1
+            if ($firstLine -match '^([0-9]+)\.([0-9]+)\.([0-9]+) \(Claude Code\)') {
+                try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
+            }
+        }
+        # The companion's own install or update: 60 s (the marketplace was just
+        # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
+        # prints nothing and the install goes on.
+        $runPluginSeconds = 60
+        if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
+        if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
+            $runSeen = $false
+            $runMarker = Get-ClaudeRunPluginMarker
+            if ($null -ne $runMarker -and $runMarker.companionSeen -eq $true) { $runSeen = $true }
+            if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) {
+                if (-not $runSeen) { Set-ClaudeRunPluginSeen }
+                $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "update", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
+            } elseif (-not $runSeen) {
+                if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "install", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds)) { Set-ClaudeRunPluginSeen }
+            }
+        }
+    }
     $record = Get-ClaudePluginUserRecord
     $after = Get-ClaudePluginFingerprint $record
     $script:claudePluginVersion = if ($record -and $record.version) { "$($record.version)" } else { "" }
@@ -1205,27 +1283,6 @@ function Update-ClaudePluginIfInstalled {
         $script:claudePluginState = "current"
         $at = if ($script:claudePluginVersion) { " ($($script:claudePluginVersion))" } else { "" }
         Write-Host "Claude Code plugin: already up to date$at."
-    }
-    # The companion plugin, after both commands above, only when one local
-    # `claude --version` reads 2.1.326 or later (an unknown version does
-    # nothing). It is silent: nothing is printed for it, whatever happens,
-    # and it never changes the result above. `--version` gets its own short
-    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
-    # the tests): a check that takes seconds must not hold an install for 11 min.
-    $versionSeconds = 20
-    if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
-    $claudeCodeVersion = $null
-    if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
-        try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
-    }
-    # The companion's own install or update: 60 s (the marketplace was just
-    # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
-    # prints nothing and the install goes on.
-    $runPluginSeconds = 60
-    if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
-    if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
-        $verb = if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) { "update" } else { "install" }
-        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
     }
 }
 try { Update-ClaudePluginIfInstalled } catch { }

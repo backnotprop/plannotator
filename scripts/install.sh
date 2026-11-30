@@ -1758,6 +1758,14 @@ CLAUDE_PLUGIN_ID="plannotator@plannotator"
 CLAUDE_RUN_PLUGIN_ID="plannotator-run@plannotator"
 CLAUDE_RUN_PLUGIN_MIN_CLAUDE="2.1.326"
 CLAUDE_PLUGIN_REGISTRY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+# Claude Code's user settings: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins here.
+CLAUDE_USER_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# RUN_COMPANION_MARKER, in the data dir): companionSeen is true once the
+# companion was installed by Plannotator or found installed. Absent now and
+# seen before means the person removed it, and it stays removed.
+CLAUDE_RUN_PLUGIN_MARKER="$_config_dir/claude-run-companion.json"
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
 claude_plugin_state="none"
@@ -1818,6 +1826,28 @@ claude_plugin_user_record() {
     else
         printf '%s\n' "$_cp_entry"
     fi
+}
+
+# The person turned the plugin off in Claude Code's user settings.
+claude_plugin_disabled() {
+    grep -Eq "\"${CLAUDE_PLUGIN_ID}\"[[:space:]]*:[[:space:]]*false" "$CLAUDE_USER_SETTINGS" 2>/dev/null
+}
+
+# The daily check's record says the companion was installed before (an
+# unreadable record reads as never).
+claude_run_plugin_seen() {
+    grep -Eq '"companionSeen"[[:space:]]*:[[:space:]]*true' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null
+}
+
+# Note in that record that the companion is installed, keeping the daily
+# check's checkedAt. Written whole to a temp file and renamed; never fails.
+claude_run_plugin_mark_seen() {
+    _rp_at=$(grep -Eo '"checkedAt"[[:space:]]*:[[:space:]]*[0-9]+' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null | head -n 1 | grep -Eo '[0-9]+$')
+    {
+        mkdir -p "$_config_dir" &&
+        printf '{%s"companionSeen":true}\n' "${_rp_at:+\"checkedAt\":$_rp_at,}" > "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" &&
+        mv -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" "$CLAUDE_RUN_PLUGIN_MARKER"
+    } 2>/dev/null || rm -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" 2>/dev/null || true
 }
 
 # One string field of an install record.
@@ -1961,31 +1991,42 @@ update_claude_plugin_if_installed() {
         [ -z "$_cp_failed" ] || break
     done
     # The companion plugin, after both commands above, only when one local
-    # `claude --version` reads 2.1.326 or later (an unknown version does
-    # nothing). It is silent: nothing is printed for it, whatever happens,
+    # `claude --version` reads `<x.y.z> (Claude Code)` at 2.1.326 or later
+    # (anything else is an unknown version and does nothing), and only while
+    # the person has not disabled the plugin. Installed only if Plannotator
+    # never installed or saw it before (removed by the person, it stays
+    # removed); updated when it is there. It is silent: nothing is printed
+    # for it, whatever happens,
     # and it never changes the result. `--version` gets its own short limit
     # (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for the
     # tests): a check that takes seconds must not hold an install for 11 min.
     # The companion's own install or update gets 60 s (the marketplace was
     # just fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too): on a
     # time-out nothing is printed and the install goes on.
-    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ]; then
+    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ] && ! claude_plugin_disabled; then
         _cp_run_secs="${PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT:-60}"
         case "$_cp_run_secs" in ''|*[!0-9]*|0) _cp_run_secs=60 ;; esac
         _cp_ver_secs="${PLANNOTATOR_CLAUDE_VERSION_TIMEOUT:-20}"
         case "$_cp_ver_secs" in ''|*[!0-9]*|0) _cp_ver_secs=20 ;; esac
         _cp_cc=""
         if run_with_time_limit "$_cp_ver_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" --version >"$_cp_log" 2>/dev/null; then
-            _cp_cc=$(grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' "$_cp_log" 2>/dev/null | head -n 1)
+            # The first non-empty line, as the daily check reads it.
+            _cp_cc=$(tr -d '\r' < "$_cp_log" 2>/dev/null | sed 's/^[[:space:]]*//' | grep -v '^$' | head -n 1 |
+                sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\) (Claude Code).*/\1/p')
         fi
         if [ -n "$_cp_cc" ] && awk -v a="$_cp_cc" -v b="$CLAUDE_RUN_PLUGIN_MIN_CLAUDE" 'BEGIN {
             split(a, x, "."); split(b, y, ".")
             for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0)
             exit 0
         }'; then
-            _cp_run_verb="install"
-            [ -z "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ] || _cp_run_verb="update"
-            run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin "$_cp_run_verb" "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+            if [ -n "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ]; then
+                claude_run_plugin_seen || claude_run_plugin_mark_seen
+                run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin update "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+            elif ! claude_run_plugin_seen; then
+                if run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin install "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1; then
+                    claude_run_plugin_mark_seen
+                fi
+            fi
         fi
     fi
     rm -rf "$_cp_tmp" 2>/dev/null || true
