@@ -20,6 +20,7 @@ import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@p
 import type { MachineView } from './api';
 import { createInboxAgentFacesFile } from '../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../server/inbox-agent-faces';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -192,7 +193,7 @@ test.skipIf(!hasDom)('⋯ → Rename… → Enter: the name shows at once in the
   expect(field()!.getAttribute('aria-label')).toBe('Agent name');
   expect(field()!.value).toBe('Pi');
   expect(field()!.placeholder).toBe('Pi');
-  expect(document.activeElement).toBe(field());
+  expectFocusOn(field(), 'the agent name field');
   // The list stays open around the field, the other row as it was.
   expect(row('ses_claude').querySelector('.ib-rpick-name')).not.toBeNull();
   await type('Harbor rollback');
@@ -203,12 +204,12 @@ test.skipIf(!hasDom)('⋯ → Rename… → Enter: the name shows at once in the
   expect(row('ses_pi').querySelector('.ib-rpick-l')?.textContent).toBe('Harbor rollback');
   expect(authorLabels()).toContain('Harbor rollback');
   expect(sidebarName('ses_pi')).toBe('Harbor rollback');
-  expect(document.activeElement).toBe(row('ses_pi').querySelector('[data-recipient-more]'));
+  expectFocusOn(row('ses_pi').querySelector('[data-recipient-more]'), 'Pi options');
   // Then the other row picked alone: the list closes with the ⋯ that had focus, and focus is back in the reply's words.
   await act(async () => row('ses_claude').querySelector<HTMLElement>('.ib-rpick-name')!.click());
   await settle();
   expect(document.querySelector('[data-recipient-list]')).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('.ib-rbox textarea'));
+  expectFocusOn(host!.querySelector('.ib-rbox textarea'), 'the reply box');
 });
 
 test.skipIf(!hasDom)("a linked computer's thread: a row whose agent the agents' list knows has its ⋯; one it does not list (an ended agent) has none, so its name is never kept on this computer", async () => {
@@ -232,7 +233,7 @@ test.skipIf(!hasDom)('Escape cancels the field and leaves the list open; an empt
   expect(field()).toBeNull();
   expect(row('ses_pi')).not.toBeNull();
   expect(saved).toEqual([]);
-  expect(document.activeElement).toBe(row('ses_pi').querySelector('[data-recipient-more]'));
+  expectFocusOn(row('ses_pi').querySelector('[data-recipient-more]'), 'Pi options');
   expect(order('ses_pi')).toEqual(['ib-rpick-name', 'ib-rpick-dots', 'ib-rpick-rm', 'ib-rpick-tick']);
 
   await rename('ses_claude');

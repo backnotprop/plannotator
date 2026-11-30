@@ -18,6 +18,7 @@ import type { RecipientRow } from './replyRecipients';
 import { replyRecipientList } from './thread/recipientList';
 import { followedSession } from './thread/replyAim';
 import { threadParticipants } from './tags';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -193,7 +194,7 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).getAttribute('aria-label')).toBe('Reply to Claude Code');
   // Focus that was on Remove goes back to the words.
   await settle(20);
-  expect(document.activeElement === el.querySelector('textarea:not([data-question-other])')).toBe(true);
+  expectFocusOn(el.querySelector('textarea:not([data-question-other])'), 'the reply box');
   // Undo puts it back as it was.
   await act(async () => toasts[0]!.onUndo!());
   await settle();
