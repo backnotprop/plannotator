@@ -207,7 +207,7 @@ export function ReplyBox({
         <div className="ib-rscroll" data-reply-scroll="" ref={scrollRef}>
           <ReplyTextField
             replyText={replyText}
-            mentionThread={thread.thread_id}
+            replyThread={{ id: thread.thread_id }}
             sendingWords={sendingWords}
             textareaRef={textRef}
             voice={voice}

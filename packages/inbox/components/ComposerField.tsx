@@ -47,7 +47,7 @@ import { builtinSkillIcon } from './BuiltinSkillIcon';
 import { hashtagMenuLeft, useHashtagPicker, useInitiativeTags } from '../hashtags';
 import { useThreadPicker } from '../useThreadPicker';
 import { ThreadPickerMenu } from './ThreadPickerMenu';
-import { useReplyMentions } from '../replyMentions';
+import { useReplyMentions, type MentionReach } from '../replyMentions';
 import { FieldLead } from './FieldLead';
 
 /** The chip class a tag gets in the composer's highlight layer (inbox.css: colour, background and box-shadow only). */
@@ -115,16 +115,13 @@ export interface InboxComposerFieldProps {
   /** The Inbox's own commands this field lists with the skills after a `/` (`ComposerCommand`). Absent: none. Keep its identity stable. */
   commands?: readonly ComposerCommand[];
   /**
-   * The reply box (and full screen's reply): the thread it answers, which takes thread mentions (replyMentions.tsx,
-   * approval "inbox-drag-threads"): a dragged row, the row menu's Mention in reply, a pasted thread link. Absent: none.
+   * A reply's field: the thread it answers, which takes thread mentions (replyMentions.tsx, approval
+   * "inbox-drag-threads"; the `[[` picker, issue #4102), and which of them (`MentionReach`). `reach` absent: all, the
+   * thread's own reply box (and full screen's): a dragged row, the row menu's Mention in reply, a pasted thread link,
+   * a typed `[[` pick. A floating draft passes `typed`: picks and pasted links in its words, while the row menu keeps
+   * opening the thread. Absent: no mentions (New message, compose, a comment).
    */
-  mentionThread?: string;
-  /**
-   * With `mentionThread`: whether this field is where the row menu's Mention in reply and a dragged row's drop land
-   * for its thread (`registerMentionTaker`). Absent: yes, the thread's own reply box. A floating draft says no: it
-   * takes typed `[[` mentions and pasted links in its words, and the row menu keeps opening the thread, as before.
-   */
-  mentionTaker?: boolean;
+  replyThread?: { id: string; reach?: Exclude<MentionReach, 'none'> };
   /**
    * Drawn at the start of the field's first line, the words flowing after it (`FieldLead`): the reply box's recipient
    * chip in a thread with several agents. Absent: the field as ever.
@@ -162,8 +159,7 @@ export function InboxComposerField({
   voiceNoteGlide = false,
   skillFilter: ownSkillFilter,
   commands,
-  mentionThread,
-  mentionTaker = true,
+  replyThread,
   lead,
   onFocus,
   rows = 2,
@@ -188,7 +184,8 @@ export function InboxComposerField({
   const voiceLive = voice ? voiceHidesCaret(voice.view) : false;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
-  const threadMentions = useReplyMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, taker: mentionTaker });
+  const mentionThread = replyThread?.id;
+  const threadMentions = useReplyMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, reach: replyThread ? (replyThread.reach ?? 'all') : 'none' });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {

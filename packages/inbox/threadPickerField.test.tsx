@@ -96,8 +96,7 @@ function Box({ reply = true, floating = false }: { reply?: boolean; floating?: b
             placeholder="Write a reply"
             ariaLabel="Reply"
             destination="your reply"
-            mentionThread={reply ? HERE : undefined}
-            mentionTaker={!floating}
+            replyThread={reply ? { id: HERE, reach: floating ? 'typed' : 'all' } : undefined}
             textareaRef={{ current: null }}
           />
         </div>

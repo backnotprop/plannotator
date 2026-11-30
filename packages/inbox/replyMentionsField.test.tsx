@@ -79,7 +79,7 @@ function Box({ initial = '', card = false, extras }: { initial?: string; card?: 
           placeholder="Write a reply"
           ariaLabel="Reply"
           destination="your reply"
-          mentionThread={HERE}
+          replyThread={{ id: HERE }}
           textareaRef={{ current: null }}
         />
       </div>
