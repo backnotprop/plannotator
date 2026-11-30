@@ -5,6 +5,7 @@
   "annotate-copy-after-highlight.spec.ts": 4,
   "annotate-html-links.spec.ts": 32,
   "annotate-send-failure.spec.ts": 8,
+  "annotate-two-tabs-approve.spec.ts": 6,
   "ask-ai-sanitize.spec.ts": 1,
   "chat-window.spec.ts": 36,
   "config-file-render.spec.ts": 12,
