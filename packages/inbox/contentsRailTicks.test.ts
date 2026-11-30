@@ -1,16 +1,23 @@
 /**
- * A document's closed contents rail (ui's contents-rail.css) draws its ticks at the Inbox thread rail's lengths
- * (thread/tickEntries.ts): the owner, 2026-11-30, "slim those, even on all documents, to the shorter ticks ...
- * We should use the same length." The document's top headings rest at TICK_REST, each level below a pixel shorter
- * (so it still reads as an outline); focus on a tick grows it and its neighbours to the thread rail's grown lengths.
- * The open panel's lines keep their own, longer lengths. Closed, the ticks sit in the dock's middle (the 6 px one
- * centred, the rest on its left edge); open, the lines start 4 px into the dock as before. The sheet's lengths and
- * places are worked out here from its rules (custom properties, the closed translate and scale, the line's width,
- * the tick's padding), as the browser resolves them; the real browser check is tests/e2e/inbox-contents.spec.ts.
+ * A document's contents rail in the Inbox sits in the thread rail's band (contentsRailFit.ts, ui's `fit`; the owner,
+ * 2026-11-30, "Same band as the thread rail") and, closed, draws its ticks at the thread rail's lengths
+ * (thread/tickEntries.ts; "slim those ... to the shorter ticks ... We should use the same length"): the document's
+ * top headings rest at TICK_REST, each level below a pixel shorter (so it still reads as an outline); focus on a
+ * tick grows it and its neighbours to the thread rail's grown lengths, toward the text, from one end 18 px into the
+ * band, as a thread's ticks do. Open, the panel's lines keep their own, longer lengths, inside the band.
+ *
+ * A host that passes no `fit` (Workspaces) draws the rail as before: none of this applies, its ticks are origin/main's.
+ *
+ * The sheet's lengths and places are worked out here from its rules (custom properties, the closed translate and
+ * scale, the line's width, the tick's padding) and the variables the rail sets for a fit, as the browser resolves
+ * them; the real browser check is tests/e2e/inbox-contents.spec.ts.
  */
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { contentsRailFitStyle } from '../ui/components/contentsRailFit';
+import { INBOX_CONTENTS_RAIL_FIT } from './contentsRailFit';
+import { TICK_BAND, TICK_TEXT_GAP, tickEndIn } from './thread/tickBand';
 import { TICK_REST, tickLength } from './thread/tickEntries';
 
 const css = readFileSync(join(import.meta.dir, '../ui/contents-rail.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -57,7 +64,7 @@ function lensSelector(distance: number, after: boolean): string {
   return `${MARKER}:has(${`+ ${MARKER} `.repeat(distance - 1)}+ ${MARKER}:focus-visible) ${LINE}`;
 }
 
-/** A number (lengths in px, their unit dropped) from a `calc()` of numbers, `max()` and `var()`s (each resolved from `vars`). */
+/** A number (lengths in px, their unit dropped) from a `calc()` of numbers, `max()`, `min()` and `var()`s (each resolved from `vars`). */
 function evaluate(expression: string, vars: Map<string, string>): number {
   let text = expression;
   for (let i = 0; i < 5 && text.includes('var('); i++) {
@@ -67,38 +74,64 @@ function evaluate(expression: string, vars: Map<string, string>): number {
       return value;
     });
   }
-  const js = text.replace(/(\d)px/g, '$1').replace(/calc\(/g, '(').replace(/max\(/g, 'Math.max(');
-  if (!/^[\d\s.+\-*/(),]*$/.test(js.replace(/Math\.max/g, ''))) throw new Error(`cannot evaluate ${expression}`);
+  const js = text.replace(/(\d)px/g, '$1').replace(/calc\(/g, '(').replace(/max\(/g, 'Math.max(').replace(/min\(/g, 'Math.min(');
+  if (!/^[\d\s.+\-*/(),]*$/.test(js.replace(/Math\.(max|min)/g, ''))) throw new Error(`cannot evaluate ${expression}`);
   return Function(`return (${js});`)() as number;
 }
 
 const RAIL = '.pn-contents-rail';
-const CLOSED_LINE = `${RAIL}:not([data-revealed]) ${LINE}`;
+const FIT = `${RAIL}[data-fit]`;
 const round = (n: number) => Math.round(n * 100) / 100;
+/** The variables the rail sets on itself for the Inbox's fit (its inline style, over the sheet's `.pn-contents-rail`). */
+const FIT_VARS = new Map(Object.entries(contentsRailFitStyle(INBOX_CONTENTS_RAIL_FIT)));
 
 /** A tick's line as drawn in the dock (px from the dock's left edge, its length): heading `level`, `depth` below the
- * document's top headings, `lens` the focus lens rule it gets (if any). The tick starts the line at its own padding;
- * the transform moves it, then scales it from its left end. */
-function drawn(state: 'closed' | 'open', level: number, depth: number, lens?: string): { start: number; length: number } {
+ * document's top headings, `lens` the focus lens rule it gets (if any), `fit` with the Inbox's fit (else a host
+ * without one). The tick starts the line at its own padding; the transform moves it, then scales it from its left end. */
+function drawn(state: 'closed' | 'open', level: number, depth: number, lens?: string, fit = true): { start: number; length: number } {
   const vars = new Map<string, string>();
-  const sources = [RAIL, MARKER, `${MARKER}[data-level="${level}"]`, `${MARKER}[data-depth="${depth}"]`, LINE, ...(state === 'closed' ? [CLOSED_LINE] : []), ...(lens ? [lens] : [])];
+  const line = fit ? `${FIT} ${LINE}` : LINE;
+  const closedLine = fit ? `${FIT}:not([data-revealed]) ${LINE}` : `${RAIL}:not([data-revealed]) ${LINE}`;
+  const sources = [RAIL, MARKER, `${MARKER}[data-level="${level}"]`, `${MARKER}[data-depth="${depth}"]`, LINE, line, ...(state === 'closed' ? [closedLine] : []), ...(lens ? [lens] : [])];
   for (const selector of sources) {
     for (const [name, value] of of(selector)) if (name.startsWith('--')) vars.set(name, value);
+    if (selector === RAIL && fit) for (const [name, value] of FIT_VARS) vars.set(name, value);
   }
-  const transform = (state === 'closed' ? of(CLOSED_LINE) : of(LINE)).get('transform') ?? '';
-  const parts = /^translateX\((.*)\) scaleX\((.*)\)$/.exec(transform);
-  if (!parts) throw new Error(`no translateX() scaleX() for the ${state} line: ${transform}`);
-  const width = /^(\d+(?:\.\d+)?)px$/.exec(vars.get('--pn-contents-line-width') ?? '');
-  if (!width) throw new Error('no line width');
-  const padding = /^(\d+)px$/.exec(of('.pn-contents-rail-tick').get('padding-inline-start') ?? '');
-  if (!padding) throw new Error('no tick padding');
+  const rule = (selector: string, property: string) => of(selector).get(property);
+  const transform = (state === 'closed' ? rule(closedLine, 'transform') : undefined) ?? rule(line, 'transform') ?? rule(LINE, 'transform') ?? '';
+  const parts = /^(?:translateX\((.*)\) )?scaleX\((.*)\)$/.exec(transform);
+  if (!parts) throw new Error(`no [translateX()] scaleX() for the ${state} line: ${transform}`);
+  const width = evaluate(rule(line, 'width') ?? rule(LINE, 'width') ?? '', vars);
+  const padding = evaluate((fit ? rule(`${FIT} .pn-contents-rail-tick`, 'padding-inline-start') : undefined) ?? rule('.pn-contents-rail-tick', 'padding-inline-start') ?? '', vars);
   return {
-    start: round(Number(padding[1]) + evaluate(parts[1]!, vars)),
-    length: round(Number(width[1]) * evaluate(parts[2]!, vars)),
+    start: round(padding + (parts[1] === undefined ? 0 : evaluate(parts[1], vars))),
+    length: round(width * evaluate(parts[2]!, vars)),
   };
 }
 const lineLength = (state: 'closed' | 'open', level: number, depth: number, lens?: string) => drawn(state, level, depth, lens).length;
-const DOCK = evaluate(of(RAIL).get('--pn-contents-dock-width') ?? '', new Map());
+const DOCK = evaluate(FIT_VARS.get('--pn-contents-dock-width') ?? '', new Map());
+/** The band the dock starts at: its left edge is the text's (the column stops this far short of the page's edge). */
+const BAND = INBOX_CONTENTS_RAIL_FIT.band;
+
+// A host without `fit` (Workspaces): the values are origin/main's before `fit` came (2026-11-30), read from its
+// sheet: closed as open, an H1's line 16 px at rest (26 px x 0.6154), 26 when focused, 4 px into the 36 px dock.
+test('without a fit the closed ticks are as before: the open lengths and places, no short ticks', () => {
+  const plain = (state: 'closed' | 'open', level: number, lens?: string) => drawn(state, level, level - 1, lens, false);
+  expect([1, 2, 3, 4].map((level) => plain('closed', level))).toEqual([
+    { start: 4, length: 16 },
+    { start: 4, length: 13.54 },
+    { start: 4, length: 11.08 },
+    { start: 4, length: 8.62 },
+  ]);
+  expect([1, 2, 3, 4].map((level) => plain('closed', level, lensSelector(0, true)).length)).toEqual([26, 22, 18, 14]);
+  expect(plain('closed', 2, lensSelector(1, true))).toEqual({ start: 4, length: 19.46 });
+  for (const lens of [undefined, lensSelector(0, true), lensSelector(2, false)]) {
+    for (const level of [1, 2, 3, 4]) expect(plain('closed', level, lens)).toEqual(plain('open', level, lens));
+  }
+  expect(evaluate(of(RAIL).get('--pn-contents-dock-width') ?? '', new Map())).toBe(36);
+  // No closed-only rule for the line outside a fit's.
+  expect([...sheet.keys()].filter((selector) => selector.includes(':not([data-revealed])') && selector.endsWith(LINE) && !selector.startsWith(FIT))).toEqual([]);
+});
 
 test("closed, the document's top headings rest at the thread rail's length, whatever their level", () => {
   for (const level of [1, 2, 3, 4]) expect(lineLength('closed', level, 0)).toBe(TICK_REST);
@@ -120,29 +153,40 @@ test('closed, focus grows the tick and its neighbours to the thread rail\'s grow
 });
 
 test("the open panel's lines keep their own lengths: longer by level, not the closed rail's", () => {
-  expect([1, 2, 3, 4].map((level) => Math.round(lineLength('open', level, level - 1)))).toEqual([16, 14, 11, 9]);
-  expect(lineLength('open', 1, 0, lensSelector(0, true))).toBe(26);
+  expect([1, 2, 3, 4].map((level) => Math.round(lineLength('open', level, level - 1)))).toEqual([12, 10, 9, 7]);
+  expect(lineLength('open', 1, 0, lensSelector(0, true))).toBe(20);
 });
 
-// The owner, 2026-11-30, on the short ticks at the dock's left edge: "it should be a little bit more to the right.
-// Probably centered within that little red box ... it shouldn't be so close to the content."
-test("closed, the ticks sit in the dock's middle: the top heading's tick centred, every tick on its left edge", () => {
-  expect(DOCK).toBe(36);
-  const top = drawn('closed', 1, 0);
-  expect(top.start + top.length / 2).toBe(DOCK / 2);
-  for (const depth of [0, 1, 2, 3]) expect(drawn('closed', depth + 1, depth).start).toBe(15);
-});
-
-test('closed, a focused tick and its neighbours grow away from the text and stay inside the dock', () => {
+// The owner, 2026-11-30: "it should be a little bit more to the right ... it shouldn't be so close to the content",
+// then "Same band as the thread rail": the thread's 30 px band, its ticks ending 18 px into it.
+test('closed, every tick ends where a thread\'s does: 12 px from the text and 12 px from the page\'s edge at rest', () => {
+  expect(BAND).toBe(TICK_BAND);
   for (const depth of [0, 1, 2, 3]) {
-    for (const distance of [0, 1, 2, 3]) {
-      const line = drawn('closed', depth + 1, depth, lensSelector(distance, true));
-      expect(line.start).toBe(15);
-      expect(line.start + line.length).toBeLessThanOrEqual(DOCK - 5);
+    const line = drawn('closed', depth + 1, depth);
+    expect(line.start + line.length).toBe(tickEndIn(TICK_BAND));
+  }
+  const top = drawn('closed', 1, 0);
+  expect(top.start).toBe(12);
+  expect(BAND - (top.start + top.length)).toBe(12);
+});
+
+test('closed, a focused tick and its neighbours grow toward the text from that end, the longest 2 px short of it', () => {
+  for (const after of [true, false]) {
+    for (const depth of [0, 1, 2, 3]) {
+      for (const distance of [0, 1, 2, 3]) {
+        const line = drawn('closed', depth + 1, depth, lensSelector(distance, after));
+        expect(line.start + line.length).toBe(tickEndIn(TICK_BAND));
+        expect(line.start).toBeGreaterThanOrEqual(TICK_TEXT_GAP);
+      }
     }
   }
+  expect(drawn('closed', 1, 0, lensSelector(0, true)).start).toBe(TICK_TEXT_GAP);
 });
 
-test("open, the panel's lines start 4 px into the dock, where they always have", () => {
-  for (const level of [1, 2, 3, 4]) expect(drawn('open', level, level - 1).start).toBe(4);
+test("open, the panel's lines start 2 px into the dock and the longest ends at its edge, inside the band", () => {
+  expect(DOCK).toBe(22);
+  for (const level of [1, 2, 3, 4]) expect(drawn('open', level, level - 1).start).toBe(TICK_TEXT_GAP);
+  const longest = drawn('open', 1, 0, lensSelector(0, true));
+  expect(longest.start + longest.length).toBe(DOCK);
+  expect(DOCK).toBeLessThanOrEqual(BAND);
 });

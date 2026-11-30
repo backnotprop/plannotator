@@ -10,7 +10,7 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 /**
  * The Contents button over an open document, when ui's contents rail is not on screen (contents.ts):
  * - `show`: the rail fits but was hidden; the button shows it again;
- * - `sheet`: the rail does not fit (a gutter under 60 px, a pane under 480 px), has not measured yet, or the
+ * - `sheet`: the rail does not fit (a gutter under its 30 px band, a pane under 480 px), has not measured yet, or the
  *   window is a phone; the button opens the rail's headings (ui's DocumentContents) as a sheet over the window.
  */
 export type ContentsButtonMode = 'show' | 'sheet';

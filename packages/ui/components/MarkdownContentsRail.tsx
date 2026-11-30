@@ -28,7 +28,9 @@
 // - Host seams, all optional (Workspaces passes none and is unchanged):
 //   `blocks` (a host that parsed already), `contentSelector` (the reading
 //   column), `hidden` + `onAvailableChange` (a host's own hide choice and
-//   fallback), `panelAction` (one control in the open panel's title row).
+//   fallback), `panelAction` (one control in the open panel's title row),
+//   `fit` (the host's own band at the edge and short closed ticks there;
+//   `ContentsRailFit`, 2026-11-30, the Plannotator Inbox only).
 // - Escape also closes a panel opened by pointer while focus stays outside
 //   the rail (a tick press never takes focus), unless focus is in an editable
 //   control, a dialog, a menu or a listbox. It is preventDefault-ed, not stopped: a host's own
@@ -118,6 +120,8 @@ import {
   type ContentsRailRowMarks,
 } from '../utils/contentsRailMarks';
 import { isCurrentUser } from '../utils/identity';
+import { contentsRailFitDock, contentsRailFitStyle, type ContentsRailFit } from './contentsRailFit';
+export type { ContentsRailFit } from './contentsRailFit';
 import {
   ANNOTATION_QUOTE_CLASS,
   ANNOTATION_TEXT_CLASS,
@@ -131,9 +135,6 @@ const PANEL_WIDTH = 256;
 const DOCK_WIDTH = 36;
 const PANEL_GAP = 6;
 const CONTENT_GAP = 24;
-/** The least gap the dock keeps from the reading column: with the closed ticks short and centred in the dock
- * (2026-11-30), a host may give the column all but this, and the ticks still sit 31 px clear of the text. */
-const MIN_CONTENT_GAP = 16;
 const VIEWPORT_EDGE_INSET = 8;
 const MIN_RAIL_VIEWPORT_WIDTH = CONTENTS_RAIL_MIN_PANE_WIDTH;
 const SMOOTH_SCROLL_SETTLE = 350;
@@ -141,8 +142,8 @@ const SCROLL_CORRECTION_THRESHOLD = 24;
 /** The reading column, by default: the element Workspaces marks around its document. */
 const DEFAULT_CONTENT_SELECTOR = '[data-document-read-content]';
 const ROW_HEIGHT = 16;
-/** An open-panel mark: an 8 px slot; the row's marks end at the label's end, less its padding. */
-const OPEN_MARKS_END = DOCK_WIDTH + PANEL_GAP + 8 + 4;
+/** An open-panel mark: an 8 px slot; the row's marks end at the label's end, less its padding (this far past the dock). */
+const OPEN_MARKS_PAST_DOCK = PANEL_GAP + 8 + 4;
 /** The mark card's gap from the open panel, and the narrowest it gets before it moves below (or above) its row. */
 const CARD_GAP = 8;
 const CARD_MIN_WIDTH = 192;
@@ -224,22 +225,26 @@ export interface CondensedContentsMarker {
 
 /** Place only the persistent marker dock in the document's existing right
  * padding, 24px right of the reading column (owner ruling 2026-10-03: the
- * rail returns to the right gutter it held from PR 76 until PR 241), or
- * nearer it (down to 16px) where the gutter is narrower, the dock kept 8px
- * inside the scroll element's edge. The Contents surface opens to the LEFT
- * as an overlay, away from a docked comments column, so this accessory never
- * changes document width. `left` is the dock's left edge. */
+ * rail returns to the right gutter it held from PR 76 until PR 241). The
+ * Contents surface opens to the LEFT as an overlay, away from a docked
+ * comments column, so this accessory never changes document width. `left`
+ * is the dock's left edge. Given a host's `band` (`ContentsRailFit`), the
+ * dock starts where that band does, at the scroll element's edge. */
 export function resolveContentsRailGeometry(
   viewportRight: number,
   contentRight: number,
   viewportTop: number,
   viewportHeight: number,
+  band?: number,
 ): RailGeometry {
   return {
-    left: Math.min(
-      Math.floor(viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH),
-      Math.floor(contentRight + CONTENT_GAP),
-    ),
+    left:
+      band === undefined
+        ? Math.min(
+            Math.floor(viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH),
+            Math.floor(contentRight + CONTENT_GAP),
+          )
+        : Math.floor(viewportRight - band),
     top: Math.round(viewportTop + viewportHeight / 2),
   };
 }
@@ -248,16 +253,18 @@ export function resolveContentsRailGeometry(
  * lane in the document's existing right padding. The pane's right edge is the
  * docked comments (or people) column's edge when one is open, so the rail
  * yields to the column instead of overlapping it or its resize edge. The
- * panel itself may still overlay the prose once the marker lane qualifies. */
+ * panel itself may still overlay the prose once the marker lane qualifies.
+ * Given a host's `band`, the lane is that band: the column must stop that far
+ * short of the edge (half a pixel of slack, as a host's CSS gutter of exactly
+ * the band may land a fraction short). */
 export function canShowContentsRail(
   viewportWidth: number,
   viewportRight: number,
   contentRight: number,
+  band?: number,
 ): boolean {
-  return (
-    viewportWidth >= MIN_RAIL_VIEWPORT_WIDTH &&
-    viewportRight - contentRight >= VIEWPORT_EDGE_INSET + DOCK_WIDTH + MIN_CONTENT_GAP
-  );
+  const lane = band === undefined ? VIEWPORT_EDGE_INSET + DOCK_WIDTH + CONTENT_GAP : band - 0.5;
+  return viewportWidth >= MIN_RAIL_VIEWPORT_WIDTH && viewportRight - contentRight >= lane;
 }
 
 function plainText(value: string): string {
@@ -405,7 +412,7 @@ export interface MarkdownContentsRailProps {
   readonly hidden?: boolean;
   /**
    * Whether the rail can show: enough headings, a pane at least 480 px wide
-   * and a 60 px gutter. Called when it changes, so a host can offer its own
+   * and a 68 px gutter (a `fit`'s band with one). Called when it changes, so a host can offer its own
    * way to Contents when the rail yields.
    */
   readonly onAvailableChange?: (available: boolean) => void;
@@ -439,6 +446,12 @@ export interface MarkdownContentsRailProps {
    * drawn only when it is given. Default: none.
    */
   readonly onSelectAnnotation?: (id: string) => void;
+  /**
+   * The host's own band for the rail at the scroll element's right edge, and
+   * its short closed ticks there (`ContentsRailFit`). Default: none, the dock
+   * 24 px right of the reading column and the ticks it has always had.
+   */
+  readonly fit?: ContentsRailFit;
 }
 
 export function MarkdownContentsRail({
@@ -453,7 +466,10 @@ export function MarkdownContentsRail({
   annotations,
   selectedAnnotationId = null,
   onSelectAnnotation,
+  fit,
 }: MarkdownContentsRailProps) {
+  const band = fit?.band;
+  const dockWidth = fit === undefined ? DOCK_WIDTH : contentsRailFitDock(fit);
   const items = useMemo(
     () => buildContentsItems(hostBlocks ?? markdownBlocks(markdown)),
     [hostBlocks, markdown],
@@ -669,19 +685,20 @@ export function MarkdownContentsRail({
     const contentRect = content?.getBoundingClientRect();
     const hasRailSpace =
       contentRect !== undefined &&
-      canShowContentsRail(viewportRect.width, viewportRight, contentRect.right);
+      canShowContentsRail(viewportRect.width, viewportRight, contentRect.right, band);
     const geometry = resolveContentsRailGeometry(
       viewportRight,
       contentRect?.right ?? viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH - CONTENT_GAP,
       viewportRect.top,
       viewportRect.height,
+      band,
     );
     setRailGeometry((current) =>
       current.left === geometry.left && current.top === geometry.top ? current : geometry,
     );
     setAvailable(bindings.length >= minHeadings && hasRailSpace);
     refreshActiveSection();
-  }, [blockIds, contentSelector, items.length, minHeadings, refreshActiveSection, scrollViewport]);
+  }, [band, blockIds, contentSelector, items.length, minHeadings, refreshActiveSection, scrollViewport]);
 
   const scheduleMeasure = useCallback(() => {
     if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);
@@ -1206,7 +1223,9 @@ export function MarkdownContentsRail({
     '--pn-contents-dock-width': `${DOCK_WIDTH}px`,
     '--pn-contents-panel-gap': `${PANEL_GAP}px`,
     '--pn-contents-panel-width': `${PANEL_WIDTH}px`,
+    ...(fit === undefined ? {} : contentsRailFitStyle(fit)),
   } as CSSProperties;
+  const openMarksEnd = dockWidth + OPEN_MARKS_PAST_DOCK;
 
   // The marks, open only: inside the list (they scroll with their rows) at the
   // end of each row. They come after every tick, so the ticks stay adjacent
@@ -1225,10 +1244,10 @@ export function MarkdownContentsRail({
       const place = (slot: number): CSSProperties =>
         slot < marks.shown.length
           ? {
-              insetInlineEnd: OPEN_MARKS_END + openMoreWidth + (marks.shown.length - 1 - slot) * CONTENTS_RAIL_OPEN_MARK_WIDTH,
+              insetInlineEnd: openMarksEnd + openMoreWidth + (marks.shown.length - 1 - slot) * CONTENTS_RAIL_OPEN_MARK_WIDTH,
               width: CONTENTS_RAIL_OPEN_MARK_WIDTH,
             }
-          : { insetInlineEnd: OPEN_MARKS_END, width: openMoreWidth };
+          : { insetInlineEnd: openMarksEnd, width: openMoreWidth };
       labelPadding.set(index, 4 + openMoreWidth + marks.shown.length * CONTENTS_RAIL_OPEN_MARK_WIDTH + 6);
       marks.shown.forEach((annotation, slot) => {
         const id = annotation.id;
@@ -1325,6 +1344,7 @@ export function MarkdownContentsRail({
       aria-label="Document contents"
       data-revealed={titlesVisible ? '' : undefined}
       data-peek={titlesVisible && peeking ? '' : undefined}
+      data-fit={fit === undefined ? undefined : ''}
       style={railStyle}
       onPointerOver={considerHover}
       onPointerMove={considerHover}

@@ -192,9 +192,7 @@
   display: block;
   width: var(--pn-contents-line-width);
   height: 2px;
-  /* translateX(0) so the closed rule's translate-then-scale animates into it
-   * term by term when the panel opens. */
-  transform: translateX(0) scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
+  transform: scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
   transform-origin: left center;
   background: var(--muted-foreground);
   opacity: 0.4;
@@ -212,10 +210,10 @@
     background-color var(--motion-duration-basic, 150ms) ease;
 }
 
-/* The open panel's lines: H1:H2 is 12px:10px with the shorter line inset 2px
- * toward the document, at a deliberately longer scale, then the same step for
- * H3 and H4. `--pn-contents-line-units` is the same width without its unit,
- * for the closed rail's scale below. */
+/* H1:H2 is 12px:10px with the shorter line inset 2px toward the document, at
+ * a deliberately longer scale, then the same step for H3 and H4.
+ * `--pn-contents-line-units` is the same width without its unit, for a fit
+ * host's scales below. */
 .pn-contents-rail-marker[data-level="2"] {
   --pn-contents-line-width: 22px;
   --pn-contents-line-units: 22;
@@ -231,26 +229,28 @@
   --pn-contents-line-units: 14;
 }
 
-/* The closed rail's ticks are the Inbox thread rail's short ticks
- * (packages/inbox/thread/tickEntries.ts; the owner, 2026-11-30: "slim those,
- * even on all documents, to the shorter ticks, just to give the document
- * more space again ... We should use the same length"): 6 px at rest for
- * the document's top headings, one pixel shorter for each level below them
- * (5, 4, 3 px, by `data-depth`), so it still reads as an outline. Focus on a
- * tick grows it and its neighbours as the Inbox's pointer does: 16 px on
- * it, then 12, 9 and 7 (`--pn-contents-near`, set by the lens rules below;
- * never shorter than the tick's rest). Drawn by the same scale as the open
- * panel's lines, so opening grows them from these lengths to the panel's.
+/* A host's band (MarkdownContentsRail's `fit`: the rail sets `data-fit` and
+ * the variables; only the Plannotator Inbox passes one, 2026-11-30, the
+ * owner's pick "Same band as the thread rail"). Without it none of these
+ * rules match and the ticks are the ones above.
  *
- * Closed, the ticks sit in the middle of the dock (the owner, 2026-11-30, on
- * the short ticks at the dock's left edge: "it should be a little bit more to
- * the right. Probably centered within that little red box ... it shouldn't be
- * so close to the content"): every tick starts where the 6 px one is centred
- * (15 px into a 36 px dock), so they share one left edge as the open panel's
- * lines do, stay on whole pixels, and a focused tick grows away from the text
- * (16 px: to 31 px into the dock). The open panel's lines start 4 px into the
- * dock as before; opening slides them there together as they grow (no motion
- * under reduced motion, below). */
+ * Closed, the ticks are the Inbox thread rail's short ticks
+ * (packages/inbox/thread/tickEntries.ts; the owner, 2026-11-30: "slim those
+ * ... to the shorter ticks, just to give the document more space again ...
+ * We should use the same length"): 6 px at rest for the document's top
+ * headings, one pixel shorter for each level below them (5, 4, 3 px, by
+ * `data-depth`), so it still reads as an outline. Every tick ENDS at
+ * `--pn-contents-tick-end` (the thread's: 18 px into its 30 px band) and
+ * grows from there toward the text, as the thread's ticks do: focus grows it
+ * and its neighbours as the thread's pointer does, 16 px on it, then 12, 9
+ * and 7 (`--pn-contents-near`, set by the lens rules below; never shorter
+ * than the tick's rest, never longer than `--pn-contents-tick-max`). Drawn by
+ * the same scale as the open panel's lines, so opening grows them from these
+ * lengths to the panel's (no motion under reduced motion, below).
+ *
+ * Open, the lines start `--pn-contents-open-start` into the dock and are the
+ * lengths above times `--pn-contents-open-scale`, so the longest ends at the
+ * dock's right edge, inside the band. */
 .pn-contents-rail-marker[data-depth="1"] {
   --pn-contents-rest: 5;
 }
@@ -263,12 +263,29 @@
   --pn-contents-rest: 3;
 }
 
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-line {
-  --pn-contents-closed: max(var(--pn-contents-rest), var(--pn-contents-near));
+.pn-contents-rail[data-fit] .pn-contents-rail-tick {
+  padding-inline-start: var(--pn-contents-open-start);
+}
 
-  /* The tick starts the line 4 px into the dock; the scale keeps its left end. */
-  transform: translateX(calc(var(--pn-contents-dock-width) / 2 - 4px - 6px / 2))
-    scaleX(calc(var(--pn-contents-closed) / var(--pn-contents-line-units)));
+.pn-contents-rail[data-fit] .pn-contents-rail-line {
+  width: calc(var(--pn-contents-line-units) * var(--pn-contents-open-scale) * 1px);
+  /* translateX(0) so the closed rule's translate-then-scale animates into it
+   * term by term when the panel opens. */
+  transform: translateX(0) scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
+}
+
+.pn-contents-rail[data-fit]:not([data-revealed]) .pn-contents-rail-line {
+  --pn-contents-closed: min(
+    var(--pn-contents-tick-max),
+    max(var(--pn-contents-rest), var(--pn-contents-near))
+  );
+
+  /* The tick starts the line at the open start; moved so it ends at the tick
+   * end, then scaled from its left end. */
+  transform: translateX(
+      calc(var(--pn-contents-tick-end) - var(--pn-contents-open-start) - var(--pn-contents-closed) * 1px)
+    )
+    scaleX(calc(var(--pn-contents-closed) / (var(--pn-contents-line-units) * var(--pn-contents-open-scale))));
 }
 
 .pn-contents-rail-marker[data-current] .pn-contents-rail-line {
@@ -518,7 +535,7 @@
     animation: none;
   }
   .pn-contents-rail-line,
-  .pn-contents-rail[data-revealed] .pn-contents-rail-line {
+  .pn-contents-rail[data-fit][data-revealed] .pn-contents-rail-line {
     transition: none;
   }
   .pn-contents-rail-surface,
