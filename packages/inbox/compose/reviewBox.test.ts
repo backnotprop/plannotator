@@ -121,6 +121,17 @@ describe('the words and the name', () => {
     expect(unknown).not.toContain('()');
   });
 
+  test("the person's own comments: the agent is asked to act on them, never for a guided review; their words sit between", () => {
+    const feedback = '# Feedback on these changes\n\nI left these comments on the diff.';
+    const parts = localReviewMessage({ ...base, words: ' Start with the retries. ', feedback }).split('\n\n');
+    expect(parts[0]).toBe('Please work through my comments on the uncommitted changes in web-app (on jitter).');
+    expect(parts[1]).toBe('Start with the retries.');
+    expect(parts.slice(2).join('\n\n')).toBe(feedback);
+    expect(parts.join('\n\n')).not.toMatch(/guided review|review-curate|updated review/);
+    // Blank feedback is no comments: today's ask.
+    expect(localReviewMessage({ ...base, feedback: '  ' })).toContain('/review-curate');
+  });
+
   test('the name tells the choices apart, and reads without a branch', () => {
     expect(localReviewName('uncommitted', 'web-app', 'main', 'main')).toBe('Review web-app: uncommitted on main');
     expect(localReviewName('branch', 'web-app', 'jitter', 'main')).toBe('Review web-app: jitter against main');

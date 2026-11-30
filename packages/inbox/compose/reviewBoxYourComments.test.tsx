@@ -92,6 +92,8 @@ test.skipIf(!hasDom)('the comments ride with New review: said in the box, sent o
   await settle();
   expect(el('[data-review-yours]').textContent).toBe('Your review: 2 comments');
   expect(el('[data-review-choice="last"]').closest('label')!.hasAttribute('data-on')).toBe(true);
+  // The words field does not offer a guided review: the comments are the review.
+  expect(el<HTMLTextAreaElement>('textarea').placeholder).not.toContain('guided review');
   // Open, read, waited on: nothing has gone anywhere.
   expect(started).toEqual([]);
   expect(posts).toEqual([]);
@@ -101,10 +103,13 @@ test.skipIf(!hasDom)('the comments ride with New review: said in the box, sent o
   await settle();
   expect(started).toHaveLength(1);
   const body = started[0]!.body;
-  expect(body.indexOf('Please send me a guided review of the last commit in harbor')).toBe(0);
+  // The agent is asked to act on the comments, never for a guided review (owner: comments on a diff are not one).
+  expect(body.indexOf('Please work through my comments on the last commit in harbor')).toBe(0);
+  expect(body).not.toContain('guided review');
+  expect(body).not.toContain('/review-curate');
   expect(body).toContain('Half a metre of clearance is a guess.');
-  expect(body.indexOf('# Feedback on these changes')).toBeGreaterThan(body.indexOf('/review-curate'));
-  expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'last' });
+  expect(body.indexOf('# Feedback on these changes')).toBeGreaterThan(0);
+  expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'last', ask: 'custom' });
   expect(went).toBe(1);
 });
 
@@ -131,6 +136,9 @@ test.skipIf(!hasDom)('switched to other changes: the line goes and nothing rides
   expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'uncommitted' });
   expect(started[0]!.body).not.toContain('Half a metre');
   expect(started[0]!.body).not.toContain('# Feedback on these changes');
+  // No comments went: today's guided review ask, unchanged.
+  expect(started[0]!.body.indexOf('Please send me a guided review of the uncommitted changes in harbor')).toBe(0);
+  expect(started[0]!.review).toMatchObject({ ask: 'guide' });
   expect(went).toBe(0);
 });
 

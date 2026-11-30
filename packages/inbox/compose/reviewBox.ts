@@ -163,6 +163,8 @@ export function localReviewMessage(input: { changes: InboxReviewChanges; project
   // The person's own comments from the review page come last, as a review's feedback does after its words.
   const feedback = input.feedback?.trim() ?? '';
   if (input.ask === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.', feedback].filter(Boolean).join('\n\n');
+  // The person's own comments are the review: the agent acts on them, and is never asked for a guided review as well.
+  if (feedback) return [`Please work through my comments on ${CHANGES_WORDS[input.changes]}${where}${on}.`, words, feedback].filter(Boolean).join('\n\n');
   return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.', feedback]
     .filter(Boolean)
     .join('\n\n');
