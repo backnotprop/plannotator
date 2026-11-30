@@ -519,7 +519,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!box, reviewKind, reviewProject?.id, reviewChanges]);
   // What the words name: the summary's branch, else (unread, or past its cap: no summary) the branch the box is for; the review page's comments only while this is their work.
-  const reviewWork = reviewWorkHere(reviewSummary, box, reviewChanges, reviewProject?.id, reviewKind);
+  const reviewWork = reviewWorkHere(reviewSummary, box, reviewChanges, target || start ? { projectId: reviewProject?.id ?? null } : null, reviewKind);
   // The project To was filled in with has no changes of this kind: another live agent's project that has some, if any.
   // Never for a box opened on one project's work (a branch, a folder's changes): another project's is not that work.
   const noChanges = !!box && reviewKind === 'local' && !!reviewSummary?.git && reviewSummary.files === 0;

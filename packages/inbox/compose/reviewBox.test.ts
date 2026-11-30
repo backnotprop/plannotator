@@ -237,19 +237,25 @@ describe("the review page's comments in the box", () => {
   });
   test("a branch box: the branch the box reviews in To's project, before and after its summary is read", () => {
     const box = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
-    expect(reviewWorkHere(null, box, 'branch', 'prj_h', 'local').comments).toBe(onBranch);
+    expect(reviewWorkHere(null, box, 'branch', { projectId: 'prj_h' }, 'local').comments).toBe(onBranch);
     // To moved to an agent in another project: that project's checked-out branch is not this work.
-    expect(reviewWorkHere(null, box, 'branch', 'prj_fern', 'local').comments).toBeNull();
-    expect(reviewWorkHere({ git: true, files: 1, additions: 1, deletions: 0, branch: 'charlie/berths', base: 'main' }, box, 'branch', 'prj_h', 'local').comments).toBe(onBranch);
+    expect(reviewWorkHere(null, box, 'branch', { projectId: 'prj_fern' }, 'local').comments).toBeNull();
+    expect(reviewWorkHere({ git: true, files: 1, additions: 1, deletions: 0, branch: 'charlie/berths', base: 'main' }, box, 'branch', { projectId: 'prj_h' }, 'local').comments).toBe(onBranch);
   });
-  test('no agent in To yet: the box still carries the comments of the work it was opened on, and only those', () => {
-    const uncommitted: ReviewBoxComments = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted', branch: null } };
-    const folder = { project: 'prj_h', changes: 'uncommitted' as const, comments: uncommitted };
-    expect(reviewWorkHere(null, folder, 'uncommitted', null, 'local').comments).toBe(uncommitted);
-    expect(reviewWorkHere(null, folder, 'last', null, 'local').comments).toBeNull();
-    expect(reviewWorkHere(null, folder, 'uncommitted', null, 'walkthrough').comments).toBeNull();
+  const uncommitted: ReviewBoxComments = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted', branch: null } };
+  const folder = { project: 'prj_h', changes: 'uncommitted' as const, comments: uncommitted };
+  test('To empty (no live agent, none to start): the box still carries the comments of the work it was opened on, and only those', () => {
+    const empty = null;
+    expect(reviewWorkHere(null, folder, 'uncommitted', empty, 'local').comments).toBe(uncommitted);
+    expect(reviewWorkHere(null, folder, 'last', empty, 'local').comments).toBeNull();
+    expect(reviewWorkHere(null, folder, 'uncommitted', empty, 'walkthrough').comments).toBeNull();
     const branchBox = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
-    expect(reviewWorkHere(null, branchBox, 'branch', undefined, 'local').comments).toBe(onBranch);
-    expect(reviewWorkHere(null, branchBox, 'uncommitted', undefined, 'local').comments).toBeNull();
+    expect(reviewWorkHere(null, branchBox, 'branch', empty, 'local').comments).toBe(onBranch);
+    expect(reviewWorkHere(null, branchBox, 'uncommitted', empty, 'local').comments).toBeNull();
+  });
+  test('To an agent in a folder the Inbox has not seen (its project has no id): not this work, so no comments go', () => {
+    expect(reviewWorkHere(null, folder, 'uncommitted', { projectId: null }, 'local').comments).toBeNull();
+    const branchBox = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, branchBox, 'branch', { projectId: null }, 'local').comments).toBeNull();
   });
 });

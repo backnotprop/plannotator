@@ -234,12 +234,15 @@ export function reviewBoxCommentsHere(comments: ReviewBoxRequest['comments'], ki
   return work.changes !== 'branch' || work.branch === branch ? comments : null;
 }
 
-/** The branch and base a local review's words name (`reviewWorkOf`), and the page's comments it carries, if any. */
-export function reviewWorkHere(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, projectId: string | null | undefined, kind: ReviewKind) {
-  const work = reviewWorkOf(summary, box, changes, projectId);
-  if (projectId) return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, projectId, changes, work.branch) };
-  // To has no project yet (no agent running, none to start): nothing has moved the box off the work it was opened on,
-  // so its comments still show; they go once an agent there is chosen.
+/**
+ * The branch and base a local review's words name (`reviewWorkOf`), and the page's comments it carries, if any.
+ * `to`: To's project, or null while To is empty (no live agent chosen, none to start). An empty To has not moved the
+ * box off the work it was opened on, so its comments still show (nothing can be sent until an agent is chosen). A To
+ * whose project has no id (a folder the Inbox has not seen yet) is not that work: it carries none.
+ */
+export function reviewWorkHere(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, to: { projectId: string | null } | null, kind: ReviewKind) {
+  const work = reviewWorkOf(summary, box, changes, to?.projectId);
+  if (to) return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, to.projectId, changes, work.branch) };
   const own = box?.branch?.projectId ?? box?.project ?? null;
   return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, own, changes, reviewWorkOf(null, box, changes, own).branch) };
 }
