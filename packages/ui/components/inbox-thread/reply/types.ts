@@ -177,12 +177,14 @@ export interface ReplyBoxRecipients {
 /**
  * Rename an agent where the person sees it: a row's ⋯ menu in "Who gets this reply" offers Rename…, and the row's name
  * becomes the host's own field in its place (the Inbox: the sidebar's agent name field, so the two renames are one).
- * Every agent row gets the ⋯ (never a start row). The box draws the ⋯, the menu and the row around the field; the
- * field, its save and its words are the host's.
+ * Every agent row the host `offers` gets the ⋯ (never a start row). The box draws the ⋯, the menu and the row around
+ * the field; the field, its save and its words are the host's.
  */
 export interface RecipientRename {
   /** The field, drawn in the row's name's place. Called on each render: return an element of a stable component. */
   field: (props: RecipientRenameFieldProps) => ReactNode;
+  /** Whether a row can be renamed here (false: no ⋯ on it). Absent: every agent row can. */
+  offers?: (row: RecipientRow) => boolean;
 }
 
 export interface RecipientRenameFieldProps {

@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { MachineView } from './api';
 import { createInboxAgentFacesFile } from '../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../server/inbox-agent-faces';
 
@@ -117,7 +118,7 @@ const settle = async () => {
   for (let i = 0; i < 6; i++) await act(async () => await new Promise((done) => setTimeout(done, 0)));
 };
 
-async function render(phone = false) {
+async function render(phone = false, machine: MachineView | null = null) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -125,7 +126,7 @@ async function render(phone = false) {
     root!.render(
       <div className="pn-inbox">
         <AgentsSection machines={machinesModel([])} rows={[]} machineId={null} agentId={null} page="inbox" closed={false} onToggle={() => {}} labelId="l" bodyId="b" header={() => null} onAgentFilter={() => {}} onMessageAgent={() => {}} onAddAgent={() => {}} pick={(go) => go} phone={phone} onRename={async () => true} />
-        <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />
+        <ThreadPane thread={THREAD} machine={machine} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />
       </div>,
     ),
   );
@@ -203,6 +204,19 @@ test.skipIf(!hasDom)('⋯ → Rename… → Enter: the name shows at once in the
   expect(authorLabels()).toContain('Harbor rollback');
   expect(sidebarName('ses_pi')).toBe('Harbor rollback');
   expect(document.activeElement).toBe(row('ses_pi').querySelector('[data-recipient-more]'));
+  // Then the other row picked alone: the list closes with the ⋯ that had focus, and focus is back in the reply's words.
+  await act(async () => row('ses_claude').querySelector<HTMLElement>('.ib-rpick-name')!.click());
+  await settle();
+  expect(document.querySelector('[data-recipient-list]')).toBeNull();
+  expect(document.activeElement).toBe(host!.querySelector('.ib-rbox textarea'));
+});
+
+test.skipIf(!hasDom)("a linked computer's thread: a row whose agent the agents' list knows has its ⋯; one it does not list (an ended agent) has none, so its name is never kept on this computer", async () => {
+  setInboxAgents([{ agents: [agent('ses_claude', 'claude-code')], total: 1, ended_today: 0 }]);
+  await render(false, { id: 'mch_laptop', name: 'Laptop', self: false, state: 'online', since: '2026-11-02T09:00:00.000Z', reason: null, version: '0.29.5', address: null, both_ways: true, waiting: 0, marks: ['agent-name'] });
+  expect(row('ses_claude').querySelector('[data-recipient-more]')).not.toBeNull();
+  expect(row('ses_pi')).not.toBeNull();
+  expect(row('ses_pi').querySelector('[data-recipient-more]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Escape cancels the field and leaves the list open; an empty name gives a renamed agent its own name back; Remove is where it was, after the ⋯', async () => {
@@ -240,6 +254,8 @@ test.skipIf(!hasDom)('a phone: each agent row of the sheet has its ⋯; Rename�
   expect(sheetRow().querySelector('[data-recipient-more]')!.getAttribute('aria-label')).toBe('Pi options');
   await rename('ses_pi');
   expect(sheetRow().getAttribute('data-recipient-rename')).toBe('ses_pi');
+  // Still the list's option, as the row it stands in for.
+  expect(sheetRow().getAttribute('role')).toBe('option');
   expect(field()!.value).toBe('Pi');
   await type('Quill drafts');
   await key('Enter');

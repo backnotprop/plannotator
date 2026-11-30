@@ -10,6 +10,7 @@
 import type { RecipientRow, ReplyBoxRecipients, SessionLabels } from '../types';
 import { RECIPIENTS_MAX, toggleRecipient } from './recipientRules';
 import { ReplyRecipientControl, type RecipientParts } from './ReplyRecipientControl';
+import { renameOffers } from './useRowRename';
 import type { RecipientWords } from './words';
 
 const NO_LABELS: SessionLabels = {};
@@ -19,7 +20,7 @@ const NO_FOLDER = () => '';
 function onlyRecipient({ rows, chosen, onTagAnother, onRemove, rename }: Pick<ReplyBoxRecipients, 'rows' | 'chosen' | 'onTagAnother' | 'onRemove' | 'rename'>): RecipientRow | null {
   const row = rows.length === 1 ? rows[0]! : null;
   if (!row || chosen.length !== 1 || chosen[0]!.session !== row.session) return null;
-  if (onTagAnother || (onRemove && row.removable) || (rename && !row.start)) return null;
+  if (onTagAnother || (onRemove && row.removable) || renameOffers(rename, row)) return null;
   return row;
 }
 

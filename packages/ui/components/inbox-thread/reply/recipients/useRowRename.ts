@@ -20,6 +20,11 @@ export interface RowRename {
   field: (row: RecipientRow, name: string) => ReactNode;
 }
 
+/** A row gets the ⋯: the host renames (`rename`), it is an agent's row (never a start row), and the host offers it. */
+export function renameOffers(rename: RecipientRename | undefined, row: RecipientRow): boolean {
+  return !!rename && !row.start && (rename.offers?.(row) ?? true);
+}
+
 export function useRowRename(rename: RecipientRename | undefined, open: boolean, doc: () => Document | null): RowRename {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);

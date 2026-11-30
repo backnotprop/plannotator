@@ -12,7 +12,7 @@
  */
 import { useState } from 'react';
 import type { InboxAgent } from '@plannotator/core/inbox-types';
-import type { RecipientRename, RecipientRenameFieldProps } from '@plannotator/ui/components/inbox-thread/reply';
+import type { RecipientRename, RecipientRenameFieldProps, RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import { agentNamesNow, givenName } from '../agents/agentNames';
 import { agentOwnName } from '../agents/model';
 import { saveAgentName } from '../agents/saveAgentName';
@@ -60,8 +60,16 @@ function RecipientNameField({ row, name, done, onToast, announce }: RecipientRen
   );
 }
 
-/** The box's `rename`, or undefined where the thread's machine keeps no names. */
+/**
+ * The box's `rename`, or undefined where the thread's machine keeps no names. On a linked machine's thread only a row
+ * whose agent the agents' list knows is offered: the name goes to the machine that list says runs it (agentFaces.ts
+ * `machineOfAgent`). An agent it does not list (an ended one) would be named by its bare session on this machine, where
+ * its own machine never reads it, so its row has no ⋯, as the sidebar offers no Rename… for an agent it does not list.
+ */
 export function recipientRename({ machine, onToast, announce }: RecipientRenameHost): RecipientRename | undefined {
   if (machine && !(machine.marks ?? []).includes('agent-name')) return undefined;
-  return { field: (props) => <RecipientNameField {...props} onToast={onToast} announce={announce} /> };
+  return {
+    field: (props) => <RecipientNameField {...props} onToast={onToast} announce={announce} />,
+    ...(machine ? { offers: (row: RecipientRow) => agentOfSession(row.session) !== null } : {}),
+  };
 }

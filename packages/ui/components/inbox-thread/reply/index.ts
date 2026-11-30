@@ -97,7 +97,7 @@ export { RECIPIENT_QUIET, recipientNames, type RecipientName } from './recipient
 export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from './recipients/recipientRules';
 export { labelOf, shortLabel } from './recipients/sessionLabel';
 export { quietWord, recipientWords, type RecipientWords } from './recipients/words';
-export { useRowRename, type RowRename } from './recipients/useRowRename';
+export { renameOffers, useRowRename, type RowRename } from './recipients/useRowRename';
 
 // The controller and its engines. Its hook (useReplyComposer.tsx) resolves by its own path.
 export { ANSWERED_IN_REPLY_LINE, InboxApiError, readJson } from './apiError';

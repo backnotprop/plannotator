@@ -41,7 +41,8 @@ import { isTextCut, Tip } from '../../Tip';
 import { markRecipientList } from './recipientListMark';
 import { RecipientRowName } from './RecipientRowName';
 import { RecipientRowMenu } from './RecipientRowMenu';
-import { useRowRename } from './useRowRename';
+import { useListFocusBack } from './useListFocusBack';
+import { renameOffers, useRowRename } from './useRowRename';
 import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
@@ -479,6 +480,7 @@ export function ReplyRecipient({
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
   const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
   const holdsEscape = renames.holdsEscape;
+  useListFocusBack(listOpen, pillRef);
 
   // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
   // hears it, unless a row's ⋯ menu or its rename field is open: Escape closes that first.
@@ -526,10 +528,12 @@ export function ReplyRecipient({
         const on = chosenIds.includes(row.session);
         const { title, agent, added } = named.get(row.session)!;
         const quiet = quietWord(row.state, w);
-        // Rename… (`rename`): the name's place holds the host's field; a press in it is the field's, not the list's.
-        const renaming = !row.start && renames.renaming === row.session;
+        // Rename… (`rename`): the name's place holds the host's field; a press in it is the field's, not the list's, and
+        // a paste in it is the field's, not the reply's (whose paste attaches the files it carries).
+        const offers = renameOffers(rename, row);
+        const renaming = offers && renames.renaming === row.session;
         const field = renaming ? (
-          <div className="ib-rpick-field" data-recipient-rename={row.session} onMouseDown={(event) => event.stopPropagation()}>
+          <div className="ib-rpick-field" data-recipient-rename={row.session} onMouseDown={(event) => event.stopPropagation()} onPaste={(event) => event.stopPropagation()}>
             <span className="ib-atile">
               <Mark host={row.host} agent={row.session} />
             </span>
@@ -538,7 +542,7 @@ export function ReplyRecipient({
         ) : null;
         // Its ⋯, before Remove: Remove stays beside the circle.
         const dots =
-          rename && !row.start && !renaming ? (
+          offers && !renaming ? (
             <RecipientRowMenu
               session={row.session}
               name={nameOf(row)}

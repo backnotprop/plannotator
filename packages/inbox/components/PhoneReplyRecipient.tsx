@@ -14,7 +14,7 @@
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
 import { useCallback, useState } from 'react';
-import { REPLY_BOX_WORDS, useRowRename, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
@@ -62,7 +62,7 @@ export function PhoneReplyRecipient({
   onTagAnother?: () => void;
   /** Remove a row's agent from the thread (a row with `removable`): its row swipes left over "Remove". */
   onRemove?: (row: RecipientRow) => void;
-  /** Rename… (thread/recipientRename.tsx): each agent row's ⋯, always shown, opens it; the row's name becomes the field. */
+  /** Rename… (thread/recipientRename.tsx): each agent row it offers has a ⋯, always shown; the row's name becomes the field. */
   rename?: RecipientRename;
   /** The thread's pane: the sheet is drawn in it. */
   section: HTMLElement | null;
@@ -137,10 +137,12 @@ export function PhoneReplyRecipient({
             }
             const title = titleOf(row);
             const named = names.get(row.session) ?? { name: title ?? row.label, added: null, detail: undefined };
-            if (renames.renaming === row.session) {
-              // Rename…: the sidebar's agent name field in the title's place (thread/recipientRename.tsx).
+            const offers = renameOffers(rename, row);
+            if (offers && renames.renaming === row.session) {
+              // Rename…: the sidebar's agent name field in the title's place (thread/recipientRename.tsx). Still the
+              // list's option, chosen or not, as the row it stands in for; a paste in the field is the field's, not the reply's.
               return (
-                <div key={row.session} className="ib-sheet-row" data-recipient-row={row.session} data-recipient-rename={row.session}>
+                <div key={row.session} className="ib-sheet-row" role="option" aria-selected={on} data-recipient-row={row.session} data-recipient-rename={row.session} onPaste={(event) => event.stopPropagation()}>
                   <span className="ib-sheet-mark">
                     <HostMark host={row.host} agent={row.session} />
                   </span>
@@ -182,7 +184,7 @@ export function PhoneReplyRecipient({
                 attrs={{ 'data-recipient-row': row.session }}
                 onClick={() => onOnly(row)}
                 end={
-                  rename ? (
+                  offers ? (
                     <>
                       <RecipientRowMenu
                         session={row.session}

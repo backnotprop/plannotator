@@ -8,7 +8,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { HostMarkProps, RecipientRow, ReplyBoxRecipients } from '../types';
 
@@ -180,6 +180,67 @@ test.skipIf(!hasDom)("`rename`: each agent row's ⋯ (never a start row's) offer
   root = null;
   // One row and nothing else to pick but a rename: a list, not words.
   expect(mount({ rows: [ADA], chosen: [ADA], rename }).chip()!.tagName).toBe('BUTTON');
+});
+
+/** A reply box's field with the chip leading it, its list state held as a host holds it. */
+function FieldWithChip({ rename, onPaste }: { rename: ReplyBoxRecipients['rename']; onPaste: () => void }) {
+  const [open, setOpen] = useState(true);
+  const [to, setTo] = useState<readonly string[]>(['ses_ada']);
+  const rows = [ADA, { ...BOB, removable: true }];
+  return (
+    <div data-composer-field="" onPaste={onPaste}>
+      <ReplyBoxRecipientControl phone={false} recipients={{ rows, chosen: rows.filter((r) => to.includes(r.session)), open, onOpen: setOpen, onChange: setTo, onRemove: () => {}, rename }} />
+      <textarea data-words="" />
+    </div>
+  );
+}
+
+test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename) puts focus back in the reply's words; a paste in the rename field is not the reply's; focus moved elsewhere stays", async () => {
+  const pastes: number[] = [];
+  const rename = { field: ({ row, done }: { row: RecipientRow; done: (refocus: boolean) => void }) => <input data-host-field={row.session} onKeyDown={(event) => event.key === 'Enter' && done(true)} /> };
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const outside = document.createElement('button');
+  document.body.appendChild(outside);
+  root = createRoot(host);
+  act(() => root!.render(<FieldWithChip rename={rename} onPaste={() => pastes.push(1)} />));
+  const words = host.querySelector('textarea')!;
+  await pressMore('ses_bob');
+  await act(async () => document.querySelector<HTMLElement>('[data-recipient-menu="ses_bob"] [role="menuitem"]')!.click());
+  const input = document.querySelector<HTMLInputElement>('[data-host-field="ses_bob"]')!;
+  await act(async () => input.dispatchEvent(new Event('paste', { bubbles: true, cancelable: true })));
+  expect(pastes).toEqual([]);
+  // Enter saves: focus on the row's ⋯, then the other row picked alone closes the list (and the ⋯ with it).
+  await act(async () => {
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  expect(document.activeElement?.getAttribute('data-recipient-more')).toBe('ses_bob');
+  await act(async () => document.querySelector<HTMLElement>('[data-recipient-row="ses_ada"] .ib-rpick-name')!.click());
+  expect(document.querySelector('[data-recipient-list]')).toBeNull();
+  expect(document.activeElement).toBe(words);
+  // Open again, Tab to a row's Remove, then a press outside that takes focus: focus stays where it went.
+  await act(async () => host!.querySelector<HTMLElement>('[data-recipient]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-recipient-remove="ses_bob"]')!.focus());
+  await act(async () => {
+    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    outside.focus();
+  });
+  expect(document.querySelector('[data-recipient-list]')).toBeNull();
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
+
+test.skipIf(!hasDom)("`rename.offers`: a row it does not offer has no ⋯; the rows it offers keep theirs; a one-row list it does not offer is words", () => {
+  const rename = { field: () => <input />, offers: (row: RecipientRow) => row.session !== 'ses_bob' };
+  mount({ rows: [ADA, BOB], chosen: [ADA], open: true, rename });
+  expect(document.querySelector('[data-recipient-row="ses_ada"] [data-recipient-more]')).not.toBeNull();
+  expect(document.querySelector('[data-recipient-row="ses_bob"] [data-recipient-more]')).toBeNull();
+  act(() => root!.unmount());
+  host!.remove();
+  root = null;
+  expect(mount({ rows: [BOB], chosen: [BOB], rename }).chip()!.tagName).toBe('SPAN');
 });
 
 /** What a screen reader reads of `el`: its text, leaving out what is `aria-hidden`. */
