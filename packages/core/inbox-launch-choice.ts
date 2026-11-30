@@ -305,3 +305,7 @@ export function launchChoiceLine(choice: InboxLaunchChoice | null | undefined, s
   if (!choice?.model && !choice?.effort && !choice?.primary_agent) return null;
   return [choice.model ? shortModel(choice.model) : null, choice.effort ?? null, choice.primary_agent ?? null].filter(Boolean).join(" · ");
 }
+
+// Orca as a place new agents start (inbox-orca.ts), through this subpath: core 0.25.37 is published, and a new
+// subpath would need a core release (packages/ui smoke:package).
+export * from "./inbox-orca";

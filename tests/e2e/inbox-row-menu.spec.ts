@@ -191,12 +191,14 @@ test('Mark read from the menu reads the row in place with its toast; the list’
   await expect(page.locator('[data-section-id="quiet"]')).toBeVisible();
 });
 
-test('Archive from the menu shows the row archived in place with the Archived toast, out at the tidy; dark look', async () => {
+test('Archive from the menu takes the row out of the list at once with the Archived toast, and Undo puts it back in its slot; dark look', async () => {
   const { page, threads } = world;
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   const row = rowButton(page, threads.release);
   await expect(row).toBeVisible();
+  const listed = () => page.locator('.ib-lbody [data-thread-id]').evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => el.getAttribute('data-thread-id')));
+  const before = await listed();
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
   await shot(page, '04-menu-dark.png');
@@ -204,11 +206,16 @@ test('Archive from the menu shows the row archived in place with the Archived to
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Archived');
   await expect(toast).toContainText('Release notes drafted');
-  // Archived in place, faded, until the list settles (R7); the list's title tidies it away.
-  await expect(page.locator(`.ib-lbody [data-row="${threads.release}"]`)).toHaveAttribute('data-archived', '');
-  await page.locator('[data-list-refresh]').click();
+  // The row leaves at once (the owner, 2026-11-29): no faded row, no tidy needed; the others keep their order.
   await expect(rowButton(page, threads.release)).toHaveCount(0);
+  await expect(page.locator('.ib-lbody [data-row][data-archived]')).toHaveCount(0);
+  expect(await listed()).toEqual(before.filter((id) => id !== threads.release));
   await shot(page, '05-archived-dark.png');
+  // Undo: back between the same neighbours, nothing opened.
+  await toast.locator('[data-toast-undo]').click();
+  await expect(rowButton(page, threads.release)).toBeVisible();
+  await expect.poll(listed).toEqual(before);
+  expect(page.url()).not.toContain('thread=');
   // The search row's menu in dark, opened on the row at its right edge.
   await rowButton(page, threads.search).click({ button: 'right', position: { x: 1000, y: 10 } });
   await expect(menu(page)).toBeVisible();

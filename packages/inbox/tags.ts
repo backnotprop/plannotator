@@ -11,11 +11,15 @@
  * "Claude Code (plannotator)" in another one, and a number after those when
  * two would still read the same.
  */
-import { INBOX_AGENT_LABELS, INBOX_ANTIGRAVITY_HOST, INBOX_HOST_NAMES, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
+import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
 import { shortLabel } from './sessionLabels';
 import { deliveryLine, handedItem, uncertainItem, waitInputs, type DeliveryLine, type RecipientConnection } from './deliveryLine';
+
+/** An agent's name and a list of names in words are in ui with the recipient chip (inbox-thread/reply/recipients/agentNames.ts). */
+export { agentName, namesList };
 
 /** The longest session label an `@` token carries, in characters; a longer one is cut in the middle. */
 export const TAG_LABEL_MAX = 40;
@@ -62,22 +66,6 @@ type FarTaggableModel = TaggableModel & { machine?: { id: string; name: string }
 function computerOf(model: FarTaggableModel, session: FarTaggable): string | null {
   if (!model.machine) return null;
   return session.machine ? (session.machine_name ?? null) : model.machine.name;
-}
-
-/** The person's name for an agent: an MCP agent's own name, else its host's, else "An agent". */
-export function agentName(host: string | null | undefined, name?: string | null): string {
-  // An agent that named itself by its host's id ("gemini") reads by its product's name ("Gemini CLI").
-  if (name) return knownAgentLabel(name) ?? name;
-  // Own keys only: a host string like "constructor" is its own name, never Object's.
-  if (host) return Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : (knownAgentLabel(host) ?? host);
-  return 'An agent';
-}
-
-/** The product name of a known agent id in any case ("gemini" → "Gemini CLI"), else null. */
-function knownAgentLabel(id: string): string | null {
-  const key = id.toLowerCase();
-  if (Object.hasOwn(INBOX_AGENT_LABELS, key)) return INBOX_AGENT_LABELS[key as keyof typeof INBOX_AGENT_LABELS] ?? null;
-  return null;
 }
 
 function stateWords(session: TaggableSession, time: (iso: string) => string, computer: string | null = null): string {
@@ -303,7 +291,6 @@ export function tagName(tag: Pick<InboxTag, 'host' | 'name' | 'session' | 'label
   return name;
 }
 
-/** "Pi", "Pi and Codex", "Pi, Codex and OpenCode". */
 /**
  * The names on the reply box's one line: all of them up to three, else the first two and how many more ("Pi, Codex
  * and 10 more"). Every tag is a chip in the box itself; the line stays one line on a phone however many are tagged.
@@ -311,11 +298,6 @@ export function tagName(tag: Pick<InboxTag, 'host' | 'name' | 'session' | 'label
 export function shortNamesList(names: readonly string[]): string {
   if (names.length <= 3) return namesList(names);
   return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
-}
-
-export function namesList(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 /** One recipient's line under a sent reply (Lines variant). */

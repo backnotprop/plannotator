@@ -74,8 +74,19 @@ test('the reply box loads no voice code: it comes only through the voice entry a
   const box = graph(join(INBOX, 'components/reply/ReplyBox.tsx'));
   const reached = VOICE.filter((file) => box.has(join(ROOT, file))).map((file) => box.get(join(ROOT, file))!.map(rel).join(' -> '));
   expect(reached).toEqual([]);
-  // The walk is real: the box's own field is in its graph.
-  expect(box.has(join(INBOX, 'parts/ReplyTextField.tsx'))).toBe(true);
+  // The walk is real: the box's own field (ui's, drawn by ui's box) and the Inbox's parts are in its graph.
+  expect(box.has(join(PACKAGES, 'ui/components/inbox-thread/field/ReplyTextField.tsx'))).toBe(true);
+  expect(box.has(join(INBOX, 'compose/ComposeFiles.tsx'))).toBe(true);
+});
+
+test("ui's reply box reaches no Inbox file: a host other than the Inbox loads none of its code", () => {
+  const box = graph(join(PACKAGES, 'ui/components/inbox-thread/reply/ReplyBox.tsx'));
+  const inbox = [...box.keys()].filter((file) => file.startsWith(`${INBOX}/`)).map((file) => box.get(file)!.map(rel).join(' -> '));
+  expect(inbox).toEqual([]);
+  // The walk is real: the box's field, its recipient chip and its row are in its graph.
+  for (const part of ['field/ReplyTextField.tsx', 'reply/recipients/ReplyBoxRecipients.tsx', 'reply/ReplyRow.tsx']) {
+    expect(box.has(join(PACKAGES, 'ui/components/inbox-thread', part))).toBe(true);
+  }
 });
 
 test('the voice entry is where the recorder comes from', () => {
