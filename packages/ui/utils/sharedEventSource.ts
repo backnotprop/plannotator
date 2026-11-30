@@ -40,7 +40,16 @@
  * stands in: it opens its own stream and relays it like a leader, until the
  * leader is heard again; then it steps down and asks for fresh first frames.
  * The lock is never stolen: a stolen leader would go on relaying when it
- * wakes. Each tab holds at most one connection per URL.
+ * wakes. The stand-in lock can be granted late: a tab that heard a relayer
+ * meanwhile lets it go. If the stand-in is suspended too (no answer for
+ * 2 × SILENT_MS and the role refused), a tab opens its own stream and relays
+ * it to no one, until a relayer is heard again. Each tab holds at most one
+ * connection per URL.
+ *
+ * Each relayed connection has an id, announced (`open`) before its frames.
+ * A follower takes frames of the connection it last heard announced only, so
+ * the frames a woken leader had queued, which the stand-in already relayed,
+ * are not applied twice.
  */
 
 /** Lock and channel name prefix; the URL follows. Locks and channels are per origin. */
@@ -102,8 +111,9 @@ type Role = 'leader' | 'deputy';
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 type Wire =
-  | { v: 1; kind: 'frame'; type: string; data: string; lastEventId: string; from?: Role }
-  | { v: 1; kind: 'error'; from?: Role }
+  | { v: 1; kind: 'open'; conn: string; from: Role }
+  | { v: 1; kind: 'frame'; type: string; data: string; lastEventId: string; conn: string; from: Role }
+  | { v: 1; kind: 'error'; conn: string; from: Role }
   | { v: 1; kind: 'join'; types: string[] }
   | { v: 1; kind: 'ping' }
   | { v: 1; kind: 'pong'; from: Role };
@@ -117,6 +127,13 @@ function browserEnv(): SharedEventSourceEnv {
     channel,
     open: (url) => new EventSource(url) as unknown as EventSourceLike,
   };
+}
+
+let connCount = 0;
+/** An id for one relayed connection, unique across the origin's tabs. */
+function newConnId(): string {
+  connCount += 1;
+  return `${Math.random().toString(36).slice(2, 10)}-${connCount}`;
 }
 
 function messageEvent(type: string, data: string, lastEventId: string): MessageEvent {
@@ -146,10 +163,18 @@ export class SharedEventSource implements EventSourceLike {
   private stopPinging: (() => void) | null = null;
   private leading = false;
   private deputy = false;
+  /** A follower that heard no relayer and could not stand in: its own stream, relayed to no one. */
+  private ownStream = false;
   private closed = false;
   private rejoin = false;
   /** When the oldest ping no one has answered went out; null when the relaying tab was heard since. */
   private unansweredSince: number | null = null;
+  /** When a relaying tab was last heard, and how many times: a stand-in granted late checks it. */
+  private lastHeardAt: number;
+  private heard = 0;
+  /** The id of this tab's relayed connection, and the one a follower takes frames from. */
+  private conn = '';
+  private following: string | null = null;
   private readonly name: string;
   private readonly clock: ClockLike;
 
@@ -158,6 +183,7 @@ export class SharedEventSource implements EventSourceLike {
     this.env = env;
     this.name = SHARED_EVENT_SOURCE_PREFIX + url;
     this.clock = env.clock ?? realClock;
+    this.lastHeardAt = this.clock.now();
     if (!env.locks || !env.channel) {
       this.openSource();
       return;
@@ -224,6 +250,7 @@ export class SharedEventSource implements EventSourceLike {
   private lead(): Promise<void> {
     if (this.closed) return Promise.resolve();
     this.stopDeputy?.();
+    this.ownStream = false;
     this.leading = true;
     this.openSource();
     return new Promise<void>((resolve) => {
@@ -254,7 +281,7 @@ export class SharedEventSource implements EventSourceLike {
   private ping(): void {
     if (this.closed || this.leading || !this.channel) return;
     const now = this.clock.now();
-    if (!this.deputy && this.unansweredSince !== null && now - this.unansweredSince >= SILENT_MS) {
+    if (!this.deputy && !this.ownStream && this.unansweredSince !== null && now - this.unansweredSince >= SILENT_MS) {
       this.unansweredSince = null;
       this.standIn();
     }
@@ -262,15 +289,26 @@ export class SharedEventSource implements EventSourceLike {
     this.post({ v: 1, kind: 'ping' });
   }
 
-  /** Relay the stream while the leader is silent, if no other follower already does. */
+  /**
+   * Relay the stream while the leader is silent, if no other follower already
+   * does. The lock can be granted later than asked: if a relaying tab was
+   * heard meanwhile, it is let go at once. Refused while nothing has been
+   * heard for 2 × SILENT_MS (the stand-in is suspended too), this tab opens a
+   * stream of its own and relays it to no one.
+   */
   private standIn(): void {
     const locks = this.env.locks;
     if (!locks) return;
+    const heardBefore = this.heard;
     try {
       locks
         .request(`${this.name}:deputy`, { ifAvailable: true }, (lock) => {
-          // Another follower stands in already: it answers the next ping.
-          if (lock === null || this.closed || this.leading || !this.channel) return Promise.resolve();
+          if (this.closed || this.leading || !this.channel || this.heard !== heardBefore) return Promise.resolve();
+          if (lock === null) {
+            if (this.clock.now() - this.lastHeardAt >= 2 * SILENT_MS) this.openOwn();
+            return Promise.resolve();
+          }
+          this.ownStream = false;
           this.deputy = true;
           this.openSource();
           return new Promise<void>((resolve) => {
@@ -291,7 +329,21 @@ export class SharedEventSource implements EventSourceLike {
   /** The leader is back: stop relaying and have it connect again, so every tab gets fresh first frames. */
   private stepDown(): void {
     this.stopDeputy?.();
-    this.unansweredSince = null;
+    this.following = null;
+    if (this.wantsFrames()) this.post({ v: 1, kind: 'join', types: [...this.types] });
+  }
+
+  /** No relayer to hear and none to become: this tab's own stream, relayed to no one. */
+  private openOwn(): void {
+    this.ownStream = true;
+    this.following = null;
+    this.openSource();
+  }
+
+  /** A relaying tab is heard again: back to following it, with fresh first frames. */
+  private leaveOwn(): void {
+    this.ownStream = false;
+    this.closeSource();
     if (this.wantsFrames()) this.post({ v: 1, kind: 'join', types: [...this.types] });
   }
 
@@ -300,11 +352,18 @@ export class SharedEventSource implements EventSourceLike {
     const source = this.env.open(this.url);
     this.source = source;
     this.attached.clear();
+    const from = this.role();
+    if (from) {
+      // Announced before any of its frames: followers take frames of this connection only.
+      this.conn = newConnId();
+      this.post({ v: 1, kind: 'open', conn: this.conn, from });
+    }
+    const conn = this.conn;
     source.onmessage = (event) => this.fromSource('message', event);
     source.onerror = () => {
       if (this.source !== source) return;
-      const from = this.role();
-      if (from) this.post({ v: 1, kind: 'error', from });
+      const role = this.role();
+      if (role) this.post({ v: 1, kind: 'error', conn, from: role });
       this.deliverError();
     };
     for (const type of this.types) this.attach(type);
@@ -332,8 +391,8 @@ export class SharedEventSource implements EventSourceLike {
     const data = typeof event.data === 'string' ? event.data : String(event.data);
     const lastEventId = event.lastEventId ?? '';
     const from = this.role();
-    // A tab alone (refused the lock) does not relay: other tabs have their leader.
-    if (from) this.post({ v: 1, kind: 'frame', type, data, lastEventId, from });
+    // A tab alone (refused the lock, or on its own stream) does not relay: other tabs have their leader.
+    if (from) this.post({ v: 1, kind: 'frame', type, data, lastEventId, conn: this.conn, from });
     this.deliver(type, data, lastEventId);
   }
 
@@ -356,13 +415,28 @@ export class SharedEventSource implements EventSourceLike {
     }
     // A leader hears only its own stream: anything else is an old leader's last frame, or a deputy's.
     if (this.leading) return;
-    const fromLeader = (value as { from?: unknown }).from !== 'deputy';
+    // A relaying tab is alive (an answer, an announcement or a frame, stale or not).
+    this.heard++;
+    this.lastHeardAt = this.clock.now();
+    this.unansweredSince = null;
+    const from = (value as { from?: unknown }).from;
     if (this.deputy) {
       // Relaying its own stream; the leader is back once it is heard.
-      if (fromLeader) this.stepDown();
+      if (from !== 'deputy') this.stepDown();
       return;
     }
-    this.unansweredSince = null;
+    if (this.ownStream) {
+      this.leaveOwn();
+      return;
+    }
+    const conn = (value as { conn?: unknown }).conn;
+    if (value.kind === 'open') {
+      if (typeof conn === 'string') this.following = conn;
+      return;
+    }
+    // Only the connection last announced: a woken leader's queued frames, or
+    // a stand-in's after the leader is back, were delivered already.
+    if (typeof conn !== 'string' || conn !== this.following) return;
     if (value.kind === 'error') this.deliverError();
     else if (value.kind === 'frame' && typeof value.type === 'string' && typeof value.data === 'string') {
       this.deliver(value.type, value.data, typeof value.lastEventId === 'string' ? value.lastEventId : '');

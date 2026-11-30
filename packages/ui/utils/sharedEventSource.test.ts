@@ -14,7 +14,8 @@ class FakeSource implements EventSourceLike {
   onerror: ((event: Event) => void) | null = null;
   closed = false;
   private named = new Map<string, Array<(event: MessageEvent) => void>>();
-  constructor(readonly url: string) {}
+  /** A frozen tab's frames wait in its queue and run when it thaws, as the browser's do. */
+  constructor(readonly url: string, private readonly tab?: { frozen: boolean; held: Array<() => void> }) {}
   addEventListener(type: string, listener: (event: MessageEvent) => void): void {
     this.named.set(type, [...(this.named.get(type) ?? []), listener]);
   }
@@ -24,8 +25,12 @@ class FakeSource implements EventSourceLike {
   emit(data: string, type = "message"): void {
     if (this.closed) throw new Error("frame on a closed source");
     const event = { type, data, lastEventId: "" } as MessageEvent;
-    if (type === "message") this.onmessage?.(event);
-    for (const listener of this.named.get(type) ?? []) listener(event);
+    const dispatch = () => {
+      if (type === "message") this.onmessage?.(event);
+      for (const listener of this.named.get(type) ?? []) listener(event);
+    };
+    if (this.tab?.frozen) this.tab.held.push(dispatch);
+    else dispatch();
   }
   fail(): void {
     this.onerror?.({ type: "error" } as Event);
@@ -82,10 +87,27 @@ function origin() {
     }
     now = end;
   };
+  const late = { on: false, waiting: [] as Array<() => void> };
+  const grantLate = async () => {
+    for (const run of late.waiting.splice(0)) run();
+    await flush();
+  };
   const locks = {
     request(name: string, options: { signal?: AbortSignal; ifAvailable?: boolean }, callback: (lock: unknown) => Promise<unknown>) {
       if (options.ifAvailable && (held.has(name) || (queues.get(name)?.length ?? 0) > 0)) {
         return callback(null);
+      }
+      if (options.ifAvailable && late.on) {
+        // Granted, but later than asked (the page was busy): the test says when.
+        return new Promise<unknown>((resolve, reject) => {
+          late.waiting.push(() => {
+            held.add(name);
+            void callback({ name }).then(resolve, reject).finally(() => {
+              held.delete(name);
+              grant(name);
+            });
+          });
+        });
       }
       return new Promise<unknown>((resolve, reject) => {
         const entry = {
@@ -143,19 +165,23 @@ function origin() {
           }
         : null,
       open: (url) => {
-        const source = new FakeSource(url);
+        const source = new FakeSource(url, me);
         sources.push(source);
         return source;
       },
     };
   };
   const live = () => sources.filter((source) => !source.closed);
+  /** Wake a frozen tab: what queued while it slept runs in order, one task at a time. */
   const thaw = async (t: Tab) => {
     t.frozen = false;
-    for (const deliver of t.held.splice(0)) deliver();
+    for (const deliver of t.held.splice(0)) {
+      deliver();
+      await flush();
+    }
     await flush();
   };
-  return { tab, sources, live, advance, thaw };
+  return { tab, sources, live, advance, thaw, late, grantLate };
 }
 
 const flush = async () => {
@@ -372,6 +398,103 @@ describe("SharedEventSource (#4218)", () => {
     await flush();
     expect(gotB).toEqual(["while-frozen", "after-wake"]);
     expect(gotC).toEqual(["while-frozen", "after-wake"]);
+  });
+
+  test("a woken leader's queued frames are not applied a second time", async () => {
+    const o = origin();
+    const frozen: Tab = { frozen: false, held: [] };
+    const a = new SharedEventSource("/api/agents/jobs/stream", o.tab(true, { tab: frozen }));
+    const b = new SharedEventSource("/api/agents/jobs/stream", o.tab());
+    const c = new SharedEventSource("/api/agents/jobs/stream", o.tab());
+    listen(a);
+    const gotB = listen(b);
+    const gotC = listen(c);
+    await flush();
+    await flush();
+    const leaderStream = o.live()[0]!;
+
+    frozen.frozen = true;
+    // The server goes on sending; the frozen tab's frame waits in its queue.
+    leaderStream.emit("log-1");
+    await o.advance(25_000);
+    const standIn = o.live().find((source) => source !== leaderStream)!;
+    // The stand-in's own connection brings the same event.
+    standIn.emit("log-1");
+    await flush();
+    expect(gotB).toEqual(["log-1"]);
+    expect(gotC).toEqual(["log-1"]);
+
+    await o.thaw(frozen);
+    await flush();
+    expect(gotB).toEqual(["log-1"]);
+    expect(gotC).toEqual(["log-1"]);
+    expect(o.live()).toHaveLength(1);
+    o.live()[0]!.emit("log-2");
+    await flush();
+    expect(gotB).toEqual(["log-1", "log-2"]);
+    expect(gotC).toEqual(["log-1", "log-2"]);
+  });
+
+  test("a stand-in suspended too: after 30 s with the role refused, a tab opens its own stream and relays it to no one", async () => {
+    const o = origin();
+    const leaderTab: Tab = { frozen: false, held: [] };
+    const standInTab: Tab = { frozen: false, held: [] };
+    const a = new SharedEventSource("/api/external-annotations/stream", o.tab(true, { tab: leaderTab }));
+    const b = new SharedEventSource("/api/external-annotations/stream", o.tab(true, { tab: standInTab }));
+    listen(a);
+    listen(b);
+    await flush();
+    await flush();
+    leaderTab.frozen = true;
+    await o.advance(25_000);
+    expect(o.live()).toHaveLength(2);
+
+    // b stands in and is suspended in turn; c opens now and hears no one.
+    standInTab.frozen = true;
+    const c = new SharedEventSource("/api/external-annotations/stream", o.tab());
+    const gotC = listen(c);
+    await flush();
+    await o.advance(20_000);
+    expect(o.live()).toHaveLength(2);
+    await o.advance(20_000);
+    expect(o.live()).toHaveLength(3);
+    const own = o.live()[2]!;
+    own.emit("x");
+    await flush();
+    expect(gotC).toEqual(["x"]);
+
+    // The leader wakes: c drops its own stream and follows again, each frame once.
+    await o.thaw(leaderTab);
+    await flush();
+    expect(own.closed).toBe(true);
+    await o.thaw(standInTab);
+    await flush();
+    expect(o.live()).toHaveLength(1);
+    o.live()[0]!.emit("y");
+    await flush();
+    expect(gotC).toEqual(["x", "y"]);
+  });
+
+  test("a stand-in role granted after the leader answered is let go at once", async () => {
+    const o = origin();
+    const frozen: Tab = { frozen: false, held: [] };
+    const a = new SharedEventSource("/api/external-annotations/stream", o.tab(true, { tab: frozen }));
+    const b = new SharedEventSource("/api/external-annotations/stream", o.tab());
+    listen(a);
+    const gotB = listen(b);
+    await flush();
+    await flush();
+    o.late.on = true;
+    frozen.frozen = true;
+    await o.advance(25_000);
+    expect(o.late.waiting).toHaveLength(1);
+
+    await o.thaw(frozen);
+    await o.grantLate();
+    expect(o.live()).toHaveLength(1);
+    o.live()[0]!.emit("x");
+    await flush();
+    expect(gotB).toEqual(["x"]);
   });
 
   test("a stand-in that becomes the leader keeps one connection", async () => {

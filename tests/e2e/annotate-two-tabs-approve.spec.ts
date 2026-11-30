@@ -137,19 +137,23 @@ test('annotate gate open in two tabs: the second tab gets every external note, b
     const second = await context.newPage();
     const secondStreams = trackStreams(second);
     await second.goto(url);
-    const panel = second.locator('[data-annotation-panel]');
-    await expect(panel).toContainText('Harbor note one, before tab two');
+    // Each note once: a frame applied twice would show it twice.
+    const once = (page: Page, text: string) => expect(page.locator('[data-annotation-panel]').getByText(text)).toHaveCount(1);
+    await once(second, 'Harbor note one, before tab two');
 
     await note('Harbor note two, both tabs open');
-    await expect(panel).toContainText('Harbor note two, both tabs open');
-    await expect(first.locator('[data-annotation-panel]')).toContainText('Harbor note two, both tabs open');
+    await once(second, 'Harbor note two, both tabs open');
+    await once(first, 'Harbor note two, both tabs open');
     expect(secondStreams).toEqual([]);
 
     await first.close();
     // The second tab takes the streams over.
     await expect.poll(() => new Set(secondStreams).size).toBe(STREAM_PATHS.length);
     await note('Harbor note three, after tab one closed');
-    await expect(panel).toContainText('Harbor note three, after tab one closed');
+    await once(second, 'Harbor note three, after tab one closed');
+    await once(second, 'Harbor note one, before tab two');
+    await once(second, 'Harbor note two, both tabs open');
+    await expect(second.locator('[data-annotation-panel] [data-annotation-id]')).toHaveCount(3);
   } finally {
     await context.close();
     if (child && child.exitCode === null && child.signalCode === null) {
