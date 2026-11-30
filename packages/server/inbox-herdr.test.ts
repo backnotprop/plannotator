@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { startFakeHerdr, type FakeHerdr, type FakeHerdrOptions } from "../../tests/helpers/fake-herdr";
-import { createInboxHerdr, createInboxHerdrFor, herdrVersionTooOld, inboxHerdrInstalled, inboxHerdrLine, inboxHerdrSocketPath, inboxHerdrSpaceLabels } from "./inbox-herdr";
+import { createInboxHerdr, createInboxHerdrFor, herdrVersionTooOld, inboxHerdrInstalled, inboxHerdrLine, inboxHerdrSocketPath, inboxHerdrSpaceLabels, type InboxHerdrMine, type InboxHerdrOpened } from "./inbox-herdr";
 
 const fakes: FakeHerdr[] = [];
 afterEach(async () => {
@@ -18,11 +18,18 @@ async function setup(options: FakeHerdrOptions = {}) {
   const fake = await startFakeHerdr(options);
   fakes.push(fake);
   // Installed (its core app is there): a core that doesn't answer is then "not open", not "not on this computer".
-  const herdr = createInboxHerdr({ socketPath: fake.socketPath, installed: () => true, helloTimeoutMs: 300, callTimeoutMs: 300 });
+  const herdr = createInboxHerdr({ socketPath: fake.socketPath, installed: () => true, helloTimeoutMs: 300, callTimeoutMs: 300, runTimeoutMs: 300 });
   return { fake, herdr };
 }
 
-const START = { projectKey: "prj_harbor", folder: "/work/harbor", command: "cd '/work/harbor' && exec claude --session-id 1111", pathPrepend: ["/opt/agents/bin"] };
+const START = { launch: "lch_harbor1", projectKey: "prj_harbor", folder: "/work/harbor", command: "cd '/work/harbor' && exec claude --session-id 1111", pathPrepend: ["/opt/agents/bin"] };
+
+/** The launch record's terminal after a start that opened one. */
+const mineOf = (opened: InboxHerdrOpened, launch = START.launch): InboxHerdrMine => {
+  if (!opened.opened) throw new Error("not opened");
+  return { terminal: opened.terminal, launch, own: opened.own };
+};
+const kills = (fake: FakeHerdr) => fake.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params);
 
 describe("detecting Herdr", () => {
   test("a core that answers hello is open, with its version; nothing but hello is called", async () => {
@@ -57,12 +64,14 @@ describe("detecting Herdr", () => {
 describe("starting in Herdr", () => {
   test("one terminal.run: the command with the login PATH first, the folder, the project's own space, no parent, outliving one", async () => {
     const { fake, herdr } = await setup();
-    expect(await herdr.open(START)).toEqual({ opened: true, terminal: "t1" });
+    const opened = await herdr.open(START);
+    // What tells this terminal apart later: Herdr's core id, when it made it, its program's pid and what it ran.
+    expect(opened).toEqual({ opened: true, terminal: "t1", own: { core: fake.coreId(), created_ms: fake.terminals[0]!.created_ms, pid: fake.terminals[0]!.pid!, argv: expect.stringMatching(/^[0-9a-f]{16}$/) } });
     const run = fake.calls.find((call) => call.method === "terminal.run")!;
-    expect(run.params).toMatchObject({ cwd: "/work/harbor", no_parent: true, outlive_parent: true, keep: true, labels: inboxHerdrSpaceLabels("prj_harbor") });
+    expect(run.params).toMatchObject({ cwd: "/work/harbor", no_parent: true, outlive_parent: true, keep: true, labels: { ...inboxHerdrSpaceLabels("prj_harbor"), "plannotator.launch": START.launch } });
     expect(run.params.line).toBe(`PATH='/opt/agents/bin':"$PATH"; export PATH; ${START.command}`);
     // Never a tab label (that would pick the person's tab), never a name (names are unique: a second start would fail).
-    expect(Object.keys(run.params.labels as object)).toEqual(["herdr.space"]);
+    expect(Object.keys(run.params.labels as object).sort()).toEqual(["herdr.space", "plannotator.launch"]);
     expect(run.params.name).toBeUndefined();
   });
 
@@ -103,50 +112,142 @@ describe("starting in Herdr", () => {
     expect(await (await setup({ mode: "garble" })).herdr.here()).toMatchObject({ open: false });
   });
 
-  test("a run sent whose answer never comes may be running: `sent`, so the caller starts nothing beside it", async () => {
+  test("a run sent whose answer never comes, with no terminal of its own made: `sent`, so the caller starts nothing beside it", async () => {
     const { fake, herdr } = await setup({ hangOn: ["terminal.run"] });
     const began = Date.now();
     expect(await herdr.open(START)).toEqual({ opened: false, sent: true });
     expect(Date.now() - began).toBeLessThan(2_000);
-    expect(fake.calls.map((call) => call.method)).toEqual(["hello", "terminal.run"]);
+    // It looked for a terminal with the launch's label before saying so.
+    expect(fake.calls.map((call) => call.method)).toEqual(["hello", "terminal.run", "terminal.list"]);
+    expect(fake.calls[2]!.params).toEqual({ all: true, labels: { "plannotator.launch": START.launch } });
+  });
+
+  test("a slow first start (no answer in time, or Herdr's spawn timeout) that made its terminal: found by its label and recorded, so it can be stopped", async () => {
+    for (const runThen of ["hang", { kind: "spawn_failed", message: "the holder did not answer" }, { kind: "unavailable", message: "registry persistence timed out" }] as const) {
+      const { fake, herdr } = await setup({ runThen });
+      // Another launch's terminal and one of the person's own are never taken for it.
+      fake.personRun();
+      fake.personRun({ "plannotator.launch": "lch_other" });
+      const opened = await herdr.open(START);
+      expect(opened).toMatchObject({ opened: true, terminal: "t3", own: { core: fake.coreId(), created_ms: fake.terminals[2]!.created_ms } });
+      // Herdr was still starting it: no pid yet, so what it ran tells it apart instead.
+      expect(opened.opened && opened.own.pid).toBeUndefined();
+      expect(opened.opened && opened.own.argv).toMatch(/^[0-9a-f]{16}$/);
+    }
+  });
+
+  test("an error that proves nothing started (Herdr's own list): refused, nothing looked up; any other error may have started: never refused", async () => {
+    const proved = await setup({ refuse: { "terminal.run": { kind: "spawn_failed", message: "No such file or directory" } } });
+    expect(await proved.herdr.open(START)).toEqual({ opened: false, sent: false, refused: true });
+    expect(proved.fake.calls.some((call) => call.method === "terminal.list")).toBe(false);
+    const stopping = await setup({ refuse: { "terminal.run": { kind: "unavailable", message: "the core is stopping" } } });
+    expect(await stopping.herdr.open(START)).toEqual({ opened: false, sent: false, refused: true });
+    const unknown = await setup({ refuse: { "terminal.run": { kind: "something_new", message: "?" } } });
+    expect(await unknown.herdr.open(START)).toEqual({ opened: false, sent: true });
   });
 });
 
 describe("ended and Stop", () => {
   test("gone: live is false, finished or unknown to Herdr is true, no answer is null", async () => {
     const { fake, herdr } = await setup();
-    await herdr.open(START);
-    expect(await herdr.gone("t1")).toBe(false);
+    const mine = mineOf(await herdr.open(START));
+    expect(await herdr.gone(mine)).toBe(false);
     fake.finish("t1");
-    expect(await herdr.gone("t1")).toBe(true);
-    expect(await herdr.gone("t9")).toBe(true);
+    expect(await herdr.gone(mine)).toBe(true);
+    expect(await herdr.gone({ ...mine, terminal: "t9" })).toBe(true);
     const none = createInboxHerdr({ socketPath: "/tmp/no-herdr-here/core.sock", installed: () => true, callTimeoutMs: 300 });
-    expect(await none.gone("t1")).toBeNull();
+    expect(await none.gone(mine)).toBeNull();
   });
 
   test("kill ends its own terminal only; a missing terminal is gone, a refusal is refused, no core is no answer", async () => {
     const { fake, herdr } = await setup();
-    await herdr.open(START);
-    await herdr.open({ ...START, projectKey: "prj_fern" });
-    expect(await herdr.kill("t1")).toBe("closed");
+    const mine = mineOf(await herdr.open(START));
+    await herdr.open({ ...START, launch: "lch_fern1", projectKey: "prj_fern" });
+    expect(await herdr.kill(mine)).toBe("closed");
     expect(fake.terminals.map((each) => each.state)).toEqual(["finished", "live"]);
-    expect(fake.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params)).toEqual([{ terminal: "t1" }]);
-    expect(await herdr.kill("t9")).toBe("gone");
-    expect(await (await setup({ refuse: { "terminal.kill": "busy" } })).herdr.kill("t1")).toBe("refused");
-    expect(await createInboxHerdr({ socketPath: "/tmp/no-herdr-here/core.sock", installed: () => true, callTimeoutMs: 300 }).kill("t1")).toBe("no_answer");
+    expect(kills(fake)).toEqual([{ terminal: "t1" }]);
+    expect(await herdr.kill({ ...mine, terminal: "t9" })).toBe("gone");
+    const refusing = await setup({ refuse: { "terminal.kill": "busy" } });
+    expect(await refusing.herdr.kill(mineOf(await refusing.herdr.open(START)))).toBe("refused");
+    expect(await createInboxHerdr({ socketPath: "/tmp/no-herdr-here/core.sock", installed: () => true, callTimeoutMs: 300 }).kill(mine)).toBe("no_answer");
+  });
+
+  test("Herdr wiped (or moved machines) and counts from t1 again: the person's own terminal at the agent's old address is never ended, and isn't read as the agent", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    fake.reset();
+    const persons = fake.personRun();
+    expect(persons.address).toBe(mine.terminal);
+    expect(await herdr.gone(mine)).toBe(true);
+    expect(await herdr.kill(mine)).toBe("gone");
+    expect(kills(fake)).toEqual([]);
+    expect(persons.state).toBe("live");
+  });
+
+  test("another launch's terminal at that address, or one whose core is another, is not the agent's", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    expect(await herdr.kill({ ...mine, launch: "lch_someone_else" })).toBe("gone");
+    expect(await herdr.gone({ ...mine, own: { ...mine.own!, core: "core-elsewhere" } })).toBe(true);
+    expect(await herdr.kill({ ...mine, own: { ...mine.own!, core: "core-elsewhere" } })).toBe("gone");
+    expect(kills(fake)).toEqual([]);
+    expect(fake.terminals[0]!.state).toBe("live");
+  });
+
+  test("a kept terminal that came back as a new shell (after a reboot) is not the agent's: never ended, read as ended", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    fake.keepAsShell(mine.terminal);
+    expect(await herdr.gone(mine)).toBe(true);
+    expect(await herdr.kill(mine)).toBe("gone");
+    expect(kills(fake)).toEqual([]);
+    expect(fake.terminals[0]!.state).toBe("live");
+    // The same after a start Herdr hadn't finished when it answered (no pid then): what it ran tells them apart.
+    const slow = await setup({ runThen: "hang" });
+    const pending = mineOf(await slow.herdr.open(START));
+    slow.fake.keepAsShell(pending.terminal);
+    expect(await slow.herdr.kill(pending)).toBe("gone");
+    expect(kills(slow.fake)).toEqual([]);
+  });
+
+  test("a record from before the Inbox kept what tells its terminal apart is never ended blind, and nothing is asked", async () => {
+    const { fake, herdr } = await setup();
+    const { terminal } = mineOf(await herdr.open(START));
+    const before = fake.calls.length;
+    expect(await herdr.kill({ terminal, launch: START.launch })).toBe("gone");
+    expect(await herdr.gone({ terminal, launch: START.launch })).toBe(true);
+    expect(fake.calls.length).toBe(before);
+    expect(fake.terminals[0]!.state).toBe("live");
   });
 });
 
 describe("where the socket is", () => {
   test("Herdr's own rules: HC_SOCKET, XDG_RUNTIME_DIR, /run/user, else the state folder; the session from HC_SESSION", () => {
     const noRun = () => false;
-    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun)).toBe("/Users/ada/.local/state/herdr-core/default/default.sock");
-    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SESSION: "work" }, 501, noRun)).toBe("/Users/ada/.local/state/herdr-core/work/work.sock");
-    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SOCKET: "/tmp/x.sock" }, 501, noRun)).toBe("/tmp/x.sock");
-    expect(inboxHerdrSocketPath("linux", "/home/ada", { XDG_RUNTIME_DIR: "/run/user/1000" }, 1000, noRun)).toBe("/run/user/1000/herdr-core/default.sock");
-    expect(inboxHerdrSocketPath("linux", "/home/ada", {}, 1000, (path) => path === "/run/user/1000")).toBe("/run/user/1000/herdr-core/default.sock");
-    expect(inboxHerdrSocketPath("win32", "C:\\Users\\ada", {}, null, noRun)).toBeNull();
-    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SESSION: "../x" }, 501, noRun)).toBeNull();
+    const noConfig = () => null;
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun, noConfig)).toBe("/Users/ada/.local/state/herdr-core/default/default.sock");
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SESSION: "work" }, 501, noRun, noConfig)).toBe("/Users/ada/.local/state/herdr-core/work/work.sock");
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SOCKET: "/tmp/x.sock" }, 501, noRun, noConfig)).toBe("/tmp/x.sock");
+    expect(inboxHerdrSocketPath("linux", "/home/ada", { XDG_RUNTIME_DIR: "/run/user/1000" }, 1000, noRun, noConfig)).toBe("/run/user/1000/herdr-core/default.sock");
+    expect(inboxHerdrSocketPath("linux", "/home/ada", {}, 1000, (path) => path === "/run/user/1000", noConfig)).toBe("/run/user/1000/herdr-core/default.sock");
+    expect(inboxHerdrSocketPath("win32", "C:\\Users\\ada", {}, null, noRun, noConfig)).toBeNull();
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SESSION: "../x" }, 501, noRun, noConfig)).toBeNull();
+  });
+
+  test("the core's config.toml `socket`, read where the core reads it, after HC_SOCKET and before the runtime and state folders", () => {
+    const noRun = () => false;
+    const read: string[] = [];
+    const config = (text: string) => (path: string) => (read.push(path), text);
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun, config('detach_key = "ctrl+b"\nsocket = "/tmp/hc.sock"\n'))).toBe("/tmp/hc.sock");
+    expect(read).toEqual(["/Users/ada/.config/herdr-core/config.toml"]);
+    expect(inboxHerdrSocketPath("linux", "/home/ada", { XDG_CONFIG_HOME: "/home/ada/cfg", XDG_RUNTIME_DIR: "/run/user/1000" }, 1000, noRun, config('socket = "/srv/hc.sock"'))).toBe("/srv/hc.sock");
+    expect(read.at(-1)).toBe("/home/ada/cfg/herdr-core/config.toml");
+    // HC_SOCKET wins; a config without the key, or one that doesn't parse, is no config (the core does the same).
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", { HC_SOCKET: "/tmp/x.sock" }, 501, noRun, config('socket = "/tmp/hc.sock"'))).toBe("/tmp/x.sock");
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun, config('history_mb = 9'))).toBe("/Users/ada/.local/state/herdr-core/default/default.sock");
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun, config('socket = "unterminated'))).toBe("/Users/ada/.local/state/herdr-core/default/default.sock");
+    // A relative one is relative to the core's own folder: not one the Inbox can reach.
+    expect(inboxHerdrSocketPath("darwin", "/Users/ada", {}, 501, noRun, config('socket = "hc.sock"'))).toBeNull();
   });
 
   test("under test nothing reaches a real socket: bun test has none; a sandbox only its own stand-in, never HC_SOCKET", async () => {

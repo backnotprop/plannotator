@@ -45,8 +45,11 @@ export const inboxHerdrMayRunWords = (agent: string): string => `${agent} may st
 /** Try again on an agent in Herdr the Inbox may not have heard from since it started (Rex's). */
 export const INBOX_HERDR_MAY_RUN = "It may still be running in Herdr. Try again in a minute.";
 
-/** Stop, Open in Terminal, and a reply's restart of an agent in Herdr (Rex's words with Herdr's name). */
-export const INBOX_RUN_IN_HERDR_STOP = "Herdr didn't close its tab. Stop it in its tab there.";
+/**
+ * Stop, Open in Terminal, and a reply's restart of an agent in Herdr (Rex's words with Herdr's name). Herdr's Stop ends
+ * the program and leaves its tab (it shows that it ended), so a refused Stop says Herdr didn't stop it.
+ */
+export const INBOX_RUN_IN_HERDR_STOP = "Herdr didn't stop it. Stop it in its tab there.";
 export const INBOX_RUN_IN_HERDR_NO_ANSWER = "Herdr didn't answer. Stop it in its tab there.";
 export const INBOX_RUN_IN_HERDR_NO_TAB = "The Inbox doesn't know its tab in Herdr. Stop it in its tab there.";
 export const INBOX_RUN_IN_HERDR_OPEN = "This agent runs in Herdr. Open its tab there.";

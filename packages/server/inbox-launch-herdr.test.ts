@@ -22,6 +22,8 @@ import { createInboxHerdr } from "./inbox-herdr";
 import { createInboxLaunch } from "./inbox-launch";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
 
+const kills = (core: FakeHerdr) => core.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params);
+
 const restore: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const undo of restore.splice(0).reverse()) await undo();
@@ -54,7 +56,7 @@ async function setup(options: { startIn?: "inbox" | "herdr"; herdr?: FakeHerdrOp
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, startIn: options.startIn ?? "herdr" } }));
   const fakeCore: FakeHerdr | null = options.herdr === "none" ? null : await startFakeHerdr(options.herdr ?? {});
   if (fakeCore) restore.push(() => fakeCore.stop());
-  const herdr = createInboxHerdr({ socketPath: fakeCore?.socketPath ?? join(root, "no-core.sock"), installed: () => options.installed ?? true, helloTimeoutMs: 300, callTimeoutMs: 500 });
+  const herdr = createInboxHerdr({ socketPath: fakeCore?.socketPath ?? join(root, "no-core.sock"), installed: () => options.installed ?? true, helloTimeoutMs: 300, callTimeoutMs: 500, runTimeoutMs: 500 });
   const clock = { now: Date.parse("2026-11-30T09:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "harbor", root: folder });
@@ -152,24 +154,78 @@ describe("Start in Herdr", () => {
     expect(refusing.fake.calls).toContain("start Tidy");
   });
 
-  test("a run Herdr never answered: counted as started in Herdr (it may run), never started twice; Stop says the Inbox doesn't know its tab", async () => {
-    const { fake, send, post } = await setup({ herdr: { hangOn: ["terminal.run"] } });
+  test("a run Herdr never answered: counted as started in Herdr (it may run), never started twice, never \"Started in Herdr\"; Stop says the Inbox doesn't know its tab", async () => {
+    const { fake, send, post, launch } = await setup({ herdr: { hangOn: ["terminal.run"] } });
     const { root, id } = await send();
     expect(fake.calls).toEqual(["rexCommand new"]);
     expect(root.launch).toMatchObject({ session_ref: "session-r1", herdr: {} });
+    // No terminal known: the line keeps "Starting … in Herdr…", and never says it opened there.
+    expect((await launch.runOf(root.thread_id))?.herdr).toEqual({});
     await expect(post(id, "stop")).rejects.toMatchObject({ code: "launch_in_rex", message: INBOX_RUN_IN_HERDR_NO_TAB });
   });
 
-  test("Stop ends its own terminal in Herdr (never the host's stop, never another terminal); the line says stopped", async () => {
+  test("a slow first start that made its terminal without answering in time: found by its label, so Stop still ends it", async () => {
+    const { clock, fake, fakeCore, store, send, post, launch } = await setup({ herdr: { runThen: "hang" } });
+    const { root, id } = await send();
+    expect(fake.calls).toEqual(["rexCommand new"]);
+    expect(root.launch!.herdr).toMatchObject({ terminal: "t1", own: { created_ms: fakeCore!.terminals[0]!.created_ms } });
+    expect((await launch.runOf(root.thread_id))?.herdr).toMatchObject({ started: true, stops: true });
+    fake.poll("session-r1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    await post(id, "stop");
+    expect(kills(fakeCore!)).toEqual([{ terminal: "t1" }]);
+  });
+
+  test("Stop ends its own terminal in Herdr (never the host's stop, never another launch's terminal); the line says stopped", async () => {
+    const { clock, fake, fakeCore, store, send, post } = await setup();
+    const { root, id } = await send();
+    // Another terminal beside it, of the person's own.
+    const persons = fakeCore!.personRun();
+    fake.poll("session-r1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string; stopped_by_person?: boolean } };
+    expect(kills(fakeCore!)).toEqual([{ terminal: "t1" }]);
+    expect(fakeCore!.terminals[0]!.state).toBe("finished");
+    expect(persons.state).toBe("live");
+    expect(fake.calls.filter((call) => call.startsWith("stop "))).toEqual([]);
+    expect(stopped.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  });
+
+  test("Stop after Herdr counts from t1 again (wiped, or on another machine): the person's own terminal at that address is never ended; the run counts as ended", async () => {
+    const { clock, fake, fakeCore, store, send, post, ended } = await setup();
+    const { root, id } = await send();
+    fake.poll("session-r1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    fakeCore!.reset();
+    const persons = fakeCore!.personRun();
+    expect(persons.address).toBe(store.message(root.id)!.launch!.herdr!.terminal!);
+    const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string } };
+    expect(kills(fakeCore!)).toEqual([]);
+    expect(persons.state).toBe("live");
+    expect(ended).toEqual([]);
+    expect(stopped.run.state).toBe("stopped");
+  });
+
+  test("Stop after a reboot brought its kept terminal back as a new shell: that shell is never ended", async () => {
     const { clock, fake, fakeCore, store, send, post } = await setup();
     const { root, id } = await send();
     fake.poll("session-r1", true, clock.now);
     store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
-    const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string; stopped_by_person?: boolean } };
-    expect(fakeCore!.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params)).toEqual([{ terminal: "t1" }]);
-    expect(fakeCore!.terminals[0]!.state).toBe("finished");
-    expect(fake.calls.filter((call) => call.startsWith("stop "))).toEqual([]);
-    expect(stopped.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+    fakeCore!.keepAsShell("t1");
+    await post(id, "stop");
+    expect(kills(fakeCore!)).toEqual([]);
+    expect(fakeCore!.terminals[0]!.state).toBe("live");
+  });
+
+  test("a launch record without what tells its terminal apart (written before the Inbox kept it): Stop never ends the terminal at its address", async () => {
+    const { clock, fake, fakeCore, store, send, post } = await setup();
+    const { root, id } = await send();
+    store.settleLaunch(root.id, { to: root.to!, session_ref: "session-r1", herdr: { terminal: "t1" } });
+    fake.poll("session-r1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    await post(id, "stop");
+    expect(kills(fakeCore!)).toEqual([]);
+    expect(fakeCore!.terminals[0]!.state).toBe("live");
   });
 
   test("Herdr owns it: no attach command, and Open in Terminal answers with Herdr's words", async () => {
@@ -195,6 +251,24 @@ describe("Start in Herdr", () => {
     expect(fake.calls).not.toContain("resume session-r1");
     expect(String(runs()[1]!.params.line)).toContain("--session session-r1");
     expect(runs()[1]!.params.labels).toEqual(runs()[0]!.params.labels);
+    await until(() => store.message(root.id)!.launch!.herdr?.terminal === "t2");
+  });
+
+  test("a reply after Herdr gave the agent's old address to a terminal of the person's own: that terminal isn't read as the agent still running; it starts again and the person's terminal is left alone", async () => {
+    const { clock, fake, fakeCore, store, send, runs } = await setup();
+    const { root } = await send();
+    fake.poll("session-r1", false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session: "session-r1", name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer" }).message;
+    fake.ended("session-r1");
+    fakeCore!.reset();
+    const persons = fakeCore!.personRun();
+    // Soon after this Inbox started: only Herdr's word that its terminal ended lets it start again now.
+    store.sendReply(answer.id, { words: "One more thing.", idempotency_key: "reply-1" });
+    await until(() => runs().length === 2);
+    expect(String(runs()[1]!.params.line)).toContain("--session session-r1");
+    expect(kills(fakeCore!)).toEqual([]);
+    expect(persons.state).toBe("live");
     await until(() => store.message(root.id)!.launch!.herdr?.terminal === "t2");
   });
 

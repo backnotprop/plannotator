@@ -1448,9 +1448,10 @@ export interface InboxLaunchRecord {
   /**
    * Settings → Agents' "Start new agents in" said Herdr when it was made (fixed at Send): the agent runs in a terminal
    * of Herdr Core, shown as a tab of the Herdr app in a Plannotator space for its project, and Herdr owns its process.
-   * Empty until the start. `terminal`: Herdr's address for it (`t7`) once Herdr made it (Stop ends it). `unavailable`:
-   * Herdr Core didn't answer at the start; `missing`: Herdr is not on this computer; `refused`: Herdr said no (or is
-   * too old). Any of the three: it started in the background as usual.
+   * Empty until the start. `terminal`: Herdr's address for it (`t7`) once Herdr made it, with `own`, what tells that
+   * terminal from another one at the same address later (Stop ends it only while they match). `unavailable`: Herdr
+   * Core didn't answer at the start; `missing`: Herdr is not on this computer; `refused`: Herdr said no (or is too
+   * old). Any of the three: it started in the background as usual.
    */
   herdr?: InboxLaunchHerdr;
 }
@@ -1458,9 +1459,24 @@ export interface InboxLaunchRecord {
 /** `InboxLaunchRecord.herdr`. */
 export interface InboxLaunchHerdr {
   terminal?: string;
+  own?: InboxLaunchHerdrOwn;
   unavailable?: true;
   missing?: true;
   refused?: true;
+}
+
+/**
+ * `InboxLaunchHerdr.own`: Herdr's own facts on the terminal the Inbox made, from its answer to the start. Herdr reuses an
+ * address once its state is wiped or the disk moves to another machine, and a kept terminal whose program was lost comes
+ * back as a new shell at the same address: a terminal at that address is the agent's only while its `plannotator.launch`
+ * label names this launch and these match. `core`: the core's id (`hello`); `created_ms`: when Herdr made it; `pid`:
+ * its program's (absent while Herdr was still starting it); `argv`: a digest of what it ran.
+ */
+export interface InboxLaunchHerdrOwn {
+  core?: string;
+  created_ms: number;
+  pid?: number;
+  argv?: string;
 }
 
 /** The launch runs in a Herdr terminal (it asked for Herdr and Herdr made it, or may have): Herdr owns it, as Rex does. */

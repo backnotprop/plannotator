@@ -5520,16 +5520,18 @@ public struct InboxLaunchFrom: Codable, Hashable, Sendable {
 /// From `packages/core/inbox-types.ts`.
 public struct InboxLaunchHerdr: Codable, Hashable, Sendable {
   public var terminal: String?
+  public var own: InboxLaunchHerdrOwn?
   public var unavailable: Bool?
   public var missing: Bool?
   public var refused: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["terminal", "unavailable", "missing", "refused"]
+  static let knownKeys: Set<String> = ["terminal", "own", "unavailable", "missing", "refused"]
 
-  public init(terminal: String? = nil, unavailable: Bool? = nil, missing: Bool? = nil, refused: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(terminal: String? = nil, own: InboxLaunchHerdrOwn? = nil, unavailable: Bool? = nil, missing: Bool? = nil, refused: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.terminal = terminal
+    self.own = own
     self.unavailable = unavailable
     self.missing = missing
     self.refused = refused
@@ -5539,6 +5541,7 @@ public struct InboxLaunchHerdr: Codable, Hashable, Sendable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: WireKey.self)
     self.terminal = try c.decodeIfPresent(String.self, forKey: WireKey("terminal"))
+    self.own = try c.decodeIfPresent(InboxLaunchHerdrOwn.self, forKey: WireKey("own"))
     self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
     self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
     self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
@@ -5548,9 +5551,48 @@ public struct InboxLaunchHerdr: Codable, Hashable, Sendable {
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: WireKey.self)
     try c.encodeIfPresent(self.terminal, forKey: WireKey("terminal"))
+    try c.encodeIfPresent(self.own, forKey: WireKey("own"))
     try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
     try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
     try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+/// From `packages/core/inbox-types.ts`.
+public struct InboxLaunchHerdrOwn: Codable, Hashable, Sendable {
+  public var core: String?
+  public var createdMs: Int64
+  public var pid: Double?
+  public var argv: String?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["core", "created_ms", "pid", "argv"]
+
+  public init(core: String? = nil, createdMs: Int64, pid: Double? = nil, argv: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.core = core
+    self.createdMs = createdMs
+    self.pid = pid
+    self.argv = argv
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.core = try c.decodeIfPresent(String.self, forKey: WireKey("core"))
+    self.createdMs = try c.decode(Int64.self, forKey: WireKey("created_ms"))
+    self.pid = try c.decodeIfPresent(Double.self, forKey: WireKey("pid"))
+    self.argv = try c.decodeIfPresent(String.self, forKey: WireKey("argv"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.core, forKey: WireKey("core"))
+    try c.encode(self.createdMs, forKey: WireKey("created_ms"))
+    try c.encodeIfPresent(self.pid, forKey: WireKey("pid"))
+    try c.encodeIfPresent(self.argv, forKey: WireKey("argv"))
     try WireKey.write(unknownFields, to: &c)
   }
 }

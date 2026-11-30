@@ -80,9 +80,18 @@ test.skipIf(!hasDom)('working in Herdr: Stop only while the Inbox knows its term
   const working = { live: { busy: true, busySince: T0 + 2_000 }, seenLive: true } as Partial<InboxRunEvidence>;
   const known = render(serverRun({ started: true, stops: true }, working));
   expect(known.querySelector('[data-run-stop]')).not.toBeNull();
-  const unanswered = render(serverRun({ started: true }, working));
+  // The record's `herdr: {}` (the run never answered): the server gives no `started` and no `stops`.
+  const unanswered = render(serverRun({}, working));
   expect(lineOf(unanswered)).toContain('is working');
   expect(unanswered.querySelector('[data-run-stop]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a run Herdr never answered and that never connected: never "opened in Herdr" (there may be no tab)', () => {
+  const run = serverRun({}, { now: T0 + INBOX_RUN_START_GRACE_MS + 1_000 });
+  expect(run.state).toBe('failed');
+  const el = render(run);
+  expect(lineOf(el)).not.toContain(inboxHerdrNotConnectedWords('Claude Code'));
+  expect(el.querySelector('[data-run-herdr]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('opened in Herdr and never connected: it says so, never "didn\'t start", and offers no Open in Terminal', () => {

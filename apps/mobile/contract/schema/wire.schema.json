@@ -3724,6 +3724,9 @@
         "terminal": {
           "type": "string"
         },
+        "own": {
+          "$ref": "#/$defs/InboxLaunchHerdrOwn"
+        },
         "unavailable": {
           "type": "boolean",
           "const": true
@@ -3737,6 +3740,28 @@
           "const": true
         }
       },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxLaunchHerdrOwn": {
+      "type": "object",
+      "properties": {
+        "core": {
+          "type": "string"
+        },
+        "created_ms": {
+          "type": "integer"
+        },
+        "pid": {
+          "type": "number"
+        },
+        "argv": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "created_ms"
+      ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },

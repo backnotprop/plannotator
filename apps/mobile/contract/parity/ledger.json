@@ -24805,6 +24805,76 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdr-own",
+      "title": "field:InboxLaunchHerdr.own",
+      "surface": [
+        "field:InboxLaunchHerdr.own"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdrown-argv",
+      "title": "field:InboxLaunchHerdrOwn.argv",
+      "surface": [
+        "field:InboxLaunchHerdrOwn.argv"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdrown-core",
+      "title": "field:InboxLaunchHerdrOwn.core",
+      "surface": [
+        "field:InboxLaunchHerdrOwn.core"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdrown-created-ms",
+      "title": "field:InboxLaunchHerdrOwn.created_ms",
+      "surface": [
+        "field:InboxLaunchHerdrOwn.created_ms"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdrown-pid",
+      "title": "field:InboxLaunchHerdrOwn.pid",
+      "surface": [
+        "field:InboxLaunchHerdrOwn.pid"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
