@@ -236,7 +236,8 @@ test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Send to an
   const before = seen.length;
   await act(async () => document.querySelector<HTMLButtonElement>('[data-local-send]')!.click());
   expect(asked).toEqual([{ project: 'prj_plannotator', changes: 'uncommitted' }]);
-  expect(seen.length).toBe(before);
+  // It reads the kept comments again (another window may have sent them), and writes or starts nothing.
+  expect(seen.slice(before).map((r) => [r.method, r.url.split('?')[0]])).toEqual([['GET', '/api/inbox/reviews/local/comments']]);
   // A branch's diff asks for New review on that branch.
   await render(page({ local: { project: 'prj_spaces', branch: 'feat/spaces-share-link' }, onReviewLocal: (review) => asked.push(review) }));
   await settle();

@@ -402,7 +402,7 @@ import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, inboxPullUrlOf
 import { inboxThreadPullsSummary, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { readInboxReviewChanges } from "./inbox-review-changes";
 import { BranchDiffTooLarge, createInboxLocalWork, localBranchInPull } from "./inbox-local-work";
-import { createInboxLocalReviews, localReviewCommentsOf, localReviewKey, localReviewWorkOf } from "./inbox-local-review";
+import { createInboxLocalReviews, localReviewCommentsRoute } from "./inbox-local-review";
 import { createInboxLocalRefs, localFolderFormOk } from "./inbox-local-refs";
 import { createInboxBranchService } from "./inbox-branch-service";
 import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports";
@@ -7252,20 +7252,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // The person's comments on a piece of local work, with no thread and no agent (inbox-local-review.ts).
         if (comments) {
-          const body = req.method === "POST" ? ((await readBody(req)) as Record<string, unknown> | null) : null;
+          const write = req.method === "POST";
+          const body = write ? (((await readBody(req)) as Record<string, unknown> | null) ?? {}) : null;
           if (body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const asked = body ?? Object.fromEntries(url.searchParams);
-          const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null);
-          if (!work || !store.project(work.project) || (work.branch !== null && !inboxPullSafeBranch(work.branch))) return json({ error: "A project, which changes, and a branch only for a branch.", code: "validation_error" }, 400);
-          const key = localReviewKey(work.project, work.changes, work.branch);
-          if (!body) return json({ serverSession, comments: localReviews.read(key) });
-          try {
-            localReviews.write(key, localReviewCommentsOf(body.comments));
-          } catch (cause) {
-            if (cause instanceof InboxError) return json({ error: cause.message, code: cause.code }, 400);
-            throw cause;
-          }
-          return json({ serverSession, ok: true });
+          const answer = localReviewCommentsRoute(localReviews, body ?? Object.fromEntries(url.searchParams), write, (id) => !!store.project(id), inboxPullSafeBranch);
+          return json(answer.status === 200 ? { serverSession, ...answer.body } : answer.body, answer.status);
         }
         const projectId = url.searchParams.get("project");
         const project = store.project(projectId ?? "");

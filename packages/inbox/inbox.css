@@ -10845,8 +10845,6 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
   .ib-pr-bar[data-subject-off] [data-fit-subject] { visibility: hidden; }
   /* A row's local diff (LocalDiffPane.tsx): its work's name wraps to a second line, the rest of it in its title. */
   .ib-local-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
-  /* Its Review with an agent: the words on two short lines, so the name keeps its room at 320. */
-  .pn-inbox .ib-lp-bar .ib-pr-ext.ib-lp-review { line-height: 1.2; text-align: start; }
   /* "N more" and the group's words where the rows' names start (16px padding, the mark and its 10px). */
   .pn-inbox .ib-agmore.ib-local-more { width: calc(100% - 33px); margin-left: 33px; }
   .ib-local-none { padding: 0 16px 0 41px; font-size: var(--ib-fs-14, 14px); }

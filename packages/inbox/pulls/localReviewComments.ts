@@ -14,7 +14,7 @@ import type { CodeAnnotation } from '@plannotator/ui/types';
 import { captureAnchor, reanchorCodeAnnotations } from '@plannotator/ui/utils/codeAnnotationAnchor';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import { guideCommentSections } from '../attachments';
+import { GUIDE_GLOBAL_COMMENTS_HEADING, LINE_NUMBERS_NOTE, guideCommentSections } from '../attachments';
 import type { LocalOpen } from './localRoute';
 
 /** Which work: a project, New review's kind, and the branch for a branch's whole diff. */
@@ -32,14 +32,24 @@ export function localReviewWorkOf(open: LocalOpen): LocalReviewWork {
 
 const workQuery = (work: LocalReviewWork) => `project=${encodeURIComponent(work.project)}&changes=${work.changes}${work.branch ? `&branch=${encodeURIComponent(work.branch)}` : ''}`;
 
-export async function readLocalReviewComments(work: LocalReviewWork, signal?: AbortSignal): Promise<CodeAnnotation[]> {
-  const answer = await get<{ comments?: unknown }>(inboxUrl('/reviews/local/comments', workQuery(work)), signal);
-  return Array.isArray(answer.comments) ? (answer.comments as CodeAnnotation[]) : [];
+/** The comments kept for the work, and the revision a write on them names. */
+export interface LocalReviewKept {
+  comments: CodeAnnotation[];
+  rev: number;
 }
 
-/** Keeps the comments for the work, all of them (none: forgotten). */
-export function keepLocalReviewComments(work: LocalReviewWork, comments: readonly CodeAnnotation[]): Promise<unknown> {
-  return post(inboxUrl('/reviews/local/comments'), { project: work.project, changes: work.changes, ...(work.branch ? { branch: work.branch } : {}), comments });
+export async function readLocalReviewComments(work: LocalReviewWork, signal?: AbortSignal): Promise<LocalReviewKept> {
+  const answer = await get<{ comments?: unknown; rev?: unknown }>(inboxUrl('/reviews/local/comments', workQuery(work)), signal);
+  return { comments: Array.isArray(answer.comments) ? (answer.comments as CodeAnnotation[]) : [], rev: typeof answer.rev === 'number' ? answer.rev : 0 };
+}
+
+/**
+ * Keeps the comments for the work, all of them (none: forgotten), made on revision `rev`; answers the new one. Another
+ * window's write since: refused (`local_review_stale`), nothing written.
+ */
+export async function keepLocalReviewComments(work: LocalReviewWork, comments: readonly CodeAnnotation[], rev: number): Promise<{ rev: number }> {
+  const answer = await post<{ rev?: unknown }>(inboxUrl('/reviews/local/comments'), { project: work.project, changes: work.changes, ...(work.branch ? { branch: work.branch } : {}), rev, comments });
+  return { rev: typeof answer.rev === 'number' ? answer.rev : 0 };
 }
 
 /** A short stamp of a patch: a comment written on it says so (`anchorSnapshot`). */
@@ -73,9 +83,18 @@ export function localCommentHere(comment: CodeAnnotation, files: readonly DiffFi
 
 /**
  * What the agent receives after New review's own words: the person's comments in the shape a review's feedback has
- * (a heading, what the line numbers mean, then the review app's sections: global comments, then one per file).
+ * (a heading, a line saying what follows, then the review app's sections: global comments, then one per file). The
+ * line says only what is there, as the guide's feedback does: the global comments when there are some, the sections
+ * per file and what their line numbers mean when there are comments on lines.
  */
 export function localReviewFeedback(comments: readonly CodeAnnotation[]): string {
   if (comments.length === 0) return '';
-  return `# Feedback on these changes\n\nI already read the diff and left these comments, one section per file. Line numbers are the file's own: (new) the changed file, (old) the original.\n\n${guideCommentSections(comments)}`.trim();
+  const global = comments.some((c) => c.scope === 'general');
+  const onLines = comments.some((c) => c.scope !== 'general');
+  const intro = !global
+    ? `I left these comments on the diff, one section per file. ${LINE_NUMBERS_NOTE}`
+    : !onLines
+      ? `I left these comments on the changes as a whole, under "${GUIDE_GLOBAL_COMMENTS_HEADING}".`
+      : `I left these comments: first the ${GUIDE_GLOBAL_COMMENTS_HEADING.toLowerCase()}, on the changes as a whole, then the comments on the diff, one section per file. ${LINE_NUMBERS_NOTE}`;
+  return `# Feedback on these changes\n\n${intro}\n\n${guideCommentSections(comments)}`.trim();
 }

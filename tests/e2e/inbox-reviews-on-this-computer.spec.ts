@@ -452,7 +452,8 @@ test.describe('phone at 390', () => {
         // The facts on the page's first line (the long project's name first) stay inside the pane.
         await expect(pane.locator('[data-local-facts]')).toContainText(name);
         for (const right of facts) expect(right).toBeLessThanOrEqual(paneBox!.right + 0.5);
-        // The name has room to be read (one line, cut with "…", more than a few letters wide), and nothing overlaps.
+        // The name has room to be read (one line, cut with "…", more than a few letters wide), and nothing overlaps. The
+        // review page's one bar also holds the Comments button (as the PR page's), so at 320 the name is about 112 px.
         expect(title2!.width, `${width}`).toBeGreaterThan(100);
         expect(title2!.height).toBeLessThan(44);
         expect(back!.right).toBeLessThanOrEqual(title2!.left + 0.5);
@@ -460,11 +461,14 @@ test.describe('phone at 390', () => {
         expect(review!.right).toBeLessThanOrEqual(Math.min(bar!.right, paneBox!.right) + 0.5);
         expect(title2!.top).toBeGreaterThanOrEqual(bar!.top - 0.5);
         expect(title2!.bottom).toBeLessThanOrEqual(bar!.bottom + 0.5);
-        // Send to an agent: its words shown on two short lines, a 44 px target, the same name for a screen reader.
+        // Send to an agent: its words shown on two short lines (no glyph of its own), a 44 px target, the same name for
+        // a screen reader.
+        expect(review!.width).toBeGreaterThanOrEqual(44);
         expect(review!.height).toBeGreaterThanOrEqual(44);
         const sendButton = pane.locator('[data-local-send]');
         await expect(sendButton).toHaveAccessibleName('Send to an agent');
         expect((await sendButton.evaluate((el) => (el as HTMLElement).innerText)).replace(/\s+/g, ' ').trim()).toBe('Send to an agent');
+        await expect(sendButton.locator('svg')).toHaveCount(0);
       }
     } finally {
       await context.close();

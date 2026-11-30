@@ -5,7 +5,9 @@
  *  - the box not saying what it carries ("Your review: 2 comments"), or opening on another kind of work;
  *  - the comments missing from the agent's first message, or not after New review's own words;
  *  - the kept comments cleared though nothing went with a local review (the person switched to a walkthrough), or
- *    kept after they went.
+ *    kept after they went;
+ *  - the comments sent with, or cleared by, a review of other work: the person switched Changes in the box (they go
+ *    only with the work they were written on, and come back when the box is switched back).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -86,7 +88,7 @@ const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.q
 test.skipIf(!hasDom)('the comments ride with New review: said in the box, sent only on Start review, after its words', async () => {
   const started: StartThreadInput[] = [];
   let went = 0;
-  open({ project: 'prj_h', changes: 'last', comments: { count: 2, feedback: FEEDBACK, onSent: () => (went += 1) } }, started);
+  open({ project: 'prj_h', changes: 'last', comments: { work: { project: 'prj_h', changes: 'last', branch: null }, count: 2, feedback: FEEDBACK, onSent: () => (went += 1) } }, started);
   await settle();
   expect(el('[data-review-yours]').textContent).toBe('Your review: 2 comments');
   expect(el('[data-review-choice="last"]').closest('label')!.hasAttribute('data-on')).toBe(true);
@@ -106,10 +108,36 @@ test.skipIf(!hasDom)('the comments ride with New review: said in the box, sent o
   expect(went).toBe(1);
 });
 
+test.skipIf(!hasDom)('switched to other changes: the line goes and nothing rides along; switched back, it is there again', async () => {
+  const started: StartThreadInput[] = [];
+  let went = 0;
+  open({ project: 'prj_h', changes: 'last', comments: { work: { project: 'prj_h', changes: 'last', branch: null }, count: 2, feedback: FEEDBACK, onSent: () => (went += 1) } }, started);
+  await settle();
+  expect(el('[data-review-yours]').textContent).toBe('Your review: 2 comments');
+  for (const other of ['uncommitted', 'branch']) {
+    await act(async () => el(`[data-review-choice="${other}"]`).click());
+    await settle();
+    expect([other, document.querySelector('[data-review-yours]')]).toEqual([other, null]);
+  }
+  await act(async () => el('[data-review-choice="last"]').click());
+  await settle();
+  expect(el('[data-review-yours]').textContent).toBe('Your review: 2 comments');
+  // Started on the uncommitted changes: written on the last commit, they are neither sent nor cleared.
+  await act(async () => el('[data-review-choice="uncommitted"]').click());
+  await settle();
+  await act(async () => el('[data-compose-send]').click());
+  await settle();
+  expect(started).toHaveLength(1);
+  expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'uncommitted' });
+  expect(started[0]!.body).not.toContain('Half a metre');
+  expect(started[0]!.body).not.toContain('# Feedback on these changes');
+  expect(went).toBe(0);
+});
+
 test.skipIf(!hasDom)('switched to a walkthrough: the comments are not sent, and stay kept', async () => {
   const started: StartThreadInput[] = [];
   let went = 0;
-  open({ project: 'prj_h', comments: { count: 2, feedback: FEEDBACK, onSent: () => (went += 1) } }, started);
+  open({ project: 'prj_h', comments: { work: { project: 'prj_h', changes: 'uncommitted', branch: null }, count: 2, feedback: FEEDBACK, onSent: () => (went += 1) } }, started);
   await settle();
   await act(async () => el('[data-review-choice="walkthrough"]').click());
   await settle();

@@ -403,8 +403,6 @@ export function PullsPage(given: PullsPageProps) {
       phone={phone}
       stacked={!!props.stacked}
       onClose={closeLocal}
-      // A folder's whole work is no project's uncommitted changes nor a branch's diff: New review has no such work, so no button.
-      onReview={props.onReviewLocal && !localOpen.folder ? (opener) => props.onReviewLocal!(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project }, opener) : undefined}
     />
   ) : null;
   if (phone && open && model) {

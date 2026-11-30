@@ -8,6 +8,7 @@
  * read one after another), the comments as the PR page's sheet.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import { inboxLocalSameAsBase, inboxLocalWorkLabel, type InboxLocalDiffAnswer } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
@@ -19,14 +20,18 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { DiffControls, nextCollapseAll, type CollapseAllState } from '../components/DiffControls';
 import { REVIEW_FOLD_PANEL_BELOW } from '../components/ReviewPane';
-import { usePhoneCommentsSheet } from '../components/phoneCommentsSheet';
+import { holdBarAfterClose, usePhoneCommentsSheet } from '../components/phoneCommentsSheet';
 import { SidebarTrigger } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
+import { inOverlay } from '../shortcuts/guards';
 import { useSheetEscape } from '../shortcuts/useSheetEscape';
+import { onPageReturn, registerReloadFlush } from '../stalePage';
+import type { ReviewBoxComments } from '../compose/reviewBox';
 import { RailFilesHead } from './RailFilesHead';
 import { reviewFiles } from './reviewFiles';
 import { readLocalDiff } from './localWork';
-import { anchoredComment, keepLocalReviewComments, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments, readLocalReviewComments } from './localReviewComments';
+import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
+import { createLocalReviewKeeper, dropComments, notKeptWords, placedComments, putComment, type LocalCommentsChange } from './localReviewKeep';
 import type { LocalOpen } from './localRoute';
 
 const GuideReader = GuideReaderPart.Part;
@@ -41,7 +46,7 @@ export interface LocalReviewProps {
   phone: boolean;
   onClose: () => void;
   /** New review on this work with the comments attached; `onSent`: they went with a review. Absent: no button. */
-  onSend?: (comments: { count: number; feedback: string; onSent: () => void }, opener: HTMLElement) => void;
+  onSend?: (comments: ReviewBoxComments, opener: HTMLElement) => void;
 }
 
 export function LocalReview(props: LocalReviewProps) {
@@ -57,35 +62,60 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const work = useMemo(() => localReviewWorkOf(open), [open.project, open.branch, open.changes]); // eslint-disable-line react-hooks/exhaustive-deps
   const [diff, setDiff] = useState<InboxLocalDiffAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The kept comments, null until read; then placed on the diff read now (lines gone: marked, never dropped).
-  const [kept, setKept] = useState<CodeAnnotation[] | null>(null);
+  // The kept comments (localReviewKeep.ts): read, then placed on the diff read now (lines gone: marked, never dropped).
+  // A read that failed starts with none, and nothing is written over: the first write reads them first.
+  const keeper = useMemo(() => createLocalReviewKeeper(work), [work]);
+  const [read, setRead] = useState(false);
   const [comments, setComments] = useState<CodeAnnotation[]>([]);
   const [placed, setPlaced] = useState(false);
+  // A change the Inbox did not keep: said in the page, its words still on screen; tried again with the next one.
+  const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     readLocalDiff(work.project, work.branch, controller.signal, null, work.changes === 'last').then(setDiff, (cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'The diff could not be read.');
     });
-    // Comments that could not be read start empty; none is written over until the person writes one.
-    readLocalReviewComments(work, controller.signal).then(setKept, () => !controller.signal.aborted && setKept([]));
+    keeper.read(controller.signal).then(
+      () => setRead(true),
+      () => !controller.signal.aborted && setRead(true),
+    );
     return () => controller.abort();
-  }, [work]);
+  }, [work, keeper]);
   const rawPatch = diff?.patch ?? '';
   const { files, patch } = useMemo(() => reviewFiles(rawPatch), [rawPatch]);
   const stamp = useMemo(() => patchStamp(rawPatch), [rawPatch]);
-  useEffect(() => {
-    if (!diff || !kept || placed) return;
-    const next = placeLocalComments(kept, stamp, files);
-    setComments(next.comments);
-    setPlaced(true);
-    if (next.changed) void keepLocalReviewComments(work, next.comments).catch(() => {});
-  }, [diff, kept, placed, stamp, files, work]);
-  const write = (next: CodeAnnotation[]) => {
-    setComments(next);
-    void keepLocalReviewComments(work, next).catch(() => {});
-  };
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
+  const write = (change: LocalCommentsChange, removed = false): Promise<boolean> => {
+    const kept = keeper.change(change);
+    setComments(keeper.view());
+    setSaveError(null);
+    return kept.then(
+      (list) => (mounted.current && place(list), true),
+      (cause: unknown) => (mounted.current && (setComments(keeper.view()), setSaveError(notKeptWords(cause, removed))), false),
+    );
+  };
+  // A list read from the Inbox (first, or written by another window since) placed on this diff; what moved is told.
+  const place = (list: CodeAnnotation[]) => {
+    const next = placeLocalComments(list, stamp, files);
+    if (next.changed) void write(placedComments(next.comments));
+    else setComments(list);
+  };
+  useEffect(() => {
+    if (!diff || !read || placed) return;
+    place(keeper.view());
+    setPlaced(true);
+  }, [diff, read, placed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back to this window (another may have sent or changed them): read again, so a later write is made on that.
+  useEffect(() => {
+    if (!placed) return;
+    const again = () => void keeper.refresh().then((list) => mounted.current && (place(list), keeper.pending() || setSaveError(null)), (cause: unknown) => mounted.current && setSaveError(notKeptWords(cause, false)));
+    const off = onPageReturn(window, document, again);
+    window.addEventListener('focus', again);
+    return () => (off(), window.removeEventListener('focus', again));
+  }, [placed, keeper, stamp, files]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The stale page notice's Reload keeps what is pending first (with the running Inbox's session), or says it is not saved.
+  useEffect(() => registerReloadFlush(() => (keeper.pending() ? keeper.flush() : Promise.resolve(true))), [keeper]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scrollTarget, setScrollTarget] = useState<{ id: string; token: number } | null>(null);
@@ -102,21 +132,39 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const sheetCloseRef = useRef<HTMLButtonElement>(null);
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const closeComments = () => {
-    setSheet(false);
+    // At once: on a phone the button can take focus only once the page shows again (as PullReview); a double tap's
+    // second tap then lands on nothing under the sheet.
+    flushSync(() => setSheet(false));
     sheetButton.current?.focus({ preventScroll: true });
+    if (phone) holdBarAfterClose(sheetButton.current);
   };
   usePhoneCommentsSheet(phone && sheet, sheetCloseRef, closeComments);
   useSheetEscape(folded && sheet, closeComments);
+  // Tabbing out of the sheet closes it, so focus never lands unseen on what it covers (a click beside it does not).
+  const tabbing = useRef(false);
+  const sheetKeys = {
+    onKeyDown: (event: React.KeyboardEvent) => {
+      tabbing.current = event.key === 'Tab';
+    },
+    onKeyUp: () => {
+      tabbing.current = false;
+    },
+    onBlur: (event: React.FocusEvent<HTMLElement>) => {
+      const left = tabbing.current && event.relatedTarget instanceof Element && !event.currentTarget.contains(event.relatedTarget) && !inOverlay(event.relatedTarget);
+      tabbing.current = false;
+      if (left && folded) setSheet(false);
+    },
+  };
 
   const here = useMemo(() => comments.filter((c) => localCommentHere(c, files)), [comments, files]);
+  // Shown at once; not kept, it stays on screen and the page says so (the next change tries it again).
   const save = async (annotation: CodeAnnotation) => {
     const was = comments.find((c) => c.id === annotation.id);
-    const next = was ? { ...was, ...annotation } : anchoredComment(annotation, stamp, files);
-    write([...comments.filter((c) => c.id !== annotation.id), next]);
+    void write(putComment(was ? { ...was, ...annotation } : anchoredComment(annotation, stamp, files)));
     if (!was && !folded) setSheet(true);
     return true;
   };
-  const remove = (id: string) => write(comments.filter((c) => c.id !== id));
+  const remove = (id: string) => void write(dropComments([id]), true);
   const show = (id: string) => {
     setSelectedId(id);
     const comment = comments.find((c) => c.id === id);
@@ -156,18 +204,18 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
       )}
     </>
   );
+  // Read again first: another window may have sent them already, or changed them. What went leaves the list, and only
+  // that: a comment written since in another window stays.
   const send = (opener: HTMLElement) =>
-    onSend?.(
-      {
-        count: comments.length,
-        feedback: localReviewFeedback(comments),
-        onSent: () => {
-          void keepLocalReviewComments(work, []).catch(() => {});
-          if (mounted.current) setComments([]);
-        },
-      },
-      opener,
-    );
+    void keeper
+      .refresh()
+      .catch(() => keeper.view())
+      .then((list) => {
+        if (!mounted.current || !onSend) return;
+        const going = placeLocalComments(list, stamp, files).comments;
+        setComments(list);
+        onSend({ work, count: going.length, feedback: localReviewFeedback(going), onSent: () => void write(dropComments(going.map((c) => c.id)), true) }, opener);
+      });
 
   return (
     <section
@@ -217,6 +265,11 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
               {facts}
             </p>
           )}
+          {saveError && (
+            <div className="ib-error ib-gerror" role="alert" data-local-not-kept="">
+              {saveError}
+            </div>
+          )}
           {error ? (
             <div className="ib-error ib-gerror" role="alert" data-local-error="">
               {error}
@@ -235,7 +288,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
             </ReaderPart>
           )}
         </div>
-        <div className="ib-apanel ib-gpanel" id={sheetId} role={folded ? 'region' : undefined} aria-label={folded ? 'Comments' : undefined}>
+        <div className="ib-apanel ib-gpanel" id={sheetId} role={folded ? 'region' : undefined} aria-label={folded ? 'Comments' : undefined} {...sheetKeys}>
           {folded && (
             <div className="ib-sheet-h">
               <b>Comments</b>

@@ -108,10 +108,11 @@ async function open(browser: Browser, width: number, height: number, phone: bool
   return { page, close: () => context.close() };
 }
 
-/** Keeps comments for the work through the window's own route (same origin), as the page does. */
+/** Keeps comments for the work through the window's own route (same origin), as the page does: on the revision it read. */
 async function keep(page: Page, comments: object[]): Promise<void> {
   const ok = await page.evaluate(async ({ project, comments }) => {
-    const res = await fetch('/api/inbox/reviews/local/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, changes: 'uncommitted', comments }) });
+    const { rev } = (await (await fetch(`/api/inbox/reviews/local/comments?project=${project}&changes=uncommitted`)).json()) as { rev: number };
+    const res = await fetch('/api/inbox/reviews/local/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, changes: 'uncommitted', rev, comments }) });
     return res.ok;
   }, { project: harborId, comments });
   expect(ok).toBe(true);

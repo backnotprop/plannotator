@@ -24,10 +24,19 @@ export interface ReviewBoxRequest {
   changes?: InboxReviewChanges;
   /**
    * The person's own comments from the review page (pulls/LocalReview.tsx): shown as "Your review: N comments", sent in
-   * the first message after New review's words, only when the person presses Start review. `onSent`: they went.
+   * the first message after New review's words, only when the person presses Start review, and only while the box
+   * reviews the work they were written on (reviewBoxComments.ts). `onSent`: they went (or wait in the outbox).
    */
-  comments?: { count: number; feedback: string; onSent: () => void } | null;
+  comments?: ReviewBoxComments | null;
   ask?: 'picture_it';
+}
+
+/** The review page's comments as the box carries them: the work they are on, how many, the words they send. */
+export interface ReviewBoxComments {
+  work: { project: string; changes: InboxReviewChanges; branch: string | null };
+  count: number;
+  feedback: string;
+  onSent: () => void;
 }
 
 /** The New review box's line for the comments it carries: "Your review: 2 comments". */
@@ -210,4 +219,23 @@ export type ReviewSummary = InboxReviewChangesAnswer | null;
 export function reviewWorkOf(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, projectId: string | null | undefined): { branch: string | null; base: string | null } {
   if (summary) return { branch: summary.branch, base: summary.base };
   return { branch: changes === 'branch' && box?.branch && box.branch.projectId === projectId ? box.branch.name : null, base: null };
+}
+
+/**
+ * The review page's comments go only with the work they were written on. New review lets the person change what it
+ * reviews (Changes: Uncommitted, Last commit, Whole branch; To: an agent in another project): while the box's project,
+ * kind and branch are the page's, it carries them ("Your review: N comments", sent on Start review, cleared once
+ * sent); otherwise it carries none, and they stay kept for their own work. Switching back brings them back.
+ */
+export function reviewBoxCommentsHere(comments: ReviewBoxRequest['comments'], kind: ReviewKind, projectId: string | null | undefined, changes: InboxReviewChanges, branch: string | null): ReviewBoxComments | null {
+  if (!comments || kind !== 'local' || !projectId) return null;
+  const { work } = comments;
+  if (work.project !== projectId || work.changes !== changes) return null;
+  return work.changes !== 'branch' || work.branch === branch ? comments : null;
+}
+
+/** The branch and base a local review's words name (`reviewWorkOf`), and the page's comments it carries, if any. */
+export function reviewWorkHere(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, projectId: string | null | undefined, kind: ReviewKind) {
+  const work = reviewWorkOf(summary, box, changes, projectId);
+  return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, projectId, changes, work.branch) };
 }

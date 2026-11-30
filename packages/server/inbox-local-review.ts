@@ -12,7 +12,12 @@
  *
  * The newest `LOCAL_REVIEW_WORKS_MAX` works are kept, each at most `LOCAL_REVIEW_COMMENTS_MAX` comments and
  * `LOCAL_REVIEW_ENTRY_MAX_BYTES`. Written whole to a temp file, then renamed, 0600; a file that cannot be read is moved
- * aside, never written over. A write that fails keeps the comments in memory.
+ * aside, never written over. A write that does not reach the disk is refused (`write_failed`) and changes nothing, so
+ * the window never takes it for kept.
+ *
+ * Each work's list has a revision (`rev`, 0: none kept). A write names the revision it was made on; another window's
+ * write since (an edit, or a Send that cleared them) refuses it (`local_review_stale`), so a window never writes back
+ * comments that already went or changed: it reads the list again and makes its change on that.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,12 +61,17 @@ export function localReviewCommentsOf(value: unknown): Record<string, unknown>[]
   return value as Record<string, unknown>[];
 }
 
-type Entry = { comments: Record<string, unknown>[]; at: string };
+type Entry = { comments: Record<string, unknown>[]; at: string; rev: number };
 
-export function createInboxLocalReviews(dataDir: string, now: () => number = Date.now) {
+/** The person's words when a write did not reach the disk (the window's own, for a comment not kept). */
+const NOT_SAVED = "The comment was not saved.";
+
+export function createInboxLocalReviews(dataDir: string, now: () => number = Date.now, writeFile: typeof writeFileSync = writeFileSync) {
   const dir = inboxDir(dataDir);
   const file = join(dir, INBOX_LOCAL_REVIEWS_FILE);
   let works: Map<string, Entry> | null = null;
+  // The last revision given: a new one is always above it and above the clock, so one never comes back after a restart.
+  let issued = 0;
 
   const load = (): Map<string, Entry> => {
     if (works) return works;
@@ -72,7 +82,10 @@ export function createInboxLocalReviews(dataDir: string, now: () => number = Dat
       if (parsed?.v !== 1 || !parsed.works || typeof parsed.works !== "object") throw new Error("not a v1 file");
       for (const [key, value] of Object.entries(parsed.works)) {
         const entry = value as Partial<Entry> | null;
-        if (entry && Array.isArray(entry.comments) && typeof entry.at === "string") works.set(key, { comments: entry.comments, at: entry.at });
+        if (!entry || !Array.isArray(entry.comments) || typeof entry.at !== "string") continue;
+        const rev = typeof entry.rev === "number" && Number.isFinite(entry.rev) && entry.rev > 0 ? entry.rev : 1;
+        works.set(key, { comments: entry.comments, at: entry.at, rev });
+        issued = Math.max(issued, rev);
       }
     } catch {
       // Unreadable: moved aside, never written over.
@@ -89,27 +102,62 @@ export function createInboxLocalReviews(dataDir: string, now: () => number = Dat
     try {
       mkdirSync(dir, { recursive: true });
       const temp = `${file}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ v: 1, works: Object.fromEntries(map) })}\n`, { mode: 0o600 });
+      writeFile(temp, `${JSON.stringify({ v: 1, works: Object.fromEntries(map) })}\n`, { mode: 0o600 });
       renameSync(temp, file);
     } catch {
-      // A folder that can't be written: kept in memory for this run.
+      // A folder that can't be written: nothing changes, and the window is told.
+      throw new InboxError("write_failed", NOT_SAVED);
     }
   };
 
   return {
-    /** The comments kept for one piece of work, oldest first as they were written; none: an empty list. */
-    read(key: string): Record<string, unknown>[] {
-      return load().get(key)?.comments ?? [];
+    /** The comments kept for one piece of work, oldest first as they were written, and their revision; none: [] at 0. */
+    read(key: string): { comments: Record<string, unknown>[]; rev: number } {
+      const entry = load().get(key);
+      return { comments: entry?.comments ?? [], rev: entry?.rev ?? 0 };
     },
-    /** Keeps these comments for the work (none: its entry goes). The newest `LOCAL_REVIEW_WORKS_MAX` works stay. */
-    write(key: string, comments: Record<string, unknown>[]): void {
-      const map = load();
-      map.delete(key);
-      if (comments.length > 0) map.set(key, { comments, at: new Date(now()).toISOString() });
-      while (map.size > LOCAL_REVIEW_WORKS_MAX) map.delete(map.keys().next().value!);
-      save(map);
+    /**
+     * Keeps these comments for the work (none: its entry goes), made on revision `rev`; answers the new revision.
+     * Another revision now: `local_review_stale`, nothing written. The newest `LOCAL_REVIEW_WORKS_MAX` works stay.
+     */
+    write(key: string, comments: Record<string, unknown>[], rev: number): number {
+      const was = load();
+      if ((was.get(key)?.rev ?? 0) !== rev) throw new InboxError("local_review_stale", "Changed in another window.");
+      const next = new Map(was);
+      next.delete(key);
+      const made = Math.max(now(), issued + 1);
+      if (comments.length > 0) next.set(key, { comments, at: new Date(now()).toISOString(), rev: made });
+      while (next.size > LOCAL_REVIEW_WORKS_MAX) next.delete(next.keys().next().value!);
+      save(next);
+      works = next;
+      issued = made;
+      return comments.length > 0 ? made : 0;
     },
   };
 }
 
 export type InboxLocalReviews = ReturnType<typeof createInboxLocalReviews>;
+
+/**
+ * `GET/POST /api/inbox/reviews/local/comments` past the window-only guards (inbox.ts): which work, then its comments
+ * and revision, or a write made on a revision. `known(project)`: the project is the Inbox's; `safeBranch`: git takes it.
+ */
+export function localReviewCommentsRoute(
+  store: InboxLocalReviews,
+  asked: Record<string, unknown>,
+  write: boolean,
+  known: (project: string) => boolean,
+  safeBranch: (branch: string) => boolean,
+): { status: number; body: Record<string, unknown> } {
+  const work = localReviewWorkOf(asked.project, asked.changes, asked.branch ?? null);
+  if (!work || !known(work.project) || (work.branch !== null && !safeBranch(work.branch))) return { status: 400, body: { error: "A project, which changes, and a branch only for a branch.", code: "validation_error" } };
+  const key = localReviewKey(work.project, work.changes, work.branch);
+  if (!write) return { status: 200, body: store.read(key) };
+  if (typeof asked.rev !== "number") return { status: 400, body: { error: "rev: the revision the comments were read at.", code: "validation_error", field: "rev" } };
+  try {
+    return { status: 200, body: { ok: true, rev: store.write(key, localReviewCommentsOf(asked.comments), asked.rev) } };
+  } catch (cause) {
+    if (!(cause instanceof InboxError)) throw cause;
+    return { status: cause.code === "local_review_stale" ? 409 : cause.code === "write_failed" ? 500 : 400, body: { error: cause.message, code: cause.code } };
+  }
+}

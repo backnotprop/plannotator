@@ -551,7 +551,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     .join('\n\n');
 }
 
-const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
+export const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
 
 /**
  * The line under the heading. Without global comments it is as it always was;

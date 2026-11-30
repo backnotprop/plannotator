@@ -84,6 +84,23 @@ describe('comments on local work', () => {
     expect(yourReviewWords(1)).toBe('Your review: 1 comment');
   });
 
+  test("the line under the heading says only what follows: no per-file sections or line numbers for global comments alone", () => {
+    const global = { id: 'g1', type: 'comment', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0, side: 'new', text: 'Ship it after the tide table.', createdAt: 2 } as CodeAnnotation;
+    const intro = (comments: CodeAnnotation[]) => localReviewFeedback(comments).split('\n\n')[1]!;
+    const onlyGlobal = intro([global]);
+    expect(onlyGlobal).not.toContain('one section per file');
+    expect(onlyGlobal).not.toContain('Line numbers');
+    expect(onlyGlobal).toContain('"Global comments"');
+    const onlyLines = intro([lineComment('c1', 2, 'Half a metre.')]);
+    expect(onlyLines).toContain('one section per file');
+    expect(onlyLines).toContain('Line numbers');
+    expect(onlyLines).not.toContain('global');
+    const both = intro([global, lineComment('c1', 2, 'Half a metre.')]);
+    expect(both.indexOf('global comments')).toBeLessThan(both.indexOf('one section per file'));
+    // New review asks for a guided review of the work: the comments never say the person already read it all.
+    for (const line of [onlyGlobal, onlyLines, both]) expect(line).not.toContain('already read');
+  });
+
   test('the work an address names', () => {
     expect(localReviewWorkOf({ project: 'prj_harbor', branch: null })).toEqual({ project: 'prj_harbor', changes: 'uncommitted', branch: null });
     expect(localReviewWorkOf({ project: 'prj_harbor', branch: null, changes: 'last' })).toEqual({ project: 'prj_harbor', changes: 'last', branch: null });

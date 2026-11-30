@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { inboxPullStacks, type InboxPull, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { composeActions, type ComposeTarget } from './model';
 import { pullHandoffMessage, pullHandoffThreadName } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, unsentReview, type ReviewBoxPull } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
 
 const pull = (number: number, over: Partial<InboxPull> = {}): InboxPull =>
   ({
@@ -217,5 +217,29 @@ describe('Picture it from the review box', () => {
     expect(reviewBoxPullAsk('picture_it', 'x')).toEqual({ kind: 'picture_it', words: 'x' });
     expect(reviewBoxPullAsk(undefined, 'x')).toEqual({ kind: 'custom', words: 'x' });
     expect(reviewBoxPullAsk(undefined, '  ')).toEqual({ kind: 'guide' });
+  });
+});
+
+// The review page's comments ride only with the work they were written on: another project's agent in To, another
+// branch, another kind of changes, or a PR or walkthrough carries none (they stay kept for their own work).
+describe("the review page's comments in the box", () => {
+  const onBranch: ReviewBoxComments = { work: { project: 'prj_h', changes: 'branch', branch: 'charlie/berths' }, count: 2, feedback: 'x', onSent: () => {} };
+  test('only the same project, kind and branch', () => {
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'branch', 'charlie/berths')).toBe(onBranch);
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_fern', 'branch', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'branch', 'main')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'uncommitted', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'pr', 'prj_h', 'branch', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', null, 'branch', 'charlie/berths')).toBeNull();
+    // Uncommitted changes are the project's, whatever branch is checked out.
+    const uncommitted = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted' as const, branch: null } };
+    expect(reviewBoxCommentsHere(uncommitted, 'local', 'prj_h', 'uncommitted', 'main')).toBe(uncommitted);
+  });
+  test("a branch box: the branch the box reviews in To's project, before and after its summary is read", () => {
+    const box = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, box, 'branch', 'prj_h', 'local').comments).toBe(onBranch);
+    // To moved to an agent in another project: that project's checked-out branch is not this work.
+    expect(reviewWorkHere(null, box, 'branch', 'prj_fern', 'local').comments).toBeNull();
+    expect(reviewWorkHere({ git: true, files: 1, additions: 1, deletions: 0, branch: 'charlie/berths', base: 'main' }, box, 'branch', 'prj_h', 'local').comments).toBe(onBranch);
   });
 });
