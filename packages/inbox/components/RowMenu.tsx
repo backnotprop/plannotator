@@ -103,7 +103,7 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
   'priority-add': { label: 'Add to Priority', icon: 'toTop' },
   'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
-  rename: { label: 'Rename…', icon: 'pen' },
+  rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
   'copy-id': { label: 'Copy thread ID', icon: 'hash' },

@@ -677,9 +677,9 @@ export function ThreadMore(
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (
-                  <Menu.Item className="ib-pmi" label="Rename…" onClick={rename} data-thread-rename-item="">
+                  <Menu.Item className="ib-pmi" label="Rename thread…" onClick={rename} data-thread-rename-item="">
                     <Icon name="pen" size={15} />
-                    Rename…
+                    Rename thread…
                   </Menu.Item>
                 )}
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
