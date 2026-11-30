@@ -14,6 +14,9 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CARD_ACTION_ON, inboxCardAskBody, inboxCardMessageBody, inboxCardStartBody, inboxPullStacks, type InboxPull } from "@plannotator/core/inbox-types";
 import { pullHandoffMessage, shipMessage } from "@plannotator/core/inbox-pull-handoff";
 import { pullRiskAutoBody } from "./inbox-pull-risk-auto-start";
+import { inboxAgentFilesOf, openInboxAgentFile } from "./inbox-agent-files";
+import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
+import { inboxMarkupsDir } from "@plannotator/shared/inbox/markups";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { NEW_THREAD_FROM_MESSAGE_WORDS } from "@plannotator/core/inbox-reply-quote";
 import { createInboxAgentDoor } from "./inbox-agent-door";
@@ -247,6 +250,86 @@ describe("a cloud agent's files are the bytes it sent", () => {
       expect(await w.pictures(send(body!, key!).id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
     }
     expect(w.screenKept()).toBe(false);
+  });
+
+  /**
+   * A thread the person started: their own picture by a path in the project (captured on open, as the window's read
+   * does), a file they attached and a drawing they made. `listed` is what read_thread gives the cloud agent for that
+   * message in both forms; `fetched` what fetch_file answers (the bytes' sha256, or the refusal).
+   */
+  const personFiles = async () => {
+    const w = personWorld();
+    const markups = inboxMarkupsDir(w.store.dir);
+    mkdirSync(markups, { recursive: true });
+    const drawingBytes = Buffer.concat([PNG, Buffer.from("drawing")]);
+    const drawing = `${sha(drawingBytes)}.png`;
+    writeFileSync(join(markups, drawing), drawingBytes);
+    const attached = await recordInboxAttachments(w.store.dir, ["src/pay.ts"], { base: w.ledger.root, at: new Date().toISOString() });
+    const to = { host: "claude-code", session: "ses-local" };
+    const started = w.store.startPersonThread({ project_id: w.ledger.id, body: `Like this ![mine](src/mine.png), drawn on: ${join(markups, drawing)}`, to, idempotency_key: "k1", attachments: attached }).message;
+    expect((await w.pictures(started.id)).kept).toEqual(["src/mine.png"]);
+    const picture = w.store.message(started.id)!.inline_images![0]!;
+    type Read = { id: string; files?: { name: string }[]; inline_images?: { id: string }[] };
+    const of = (result: Result, id: string) => (result.structuredContent!.thread.messages as Read[]).find((m) => m.id === id)!;
+    const listed = async (id: string) => {
+      const thread = w.store.message(id)!.thread_id;
+      return {
+        files: (of(await w.call("read_thread", { thread_id: thread }), id).files ?? []).map((file) => file.name),
+        pictures: (of(await w.call("read_thread", { thread_id: thread, format: "full" }), id).inline_images ?? []).map((image) => image.id),
+      };
+    };
+    const fetched = async (file: string, id = started.id) => {
+      const result = await w.call("fetch_file", { message_id: id, file });
+      return w.error(result)?.split(":")[0] ?? (result.structuredContent!.sha256 as string);
+    };
+    return { ...w, to, started, picture, drawing, drawingBytes, attached: attached[0]!, of, listed, fetched };
+  };
+
+  test("read_thread gives a cloud agent no picture a person's message read from this disk; their attached file and drawing are listed", async () => {
+    const w = await personFiles();
+    const read = await w.call("read_thread", { thread_id: w.started.thread_id });
+    expect((w.of(read, w.started.id).files ?? []).map((file) => file.name)).toEqual(["pay.ts", w.drawing]);
+    expect(read.content[0]!.text).not.toContain(w.picture.path);
+  });
+
+  test("read_thread's full records give a cloud agent no picture a person's message read from this disk; their attached file stays", async () => {
+    const w = await personFiles();
+    const full = w.of(await w.call("read_thread", { thread_id: w.started.thread_id, format: "full" }), w.started.id) as { inline_images?: unknown[]; attachments?: { id: string }[] };
+    expect([full.inline_images, full.attachments?.map((a) => a.id)]).toEqual([[], [w.attached.id]]);
+  });
+
+  test("fetch_file gives a cloud agent no picture a person's message read from this disk; their attached file and drawing come", async () => {
+    const w = await personFiles();
+    expect([await w.fetched(w.picture.id), await w.fetched(w.picture.path), await w.fetched("mine.png")]).toEqual(["file_not_found", "file_not_found", "file_not_found"]);
+    expect([await w.fetched(w.attached.id), await w.fetched(w.drawing)]).toEqual([w.attached.sent_sha256, sha(w.drawingBytes)]);
+  });
+
+  test("an agent on this computer, and a linked computer's read, still get the person's picture", async () => {
+    const w = await personFiles();
+    // The same read by an agent on this computer: the Inbox's own context, no door.
+    const handler = createMcpHandler(() => createInboxMcpServer({ store: w.store, baseUrl: () => "http://localhost:1/" } as InboxMcpContext), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
+    const asked = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_thread", arguments: { agent_session: "ses-local", thread_id: w.started.thread_id, format: "full" } } };
+    const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify(asked) }));
+    const local = mcpAnswerOfResponse(response.status, await response.text())!.result as Result;
+    expect((w.of(local, w.started.id).inline_images ?? []).map((image) => image.id)).toEqual([w.picture.id]);
+    // What a linked computer's read and fetch of this thread use (inbox-far-read.ts).
+    expect(inboxAgentFilesOf(w.store.dir, w.store.message(w.started.id)!).map((file) => file.name)).toEqual(["pay.ts", "mine.png", w.drawing]);
+    const opened = await openInboxAgentFile(w.store, null, { message_id: w.started.id, file: w.picture.id }, "an agent on another computer");
+    await opened.handle.close();
+    expect(opened.sha256).toBe(w.picture.sent_sha256);
+  });
+
+  test("a picture captured from a person's message before, from words they did not type, is not served to a cloud agent", async () => {
+    const w = await personFiles();
+    const asked = await w.sent("The new screen is ready.");
+    const reply = w.store.sendReply(asked.id, { words: "This one?", idempotency_key: "r1", to: w.to, quote: { of: asked.id, words: "the screen ![the screen](src/screen.png)" } }).reply!;
+    // As an earlier capture on open took it, from the whole body.
+    const before = await captureInboxInlineImages(w.store.dir, { body: "![the screen](src/screen.png)", root: w.ledger.root, anywhere: false, sentAt: reply.created_at, capturedOnOpenAt: new Date().toISOString() });
+    await before.commit();
+    const old = w.store.addCapturedImages(reply.id, before.images).inline_images![0]!;
+    expect(old.ref).toBe("src/screen.png");
+    expect(await w.listed(reply.id)).toEqual({ files: [], pictures: [] });
+    expect([await w.fetched(old.id, reply.id), await w.fetched(old.path, reply.id)]).toEqual(["file_not_found", "file_not_found"]);
   });
 
   test("a routine's files, paths each run reads, are refused", async () => {
