@@ -3,7 +3,8 @@
  * those answers as sent while it still can: the thread's read that shows "sent: <answer>" (with the reply itself
  * outside its window) marks the reply read, as a read of the reply does; an agent's decision export reads an answer
  * that can still be taken back as the take-back would leave it (a draft). A linked computer's read and any agent search
- * write nothing on either computer (main's guarantee), so they leave Take back offered.
+ * write nothing on either computer (main's guarantee), so they leave Take back offered, and read such an answer as
+ * not sent yet (the reply as its words alone, a mark's note not found) until the reply reaches its agent here.
  * Failures to catch: a windowed read that shows a sent answer and leaves Take back offered; a far read or a search that
  * writes a store line or a read mark; an agent's export that lists it decided; the person's export changed; the answer
  * missing from the agent's export after delivery; a plain reply (no answers) marked read by a read that did not show
@@ -25,6 +26,7 @@ import { inboxAgentReads, inboxDecisionExportRoute, threadDecisionExport } from 
 import { agentSearchDoorAnswer } from "./inbox-far-find";
 import { agentReadDoorAnswer } from "./inbox-far-read";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
 type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result> };
@@ -125,6 +127,117 @@ describe("a read that shows a sent answer ends its reply's take-back", () => {
     await whole.tools().read_thread!.handler({ thread_id: whole.asked.thread_id, agent_session: "ses_a" }, {});
     expect(whole.store.takeBackable(whole.reply.id)).toBe(false);
   });
+
+});
+
+/** A question answered by a reply, and an action item marked Done with a note by a timed report: both can be taken back. */
+function answeredAndDone() {
+  const setup = answered({ body: `${QUESTION}\n\n:::action\nApprove the deploy on Vercel\n:::` });
+  const item = setup.store.questionsOf(setup.asked.id).find((q) => q.kind === "action")!;
+  setup.store.markAction(setup.asked.id, item.key, { outcome: "done", note: "Promoted the zephyr build." });
+  const [report] = setup.store.settleActions(0);
+  return { ...setup, item: item.key, report: report! };
+}
+
+/** The reply and the report reach their agent on this computer: its own read (Take back is over for both). */
+async function reachedHere(setup: ReturnType<typeof answeredAndDone>) {
+  await setup.tools().read_thread!.handler({ thread_id: setup.asked.thread_id, agent_session: "ses_a" }, {});
+  expect(setup.store.takeBackable(setup.reply.id)).toBe(false);
+  expect(setup.store.takeBackable(setup.report.id)).toBe(false);
+}
+
+describe("a reader that marks nothing sees an answer the person can still take back as not sent yet", () => {
+  const door = (store: InboxStore, search: string) => agentReadDoorAnswer({ store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/agent-read${search}`));
+  /** A far read's answer, checking it wrote nothing on the owner. */
+  const farRead = async (setup: ReturnType<typeof answeredAndDone>, search: string) => {
+    const cursor = setup.store.cursor();
+    const res = await door(setup.store, search);
+    expect(res.status).toBe(200);
+    expect(setup.store.cursor()).toBe(cursor);
+    return (await res.json()) as { result?: ThreadWindowResult; order?: string[]; full?: { messages: { id: string; body: string; questions?: { key: string; state: string }[] }[] } };
+  };
+
+  test("a linked computer's windowed read: picked, not sent, and the reply's words alone; once the agent here has them, sent", async () => {
+    const setup = answeredAndDone();
+    const { key, item } = setup;
+    const text = async () => {
+      const answer = await farRead(setup, `?thread_id=${setup.asked.thread_id}`);
+      return windowedThreadText(answer.result!, answer.order!);
+    };
+    const held = await text();
+    expect(held).toContain(`Q1 ${key} picked, not sent: "Parquet"`);
+    expect(held).toContain(`A1 ${item} done, note: "Promoted the zephyr build." (in the person's reply draft, not sent yet)`);
+    expect(held).toContain("Ship it Friday.");
+    for (const sent of ["Answer: Parquet", "Answered 1 question.", "Did 1 action item.", "Note: Promoted the zephyr build."]) expect(held).not.toContain(sent);
+    expect(setup.store.takeBackable(setup.reply.id)).toBe(true);
+    expect(setup.store.takeBackable(setup.report.id)).toBe(true);
+
+    await reachedHere(setup);
+    const sent = await text();
+    expect(sent).toContain(`Q1 ${key} sent: "Parquet"`);
+    expect(sent).not.toContain("not sent");
+    for (const line of ["Answer: Parquet", "Did 1 action item.", "Note: Promoted the zephyr build."]) expect(sent).toContain(line);
+  });
+
+  test("a linked computer's full read: the records read picked and the replies their words alone; once the agent here has them, sent", async () => {
+    const setup = answeredAndDone();
+    const read = async () => (await farRead(setup, `?thread_id=${setup.asked.thread_id}&format=full`)).full!.messages;
+    const states = (messages: Awaited<ReturnType<typeof read>>) => messages.find((m) => m.id === setup.asked.id)!.questions!.map((q) => q.state);
+    const body = (messages: Awaited<ReturnType<typeof read>>, id: string) => messages.find((m) => m.id === id)!.body;
+    const held = await read();
+    expect(states(held)).toEqual(["picked", "picked"]);
+    expect(body(held, setup.reply.id)).toBe("Ship it Friday.");
+    expect(body(held, setup.report.id)).toBe("");
+
+    await reachedHere(setup);
+    const sent = await read();
+    expect(states(sent)).toEqual(["sent", "sent"]);
+    expect(body(sent, setup.reply.id)).toContain("Answer: Parquet");
+    expect(body(sent, setup.report.id)).toContain("Note: Promoted the zephyr build.");
+  });
+
+  /** An agent's search through the tool (this computer) or a linked computer's door: the rows, checking it wrote nothing. */
+  const searchOf = async (setup: ReturnType<typeof answeredAndDone>, query: string, far: boolean) => {
+    const index = new InboxSearchIndex(setup.store);
+    const cursor = setup.store.cursor();
+    try {
+      await index.ensureBuilt();
+      let rows: { message_id: string; snippet: string }[];
+      if (far) {
+        const res = await agentSearchDoorAnswer({ store: setup.store, searchIndex: index }, new URL(`http://door.local/api/inbox/device/agent-search?q=${query}&all=1`));
+        rows = ((await res.json()) as { results: { message_id: string; snippet: string }[] }).results;
+      } else {
+        setup.context.searchIndex = index;
+        rows = (await setup.tools().search!.handler({ query, all_projects: true }, {})).structuredContent!.results;
+      }
+      expect(setup.store.cursor()).toBe(cursor);
+      // The person's own search, whatever the reply's state.
+      const person = (index.search({ q: query, group: "messages" }).groups?.messages ?? []).map((r) => r.id);
+      return { rows, person };
+    } finally {
+      index.dispose();
+    }
+  };
+
+  for (const far of [false, true]) {
+    test(`${far ? "a linked computer's" : "this computer's"} agent search: a mark's note the person can still take back is not found; once the agent here has it, it is`, async () => {
+      const setup = answeredAndDone();
+      const held = await searchOf(setup, "zephyr", far);
+      expect(held.rows).toEqual([]);
+      expect(held.person).toEqual([setup.report.id]);
+      expect(setup.store.takeBackable(setup.report.id)).toBe(true);
+      // The answered reply's own words are found as main finds them.
+      const words = await searchOf(setup, "Friday", far);
+      expect(words.rows.map((r) => r.message_id)).toEqual([setup.reply.id]);
+      expect(words.rows[0]!.snippet).toContain("Ship it Friday.");
+      expect(setup.store.takeBackable(setup.reply.id)).toBe(true);
+
+      await reachedHere(setup);
+      const found = await searchOf(setup, "zephyr", far);
+      expect(found.rows.map((r) => r.message_id)).toEqual([setup.report.id]);
+      expect(found.rows[0]!.snippet).toContain("zephyr");
+    });
+  }
 });
 
 describe("an agent's search returns the person's replies and writes nothing: Take back stays offered", () => {
@@ -159,16 +272,6 @@ describe("an agent's search returns the person's replies and writes nothing: Tak
     expect(held.store.cursor()).toBe(cursor);
     expect(held.store.message(held.reply.id)?.read_by_agent).toBeUndefined();
     expect(takeBackRefusal(held.store, held.reply.id)).toBeNull();
-  });
-
-  test("an action items' report and its note: the person finds it; an agent's search finds it and leaves it the person's", async () => {
-    const asked = answered({ body: `${QUESTION}\n\n:::action\nApprove the deploy on Vercel\n:::` });
-    const item = asked.store.questionsOf(asked.asked.id).find((q) => q.kind === "action")!;
-    asked.store.markAction(asked.asked.id, item.key, { outcome: "done", note: "Promoted the zephyr build." });
-    const [report] = asked.store.settleActions(0);
-    expect(await personSearch(asked, "zephyr")).toEqual([report!.id]);
-    expect(await agentSearch(asked, "zephyr")).toEqual([report!.id]);
-    expect(asked.store.takeBackable(report!.id)).toBe(true);
   });
 
   test("a linked computer's search writes nothing on the owner, and the reply it returned can still be taken back", async () => {

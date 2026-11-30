@@ -134,7 +134,7 @@ import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
-import { inboxAnswerStillHeld, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
+import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
 import { planSkillReaction } from "./skill-reaction";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
@@ -4184,15 +4184,20 @@ export class InboxStore {
    * A thread as an agent reads it (read_thread): an ack shows only once it
    * settled, as `{ label, at, reaction }` (`reaction` always, 👍 Looks good
    * for an ack without a tray emoji); one still inside its Undo window (or taken back) is not
-   * there.
+   * there. `heldBack` (a linked computer's read, which marks nothing): an answer whose reply can still be taken back
+   * reads as that take-back would leave it, not sent yet (`recordsHeldBack`, as an agent's export reads it).
    */
-  agentThread(threadId: string, caller: string | null = null): InboxThread | null {
+  agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
     const thread = this.thread(threadId);
     if (!thread) return null;
     return {
       ...thread,
       messages: thread.messages.map((message) => {
         let out: InboxMessageWire = message;
+        const stored = heldBack && message.questions?.length ? this.messages.get(message.id) : undefined;
+        if (stored) out = { ...out, questions: this.recordsHeldBack(this.questionRecords(stored.id)).map((r) => toInboxQuestion(r, this.closedByArchive(stored))) };
+        const held = heldBack ? this.heldReplyBody(message.id) : null;
+        if (held !== null) out = { ...out, body: held };
         // The writer's own folder, by name only: an agent never reads another folder's absolute path.
         if (message.from_project) out = { ...out, from_project: { name: message.from_project.name } } as unknown as InboxMessageWire;
         // A skill emoji's reply reads as its body to an agent (the `/<skill>` reply it is); the emoji is the window's.
@@ -8021,6 +8026,16 @@ export class InboxStore {
     const able = new Map<string, boolean>();
     const takeBackable = (id: string) => able.get(id) ?? able.set(id, this.takeBackable(id)).get(id)!;
     return records.map((record) => (inboxAnswerStillHeld(record, takeBackable) ? this.unsentByTakeBack(record) : record));
+  }
+
+  /**
+   * A person's reply whose answers or action item marks can still be taken back, as a reader that marks nothing reads
+   * it (a linked computer's read, an agent's search): its words alone (`inboxHeldReplyBody`). Null for any other.
+   */
+  heldReplyBody(messageId: string): string | null {
+    const message = this.messages.get(messageId);
+    if (message?.author.kind !== "person" || !this.takeBackable(messageId) || !this.carriesAnswers(messageId)) return null;
+    return inboxHeldReplyBody(message.body);
   }
 
   /** Whether a reply sent answers or action item marks that stand on their cards now (each record's `sent_reply_id`). */

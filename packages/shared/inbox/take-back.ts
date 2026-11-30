@@ -1,3 +1,5 @@
+import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
+import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
 import { inboxSavedResume, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 
 export interface InboxHolder {
@@ -17,6 +19,16 @@ export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: b
   if (message.handoff || message.review_verdict || message.guide || facts.comments) return "Only a message of words and files can be taken back.";
   if (message.id === message.thread_id && !facts.loneRoot) return "Take back the later messages of this thread first.";
   return null;
+}
+
+/**
+ * A reply's body while the answers and action item marks it sent can still be taken back, as a reader that marks
+ * nothing (a linked computer's read, an agent's search) gets it: its words, without the "Answered…" line, the answers
+ * section and the action items' report, which read not sent yet on their cards (`InboxStore.heldReplyBody`).
+ */
+export function inboxHeldReplyBody(body: string): string {
+  const parts = splitInboxReplyBody(withoutInboxActionsSection(body));
+  return [parts.words, parts.rest].filter((part) => part !== "").join("\n\n");
 }
 
 /**
