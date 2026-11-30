@@ -28,15 +28,13 @@ const { slug, size = 24 } = Astro.props;
 
 // `light`: the vendor's own light-background version, shown on the light theme
 // (`src` is the dark-background one); a mark with one version shows it on both.
-const images: Record<string, { src: string; light?: string }> = {
+const images: Record<string, { src: string; class?: string; light?: string }> = {
   'claude-code': { src: '/assets/icon-claude.svg' },
   pi: { src: '/assets/icon-pi.svg' },
   opencode: { src: '/assets/icon-opencode-square-dark.svg', light: '/assets/icon-opencode-square-light.svg' },
   codex: { src: '/assets/icon-codex.png' },
   'gemini-cli': { src: '/assets/icon-gemini.png' },
-  // GitHub's Invertocat: GitHub retired the Copilot mascot head and lets a project
-  // show it integrates with GitHub with a permitted GitHub logo (brand.github.com).
-  'copilot-cli': { src: '/assets/icon-github-invertocat-white.svg', light: '/assets/icon-github-invertocat-black.svg' },
+  'copilot-cli': { src: '/assets/icon-copilot.svg', class: 'icon-copilot' },
   amp: { src: '/assets/icon-amp-app.svg' },
   droid: { src: '/assets/icon-droid.png' },
   'kiro-cli': { src: '/assets/icon-kiro.svg' },
@@ -71,7 +69,7 @@ const glyph = glyphs[slug];
       <img src={image.light} alt="" class="mark-on-light" width={size} height={size} loading="lazy" decoding="async" />
     </>
   ) : image ? (
-    <img src={image.src} alt="" width={size} height={size} loading="lazy" decoding="async" />
+    <img src={image.src} alt="" class={image.class} width={size} height={size} loading="lazy" decoding="async" />
   ) : glyph ? (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={glyph} /></svg>
   ) : (
