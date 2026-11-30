@@ -36,7 +36,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
-import { inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
+import { inboxScheduledBackToPerson, inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
 
 export const INBOX_SCHEDULED_OFF_TEXT =
   "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.";
@@ -433,11 +433,25 @@ export function createInboxScheduled(deps: {
   /** "Start agents" was off at a check: turning it on again starts from now, as the switch does (no catch-up). */
   let launchWasOff = false;
   /**
+   * Once, at the first check (start, or the switch turned on): a routine a cloud agent made or changed, on with no record
+   * of what the person approved, is turned off until the person turns it on again. Nothing is posted.
+   */
+  let handedBack = false;
+  const handBack = () => {
+    handedBack = true;
+    for (const record of store.scheduledThreads()) {
+      if (!inboxScheduledBackToPerson(record, () => store.scheduledChangeLines(record.id))) continue;
+      save(record, { enabled: false, approved_at: null });
+      log(`Inbox scheduled ${record.id}: turned off until the person turns it on again`);
+    }
+  };
+  /**
    * One check: for each routine that is on and approved, at most one run or one skip line. The record is
    * written only when no line says where the clock got to (a one-time one done, a run with nowhere to say it failed).
    */
   const check = async (): Promise<void> => {
     if (checking) return;
+    if (!handedBack && deps.on()) handBack();
     const at = now();
     // Off (the capability, or launch): nothing runs, and what came due meanwhile is never caught up.
     if (!deps.on() || !deps.launchOn()) {
@@ -592,7 +606,14 @@ export function createInboxScheduled(deps: {
       if (by.kind === "agent" && !record.approved_at) throw new InboxError("routine_not_approved", `The person turns ${record.name} on the first time, in the Inbox. Nothing was run.`);
       if (by.kind === "agent" && by.cloud && !record.enabled) throw new InboxError("routine_not_approved", `${record.name} is off until the person turns it on in Routines in the Inbox. Nothing was run.`);
       // A cloud agent runs only what the person approved, as they approved it.
-      if (by.kind === "agent" && by.cloud && !asApproved(record)) throw new InboxError("routine_not_approved", `${record.name} changed since the person turned it on: it runs for you once they turn it on again in Routines in the Inbox. Nothing was run.`);
+      if (by.kind === "agent" && by.cloud && !asApproved(record)) {
+        throw new InboxError(
+          "routine_not_approved",
+          record.approved_sha256 === undefined
+            ? `${record.name} runs for you once the person turns it on again in Routines in the Inbox. Nothing was run.`
+            : `${record.name} changed since the person turned it on: it runs for you once they turn it on again in Routines in the Inbox. Nothing was run.`,
+        );
+      }
       if (runningOf(record)) throw new InboxError("routine_running", `${record.name} is running now.`);
       if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
       const message = await startRun(id, { due_at: iso(), late: false, missed_before: 0, by: by.kind });

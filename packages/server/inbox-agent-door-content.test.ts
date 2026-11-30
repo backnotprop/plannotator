@@ -298,7 +298,69 @@ describe("a routine runs for a cloud agent only as the person turned it on", () 
     const local = w.store.putScheduledThread({ ...before, id: "sch_local", attachments: [w.decoy.txt], made_by: { host: "claude-code", session: "ses-local", thread_id: "" }, approved_sha256: undefined });
     expect([reads(local), reads({ ...changed, approved_sha256: inboxScheduledContentSha(changed) })]).toEqual([true, true]);
   });
+
+  test("at start, one a cloud agent made or changed before the person's approval was kept is off until the person turns it on again", async () => {
+    const w = routineWorld();
+    const id = await w.approved();
+    const before = w.store.scheduledThread(id)!;
+    const cloud = { host: INBOX_CLOUD_HOSTS.other, session: w.agent.session };
+    const line = (scheduled_id: string, op: "update" | "run") =>
+      w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "agent", ...cloud, name: "Fixer" }, body: "Changed the routine.", scheduled_change: { scheduled_id, name: "Nightly", op, ...(op === "update" ? { fields: ["prompt" as const] } : {}) } });
+    // Kept from before approvals were recorded: on, approved, with no record of what the person approved.
+    const old = { ...before, approved_sha256: undefined };
+    w.store.putScheduledThread({ ...old, id: "sch_made", made_by: { ...cloud, thread_id: "" } });
+    w.store.putScheduledThread({ ...old, id: "sch_changed" });
+    line("sch_changed", "update");
+    w.store.putScheduledThread({ ...old, id: "sch_ran" });
+    line("sch_ran", "run");
+    w.store.putScheduledThread({ ...old, id: "sch_local", made_by: { host: "claude-code", session: "ses-local", thread_id: "" } });
+    // The person turned it on since: what they approved is recorded, so it stays on.
+    w.store.putScheduledThread({ ...before, id: "sch_since", made_by: { ...cloud, thread_id: "" } });
+    const messages = w.store.listRows({}).flatMap((row) => w.store.thread(row.thread_id)!.messages).length;
+    const state = () => ["sch_made", "sch_changed", "sch_ran", "sch_local", "sch_since", id].map((one) => [one, w.store.scheduledThread(one)!.enabled, w.store.scheduledThread(one)!.approved_at !== null]);
+    await w.engine.check();
+    expect(state()).toEqual([
+      ["sch_made", false, false],
+      ["sch_changed", false, false],
+      ["sch_ran", false, false],
+      ["sch_local", true, true],
+      ["sch_since", true, true],
+      [id, true, true],
+    ]);
+    expect(w.store.listRows({}).flatMap((row) => w.store.thread(row.thread_id)!.messages).length).toBe(messages);
+    // An agent on this computer cannot turn it back on; the person can, and it stays on at the next start.
+    expect((await w.localCall("routine", { op: "on", id: "sch_made" })).content[0]!.text).toStartWith("routine_not_approved:");
+    await w.engine.setOn("sch_made", true, { kind: "person" });
+    await routineWorldEngine(w).check();
+    expect(w.store.scheduledThread("sch_made")!.enabled).toBe(true);
+    expect(w.error(await w.call("routine", { op: "run", id: "sch_made" }))).toStartWith("launch_off:");
+  });
+
+  test("one on since before approvals were kept is refused to a cloud agent without saying it changed", async () => {
+    const w = routineWorld();
+    const id = await w.approved();
+    w.store.putScheduledThread({ ...w.store.scheduledThread(id)!, approved_sha256: undefined });
+    expect(w.error(await w.call("routine", { op: "run", id }))).toBe("routine_not_approved: Nightly runs for you once the person turns it on again in Routines in the Inbox. Nothing was run.");
+    await w.engine.update(id, { prompt: "Triage, then label." }, { kind: "agent", host: "claude-code", session: "ses-local", name: "Claude Code", thread_id: null });
+    await w.engine.setOn(id, false, { kind: "person" });
+    await w.engine.setOn(id, true, { kind: "person" });
+    await w.engine.update(id, { prompt: "Triage only." }, { kind: "agent", host: "claude-code", session: "ses-local", name: "Claude Code", thread_id: null });
+    expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("routine_not_approved: Nightly changed since the person turned it on");
+  });
 });
+
+/** A second routine engine on the same store, as a restart makes. */
+function routineWorldEngine(w: ReturnType<typeof contentWorld>) {
+  return createInboxScheduled({
+    store: w.store,
+    launch: { availableFor: () => true, runOfMessage: () => null, startFolder: async (path: string) => path } as never,
+    on: () => true,
+    launchOn: () => false,
+    resolveProject: async (path) => w.store.projectByRoot(path)!,
+    recordAttachments: async () => [],
+    displayFolder: (path) => path,
+  });
+}
 
 /** A stand-in app on 127.0.0.1 that records every request, and a probe that asks it, as the live engine's does. */
 function standIn() {

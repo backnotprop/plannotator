@@ -26,3 +26,14 @@ export function inboxScheduledFilesRead(record: Content & Pick<InboxScheduledThr
   if (record.made_by && isInboxCloudAuthor({ kind: "agent", host: record.made_by.host, session: record.made_by.session })) return false;
   return !lines().some((line) => isInboxCloudAuthor(line.author) && (line.scheduled_change?.op === "create" || !!line.scheduled_change?.fields?.includes("attachments")));
 }
+
+/**
+ * Whether a routine that is on goes back to the person, at start: it carries no record of what they approved (it was
+ * made or last turned on before approvals were kept, or made on by an agent), and a cloud agent made it or wrote any
+ * change line about it (`lines`: every line about this routine). It is then off until the person turns it on again.
+ */
+export function inboxScheduledBackToPerson(record: Pick<InboxScheduledThread, "enabled" | "approved_sha256" | "made_by">, lines: () => readonly InboxMessage[]): boolean {
+  if (!record.enabled || record.approved_sha256 !== undefined) return false;
+  if (record.made_by && isInboxCloudAuthor({ kind: "agent", host: record.made_by.host, session: record.made_by.session })) return true;
+  return lines().some((line) => isInboxCloudAuthor(line.author) && !!line.scheduled_change);
+}
