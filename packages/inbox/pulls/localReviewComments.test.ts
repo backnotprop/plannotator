@@ -77,8 +77,13 @@ describe('comments on local work', () => {
 
     // New review's first message: its own words first, the comments after them.
     const message = localReviewMessage({ changes: 'uncommitted', project: 'harbor', branch: 'main', base: null, words: '', feedback });
-    expect(message.indexOf('Please send me a guided review of the uncommitted changes in harbor')).toBe(0);
-    expect(message.indexOf('# Feedback on these changes')).toBeGreaterThan(message.indexOf('/review-curate'));
+    // With comments it asks for them to be worked through, never for a guided review.
+    expect(message.indexOf('Please work through my comments on the uncommitted changes in harbor')).toBe(0);
+    expect(message).not.toContain('guided review');
+    expect(message).not.toContain('/review-curate');
+    expect(message.indexOf('# Feedback on these changes')).toBeGreaterThan(0);
+    // Without comments it is today's guided review ask.
+    expect(localReviewMessage({ changes: 'uncommitted', project: 'harbor', branch: 'main', base: null, words: '' }).indexOf('Please send me a guided review of the uncommitted changes in harbor')).toBe(0);
     expect(localReviewMessage({ changes: 'uncommitted', project: 'harbor', branch: 'main', base: null, words: '' })).not.toContain('Feedback');
     expect(yourReviewWords(2)).toBe('Your review: 2 comments');
     expect(yourReviewWords(1)).toBe('Your review: 1 comment');

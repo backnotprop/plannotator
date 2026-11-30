@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { inboxPullStacks, type InboxPull, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { composeActions, type ComposeTarget } from './model';
 import { pullHandoffMessage, pullHandoffThreadName } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
 
 const pull = (number: number, over: Partial<InboxPull> = {}): InboxPull =>
   ({
@@ -119,6 +119,30 @@ describe('the words and the name', () => {
     const unknown = localReviewMessage({ ...base, project: null, branch: null, base: null });
     expect(unknown).not.toContain('null');
     expect(unknown).not.toContain('()');
+  });
+
+  test("the person's own comments: the agent is asked to act on them, never for a guided review; their words sit between", () => {
+    const feedback = '# Feedback on these changes\n\nI left these comments on the diff.';
+    const parts = localReviewMessage({ ...base, words: ' Start with the retries. ', feedback }).split('\n\n');
+    expect(parts[0]).toBe('Please work through my comments on the uncommitted changes in web-app (on jitter).');
+    expect(parts[1]).toBe('Start with the retries.');
+    expect(parts.slice(2).join('\n\n')).toBe(feedback);
+    expect(parts.join('\n\n')).not.toMatch(/guided review|review-curate|updated review/);
+    // Blank feedback is no comments: today's ask.
+    expect(localReviewMessage({ ...base, feedback: '  ' })).toContain('/review-curate');
+  });
+
+  test('what a Send asks for and its message follow the same comments: never `comments` with a guided-review message, or the reverse', () => {
+    const cases = [
+      { words: '', feedback: '# Feedback on these changes\n\nI left these comments on the diff.' },
+      { words: 'Start with the retries.', feedback: '# Feedback' },
+      { words: 'Start with the retries.', feedback: '   ' },
+      { words: '', feedback: undefined },
+    ];
+    const asks = cases.map((c) => localReviewAsk(c));
+    expect(asks).toEqual(['comments', 'comments', 'custom', 'guide']);
+    cases.forEach((c, i) => expect([asks[i], localReviewMessage({ ...base, ...c }).startsWith('Please work through my comments')]).toEqual([asks[i], asks[i] === 'comments']));
+    expect(localReviewAsk({ ask: 'picture_it', words: '', feedback: '# Feedback' })).toBe('picture_it');
   });
 
   test('the name tells the choices apart, and reads without a branch', () => {

@@ -205,6 +205,10 @@ export function ReviewRows(props: {
   onUseLink: () => void;
   /** The person's own comments from the review page (Send to an agent), sent with a local review. */
   yourReview?: number;
+  /** New review's first step (ReviewFirst.tsx): the Folder row, between what is reviewed and which changes. */
+  folder?: ReactNode;
+  /** A folder the Inbox has not seen: its work opens whole, so no Changes row. */
+  folderOnly?: boolean;
 }) {
   const { kind, pick, menu, onMenu, linkRead: read, linkChosen } = props;
   const linkPull = linkChosen && read?.ok ? read : null;
@@ -214,7 +218,8 @@ export function ReviewRows(props: {
       <Row>
         <Choices label="Review" name="kind" value={kind} onChange={props.onKind} options={[['local', 'Local'], ['pr', 'Pull request'], ['walkthrough', 'Walkthrough']]} />
       </Row>
-      {kind === 'local' ? (
+      {kind === 'local' && props.folder}
+      {kind === 'local' && !props.folderOnly ? (
         <Row>
           <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
           <SummaryLine summary={props.summary} />
