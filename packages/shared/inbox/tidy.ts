@@ -24,6 +24,7 @@ import {
   inboxTidyWordsLine,
   isInboxCombineRun,
   isInboxNote,
+  isInboxNudgeRun,
   type InboxCard,
   type InboxCardColumn,
   type InboxMessage,
@@ -452,8 +453,8 @@ export function inboxTidyRun(
   store: InboxStore,
   options: { now: number; idleSince: (session: string) => number | null; reachOf: (session: string) => InboxTidyReach | null },
 ): InboxTidyRun | null {
-  // A Combine's wake travels as a Tidy note (inbox-combine.ts) but is no Tidy run.
-  const notes = store.tidyNotes().filter((m) => !isInboxCombineRun(m.tidy?.id));
+  // A Combine's wake travels as a Tidy note (inbox-combine.ts) but is no Tidy run; nor is a Nudge's (inbox-behind.ts).
+  const notes = store.tidyNotes().filter((m) => !isInboxCombineRun(m.tidy?.id) && !isInboxNudgeRun(m.tidy?.id));
   const lastNote = notes[notes.length - 1];
   if (!lastNote?.tidy || options.now - Date.parse(lastNote.created_at) > INBOX_TIDY_RUN_SHOWN_MS) return null;
   const runId = lastNote.tidy.id;

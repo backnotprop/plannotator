@@ -169,6 +169,7 @@ import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
+import { createInboxBehind } from "./inbox-behind";
 import { createInboxListVersions } from "./inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
@@ -6389,6 +6390,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return store.projectGroup(projectId).flatMap((id) => index.byProject.get(id) ?? []);
   };
 
+  // Fallen behind (packages/server/inbox-behind.ts): the sidebar pill's list and its Nudge, over this Inbox's own rows.
+  const behind = createInboxBehind({
+    store,
+    rows: () => [...new Map(listModel(null, "exclude").sections.flatMap((section) => section.threads).map((row) => [row.thread_id, row])).values()],
+    stepsWaiting: (list) => inboxStepsWaitOnPerson(list, Date.now()),
+    pullLive: (key) => threadPullStates.live(key) ?? null,
+    isSessionLive: (session) => live.isSessionLive(session),
+    reachFor: () => tidy.reachFor(),
+    resumes: (threadId, session) => launch.resumes(threadId, session),
+    serverSession,
+    readBody,
+    json,
+  });
   // Tidy (packages/server/inbox-tidy.ts): the list header's and the Board's ⋮ menu.
   const tidy = createInboxTidy({
     store,
@@ -6927,6 +6941,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Tidy: who it would ask (GET) and asking them (POST).
       const tidied = await tidy.route(req, url);
       if (tidied) return tidied;
+      const behindAnswer = await behind.route(req, url);
+      if (behindAnswer) return behindAnswer;
       const combined = await combine.route(req, url);
       if (combined) return combined;
       const linearRefs = await linearRefsRoute(req, path, linearCards, serverSession, json);

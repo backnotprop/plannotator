@@ -1,0 +1,122 @@
+/**
+ * Fallen behind: every rule the owner marked up, and every never-list case, as a table of made-up threads.
+ */
+import { describe, expect, test } from "bun:test";
+import { BEHIND_DAY, BEHIND_HOUR, behindAge, behindCount, behindList, behindNudgeText, behindOf, type BehindThreadIn } from "./behind";
+
+const NOW = Date.parse("2026-11-30T12:00:00Z");
+const h = (n: number) => NOW - n * BEHIND_HOUR;
+
+function thread(over: Partial<BehindThreadIn> = {}): BehindThreadIn {
+  return {
+    id: "msg_harbor",
+    name: "Harbor deploy window",
+    agent: { host: "claude-code", name: "Claude Code" },
+    archived: false,
+    snoozed: false,
+    waitsOnPerson: false,
+    running: false,
+    session: "live",
+    resumable: false,
+    agentMovedAt: h(30),
+    movedAt: h(30),
+    steps: null,
+    pulls: [],
+    nudges: [],
+    ...over,
+  };
+}
+
+const draft = (over: Partial<BehindThreadIn["pulls"][number]> = {}) => ({ label: "#212", state: "draft" as const, checks: null, review: null, ...over });
+
+describe("what counts as fallen behind", () => {
+  const cases: { name: string; t: BehindThreadIn; signal: unknown; age: string; reason: string }[] = [
+    { name: "a draft PR with no movement for 4 days", t: thread({ pulls: [draft()], movedAt: h(96), agentMovedAt: h(96) }), signal: { kind: "pr", state: "draft", label: "#212", why: "quiet" }, age: "4d", reason: "PR #212 has not moved for 4 days" },
+    { name: "an open PR quiet a day", t: thread({ pulls: [draft({ state: "open", label: "#57" })], movedAt: h(25), agentMovedAt: h(25) }), signal: { kind: "pr", state: "open", label: "#57", why: "quiet" }, age: "1d", reason: "PR #57 has not moved for a day" },
+    { name: "an open PR with failing checks, quiet 3 hours", t: thread({ pulls: [draft({ state: "open", checks: "failing" })], movedAt: h(3), agentMovedAt: h(3) }), signal: { kind: "pr", state: "open", label: "#212", why: "failing" }, age: "3h", reason: "the checks on PR #212 are failing" },
+    { name: "a PR with changes requested", t: thread({ pulls: [draft({ state: "open", review: "changes_requested" })], movedAt: h(5), agentMovedAt: h(5) }), signal: { kind: "pr", state: "open", label: "#212", why: "changes" }, age: "5h", reason: "PR #212 has changes requested" },
+    { name: "a checklist at 3 of 6, agent idle 2 hours", t: thread({ steps: { done: 3, total: 6 }, agentMovedAt: h(2), movedAt: h(2) }), signal: { kind: "steps", done: 3, total: 6 }, age: "2h", reason: "its checklist is at 3 of 6" },
+    { name: "a checklist at 0 of 5 quiet for a day", t: thread({ steps: { done: 0, total: 5 }, agentMovedAt: h(26), movedAt: h(26) }), signal: { kind: "steps", done: 0, total: 5 }, age: "1d", reason: "its checklist is at 0 of 5" },
+    { name: "every PR merged, every step done, open a day on", t: thread({ steps: { done: 4, total: 4 }, pulls: [draft({ state: "merged", label: "#88" })], movedAt: h(30), agentMovedAt: h(30) }), signal: { kind: "done", label: "#88", done: 4, total: 4 }, age: "1d", reason: "everything is done but it is still open" },
+    { name: "a PR closed unmerged and no checklist, open a day on", t: thread({ pulls: [draft({ state: "closed", label: "#91" })], movedAt: h(48), agentMovedAt: h(48) }), signal: { kind: "done", label: "#91", done: 0, total: 0 }, age: "2d", reason: "everything is done but it is still open" },
+    { name: "a finished checklist with no PR, open a day on", t: thread({ steps: { done: 5, total: 5 }, movedAt: h(40), agentMovedAt: h(40) }), signal: { kind: "done", label: null, done: 5, total: 5 }, age: "1d", reason: "everything is done but it is still open" },
+  ];
+  for (const c of cases) {
+    test(c.name, () => {
+      const v = behindOf(c.t, NOW);
+      expect(v?.signal).toEqual(c.signal as never);
+      expect(v?.age).toBe(c.age);
+      expect(v?.reason).toBe(c.reason);
+      expect(v?.action).toBe("nudge");
+    });
+  }
+
+  test("a PR leads over an unfinished checklist (PRs carry the weight)", () => {
+    expect(behindOf(thread({ pulls: [draft()], steps: { done: 2, total: 7 }, movedAt: h(50), agentMovedAt: h(50) }), NOW)?.signal.kind).toBe("pr");
+  });
+
+  test("a merged PR with steps left open is the checklist, not done", () => {
+    expect(behindOf(thread({ pulls: [draft({ state: "merged" })], steps: { done: 3, total: 5 }, movedAt: h(30), agentMovedAt: h(30) }), NOW)?.signal).toEqual({ kind: "steps", done: 3, total: 5 });
+  });
+});
+
+describe("never listed", () => {
+  const behind = { pulls: [draft()], steps: { done: 2, total: 7 }, movedAt: h(96), agentMovedAt: h(96) } satisfies Partial<BehindThreadIn>;
+  const cases: { name: string; t: BehindThreadIn }[] = [
+    { name: "archived", t: thread({ ...behind, archived: true }) },
+    { name: "snoozed", t: thread({ ...behind, snoozed: true }) },
+    { name: "waiting on the person (question, action item or waiting step)", t: thread({ ...behind, waitsOnPerson: true }) },
+    { name: "checks running on its PR", t: thread({ ...behind, pulls: [draft({ checks: "running" })] }) },
+    { name: "the agent moved in the last 2 hours", t: thread({ ...behind, agentMovedAt: h(1) }) },
+    { name: "a launched session that is working", t: thread({ ...behind, running: true }) },
+    { name: "no agent owns it", t: thread({ ...behind, agent: null, session: "none" }) },
+    { name: "an unfinished checklist, agent idle under 2 hours", t: thread({ steps: { done: 1, total: 4 }, agentMovedAt: h(1.5), movedAt: h(1.5) }) },
+    { name: "an open PR quiet under a day, checks green", t: thread({ pulls: [draft({ checks: "passing" })], movedAt: h(20), agentMovedAt: h(20) }) },
+    { name: "done but closed out less than a day ago", t: thread({ steps: { done: 3, total: 3 }, pulls: [draft({ state: "merged" })], movedAt: h(10), agentMovedAt: h(10) }) },
+    { name: "the person wrote last and the agent read it, nothing else", t: thread({ movedAt: h(1), agentMovedAt: h(50) }) },
+    { name: "a PR whose state is not known yet and no checklist", t: thread({ pulls: [draft({ state: "unknown" })], movedAt: h(50), agentMovedAt: h(50) }) },
+  ];
+  for (const c of cases) test(c.name, () => expect(behindOf(c.t, NOW)).toBeNull());
+});
+
+describe("the offered action", () => {
+  const stuck = { pulls: [draft()], movedAt: h(96), agentMovedAt: h(96) } satisfies Partial<BehindThreadIn>;
+  test("a live session is nudged", () => expect(behindOf(thread(stuck), NOW)?.action).toBe("nudge"));
+  test("just nudged: shows Nudged, and leaves the count", () => {
+    const v = behindOf(thread({ ...stuck, nudges: [h(0.5)] }), NOW)!;
+    expect(v.action).toBe("nudged");
+    expect(behindCount([v])).toBe(0);
+  });
+  test("nudged over 2 hours ago with nothing moved: nudgeable again", () => expect(behindOf(thread({ ...stuck, nudges: [h(3)] }), NOW)?.action).toBe("nudge"));
+  test("nudged 3 times with no change: no longer nudged, stays listed for the person", () => {
+    const v = behindOf(thread({ ...stuck, nudges: [h(30), h(20), h(5)] }), NOW)!;
+    expect(v.action).toBe("stuck");
+    expect(v.nudged).toBe(3);
+    expect(behindCount([v])).toBe(1);
+  });
+  test("nudges before the last movement do not count", () => expect(behindOf(thread({ ...stuck, nudges: [h(120), h(110), h(100)] }), NOW)?.action).toBe("nudge"));
+  test("an ended session the Inbox can bring back offers Resume", () => {
+    const v = behindOf(thread({ ...stuck, session: "ended", resumable: true }), NOW)!;
+    expect(v.action).toBe("resume");
+    expect(v.ended).toBe(true);
+  });
+  test("an ended session it cannot bring back offers nothing, and is never nudged", () => expect(behindOf(thread({ ...stuck, session: "ended", nudges: [] }), NOW)?.action).toBe("none"));
+});
+
+test("the list: longest quiet first, ended sessions last", () => {
+  const list = behindList(
+    [
+      thread({ id: "a", steps: { done: 3, total: 6 }, agentMovedAt: h(48), movedAt: h(48) }),
+      thread({ id: "b", session: "ended", resumable: true, steps: { done: 2, total: 7 }, agentMovedAt: h(100), movedAt: h(100) }),
+      thread({ id: "c", pulls: [draft()], movedAt: h(96), agentMovedAt: h(96) }),
+      thread({ id: "d", archived: true, pulls: [draft()], movedAt: h(96), agentMovedAt: h(96) }),
+    ],
+    NOW,
+  );
+  expect(list.map((v) => v.id)).toEqual(["c", "a", "b"]);
+});
+
+test("ages and the nudge's words", () => {
+  expect([behindAge(2 * BEHIND_HOUR), behindAge(23.9 * BEHIND_HOUR), behindAge(BEHIND_DAY), behindAge(4.5 * BEHIND_DAY)]).toEqual(["2h", "23h", "1d", "4d"]);
+  expect(behindNudgeText("its checklist is at 3 of 6")).toBe("This thread looks unfinished: its checklist is at 3 of 6. Pick it up, or say here where it stands.");
+});
