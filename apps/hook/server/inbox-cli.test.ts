@@ -277,7 +277,8 @@ describe("plannotator inbox mcp (the stdio shim)", () => {
     expect((await inboxStatus(box.dataDir)).state).toBe("running");
     expect(existsSync(box.browserMarker)).toBe(false);
 
-    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS].sort());
+    // The CLI's Inbox also serves the guide tool (inbox-command.ts hands it the --help text).
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS, "inbox_help"].sort());
     const sent = (
       await client.callTool({
         name: "send_message",

@@ -147,7 +147,7 @@ import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
-import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
+import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import { parseHtmlBlockAnchor } from "@plannotator/core/html-block-anchor";
 import {
   INBOX_ANNOTATION_CURRENT,
@@ -164,6 +164,7 @@ import {
   isInboxTimedKind,
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
+  readInboxDiagramId,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachment,
@@ -256,7 +257,7 @@ import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } fr
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
-import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, pullEventOf, threadNameIndexKey } from "./store-log/history";
+import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 
 /** The local person, the only picker on a local Inbox. */
@@ -652,6 +653,14 @@ function isUnlistedNote(message: InboxMessage): boolean {
   return isAckNote(message) || isMovedNote(message) || isNotMarkedNote(message);
 }
 
+/**
+ * The person renamed this root after it was written (`renameThread`; compose's own name has the root's time): its
+ * `thread_name` is no longer the one the first call sent, so a retry of that call does not compare names.
+ */
+function renamedSince(message: InboxMessage): boolean {
+  return message.named_by?.kind === "person" && message.named_by.at !== message.created_at;
+}
+
 /** Two tray reactions are the same emoji with the same name (null is 👍 Looks good). */
 function sameReaction(a: InboxReaction | null, b: InboxReaction | null): boolean {
   return (a?.emoji ?? null) === (b?.emoji ?? null) && (a?.label ?? "") === (b?.label ?? "");
@@ -939,6 +948,8 @@ export class InboxStore {
    * of the log gives the same answers.
    */
   private readonly namedThreads = new Map<string, string[]>();
+  /** The roots `namedThreads` holds: threads that route by name, so a rename routes by the new name too. */
+  private readonly routedRoots = new Set<string>();
   /**
    * Threads the person started, by the name compose gave them (typed or the
    * suggestion): never routes anything, only keeps a second open thread
@@ -1172,6 +1183,15 @@ export class InboxStore {
    * line's tags) is worked out by `store-log/history.ts`.
    */
   private apply(line: InboxLine): void {
+    // Older stores kept the raw root ID. Normalize only the derived metadata when replaying their messages.
+    if (line.kind === "message") {
+      for (const attachment of line.record.attachments ?? []) {
+        if (attachment?.diagram_id === undefined) continue;
+        const id = readInboxDiagramId(attachment.diagram_id);
+        if (!id) delete attachment.diagram_id;
+        else if (id !== attachment.diagram_id) attachment.diagram_id = id;
+      }
+    }
     this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
@@ -1192,6 +1212,10 @@ export class InboxStore {
         // routes the same. A name the person typed, or compose's suggestion, never routes another
         // session's send into the person's thread (`personNamed`, for de-duplication only).
         if (agentNamesHere(prev, record)) this.indexName(record.project_id, record.thread_name!, record.id);
+        // The person renamed it (renameThread): a thread that routes by name (an agent's) routes by the new name
+        // too, and keeps answering to every name it had (the index only grows), so an agent's later send with an
+        // old name still joins it. A thread that never routed only keeps others from taking the new name.
+        if (personRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: this.routedRoots.has(record.id) || record.author.kind === "agent" }, record.id);
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -1315,9 +1339,11 @@ export class InboxStore {
   }
 
   /**
-   * The roots a name routes to (agents' names: a name, once there, never
-   * changes), oldest first, across a combined project: one name, one thread,
-   * from either folder. The keys stay per folder, so an undo leaves each as it was.
+   * The roots a name routes to (agents' names; the index only grows: a thread
+   * the person renamed keeps the names it had and gains the new one), in the
+   * order they took the name (by first message across a combined project):
+   * one name, one thread, from either folder. The keys stay per folder, so an
+   * undo leaves each as it was.
    */
   private rootsNamed(projectId: string, name: string): string[] {
     const key = inboxThreadNameKey(name);
@@ -1332,6 +1358,7 @@ export class InboxStore {
     const roots = this.namedThreads.get(key);
     if (roots) roots.push(rootId);
     else this.namedThreads.set(key, [rootId]);
+    this.routedRoots.add(rootId);
   }
 
   /**
@@ -1565,12 +1592,16 @@ export class InboxStore {
     if (before.some((pin) => !kept.some((k) => k.key === pin.key))) this.artifactPinsChanged();
   }
 
-  /** A thread's artifacts by every id a pin may name: each key, and an attached twin's id folded into it (`also`). */
+  /**
+   * A thread's artifacts by every id a pin may name: each key, an attached twin's id folded into it (`also`), and a
+   * diagram's earlier and later sends (`revisionKeys`), which share its first send's key.
+   */
   private artifactKeysOf(threadId: string): Map<string, string> {
     const keys = new Map<string, string>();
     for (const ref of this.threadArtifactRefs(threadId)) {
       keys.set(ref.key, ref.key);
       for (const id of ref.also) if (!keys.has(id)) keys.set(id, ref.key);
+      for (const id of ref.revisionKeys ?? []) keys.set(id, ref.key);
     }
     return keys;
   }
@@ -1633,7 +1664,8 @@ export class InboxStore {
   setArtifactPinned(threadId: string, key: unknown, pinned: boolean): readonly InboxArtifactPin[] {
     if (!isInboxArtifactKey(key)) throw new InboxError("validation_error", "key: an attachment id (att_), guide:<message id> or html:<message id>:<hash>.", { field: "key" });
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-    // An attached twin's id (a window that read the thread before its shown copy was captured) names the one artifact.
+    // An attached twin's id (a window that read the thread before its shown copy was captured), or a diagram's later
+    // send, names the one artifact.
     const known = this.artifactKeysOf(threadId).get(key);
     const named = known ?? key;
     const has = this.artifactPinList.some((pin) => pin.key === named || pin.key === key);
@@ -2391,18 +2423,23 @@ export class InboxStore {
    * otherwise move from that thread (perhaps another session's work) into
    * this one, which is addressed to someone else.
    */
-  private threadNameTaken(projectId: string, name: string, exceptRoot: string | null): boolean {
-    return this.openThreadsNamed(projectId, name, exceptRoot).length > 0;
+  private threadNameTaken(projectId: string, name: string, exceptRoot: string | null, shownOnly = false): boolean {
+    return this.openThreadsNamed(projectId, name, exceptRoot, shownOnly).length > 0;
   }
 
-  /** The OPEN threads of the project that have this name (`threadNameTaken`'s rule), but `exceptRoot`. */
-  private openThreadsNamed(projectId: string, name: string, exceptRoot: string | null): string[] {
+  /**
+   * The OPEN threads of the project that have this name (`threadNameTaken`'s rule), but `exceptRoot`. A thread the
+   * person renamed still answers to the names it had (agents' sends route by them); `shownOnly` counts only the name
+   * each thread shows now (a name the person gives in compose routes nothing, so only a shown name can clash with it).
+   */
+  private openThreadsNamed(projectId: string, name: string, exceptRoot: string | null, shownOnly = false): string[] {
     const key = inboxThreadNameKey(name);
     // Threads the person started that still carry their compose name (an agent may have replaced a suggestion).
     const personRoots = this.projectGroup(projectId)
       .flatMap((id) => this.personNamed.get(`${id}\0${key}`) ?? [])
       .filter((rootId) => inboxThreadNameKey(this.messages.get(rootId)?.thread_name ?? "") === key);
-    return [...new Set([...this.rootsNamed(projectId, name), ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
+    const routed = this.rootsNamed(projectId, name).filter((rootId) => !shownOnly || inboxThreadNameKey(this.messages.get(rootId)?.thread_name ?? "") === key);
+    return [...new Set([...routed, ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
   }
 
   thread(threadId: string): InboxThread | null {
@@ -4562,6 +4599,36 @@ export class InboxStore {
   }
 
   /**
+   * The person's name for a thread (Rename… in its ⋯ menu): the root written again with the new `thread_name` and
+   * `named_by: person`, the way an agent's naming writes it, so the list, the bar, search and an agent's read all say
+   * it. An agent's thread keeps routing by every name it had (`apply` indexes the new one at this line; the old ones
+   * stay), so its later sends with the old name or the new one land here, never in a second thread. The thread-name
+   * rules apply (`checkInboxThreadName`); a name another open thread of the project has or answers to is refused
+   * (`thread_name_taken`), as an agent's naming is. The same name, spelled the same, writes nothing.
+   */
+  renameThread(threadId: string, name: unknown): { thread_id: string; thread_name: string } {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId || root.taken_back_at) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const checked = checkInboxThreadName(name);
+    if (!checked.ok) throw new InboxError("validation_error", `name: ${checked.message}`, { field: "name" });
+    if (root.thread_name === checked.name) return { thread_id: threadId, thread_name: checked.name };
+    // The one thread that has the name rides the refusal (`thread_id`, as compose's does), called by the name it shows
+    // now: one the person renamed still answers to its old name, which nothing shows any more.
+    const holders = this.openThreadsNamed(root.project_id, checked.name, threadId);
+    if (holders.length > 0) {
+      const shown = holders.length === 1 ? (this.messages.get(holders[0]!)?.thread_name ?? null) : null;
+      const message =
+        shown === null || inboxThreadNameKey(shown) === inboxThreadNameKey(checked.name)
+          ? `Another open thread in this project is already named "${shown ?? checked.name}".`
+          : `Another open thread in this project, "${shown}", still answers to "${checked.name}".`;
+      throw new InboxError("thread_name_taken", message, { field: "name", ...(holders.length === 1 ? { thread_id: holders[0] } : {}) });
+    }
+    const at = this.stamp();
+    this.appendMessage({ ...root, thread_name: checked.name, named_by: { kind: "person", at } }, at);
+    return { thread_id: threadId, thread_name: checked.name };
+  }
+
+  /**
    * An agent's message. Where it lands (owner ruling 2026-10-07, "a row is a
    * thread"), first match wins:
    *  1. reply_to: that message's thread, as a reply to it (`thread` ignored);
@@ -4622,11 +4689,12 @@ export class InboxStore {
         // call's, whatever the routing would say now, and so is what its
         // naming came to.
         // A reply's `thread` counts only where it could name the thread (the reply kept `thread_naming`):
-        // anywhere else it is ignored, and an older store never recorded it.
+        // anywhere else it is ignored, and an older store never recorded it. A root the person renamed since keeps
+        // no record of the name the call sent: the name is not compared.
         const naming = !!message.thread_naming;
         const liveIds = (sites: readonly { id: string }[] | undefined) => (sites ?? []).map((site) => site.id);
         const same = sameInboxSend(
-          { body: message.body, reply_to: message.reply_to, thread_name: message.thread_name ?? null, reply_thread: naming ? (message.reply_thread ?? null) : null, guide: message.guide?.input_sha256 ?? null, supersedes: message.supersedes ?? [], done: message.done ?? [], answered: (message.answered_in_reply ?? []).map((r) => r.question), live: liveIds(message.live_sites) },
+          { body: message.body, reply_to: message.reply_to, thread_name: renamedSince(message) ? threadName : (message.thread_name ?? null), reply_thread: naming ? (message.reply_thread ?? null) : null, guide: message.guide?.input_sha256 ?? null, supersedes: message.supersedes ?? [], done: message.done ?? [], answered: (message.answered_in_reply ?? []).map((r) => r.question), live: liveIds(message.live_sites) },
           { body, reply_to: replyTo, thread_name: threadName, reply_thread: naming ? replyThread : null, guide: input.guide?.input_sha256 ?? null, supersedes, done, answered: answered.map((r) => r.question), live: liveIds(input.live_sites) },
         );
         if (!same) {
@@ -6756,7 +6824,7 @@ export class InboxStore {
     // A comment on a part of a diagram in the message: the part's label is its "words", and the anchor names the part.
     // The same fail-closed parser as the external-annotations route: what the window and the export read is what is stored.
     const diagramAnchor = fields.diagramAnchor === undefined ? undefined : parseDiagramAnchor(fields.diagramAnchor);
-    if (diagramAnchor === null) throw new InboxError("validation_error", "annotation.diagramAnchor: { v: 1, family, kind, id | from + to, label, sourceLine }.", { field: "annotation.diagramAnchor" });
+    if (diagramAnchor === null) throw new InboxError("validation_error", `annotation.diagramAnchor: ${DIAGRAM_ANCHOR_EXPECTATION}`, { field: "annotation.diagramAnchor" });
     if (this.closedByArchive(message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     const existing = this.annotations.get(id);
     if (existing && (!existing.message || existing.message_id !== message.id)) {
@@ -7351,6 +7419,7 @@ export class InboxStore {
     this.messageQuestions.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
+    this.routedRoots.clear();
     this.personNamed.clear();
     this.annotations.clear();
     this.unsentAnnotations.clear();
@@ -8100,8 +8169,10 @@ export class InboxStore {
     let threadName = this.sentThreadName(input.thread_name, auto);
     for (const message of this.messages.values()) {
       if (!message.started_by_person || message.idempotency_key !== key) continue;
-      // A retry is the same Send: the same body and the same name the person typed (compose's suggestion is the body's own).
-      if (message.body !== body || (message.named_by?.kind === "person" ? message.thread_name : null) !== (auto ? null : threadName)) {
+      // A retry is the same Send: the same body and the same name the person typed (compose's suggestion is the body's
+      // own). After a rename the root no longer holds the Send's name, so only the body is compared.
+      const typed = message.named_by?.kind === "person" ? message.thread_name : null;
+      if (message.body !== body || (!renamedSince(message) && typed !== (auto ? null : threadName))) {
         throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: message.id });
       }
       return { message, replayed: true };
@@ -8158,12 +8229,12 @@ export class InboxStore {
    * given the first free " (2)", " (3)"…; a typed one is refused.
    */
   private freeThreadName(projectId: string, name: string | null, auto: boolean, numbered = false): string | null {
-    if (!name || !this.threadNameTaken(projectId, name, null)) return name;
+    if (!name || !this.threadNameTaken(projectId, name, null, true)) return name;
     if (auto && numbered) return this.numberedThreadName(projectId, name);
     if (auto) return null;
     // The thread that has it rides the refusal (`thread_id`), so compose can offer to send there instead; none when
     // more than one has it (an agent's name and a compose name may both be open): there is no one "that thread".
-    const holders = this.openThreadsNamed(projectId, name, null);
+    const holders = this.openThreadsNamed(projectId, name, null, true);
     throw new InboxError("thread_name_taken", `Another open thread in this project is already named "${name}". Pick another name, or leave it empty.`, {
       field: "thread_name",
       ...(holders.length === 1 ? { thread_id: holders[0] } : {}),
@@ -8176,7 +8247,7 @@ export class InboxStore {
       const suffix = ` (${n})`;
       const base = [...name].slice(0, INBOX_THREAD_NAME_MAX - suffix.length).join("").trimEnd();
       const checked = checkInboxThreadName(`${base}${suffix}`);
-      if (checked.ok && !this.threadNameTaken(projectId, checked.name, null)) return checked.name;
+      if (checked.ok && !this.threadNameTaken(projectId, checked.name, null, true)) return checked.name;
     }
     return null;
   }

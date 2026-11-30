@@ -18,7 +18,7 @@ const rows = async (response: Response) => ((await response.json()) as { skills:
 const none = () => [];
 
 test("the / list offers /canvas with every switch off, right after /picture-it, as a built-in", async () => {
-  expect((await rows(inboxSkillCatalog(false, none, false))).map((s) => s.name)).toEqual(["picture-it", "canvas"]);
+  expect((await rows(inboxSkillCatalog(false, none, false))).map((s) => s.name)).toEqual(["picture-it", "canvas", "diagram"]);
   expect((await rows(inboxSkillCatalog(true, none, true))).slice(0, 2)).toEqual([
     { name: "picture-it", root: INBOX_BUILTIN_SKILL_ROOT, description: expect.any(String), humanOnly: true },
     { name: "canvas", root: INBOX_BUILTIN_SKILL_ROOT, description: CANVAS_SKILL.description, humanOnly: true },
@@ -33,5 +33,5 @@ test("a skill of the person's own named canvas wins over the built-in", async ()
 test("with no thread there is no text: the skill file is not found, and no text without a thread id exists", () => {
   expect(canvasSkill("canvas", undefined)).toBeUndefined();
   expect(canvasSkill("canvas", "")).toBeUndefined();
-  expect(inboxSkillFile("canvas", inboxSkillEntries(false, none, false), true)).toEqual({ found: false });
+  expect(inboxSkillFile("canvas", inboxSkillEntries({ codeReview: false, routines: false }, none), true)).toEqual({ found: false });
 });
