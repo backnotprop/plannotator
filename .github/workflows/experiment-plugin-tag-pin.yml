@@ -52,9 +52,18 @@ jobs:
           bash "$script" "$SCENARIO"
           { echo '```'; cat "$RESULTS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Locate the plugin code paths in this build
+        if: ${{ always() && matrix.scenario == 'pin' }}
+        env:
+          CC: ${{ matrix.claude-code }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          bash .github/experiment/read-code.sh "$RUNNER_TEMP/out/code-$CC.txt"
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: results-${{ matrix.scenario }}-${{ matrix.claude-code }}
           path: ${{ runner.temp }}/out/
           if-no-files-found: warn
+          retention-days: 3
