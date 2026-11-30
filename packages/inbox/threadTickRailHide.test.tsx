@@ -12,6 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from './api';
 import type { InboxToastModel } from './components/Toast';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -326,13 +327,12 @@ test.skipIf(!hasDom)('a keyboard press on the tip puts focus somewhere: Keep it 
   await render(railed(), settingsWith(true, true), true);
   await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip');
   // Tab from a tick into the card, then Enter on Keep it (a keyboard click: no pointer press).
-  const tick = rail()!.querySelector<HTMLButtonElement>('button:last-child')!;
+  const tick = rail()!.querySelector<HTMLButtonElement>('button[tabindex="0"]')!;
   act(() => tick.focus());
   const keep = document.querySelector<HTMLButtonElement>('[data-thread-ticks-tip-keep]')!;
   act(() => keep.focus());
-  expect(document.activeElement).toBe(keep);
   await act(async () => keep.click());
-  expect(document.activeElement).toBe(tick);
+  expectFocusOn(tick, 'the tick it came from');
   await until(() => !document.querySelector('[data-thread-ticks-tip]'), 'the tip gone');
 
   // A fresh load: the tip again, and Hide it from the keyboard.

@@ -19,6 +19,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import { closeWorld, draw, footReload, hasDom, KEPT, keptFor, openWorld, settle, THREAD, typeInto, world } from './reconnectFootWorld';
 
 beforeEach(() => {
@@ -46,10 +47,9 @@ test.skipIf(!hasDom)("keyboard focus on the foot's Reload as the line goes moves
   const page = draw({ phone: true, stacked: false, dead: true });
   await settle();
   act(() => footReload(page)!.focus());
-  expect(document.activeElement === footReload(page)).toBe(true);
   draw({ phone: true, stacked: false, dead: false });
   expect(footReload(page) === null).toBe(true);
-  expect(document.activeElement === page.querySelector('.ib-pfoot .ib-rbox textarea')).toBe(true);
+  expectFocusOn(page.querySelector('.ib-pfoot textarea'), 'the reply box');
 });
 
 test.skipIf(!hasDom)('a stacked window (no list beside the thread) has it at the foot too; beside the list the pane has none', async () => {

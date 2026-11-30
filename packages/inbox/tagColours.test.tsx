@@ -16,6 +16,7 @@ import type { ListTag } from './threadTags';
 import { rowTint, rowTintTitle, tintAttrs } from './tagColours';
 import type { ListTagColours, TagColourControls } from './useThreadTagsHost';
 import { LIST_LOOK_DEFAULT } from './listLook';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act, useMemo } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -365,16 +366,16 @@ test.skipIf(!hasDom)('a sidebar tag wears its colour; its menu has Highlight row
   act(() => last.focus());
   const before = { picks: picks.length, previews: previews.length, square: square.getAttribute('aria-valuetext'), hue: strip.value };
   await key(last, 'ArrowDown');
-  expect(document.activeElement).toBe(strip);
+  expectFocusOn(strip, 'the Hue strip');
   expect(strip.getAttribute('aria-label')).toBe('Hue');
   await key(strip, 'ArrowDown');
-  expect(document.activeElement).toBe(hex);
+  expectFocusOn(hex, 'the Hex field');
   await key(hex, 'ArrowDown');
-  expect(document.activeElement).toBe(hex);
+  expectFocusOn(hex, 'the Hex field');
   await key(hex, 'ArrowUp');
-  expect(document.activeElement).toBe(strip);
+  expectFocusOn(strip, 'the Hue strip');
   await key(strip, 'ArrowUp');
-  expect(document.activeElement).toBe(last);
+  expectFocusOn(last, 'the last swatch');
   expect({ picks: picks.length, previews: previews.length, square: square.getAttribute('aria-valuetext'), hue: strip.value }).toEqual(before);
   // The square is the Tab stop after the swatches (a swatch's Tab goes to it, not out of the menu), before the strip;
   // Shift+Tab from a swatch goes back round to the field. Reaching it changes nothing either.
@@ -382,12 +383,12 @@ test.skipIf(!hasDom)('a sidebar tag wears its colour; its menu has Highlight row
   expect(square.getAttribute('role')).toBe('slider');
   expect(square.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await key(last, 'Tab');
-  expect(document.activeElement).toBe(square);
+  expectFocusOn(square, 'the colour square');
   act(() => last.focus());
   await act(async () => {
     last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
   });
-  expect(document.activeElement).toBe(hex);
+  expectFocusOn(hex, 'the Hex field');
   expect({ picks: picks.length, previews: previews.length, square: square.getAttribute('aria-valuetext'), hue: strip.value }).toEqual(before);
   // A typed code, in any case, is kept on Enter.
   await act(async () => {
@@ -458,7 +459,7 @@ test.skipIf(!hasDom)('the square: its arrows move it by 1% and stay in it at its
   // Each step shows on the rows at once; none is written yet, and focus stayed in the square.
   expect(previews.filter(Boolean)).toHaveLength(4);
   expect(picks).toEqual([]);
-  expect(document.activeElement).toBe(square);
+  expectFocusOn(square, 'the colour square');
   await until(() => picks.length === 1, 'the square written once it rests');
   expect(picks[0]).toBe(previews.filter(Boolean).at(-1)!);
   // At the top edge Up stays in the square and changes nothing; so does Down at the bottom.
@@ -466,12 +467,12 @@ test.skipIf(!hasDom)('the square: its arrows move it by 1% and stay in it at its
   expect(square.getAttribute('aria-valuetext')).toBe('Saturation 92%, brightness 100%');
   const shown = previews.length;
   await key(square, 'ArrowUp');
-  expect(document.activeElement).toBe(square);
+  expectFocusOn(square, 'the colour square');
   expect(previews).toHaveLength(shown);
   await until(() => picks.length === 2, 'the edge move written once');
   for (let i = 0; i < 11; i++) await key(square, 'PageDown');
   await key(square, 'ArrowDown');
-  expect(document.activeElement).toBe(square);
+  expectFocusOn(square, 'the colour square');
   expect(square.getAttribute('aria-valuetext')).toBe('Saturation 92%, brightness 0%');
   await until(() => picks.length === 3, 'the bottom move written once');
   expect(picks[2]).toBe('#000000');
