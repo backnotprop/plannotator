@@ -113,6 +113,7 @@ import { tapNearSizeIcon, useSizeIconFade } from '../sizeIconFade';
 import { useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
 import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
+import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
 import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
 import { versionLineWords } from './versionLineWords';
 import { useUnanchoredSet } from '../unanchoredSet';
@@ -322,13 +323,8 @@ export interface AttachmentPaneHandle {
   exitFull: () => void;
 }
 
-/** The panes on screen (one per thread pane), each as whether it holds a comment not saved yet. */
-const openPanes = new Set<{ unsaved: () => boolean }>();
-
-/** Whether a file open now holds a comment not saved yet (saved words compared: an edit not changed is not unsaved). */
-export function openPaneUnsaved(): boolean {
-  return [...openPanes].some((pane) => pane.unsaved());
-}
+/** The panes on screen (one per thread pane) say what they hold in fileCommentsUnsaved.ts: links (App.tsx) and Reload ask. */
+export { openPaneUnsaved };
 
 /**
  * A comment box's suggestion (the tour's, FileSuggestion) for words selected in a text file: offered when
@@ -677,10 +673,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const savedHere = useRef<{ at: string; id: string; text: string }[]>([]);
   const recordsRef = useRef(props.records);
   // Whether the file holds a comment not saved yet, for the window's link listener (App.tsx): an edit not changed is not unsaved.
+  // The page's Reload also asks whether the file's own row holds a drawing or files with no words (`rowHolds`).
   useEffect(() => {
-    const entry = { unsaved: () => !readOnlyRef.current && unsavedComposer(sectionRef.current, savedTextRef.current) !== null };
-    openPanes.add(entry);
-    return () => void openPanes.delete(entry);
+    const holds = (row: FileCommentDraft | null) => row !== null && draftHasWords(row);
+    const unsaved = () => !readOnlyRef.current && unsavedComposer(sectionRef.current, savedTextRef.current) !== null;
+    return registerOpenFilePane({ unsaved, rowHolds: () => !readOnlyRef.current && [...rowReaders.current].some((read) => holds(read())) });
   }, []);
   const exitFullRef = useRef<() => void>(() => {});
   useImperativeHandle(ref, () => ({ leave: (to, go) => leaveRef.current(to, go), exitFull: () => exitFullRef.current() }), []);
