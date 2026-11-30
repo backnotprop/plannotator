@@ -237,5 +237,9 @@ export function reviewBoxCommentsHere(comments: ReviewBoxRequest['comments'], ki
 /** The branch and base a local review's words name (`reviewWorkOf`), and the page's comments it carries, if any. */
 export function reviewWorkHere(summary: ReviewSummary, box: ReviewBoxRequest | null | undefined, changes: InboxReviewChanges, projectId: string | null | undefined, kind: ReviewKind) {
   const work = reviewWorkOf(summary, box, changes, projectId);
-  return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, projectId, changes, work.branch) };
+  if (projectId) return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, projectId, changes, work.branch) };
+  // To has no project yet (no agent running, none to start): nothing has moved the box off the work it was opened on,
+  // so its comments still show; they go once an agent there is chosen.
+  const own = box?.branch?.projectId ?? box?.project ?? null;
+  return { ...work, comments: reviewBoxCommentsHere(box?.comments, kind, own, changes, reviewWorkOf(null, box, changes, own).branch) };
 }

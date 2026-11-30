@@ -242,4 +242,14 @@ describe("the review page's comments in the box", () => {
     expect(reviewWorkHere(null, box, 'branch', 'prj_fern', 'local').comments).toBeNull();
     expect(reviewWorkHere({ git: true, files: 1, additions: 1, deletions: 0, branch: 'charlie/berths', base: 'main' }, box, 'branch', 'prj_h', 'local').comments).toBe(onBranch);
   });
+  test('no agent in To yet: the box still carries the comments of the work it was opened on, and only those', () => {
+    const uncommitted: ReviewBoxComments = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted', branch: null } };
+    const folder = { project: 'prj_h', changes: 'uncommitted' as const, comments: uncommitted };
+    expect(reviewWorkHere(null, folder, 'uncommitted', null, 'local').comments).toBe(uncommitted);
+    expect(reviewWorkHere(null, folder, 'last', null, 'local').comments).toBeNull();
+    expect(reviewWorkHere(null, folder, 'uncommitted', null, 'walkthrough').comments).toBeNull();
+    const branchBox = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, branchBox, 'branch', undefined, 'local').comments).toBe(onBranch);
+    expect(reviewWorkHere(null, branchBox, 'uncommitted', undefined, 'local').comments).toBeNull();
+  });
 });
