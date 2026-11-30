@@ -196,6 +196,9 @@ export interface AnnotationCardProps {
   /** The host's own part of the header row, after "author · time" and before the edit and delete buttons
    *  (`[data-annotation-card-header]`). A click or key inside it does not select the card. */
   header?: React.ReactNode;
+  /** A small mark before the author's name in "author · time" (`AnnotationCardByline`'s `lead`): 12 px, hidden from
+   *  screen readers. Wins over `configurePlannotatorUI({ commentCard: { bylineMark } })`. Not drawn without an author. */
+  bylineLead?: React.ReactNode;
   /** The host's own body, drawn where the comment's words go, inside the card (a click on it selects the card).
    *  Not drawn on a Global comment, whose words are drawn instead, unless `bodyOnGlobal`. */
   body?: React.ReactNode;
@@ -237,6 +240,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     readOnly = false,
     footer,
     header,
+    bylineLead,
     mentionSource,
     unanchored = false,
     parts,
@@ -367,7 +371,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
             </span>
           </HostTitle>
         )}
-        <AnnotationCardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdA} />
+        <AnnotationCardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdA} annotation={annotation} lead={bylineLead} />
         {/* Host header slot (a status stamp etc.) — interactions inside it
             must not toggle card selection, exactly like the footer slot.
             Rendered under readOnly too: its contents are host-owned. */}

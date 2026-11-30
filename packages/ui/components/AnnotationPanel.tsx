@@ -1004,7 +1004,7 @@ const CodeAnnotationCard: React.FC<{
         {isGlobal
           ? <span className={cn('text-[11px] font-medium', TYPE_COLOR[AnnotationType.GLOBAL_COMMENT])}>{TYPE_LABEL[AnnotationType.GLOBAL_COMMENT]}</span>
           : <span className="text-[11px] font-medium text-primary">Code</span>}
-        <CardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdAt} />
+        <CardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdAt} codeAnnotation={annotation} />
         {!readOnly && (
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             {onEdit && !isEditing && (
