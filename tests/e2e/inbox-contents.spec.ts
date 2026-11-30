@@ -2,8 +2,9 @@
  * An open plan in the real Inbox shows its Contents. On a desktop it is ui's
  * contents rail (Workspaces' rail, moved into @plannotator/ui): short ticks
  * in the page's right 30 px, the thread rail's band (the Inbox's `fit`),
- * each ending 18 px into it (12 px from the text and from the page's edge),
- * the keyboard's grown ones growing toward the text, never in the
+ * each ending 18 px into it (12 px from the text and from the page's edge;
+ * full screen the band sits 12 px further in), the keyboard's grown ones and
+ * the open panel's lines growing toward the text from there, never in the
  * comments column and clear of the Select / Markup toolstrip and the
  * full-screen comments drawer. A tick opens the Contents panel to the left; a
  * heading picked there scrolls the document to it and is the one marked.
@@ -122,17 +123,23 @@ async function railParts(pane: Locator) {
   return { rail, ticks, lane, column, scroller, page, edge };
 }
 
+/** A distance on the page, within the pixel the rail floors its dock to (a page edge or column at x.5 included). */
+function expectPx(actual: number, want: number) {
+  expect(Math.abs(actual - want)).toBeLessThan(1);
+}
+
 for (const layout of ['side', 'full'] as const) {
   const viewport = layout === 'side' ? { width: 1680, height: 1000 } : { width: 1440, height: 900 };
   test(`${layout}: the rail sits in the page's right gutter; a tick opens Contents; a pick scrolls there and is marked`, async ({ browser }) => {
     await withPlan(browser, viewport, layout, async (page, pane) => {
       const { rail, ticks, lane, column, scroller, page: pageBox, edge } = await railParts(pane);
       expect(await ticks.count()).toBe(HEADINGS.length);
-      // In the thread rail's 30 px band at the page's edge, however far the text is (the owner, 2026-11-30, "Same
-      // band as the thread rail"), inside the page's own box (the comments column is outside it): the dock, the
-      // closed rail's hover area, is its first 22 px, 8 px clear of the edge.
-      expect(Math.round(edge - lane.x)).toBe(30);
-      expect(Math.round(edge - (lane.x + lane.width))).toBe(8);
+      // In the thread rail's 30 px band, inside the page's own box (the comments column is outside it): side by side
+      // at the page's edge however far the text is (the owner, 2026-11-30, "Same band as the thread rail"); full
+      // screen 12 px further in ("it's too close to the edge"). The dock is the band's first 22 px.
+      const room = layout === 'full' ? 12 : 0;
+      expectPx(edge - lane.x, 30 + room);
+      expectPx(edge - (lane.x + lane.width), 8 + room);
       expect(lane.x).toBeGreaterThan(column.x + column.width);
       await expect(pane.locator('.ib-apanel nav[aria-label="Document contents"], .ib-apanel [data-contents]')).toHaveCount(0);
       await expect(pane.locator('[data-contents-open], [data-contents-show]')).toHaveCount(0);
@@ -149,10 +156,15 @@ for (const layout of ['side', 'full'] as const) {
       const lineLefts = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().left)));
       const lineRights = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().right)));
       expect(await lineWidths()).toEqual([6, 5, 5, 4, 5, 5]);
-      // Every tick ends where a thread's does, 18 px into the band: 12 px from the page's edge.
+      // Every tick ends where a thread's does, 18 px into the band: 12 px from the page's edge (24 full screen).
       const dock = (await rail.locator('.pn-contents-rail-dock').boundingBox())!;
       expect(new Set((await lineRights()).map((right) => Math.round(right - dock.x)))).toEqual(new Set([18]));
-      expect(new Set((await lineRights()).map((right) => Math.round(edge - right)))).toEqual(new Set([12]));
+      for (const right of await lineRights()) expectPx(edge - right, 12 + room);
+      // The closed rail takes the pointer from 6 px into the dock: resting just past a line's end opens nothing.
+      const hitAt = (dx: number) => page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.pn-contents-rail-marker'), { x: dock.x + dx, y: lane.y + lane.height / 2 });
+      expect(await hitAt(3)).toBe(false);
+      expect(await hitAt(8)).toBe(true);
+      expect(await hitAt(dock.width - 1)).toBe(true);
       // Keyboard focus on a closed tick grows it to 16 px and its neighbours to 12, 9 and 7 (never under their
       // rest), toward the text from that same end, the longest 2 px into the band. The panel stays closed.
       await page.keyboard.press('Shift');
@@ -172,11 +184,14 @@ for (const layout of ['side', 'full'] as const) {
       await ticks.nth(4).click();
       await expect(rail).toHaveAttribute('data-revealed', '');
       await expect(rail.locator('.pn-contents-rail-label')).toHaveText(HEADINGS);
-      // The open panel's lines inside the band: 2 px into the dock, the usual lengths scaled to end at its edge
-      // (the top heading's at rest 12 px, the picked H2 at its full 17 px).
-      await expect.poll(async () => { const open = await lineWidths(); return [open[0], open[4]]; }).toEqual([12, 17]);
-      expect(new Set((await lineLefts()).map((left) => Math.round(left - dock.x)))).toEqual(new Set([2]));
-      expect(Math.max(...(await lineRights()))).toBeLessThanOrEqual(Math.round(dock.x + dock.width));
+      // The open panel's lines end where the closed ticks do and grow toward the text from there (the owner: "They
+      // should be growing inward to the left"), the usual lengths scaled so the longest is a grown tick's 16 px (the
+      // top heading's at rest 10 px, the picked H2 at its full 14 px), clear of the panel.
+      await expect.poll(async () => { const open = await lineWidths(); return [open[0], open[4]]; }).toEqual([10, 14]);
+      expect(new Set((await lineRights()).map((right) => Math.round(right - dock.x)))).toEqual(new Set([18]));
+      expect(Math.min(...(await lineLefts())) - dock.x).toBeGreaterThanOrEqual(2 - 0.5);
+      const surface = (await rail.locator('.pn-contents-rail-surface').boundingBox())!;
+      expect(surface.x + surface.width).toBeLessThan(Math.min(...(await lineLefts())));
       // Every heading's breadcrumb names it.
       await expect(rail.getByRole('button', { name: 'Go to Refund worker plan / Design / Idempotency keys' })).toBeVisible();
       if (layout === 'side') await shot(page, 'final-side-1680-open-light');
@@ -246,9 +261,9 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
       // from the text and 12 px from the page's edge, as a thread's ticks sit.
       expect(Math.abs(lane.x - (column.x + column.width))).toBeLessThan(1);
       const tick = await ticks.first().locator('.pn-contents-rail-line').evaluate((line) => { const r = line.getBoundingClientRect(); return { left: r.left, right: r.right }; });
-      expect(Math.round(tick.left - (column.x + column.width))).toBe(12);
+      expectPx(tick.left - (column.x + column.width), 12);
       const { edge } = await railParts(pane);
-      expect(Math.round(edge - tick.right)).toBe(12);
+      expectPx(edge - tick.right, 12);
       expect(lane.x + lane.width).toBeLessThanOrEqual(edge - 8 + 0.5);
       // Every tick is on top where it sits (nothing covers it; it is clickable).
       const covered = await page.evaluate(() => [...document.querySelectorAll('.pn-contents-rail [data-contents-index]')].some((tick) => {
