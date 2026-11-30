@@ -1164,7 +1164,7 @@ export function InboxList(props: InboxListProps) {
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
           {/* The band alone is an empty list with a band under it: nothing else says the list is clear. */}
-          {/* So is a list whose rows are all archived, waiting for the list to settle without them (Archive all). */}
+          {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => section.id === 'snoozed' || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>

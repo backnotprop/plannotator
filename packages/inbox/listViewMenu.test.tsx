@@ -1,11 +1,12 @@
 /**
  * The List view in the list (approval "inbox-list-view", 2026-11-05): its ⋮ menu choice, what List draws, "N new ·
- * Show" in its place above the rows in both views, and a row archived in place (R7) faded, left out of its count.
+ * Show" in its place above the rows in both views, and an archived row the list is given drawn faded, left out of its
+ * count (Archive itself takes its row out of the list at once, the owner, 2026-11-29).
  *
  * What this catches: a menu choice a screen reader does not hear as one of three with its state; List hiding a thread
  * the grouped view shows (folded Quiet, Sent) or drawing section bands; a choice forgotten on the next load; the tour
- * following this browser's choice; List losing "N new · Show" or moving it; a row archived in place that reads as live
- * (not faded, counted in its group) or an Archive all that never shows the project's empty state.
+ * following this browser's choice; List losing "N new · Show" or moving it; an archived row the list draws that reads
+ * as live (not faded, counted in its group) or an Archive all that never shows the project's empty state.
  * Rows not moving in a real browser (their tops measured before and after news), keyboard steps through List and the
  * phone are proved against the compiled binary by tests/e2e/inbox-list-view.spec.ts.
  *
@@ -237,7 +238,7 @@ describe.skipIf(!hasDom)('"N new · Show" in List', () => {
   }
 });
 
-describe.skipIf(!hasDom)('a row archived in place, waiting for the list to settle (R7)', () => {
+describe.skipIf(!hasDom)('an archived row the list is given (Archive itself takes its row away at once)', () => {
   const archived = (row: InboxListRow): InboxListRow => ({ ...row, resolved_at: T(10), section: 'quiet', unread: false });
 
   test('faded (data-archived), left out of its group count; the others are not', () => {
