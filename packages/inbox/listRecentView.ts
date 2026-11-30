@@ -4,9 +4,9 @@
  * permanent filter"; design A of the mocks: a slim bar above the list with Done, RecentViewBar.tsx).
  *
  * - Turned on from the filter menu's "Recent activity" row (ListFilter.tsx: no count, no tick; the menu closes).
- * - While on, the list is the threads the person acted in during the last 3 hours, newest first by that act
- *   (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real picks keep. The
- *   folded Snoozed band is not the view's: its rows and count stay the filter's.
+ * - While on, the list is the threads the person acted in during the last `RECENT_ACTIVITY_HOURS` hours, newest
+ *   first by that act (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real
+ *   picks keep. The folded Snoozed band is not the view's: its rows and count stay the filter's.
  * - Not a filter: not in the filter's badge, its tooltip, its menu counts or the cookie (listFilter.ts has no
  *   `recent`; an older cookie's `recent: true` is read as nothing).
  * - Kept nowhere: this page's memory only. It lasts until Done, Escape (one more rung of the window's Escape ladder,

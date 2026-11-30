@@ -2189,7 +2189,7 @@ export function inboxGroupWaitsOnPerson(id: string | null | undefined): boolean 
 }
 
 /** How far back the list's "Recent activity" view reaches (`acted_at`), in hours. */
-export const INBOX_RECENT_ACTIVITY_HOURS = 3;
+export const INBOX_RECENT_ACTIVITY_HOURS = 8;
 /** How long acted.json keeps a time: longer than the view shows, so the view's reach can change without losing the record. */
 export const INBOX_ACTED_KEPT_DAYS = 30;
 
