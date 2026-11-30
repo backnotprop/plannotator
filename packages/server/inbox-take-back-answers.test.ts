@@ -225,6 +225,32 @@ describe("Take back a reply that sent answers", () => {
     expect(now(InboxStore.open(dir), asked.id, format.key)).toMatchObject({ state: "picked", sent_reply_id: first.id, answer: { selected: ["Parquet"] } });
   });
 
+  test("an answer's line fails to land: taken back all the same, the live store reads as a restart does, the words come back to the box", async () => {
+    const { store, dir, asked, format, keep, takeBack } = setup();
+    pick(store, asked.id, format.key, { selected: ["CSV"] });
+    pick(store, asked.id, keep.key, { selected: ["No"] });
+    const before = seen(store, asked.thread_id, asked.id);
+    const { reply } = store.sendReply(asked.id, {
+      idempotency_key: "k1",
+      words: "Ship it.",
+      questions: [format, keep].map((q) => ({ key: q.key, revision: now(store, asked.id, q.key).revision })),
+    });
+    // The first answer's line lands, the second's write fails.
+    const writable = store as unknown as { appendQuestion: (...args: unknown[]) => void };
+    const append = writable.appendQuestion.bind(store);
+    let calls = 0;
+    writable.appendQuestion = (...args: unknown[]) => {
+      if (++calls === 2) throw new Error("disk full");
+      append(...args);
+    };
+    const taken = await takeBack(reply.id);
+    writable.appendQuestion = append;
+    expect(taken.status).toBe(200);
+    expect(taken.body.draft?.body).toBe("Ship it.");
+    expect(seen(store, asked.thread_id, asked.id)).toEqual(before);
+    expect(seenOf(InboxStore.open(dir), asked.thread_id, asked.id)).toEqual(seenOf(store, asked.thread_id, asked.id));
+  });
+
   test("after delivery: refused, the reply and its answers stay as they were", async () => {
     const { store, asked, format, takeBack } = setup();
     pick(store, asked.id, format.key, { selected: ["CSV"] });
