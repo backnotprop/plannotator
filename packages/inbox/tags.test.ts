@@ -20,6 +20,7 @@ import {
 } from './tags';
 import { tagTokenSpans } from './tagHighlight';
 import { mentionMatches, mentionToken, mentionTrigger } from '@plannotator/ui/utils/mentions';
+import { namedTagOptions } from './thread/useThreadSessions';
 
 const time = (iso: string) => iso.slice(11, 16);
 const live = (session: string, host: string, project: { id: string; name: string }, extra: Partial<TaggableSession> = {}): TaggableSession => ({
@@ -84,7 +85,8 @@ describe('the picker', () => {
   });
 
   test('typing the name the person gave an agent finds it, as its label does; the token stays the label', () => {
-    const options = tagOptions(model, 'cc-owner', billing.id, time).map((o) => (o.id === 'pi-1' ? { ...o, name: 'Rollback helper' } : o));
+    // The name the person gave, as the thread sets it on the options (useThreadSessions.ts `namedTagOptions`).
+    const options = namedTagOptions(tagOptions(model, 'cc-owner', billing.id, time), new Map([['pi-1', 'Rollback helper']]));
     const people = tagPeople(options);
     const found = (typed: string) => mentionMatches(people, mentionTrigger(`ask @${typed}`, `ask @${typed}`.length)!, new Set(), ['agent'], false).map((p) => p.id);
     expect(found('rollback')).toEqual(['pi-1']);

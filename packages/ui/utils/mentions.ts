@@ -43,9 +43,16 @@ export interface MentionPerson {
   readonly group?: string;
   /**
    * Other names a query finds this person by (a name the host's person gave
-   * it). Never drawn by the menu and never in the token: `label` stays both.
+   * it). The menu leads the row with the first (`mentionName`), so a row found
+   * by it shows what was typed, as the Inbox's reply box does; the token stays
+   * `label`.
    */
   readonly alsoKnownAs?: readonly string[];
+}
+
+/** The name the menu draws on a person's row: its first other name, else its label. Never the token (`mentionToken`). */
+export function mentionName(person: MentionPerson): string {
+  return person.alsoKnownAs?.[0] ?? person.label;
 }
 
 /** The opt-in `@` mention source for `CommentPopover`'s composer. */

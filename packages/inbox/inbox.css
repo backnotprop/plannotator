@@ -9925,8 +9925,9 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 @media (hover: hover) { .ib-rpick-row:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); } }
 .pn-inbox .ib-rpick-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .ib-rpick-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-/* Two names alike read apart by their last bracket (RecipientRowName.tsx): the name before it gives way first. */
-.ib-rpick-l.ib-rpick-cut { display: flex; }
+/* Two titles alike read apart by the bracket the list adds (RecipientRowName.tsx), on the computer's list and the
+   phone's sheet: the title before it gives way first. An inline box, so the name keeps the row's alignment. */
+.ib-rpick-cut { display: inline-flex; max-width: 100%; vertical-align: top; }
 .ib-rpick-h { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rpick-sfx { flex: 0 1 auto; min-width: 0; margin-inline-start: 0.28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rpick-q { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }

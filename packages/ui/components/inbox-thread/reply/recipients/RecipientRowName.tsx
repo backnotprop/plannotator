@@ -1,29 +1,47 @@
 /**
- * A row's name in the reply's "to" list. Two sessions named alike read apart only by what their names add after it
- * ("Harbor rollback notes (Claude Code)", "Harbor rollback notes (Claude Code 2)"), so that bracket always shows: the
- * shared name before it gives way with "…" (the two-part cut FileName uses), and the bracket gives way only once
- * nothing of the name is left. The text is the whole name, and so is the hover.
+ * A row's name in "Who gets this reply" (a computer's list and a phone's sheet). Two sessions titled alike read apart
+ * only by the fallback name the list adds after the title (recipientNames.ts `added`: "Harbor rollback notes (Claude
+ * Code)", "Harbor rollback notes (Claude Code 2)"), so that bracket stays in view: the title before it gives way with
+ * "…" first, and the bracket only once nothing of the title is left. Only that added bracket splits: a title the
+ * person gave that ends in a bracket of its own ("Deploy notes (draft)") is cut at its end as any other name.
  *
- * `[name before, the space, the bracket]`; a name with no bracket at its end is `[name, '', '']`.
+ * The text is the whole name either way. The split sits in an inline box, so the row keeps its alignment (a
+ * right-to-left name sits where it did, as the line under it does).
  */
-export function splitNameSuffix(name: string): [string, string, string] {
-  const match = /^(.*\S)(\s+)(\([^()]+\))$/u.exec(name);
-  return match ? [match[1]!, match[2]!, match[3]!] : [name, '', ''];
+
+/** `[title, the space, "(added)"]` when `name` ends in the bracket the list added, else null (the name is drawn whole). */
+export function splitAddedName(name: string, added: string | null | undefined): [string, string, string] | null {
+  if (!added) return null;
+  const tail = `(${added})`;
+  if (!name.endsWith(` ${tail}`) || name.length === tail.length + 1) return null;
+  return [name.slice(0, -(tail.length + 1)), ' ', tail];
 }
 
-/** `title`: the row has a title of its own, so its hover says the name even when it is not cut in two. */
-export function RecipientRowName({ name, title }: { name: string; title: boolean }) {
-  const [head, gap, tail] = splitNameSuffix(name);
-  // The space between is text (the row's text stays the name) that a flex box does not draw; the bracket's margin
-  // stands in for it, so a cut name reads "Harbor rollb… (Claude Code 2)" with one space after the "…".
+export function RecipientRowName({
+  name,
+  added,
+  title = false,
+  className = 'ib-rpick-l',
+}: {
+  name: string;
+  /** The fallback name the list added after a shared title (recipientNames.ts `added`), or null. */
+  added?: string | null;
+  /** The row has a title of its own: its hover says the whole name (as it did before the split). */
+  title?: boolean;
+  /** The name's own class: the computer's list (`ib-rpick-l`) or the phone's sheet (`ib-sheet-t`). */
+  className?: string;
+}) {
+  const parts = splitAddedName(name, added);
   return (
-    <span className={tail ? 'ib-rpick-l ib-rpick-cut' : 'ib-rpick-l'} dir="auto" title={title || tail ? name : undefined}>
-      {tail ? (
-        <>
-          <span className="ib-rpick-h">{head}</span>
-          {gap}
-          <span className="ib-rpick-sfx">{tail}</span>
-        </>
+    <span className={className} dir="auto" title={title ? name : undefined}>
+      {parts ? (
+        // The space between is text (the row's text stays the name) that a flex box does not draw; the bracket's margin
+        // stands in for it, so a cut name reads "Harbor rollb… (Claude Code 2)" with one space after the "…".
+        <span className="ib-rpick-cut">
+          <span className="ib-rpick-h">{parts[0]}</span>
+          {parts[1]}
+          <span className="ib-rpick-sfx">{parts[2]}</span>
+        </span>
       ) : (
         name
       )}
