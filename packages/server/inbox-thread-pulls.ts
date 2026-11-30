@@ -95,7 +95,7 @@ export interface ThreadPullRead {
 
 /** Fallen behind's PR facts (packages/shared/inbox/behind.ts). Each null when the forge did not say: unknown never lists. */
 export interface ThreadPullSignals {
-  /** It conflicts with its base (`mergeable: CONFLICTING` or `mergeStateStatus: DIRTY`); false when mergeable; null while GitHub works it out. */
+  /** It conflicts with its base (`mergeable: CONFLICTING`); false when mergeable; null while GitHub works it out. */
   conflict: boolean | null;
   /** The head commit's time (`committedDate`): the last push, near enough (a rebase or amend sets it anew). */
   pushedAt: string | null;
@@ -111,7 +111,10 @@ export function githubThreadPullsQuery(numbers: readonly number[]): string {
   const items = numbers
     .map((n) => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error("thread pulls: a PR number is a whole number");
-      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergeable mergeStateStatus reviews(last: 1, states: CHANGES_REQUESTED) { nodes { submittedAt } } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } }`;
+      // Only long-standing fields: one a GitHub server does not know fails the whole answer, and with it every PR's
+      // state on the thread rows, not only Fallen behind (`mergeable: CONFLICTING` already says what `mergeStateStatus`
+      // would). A field GitHub leaves null comes back as partial data, read as "not known".
+      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergeable reviews(last: 1, states: CHANGES_REQUESTED) { nodes { submittedAt } } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } }`;
     })
     .join("\n    ");
   return `query ThreadPulls($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${items}\n  }\n}`;
@@ -133,7 +136,7 @@ export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
     rollup === "SUCCESS" ? "passing" : rollup === "FAILURE" || rollup === "ERROR" ? "failing" : rollup === "PENDING" || rollup === "EXPECTED" ? "running" : null;
   const review: InboxThreadPullReview | null =
     n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : n.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : null;
-  const conflict = n.mergeable === "CONFLICTING" || n.mergeStateStatus === "DIRTY" ? true : n.mergeable === "MERGEABLE" ? false : null;
+  const conflict = n.mergeable === "CONFLICTING" ? true : n.mergeable === "MERGEABLE" ? false : null;
   const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
   const changesRequestedAt = iso(obj((obj(n.reviews).nodes as unknown[] | undefined)?.[0]).submittedAt);
   return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review, signals: { conflict, pushedAt: iso(commit.committedDate), changesRequestedAt } };
