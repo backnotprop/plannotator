@@ -22,6 +22,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const shortcut = (hasDom ? await import('./search/searchShortcut') : {}) as typeof import('./search/searchShortcut');
@@ -83,7 +84,7 @@ test.skipIf(!hasDom)('with the palette open it goes back to the palette\'s input
   shortcut.onOpenSearchKey(again, (opener) => opened.push(opener), true);
   expect(opened).toEqual([]);
   expect(again.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(input);
+  expectFocusOn(input, "the palette's input");
   expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'rate limit'.length]);
   palette.remove();
   // The update, sound and agent-note dialogs are native modal dialogs.

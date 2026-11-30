@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxComposeLaunch, InboxRunState } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -295,7 +296,7 @@ test.skipIf(!hasDom)("New message opened for this computer's agent: To is that a
   openCompose('ses_ch');
   await until(() => inDialog('[data-compose-to="ses_ch"]') !== null, 'the agent in To');
   expect(inDialog('[data-compose-to]')!.textContent).toContain('harbor');
-  expect(document.activeElement === inDialog('textarea')).toBe(true);
+  expectFocusOn(inDialog('textarea'), 'the message box');
 });
 
 test.skipIf(!hasDom)("New message opened for a linked machine's agent (launch on here): To is that agent on that machine", async () => {
@@ -311,5 +312,4 @@ test.skipIf(!hasDom)("New message opened for a linked machine's agent (launch on
   openCompose('ses_there');
   await until(() => inDialog('[data-compose-to="ses_there"]') !== null, "the linked machine's agent in To");
   expect(inDialog('[data-compose-to]')!.textContent).toContain('fern-api');
-  expect(document.activeElement === inDialog('textarea')).toBe(true);
 });

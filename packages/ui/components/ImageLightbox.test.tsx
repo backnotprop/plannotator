@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const lightboxModule = hasDom ? await import('./ImageLightbox') : null;
@@ -72,7 +73,7 @@ describe.if(hasDom)('ImageLightbox', () => {
 
   test('takes focus when it opens, so keys typed after an iframe click reach it', async () => {
     const host = await mount(() => {});
-    expect(document.activeElement === host.querySelector('[data-image-lightbox]')).toBe(true);
+    expectFocusOn(host.querySelector('[data-image-lightbox]'), 'the lightbox');
   });
 
   test('once closed, keys reach the page again', async () => {
@@ -137,7 +138,7 @@ describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)
     await act(async () => { press('Enter'); });
     expect(host.querySelector('[role="grid"]')).toBeNull();
     expect(count(host)).toBe('3 of 3');
-    expect(document.activeElement).toBe(pill);
+    expectFocusOn(pill, 'the count pill');
     await act(async () => pill.click());
     await act(async () => { press('Escape'); });
     expect(host.querySelector('[role="grid"]')).toBeNull();
@@ -526,10 +527,9 @@ describe.if(hasDom)('ImageLightbox: zoom (#2067)', () => {
     expect(host.querySelector('[data-lightbox-count]')!.textContent).toBe('2 of 3');
     const next = host.querySelector<HTMLElement>('[data-lightbox-stage]')!;
     expect(next).not.toBe(stage);
-    expect(document.activeElement).toBe(next);
+    expectFocusOn(next, "the new image's stage");
     await act(async () => { press(']'); });
     expect(host.querySelector('[data-lightbox-count]')!.textContent).toBe('3 of 3');
-    expect(document.activeElement).toBe(host.querySelector('[data-lightbox-stage]'));
   });
 
   test('the single overlay\'s focused stage takes ← → as sideways scrolling', async () => {

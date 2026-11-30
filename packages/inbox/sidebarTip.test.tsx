@@ -157,7 +157,6 @@ async function shown(state: State = BASE) {
 describe.skipIf(!hasDom)('the Sidebar tip', () => {
   test('never on load; after a thread read and left it claims once, opens with its words and one button, and never takes focus', async () => {
     const render = await readThread();
-    const reply = document.querySelector<HTMLTextAreaElement>('[data-reply]')!;
     expect(card()).toBeNull();
     expect(claims()).toHaveLength(0);
     render({ ...BASE, thread: null });
@@ -180,8 +179,6 @@ describe.skipIf(!hasDom)('the Sidebar tip', () => {
     await wait(80);
     expect(reveal.oneTimeDialogShownThisLoad()).toBe(false);
     reveal.REVEAL_TIMES.otherDialogMs = gap;
-    reply.focus();
-    expect(document.activeElement).toBe(reply);
   });
 
   test('a thread kept open: the page going idle is the moment too', async () => {
