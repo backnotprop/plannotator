@@ -382,6 +382,56 @@ describe('two plugins at tool.run', () => {
   })
 })
 
+describe('a module reload (/reload-plugins, the auto reload after an update): the engine keeps $.store', () => {
+  const core = () => Object.assign(async (e: unknown) => ({ ran: e }), { event: 'tool.run' })
+  /** The module loaded again over the same engine (its store kept), as a reload does. */
+  async function reloaded(setup: Awaited<ReturnType<typeof started>>, name: string) {
+    const next = await freshHooks(name)
+    await next.hook('session.start')(setup.world.$, TERMINAL_START, async () => ({ cwd: '/w' }))
+    await settle()
+    return next
+  }
+  const viaAction = (engine$: unknown, call: unknown, beneath: unknown) => companionHooks().hook('tool.run')!(engine$, call, beneath)
+
+  test('the action of the module a reload replaced opens nothing: the companion passes the call on; the live module\'s action opens it once', async () => {
+    const setup = await started('reload-old', true)
+    const oldEngine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
+    const live = await reloaded(setup, 'reload-new')
+
+    for (const call of [TOOL_CALL, BASH_CALL]) expect(await viaAction(oldEngine$, call, core())).toEqual({ ran: call })
+    expect(setup.world.launched).toEqual([])
+
+    const liveEngine$ = await live.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
+    expect(JSON.stringify(await viaAction(liveEngine$, TOOL_CALL, core()))).toContain('Opened notes.md in Plannotator')
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('no action at all (a 0.29.8 module still running, or none loaded): the companion passes the call on, never throws', async () => {
+    const setup = await started('reload-no-action', true)
+    for (const call of [TOOL_CALL, BASH_CALL]) expect(await viaAction(setup.world.$, call, core())).toEqual({ ran: call })
+    expect(await viaAction({ ...setup.world.$, plannotatorRun: { open: async () => { throw new Error('revoked') } } }, TOOL_CALL, core())).toEqual({ ran: TOOL_CALL })
+    expect(setup.world.launched).toEqual([])
+  })
+
+  test.each([
+    ['its own tool.* hook', 'glob'],
+    ['the companion', 'companion'],
+  ] as const)('a reload between a call being claimed and answered: the new module (%s) never opens it again; the first answer still comes back', async (_name, how) => {
+    const setup = await started(`reload-claimed-${how}`, true)
+    const oldEngine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
+    const first = viaAction(oldEngine$, TOOL_CALL, core())
+    await settle()
+    const live = await reloaded(setup, `reload-claimed-new-${how}`)
+    const liveEngine$ = await live.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
+
+    const again = how === 'glob' ? await live.hook('tool.*')(liveEngine$, TOOL_CALL, core()) : await viaAction(liveEngine$, TOOL_CALL, core())
+
+    expect(again).toEqual({ ran: TOOL_CALL })
+    expect(JSON.stringify(await first)).toContain('Opened notes.md in Plannotator')
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+})
+
 describe('where no guard refuses: as before', () => {
   test.each([
     ['the plannotator tool', 'tool', TOOL_CALL],

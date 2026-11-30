@@ -172,6 +172,7 @@ import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER }
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
+import { isRunLive, markRunLive, newModuleLoadToken, noteTaken, takenElsewhere, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
@@ -1265,8 +1266,46 @@ function openAtRunOnce(e: any, open: () => Promise<object | undefined>): Promise
   return answer
 }
 
+/**
+ * This module load's live mark (run-live.ts), and the store of the `$` its last `session.start` ran with (`$` itself
+ * can't be kept: the engine refuses a module that binds it).
+ */
+const MODULE_LOAD = newModuleLoadToken()
+let runStore: RunLiveStore | null = null
+
+/** `$.store` for run-live.ts (the engine refuses `$.store` passed as a value). */
+function runStoreOf($: Engine): RunLiveStore {
+  return { get: (key) => $.store.get(key), set: (key, value) => $.store.set(key, value) }
+}
+
+/**
+ * The call has a `tool_use_id` another module load (before a reload) already took at `tool.run`: that load's hook
+ * answers it in its own chain, so this one opens nothing. Asked only for calls this module would open.
+ */
+async function takenByAnotherLoad(store: RunLiveStore | null, e: any): Promise<boolean> {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (!store || !id || takenAtRun.has(id)) return false
+  return takenElsewhere(store, id, Date.now())
+}
+
+/** Note a call this load opened, off its path. */
+function noteTakenHere(store: RunLiveStore | null, e: any): void {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (store && id) void noteTaken(store, id, Date.now())
+}
+
+/** This module would open the call at `tool.run` (its tool, or a Bash command it takes over). */
+function servesAtRun(e: any): boolean {
+  if (toolName && e.tool === toolName) return true
+  return !!allowed?.reviews && e.tool === SHELL_TOOL && !!shellTakeOver(e.command, !!e.agentId)
+}
+
 /** What this module's own `tool.*` hook opens at `tool.run` (2.1.326-2.1.328), or `undefined` to pass the call on. */
 async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined> {
+  if (!allowed || !servesAtRun(e)) return undefined
+  const store = runStoreOf($)
+  if (await takenByAnotherLoad(store, e)) return undefined
+  noteTakenHere(store, e)
   return openAtRunOnce(e, async () => {
     if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
     if (allowed?.reviews && e.tool === SHELL_TOOL) {
@@ -1298,6 +1337,13 @@ async function openForCompanion(input: any): Promise<object | undefined> {
   const instance = allowed && current && !current.isDisposed && String(current.session.sessionId) === String(input.sessionId) ? current : null
   if (!instance) return undefined
   if (typeof e.tool_use_id === 'string' && e.tool_use_id) instance.onToolRan(e.tool_use_id)
+  if (!servesAtRun(e)) return undefined
+  // A module a reload replaced (the engine kept its action): the live load's mark is another, so this one opens
+  // nothing from its old state and the companion passes the call on (run-live.ts).
+  const store = runStore
+  if (!store || !(await isRunLive(store, String(input.sessionId), MODULE_LOAD))) return undefined
+  if (await takenByAnotherLoad(store, e)) return undefined
+  noteTakenHere(store, e)
   return openAtRunOnce(e, async () => {
     if (toolName && e.tool === toolName) return answerAtRun(await answerModToolWith(instance, e))
     if (allowed?.reviews && e.tool === SHELL_TOOL) {
@@ -1342,6 +1388,9 @@ export function register(on: On) {
     }
     const instance = await currentMod($)
     if (!instance) return result
+    // This load is the live one for the session (run-live.ts): a module a reload replaced stops opening calls.
+    runStore = runStoreOf($)
+    await markRunLive(runStore, String(instance.session.sessionId), MODULE_LOAD, Date.now())
     // A module the auto reload loaded says so first (auto-reload.ts); off the hook's path.
     const checkedIn = instance.checkInAfterReload()
     // A headless session keeps the `/plannotator-*` skills: their CLI waits for the decision inside the run.
