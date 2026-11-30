@@ -457,6 +457,7 @@ import { answerInboxCapabilities, capabilitiesFrame, capabilitiesWire, checkInbo
 import {
   agentSpec,
   claudeCodeModOn,
+  claudeCodeModRefused,
   connectInboxAgents,
   createAgentEnvironment,
   createAgentEnvironmentFor,
@@ -2746,7 +2747,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const env = agentEnvironment.env as NodeJS.ProcessEnv;
     const toolEnv = parseInboxToolEnv(env);
     const notesOff = inboxNotesDisabled(agentEnvironment.env);
-    const options = { dataDir, selfCommand, environment: agentEnvironment };
+    // A Claude Code session polling now loads the mod, so Claude Code's version on PATH is not held against it.
+    const claudeCodePolls = live.allLive().some((session) => session.host === "claude-code" && session.polls);
+    const options = { dataDir, selfCommand, environment: agentEnvironment, claudeCodePolls };
     const agents = await Promise.all(
       INBOX_AGENT_IDS.map(async (id) => {
         const detected = agentSpec(id).detect(agentEnvironment);
@@ -2754,8 +2757,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const host = (INBOX_TOOL_HOSTS as readonly string[]).includes(id) ? (id as InboxToolHost) : null;
         // The Inbox tool switch of the three Plannotator hosts stays reachable whether or not the agent was found.
         // chosen_off: config.json turns it off by name (the person's choice, e.g. Settings' switch), not the host default.
-        // Claude Code's tool comes from its plugin's mod: with the mod off (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod) there is none.
-        const modOff = id === "claude-code" && !claudeCodeModOn(agentEnvironment);
+        // Claude Code's tool comes from its plugin's mod: with the mod off (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod), or a
+        // Claude Code too old to load it (the reach says not connected, and why), there is none.
+        const modOff = id === "claude-code" && (!claudeCodeModOn(agentEnvironment) || (await claudeCodeModRefused(options)) !== null);
         const tool = host
           ? {
               on: !modOff && resolveInboxTool(config, env, host),

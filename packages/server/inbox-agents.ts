@@ -40,6 +40,8 @@ import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
 import {
+  CLAUDE_CODE_MOD_MIN_VERSION,
+  claudeCodeTooOldForMod,
   INBOX_AGENT_IDS,
   INBOX_AGENT_LABELS,
   INBOX_ANTIGRAVITY_DATA_DIRS,
@@ -1862,6 +1864,11 @@ export interface ConnectOptions {
   version?: string;
   /** Internal: the connect step hands an install back (`installing`) to run outside its total limit. */
   installInBackground?: boolean;
+  /**
+   * A Claude Code session polls this Inbox now, so the mod loads somewhere (a Claude Code other than the one on PATH,
+   * such as an editor's own): Claude Code's version on PATH is then not asked (`claudeCodeTooOld`).
+   */
+  claudeCodePolls?: boolean;
 }
 
 function firstLine(text: string): string {
@@ -2580,9 +2587,11 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   const record = readInboxAgents(options.dataDir).agents[id];
   // Where its recorded entry is (`QWEN_HOME` may name another file now): that is what Settings shows and switches.
   const path = displayPath(recordedFile(spec, e, record), e);
-  // Claude Code connected by hand through MCP, where the plugin gives it no tool (not installed, disabled, or its mod off):
-  // it reaches the Inbox (without the wake). Checked before the agent is called off.
-  if (id === "claude-code" && (way.kind === "manual" || !claudeCodeModOn(e)) && claudeCodeMcpEntry(e, ourCommands(options, record)).kind === "ours") {
+  // Claude Code too old to load the plugin's mod (asked only where the plugin would otherwise give it the tool).
+  const tooOld = id === "claude-code" ? await claudeCodeModRefused(options) : null;
+  // Claude Code connected by hand through MCP, where the plugin gives it no tool (not installed, disabled, its mod off, or
+  // a Claude Code too old for the mod): it reaches the Inbox (without the wake). Checked before the agent is called off.
+  if (id === "claude-code" && (way.kind === "manual" || !claudeCodeModOn(e) || tooOld) && claudeCodeMcpEntry(e, ourCommands(options, record)).kind === "ours") {
     return { kind: "mcp", on: true, state: "connected", path: displayPath(claudeCodeMcpPath(e), e), locked: false, reason: null };
   }
   // Connected in another file than the environment names (`QWEN_HOME` differs): off here, the switch moves it.
@@ -2594,6 +2603,8 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
     const locked = parseInboxToolEnv(e.env as NodeJS.ProcessEnv) !== undefined;
     // Claude Code's tool comes from the plugin's mod: with the mod off it has none, whatever inboxTool says.
     const modOff = way.host === "claude-code" && !claudeCodeModOn(e);
+    // A Claude Code that refuses the mod's module has none either, and nothing here can turn it on: not connected, and why.
+    if (tooOld) return { kind: "tool", on: false, state: "not_connected", path: null, locked, reason: claudeCodeTooOldReason(tooOld) };
     // Oh My Pi without Plannotator's extension (or with one too old to have the tool on): not connected yet; turning
     // it on installs it. One the person turned off by name stays off.
     if (way.then && !way.then.setting && configuredInboxTool(loadConfig(), way.host) !== false && toolWayOn(way, loadConfig(), e.env as NodeJS.ProcessEnv) !== false) {
@@ -2648,6 +2659,40 @@ export function setInboxTool(host: InboxToolHost, on: boolean, e: AgentEnvironme
  */
 /** Why Claude Code has no Inbox tool with its plugin installed. */
 export const CLAUDE_CODE_MOD_OFF_REASON = "Plannotator's Claude Code mod is off (PLANNOTATOR_CLAUDE_MOD or claudeCodeMod), so Claude Code has no Inbox tool";
+
+/** Why Claude Code has no Inbox tool with its plugin installed and the mod on: the `claude` on PATH is too old (Settings → Agents). */
+export function claudeCodeTooOldReason(version: string): string {
+  return `Claude Code ${version} is too old for Plannotator's plugin. Update Claude Code to ${CLAUDE_CODE_MOD_MIN_VERSION} or newer.`;
+}
+
+/**
+ * The version of the `claude` on PATH when it is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which
+ * refuses the mod's module, so Claude Code has no Inbox tool and no reply wake; else null: no `claude` on PATH, no
+ * readable version, new enough, or a Claude Code session polls this Inbox now (`claudeCodePolls`: the mod loads in
+ * some Claude Code, so the one on PATH is not the whole story). Its `--version` is the one launch asks
+ * (`agentVersionRun`, kept a minute).
+ */
+export async function claudeCodeTooOld(options: Pick<ConnectOptions, "environment" | "claudeCodePolls">): Promise<string | null> {
+  if (options.claudeCodePolls) return null;
+  const e = options.environment;
+  const path = e.which("claude");
+  if (!path) return null;
+  const ran = await agentVersionRun(e, path, { timeoutMs: 5_000 });
+  if (ran.timedOut || ran.exitCode !== 0) return null;
+  const line = ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+  if (!claudeCodeTooOldForMod(line)) return null;
+  return /^(\d+\.\d+\.\d+)/.exec(line)![1]!;
+}
+
+/**
+ * `claudeCodeTooOld`, asked only where the plugin would otherwise give Claude Code its Inbox tool (the plugin enabled
+ * and its mod on), so reading the agents runs no `claude` otherwise.
+ */
+export async function claudeCodeModRefused(options: Pick<ConnectOptions, "environment" | "claudeCodePolls">): Promise<string | null> {
+  const e = options.environment;
+  if (!claudeCodePluginEnabled(e) || !claudeCodeModOn(e)) return null;
+  return claudeCodeTooOld(options);
+}
 
 /**
  * Remove the MCP entry Plannotator recorded adding for an agent whose own

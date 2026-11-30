@@ -132,8 +132,9 @@ person's own explicit on value (`1`, `true`, `on`), and the person's own off
 value stays unmarked (`planSwitchAction`). Binaries 0.28.52 and later honor the
 switch, so no binary change is needed; with an older binary (see "Version
 skew") Orca shows both plan UIs, as before this change. Orca also shows both
-when the switch never reaches the hook: the mod off, a Claude Code without
-hooks modules (before 2.1.287), or a managed-settings `env` that names
+when the switch never reaches the hook: the mod off, a Claude Code that does
+not load the mod (before 2.1.326: no hooks modules before 2.1.287, the mod's
+module refused from 2.1.287 to 2.1.325), or a managed-settings `env` that names
 `PLANNOTATOR_PLAN_REVIEW` (the mod's `env.set` is then refused).
 
 Everything the session starts inherits both variables: a `claude -p` from
@@ -709,7 +710,12 @@ folder, not the plugin, and the CLI. The classic PermissionRequest hook (the
 blocking plan review) is declared in the same hooks.json as the module and is
 expected to keep running, but nothing tests that on those engines: the test
 kit runs no command hook. No `plannotator` tool, no
-`plannotator_inbox` tool, no Inbox reply wake there. Before 2.1.287 there are
+`plannotator_inbox` tool, no Inbox reply wake there. Settings → Agents in the
+Inbox says so (Claude Code "Not connected", the version and the floor as the
+reason) when the `claude` on PATH answers an older `--version` and no Claude
+Code session polls the Inbox (`CLAUDE_CODE_MOD_MIN_VERSION` in
+`packages/core/inbox-types.ts`, the one copy of the floor in code; see
+`/api/inbox/agents` in `server-and-storage.md`). Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323
