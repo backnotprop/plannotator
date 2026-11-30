@@ -11,7 +11,9 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
+import { INBOX_CARD_ACTION_ON, inboxCardAskBody, inboxCardMessageBody, inboxCardStartBody, inboxPullStacks, type InboxPull } from "@plannotator/core/inbox-types";
+import { pullHandoffMessage, shipMessage } from "@plannotator/core/inbox-pull-handoff";
+import { pullRiskAutoBody } from "./inbox-pull-risk-auto-start";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { NEW_THREAD_FROM_MESSAGE_WORDS } from "@plannotator/core/inbox-reply-quote";
 import { createInboxAgentDoor } from "./inbox-agent-door";
@@ -203,6 +205,47 @@ describe("a cloud agent's files are the bytes it sent", () => {
     const words = NEW_THREAD_FROM_MESSAGE_WORDS("The new screen ![the screen](src/screen.png) is ready.", asked.id);
     const reply = w.store.sendReply(asked.id, { words, idempotency_key: "r1", questions: [], author_only: true }).reply!;
     expect(await w.pictures(reply.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    expect(w.screenKept()).toBe(false);
+  });
+
+  test("a message the Board sends from a card shows the pictures of the person's notes, not those of the card's title", async () => {
+    const w = personWorld();
+    const made = await w.call("card", { op: "create", project: "ledger", title: "Fix ![the screen](src/screen.png)" });
+    expect(w.error(made)).toBeNull();
+    const card = w.store.listCards()[0]!;
+    const to = { host: "claude-code", session: "ses-local" };
+    const send = (body: string, key: string) => w.store.startPersonThread({ project_id: w.ledger.id, body, to, idempotency_key: key }).message;
+    const sent = send(inboxCardMessageBody(card.title, null, card.id), "k1");
+    expect(await w.pictures(sent.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    const asked = w.store.sendNewMessage(sent.thread_id, { body: inboxCardAskBody(card), to, idempotency_key: "k2" }).message;
+    expect(await w.pictures(asked.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    for (const [body, key] of [[inboxCardMessageBody(card.title, "As drawn: ![mine](src/mine.png)", card.id), "k3"], [inboxCardStartBody({ ...card, notes: "As drawn: ![mine](src/mine.png)" }), "k4"]]) {
+      expect(await w.pictures(send(body!, key!).id)).toEqual({ kept: ["src/mine.png"], served: { "src/screen.png": 403, "src/mine.png": 200 } });
+    }
+    expect(w.screenKept()).toBe(false);
+  });
+
+  test("a thread started from a pull request shows the pictures of the person's words, not those of the pull request's title", async () => {
+    const w = personWorld();
+    const pull: InboxPull = {
+      key: "github.com/acme/ledger#7", platform: "github", host: "github.com", repo: "acme/ledger", number: 7, url: "https://github.com/acme/ledger/pull/7",
+      title: "Pay ![the screen](src/screen.png)", author: "bob-tully", mine: false, author_member: true, requested: true, state: "open", base: "main", head: "feat/pay",
+      head_repo: "acme/ledger", head_sha: "a".repeat(40), additions: 1, deletions: 1, files: 1, review: null, approved_by: null, reviewers: [], checks: "success",
+      updated_at: "2026-11-30T09:00:00.000Z", merged_at: null,
+    };
+    const stack = inboxPullStacks([pull])[0]!;
+    const to = { host: "claude-code", session: "ses-local" };
+    const send = (body: string, key: string) => w.store.startPersonThread({ project_id: w.ledger.id, body, to, idempotency_key: key }).message;
+    // Start a thread: the person's words first, then the pull request's details, as the window sends them.
+    const started = send(`Is this right? ![mine](src/mine.png)\n\n${pullHandoffMessage(stack, { kind: "thread" })}`, "k1");
+    expect(await w.pictures(started.id)).toEqual({ kept: ["src/mine.png"], served: { "src/screen.png": 403, "src/mine.png": 200 } });
+    // A review hand-off: all of it the pull request's.
+    expect(await w.pictures(send(pullHandoffMessage(stack), "k2").id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    // The Inbox's own start for a risky pull request, and Ship.
+    const auto = pullRiskAutoBody({ key: pull.key, stack, made: "guide", level: "high" }, () => "").body;
+    for (const [body, key] of [[auto, "k3"], [shipMessage(pull), "k4"]]) {
+      expect(await w.pictures(send(body!, key!).id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    }
     expect(w.screenKept()).toBe(false);
   });
 
