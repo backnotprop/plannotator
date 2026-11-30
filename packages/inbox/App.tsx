@@ -77,7 +77,9 @@ import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
 import { machinesModel, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
-import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
+import { discardPreparedInboxEvents, nudgeInboxEvents, prepareInboxEvents } from './sharedEvents';
+import { refreshGate } from './app/refreshGate';
+import { linkFailed, useLinkRetry } from './app/useLinkRetry';
 import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
@@ -197,7 +199,7 @@ import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
-import { ackErrorToast, errorToast } from './toastError';
+import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
@@ -1017,10 +1019,13 @@ function Inbox() {
       return next;
     } catch (cause) {
       listReadFailure.current = cause;
-      setLoadError(cause instanceof Error ? cause.message : String(cause));
+      setLoadError(errorText(cause, INBOX_UNREACHABLE));
+      linkFailed(cause);
       return null;
     }
   }, [armSlide, sortedWhole, queryClient, settleHeldRead]);
+  // A link that fails fast (a phone back from the background): the list is read again on a short backoff (linkRetry.ts).
+  useLinkRetry(() => refreshList(false).then((next) => next !== null || listReadFailure.current));
   const settleChanged = useCallback(
     (next: ListModel | null, changed: (drawn: InboxListSection[], groups: InboxListSection[]) => string[]) => {
       const drawn = shownRef.current;
@@ -2497,23 +2502,15 @@ function Inbox() {
    * is recorded, so the tab's count and the rows' New stay as the server says).
    * `closeThread`: the sidebar's row with a thread open keeps today's behaviour
    * (the thread closes) and refreshes as well; the list adopts what it reads
-   * instead of settling the person's own reads a beat later.
+   * instead of settling the person's own reads a beat later. One reads at a
+   * time, each click nudging the stream first (app/refreshGate.ts).
    */
   const refreshSpinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (refreshSpinTimer.current) clearTimeout(refreshSpinTimer.current);
   }, []);
-  /** A refresh is reading: another click waits for it (a second read would light nothing and take the first one's light). */
-  const refreshing = useRef(false);
-  const refreshInbox = async (scope: string | null, closeThread: boolean) => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    try {
-      await refreshInboxNow(scope, closeThread);
-    } finally {
-      refreshing.current = false;
-    }
-  };
+  const refreshNowRef = useRef<(scope: string | null, closeThread: boolean) => Promise<void>>(async () => {});
+  const [refreshInbox] = useState(() => refreshGate(nudgeInboxEvents, (scope: string | null, closeThread: boolean) => refreshNowRef.current(scope, closeThread)));
   const refreshInboxNow = async (scope: string | null, closeThread: boolean) => {
     const label = scope ? (projects.find((p) => p.id === scope)?.name ?? 'Project') : 'Inbox';
     // The brief signal plays whether or not anything changed: the icon turns once.
@@ -2540,6 +2537,7 @@ function Inbox() {
     void shownReads.all();
     say(`${label} refreshed`);
   };
+  refreshNowRef.current = refreshInboxNow;
   const dismissToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = null;
