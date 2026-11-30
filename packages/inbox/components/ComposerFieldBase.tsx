@@ -5,14 +5,18 @@
  */
 import { ComposerFieldBase as SharedComposerFieldBase, type ComposerFieldProps } from '@plannotator/ui/components/inbox-thread/field/ComposerFieldBase';
 import type { FieldTags } from '@plannotator/ui/components/inbox-thread/reply';
-import { INBOX_FIELD_PARTS } from './composerFieldParts';
+import type { ThreadMentions } from '../threadMentions';
+import type { VoiceHandle } from '../voice';
+import { useInboxFieldParts } from './composerFieldParts';
 
 export { FloatingSkillMenu, skillMenuHost, TAG_TOKEN_CLASS, ThreadSkillFilter, type CaretMenuOptions } from '@plannotator/ui/components/inbox-thread/field/ComposerFieldBase';
 export type { ComposerCommand, FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/reply';
 
-export type InboxComposerFieldProps = ComposerFieldProps;
+/** ui's props, held to the Inbox's own types as before: its voice handle and its thread mentions. */
+export type InboxComposerFieldProps = Omit<ComposerFieldProps<ThreadMentions>, 'voice'> & { voice?: VoiceHandle };
 export type InboxComposerTags = FieldTags;
 
 export function ComposerFieldBase(props: InboxComposerFieldProps) {
-  return <SharedComposerFieldBase {...props} parts={props.parts ?? INBOX_FIELD_PARTS} />;
+  const parts = useInboxFieldParts(props.parts);
+  return <SharedComposerFieldBase<ThreadMentions> {...props} parts={parts} />;
 }
