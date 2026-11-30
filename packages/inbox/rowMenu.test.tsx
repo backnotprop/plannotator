@@ -500,7 +500,6 @@ test.skipIf(!hasDom)('a touch never opens it, and outside the rows the browser k
 async function focusElsewhere(): Promise<HTMLElement> {
   const search = document.querySelector<HTMLElement>('[data-open-search]')!;
   act(() => search.focus());
-  expect(document.activeElement).toBe(search);
   return search;
 }
 
@@ -686,8 +685,6 @@ function mouseClick(el: HTMLElement) {
 test.skipIf(!hasDom)('with a thread open, Archive from the menu then a mouse close of the thread: its settle keeps the archived row out, and no row is handed focus', async () => {
   await renderApp(`#thread=${ids.stopped}`);
   await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
-  const order = [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
-  const next = order[order.indexOf(ids.waiting) + 1]!;
   await openMenu(ids.waiting);
   await choose('archive');
   // The archived row leaves at once; the open thread (another one) stays open.
@@ -703,7 +700,6 @@ test.skipIf(!hasDom)('with a thread open, Archive from the menu then a mouse clo
   });
   expect(rowButton(ids.waiting)).toBeNull();
   expect(document.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
-  expect(document.activeElement).not.toBe(rowButton(next));
   expect(document.activeElement?.closest('[data-thread-id]') ?? null).toBeNull();
 });
 

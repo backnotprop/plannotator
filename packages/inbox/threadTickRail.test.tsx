@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { hover, unhover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -207,7 +208,7 @@ test.skipIf(!hasDom)('a click on a tick inside the middle fold unfolds it, lands
   await settle(30);
   const landed = el.querySelector<HTMLElement>('[data-message-article="msg_A2"]');
   expect(landed).not.toBeNull();
-  expect(document.activeElement).toBe(landed);
+  expectFocusOn(landed, 'msg_A2');
   expect(tickOf(el, 'Which CA should issue the new edge cert?').getAttribute('aria-current')).toBe('location');
   expect(ticks(el).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(1);
 });
@@ -235,13 +236,13 @@ test.skipIf(!hasDom)('one Tab stop: plain Up and Down move between ticks and sho
   const first = ticks(el).find((t) => t.tabIndex === 0)!;
   act(() => first.focus());
   key(first, 'ArrowDown');
-  expect(document.activeElement).toBe(ticks(el)[1]);
+  expectFocusOn(tickOf(el, 'Which CA should issue the new edge cert?'), 'the second tick');
   expect(ticks(el).filter((t) => t.tabIndex === 0)).toEqual([ticks(el)[1]!]);
   expect(card(el)[0]).toBe('Which CA should issue the new edge cert?');
   key(document.activeElement!, 'ArrowUp');
-  expect(document.activeElement).toBe(ticks(el)[0]);
+  expectFocusOn(first, 'the first tick');
   key(document.activeElement!, 'ArrowUp');
-  expect(document.activeElement).toBe(ticks(el)[0]);
+  expectFocusOn(first, 'the first tick');
   // Not the rail's: Home, End, Left, Right, and an arrow with Alt, Ctrl, Cmd or Shift held (browser Back, selection).
   const passes = (k: string, mods: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods });
@@ -325,7 +326,7 @@ test.skipIf(!hasDom)('keyboard focus stays with its entry when the ticks merge d
   act(() => void window.dispatchEvent(new Event('resize')));
   await settle();
   expect(ticks(el)).toHaveLength(14);
-  expect(document.activeElement).toBe(ticks(el)[11]);
+  expectFocusOn(tickOf(el, 'Instruction 48: check batch 48.'), 'the tick holding entry 51');
   expect(ticks(el)[11]!.getAttribute('aria-label')).toBe('Instruction 48: check batch 48.');
 });
 

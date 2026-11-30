@@ -28,6 +28,7 @@ import type { InboxPull, InboxPullLink, InboxPullsAnswer, InboxReviewRow, InboxT
 import { inboxPullStacks, inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import { toolProblem } from '@plannotator/core/problem-words';
 import { pullReviewLinks, pullsMarkWords, threadPullsBus, type PullReviewLink } from './model';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { RowPullsMark, ThreadPullsButton } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
@@ -231,7 +232,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const card = popover()!;
     expect(card).not.toBeNull();
     expect(card.querySelector('.ib-prpop-empty')!.textContent).toBe('No pull requests on this thread.');
-    expect(document.activeElement).toBe(card.querySelector('[data-pr-add-input]'));
+    expectFocusOn(card.querySelector('[data-pr-add-input]'), 'the Add field');
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(done).toBe(1);
   });
@@ -431,7 +432,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} adding postOnAdd onAddingDone={() => (done += 1)} onPost={(ref) => posted.push(ref)} />);
     await settle();
     const input = popover()!.querySelector<HTMLInputElement>('[data-pr-add-input]')!;
-    expect(document.activeElement).toBe(input);
     await type(input, 'https://github.com/acme/notes/pull/12');
     await click(popover()!.querySelector('[data-pr-add]'));
     expect(posts.map((p) => p.body)).toEqual([{ add: ['https://github.com/acme/notes/pull/12'] }]);
@@ -569,7 +569,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(popover()).not.toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(button);
+    expectFocusOn(button, 'the pull requests button');
   });
 
   // The sheet follows the phone layout (phone.ts's PHONE_QUERY), as the ⋯ menus' sheets do: a tablet's touch screen

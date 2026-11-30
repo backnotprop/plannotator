@@ -5,6 +5,7 @@ import {
   requestVimDocumentFocus,
   useVimDocumentFocus,
 } from './useVimDocumentFocus';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -58,7 +59,7 @@ describe('useVimDocumentFocus', () => {
 
   test.skipIf(!hasDom)('takes initial focus only when the page is neutral', async () => {
     const documentButton = await mountHarness();
-    expect(document.activeElement).toBe(documentButton);
+    expectFocusOn(documentButton, 'the document surface');
 
     await act(async () => root?.unmount());
     root = null;
@@ -69,7 +70,7 @@ describe('useVimDocumentFocus', () => {
     document.body.appendChild(existingInput);
     existingInput.focus();
     await mountHarness();
-    expect(document.activeElement).toBe(existingInput);
+    expectFocusOn(existingInput, 'the input focused before mount');
   });
 
   test.skipIf(!hasDom)('returns from app chrome on Escape without taking editable or modal focus', async () => {
@@ -80,14 +81,14 @@ describe('useVimDocumentFocus', () => {
     chromeButton.focus();
 
     const chromeEscape = escape(chromeButton);
-    expect(document.activeElement).toBe(documentButton);
+    expectFocusOn(documentButton, 'the document surface');
     expect(chromeEscape.defaultPrevented).toBe(true);
 
     const input = document.createElement('input');
     document.body.appendChild(input);
     input.focus();
     expect(escape(input).defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(input);
+    expectFocusOn(input, 'the input');
 
     const overlay = document.createElement('div');
     overlay.className = 'fixed inset-0';
@@ -96,7 +97,7 @@ describe('useVimDocumentFocus', () => {
     document.body.appendChild(overlay);
     dialogButton.focus();
     expect(escape(dialogButton).defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(dialogButton);
+    expectFocusOn(dialogButton, 'the button in the overlay');
   });
 
   test.skipIf(!hasDom)('stays inert while the document controller is blocked', async () => {
@@ -106,7 +107,7 @@ describe('useVimDocumentFocus', () => {
     chromeButton.focus();
 
     expect(escape(chromeButton).defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(chromeButton);
+    expectFocusOn(chromeButton, 'the app control');
   });
 
   test.skipIf(!hasDom)('accepts an explicit handoff after an owned UI closes', async () => {
@@ -117,6 +118,6 @@ describe('useVimDocumentFocus', () => {
 
     requestVimDocumentFocus();
 
-    expect(document.activeElement).toBe(documentButton);
+    expectFocusOn(documentButton, 'the document surface');
   });
 });

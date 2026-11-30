@@ -20,6 +20,7 @@ import { clearFileDrafts } from './fileCommentDrafts';
 
 import { latestDiagramFor, threadArtifacts, type Artifact } from './artifacts';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -365,13 +366,13 @@ test.skipIf(!hasDom)('the peek opens a picture list, one row per message; it own
   await key(document.activeElement!, { key: 'Enter' });
   expect(openId()).toBe(zip.id);
   expect(host!.querySelector('[role="grid"]')).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-step-label]'));
+  expectFocusOn(host!.querySelector('[data-step-label]'), 'the position pill, after Enter');
   // ↓ on the pill opens it; Escape closes it and hands focus back to the pill.
   await key(host!.querySelector('[data-step-label]')!, { key: 'ArrowDown' });
   expect(host!.querySelector('[role="grid"]')).not.toBeNull();
   await key(document.activeElement!, { key: 'Escape' });
   expect(host!.querySelector('[role="grid"]')).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-step-label]'));
+  expectFocusOn(host!.querySelector('[data-step-label]'), 'the position pill, after Escape');
   // Tab closes it too.
   await act(async () => host!.querySelector<HTMLButtonElement>('[data-step-label]')!.click());
   await key(document.activeElement!, { key: 'Tab' });
@@ -397,7 +398,7 @@ test.skipIf(!hasDom)('on a phone (always full screen) the position in the commen
   await settle();
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
   // The backdrop covered everything: focus goes back to the position that opened it.
-  expect(document.activeElement).toBe(pos);
+  expectFocusOn(pos, 'the position that opened the peek');
 });
 
 test('images in a message come before its attached files, in text order; each says where it was', () => {
