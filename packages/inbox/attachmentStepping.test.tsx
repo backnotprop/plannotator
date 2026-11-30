@@ -20,10 +20,11 @@ import { clearFileDrafts } from './fileCommentDrafts';
 
 import { latestDiagramFor, threadArtifacts, type Artifact } from './artifacts';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
-import { InlineDiagrams } from './components/InlineDiagrams';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
+// Through the Viewer it loads the highlighter, which needs a window: only under DOM_TESTS.
+const { InlineDiagrams } = (hasDom ? await import('./components/InlineDiagrams') : {}) as typeof import('./components/InlineDiagrams');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
