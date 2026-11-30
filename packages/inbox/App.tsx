@@ -596,8 +596,8 @@ function Inbox() {
   /** This page snoozed something in this load: the announcement would tell the person what they just did. */
   const snoozedThisLoad = useRef(false);
   const tourThisLoad = useRef(false);
-  /** Sidebar → Feedback (components/FeedbackDialog.tsx): open only on the person's click. */
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  /** Sidebar → Help → Feedback or Common questions (components/FeedbackDialog.tsx): open, on that tab, only on the person's click. */
+  const [feedbackOpen, setFeedbackOpen] = useState<false | 'message' | 'questions'>(false);
   const soundDialogAsked = useRef(false);
   /** Voice's moment (approval "inbox-one-time-dialogs"): when this page last sent a reply of 40 words or more, for a minute. */
   const [voiceMomentAt, setVoiceMomentAt] = useState<number | null>(null);
@@ -3215,7 +3215,7 @@ function Inbox() {
   // review own the keyboard: E and Z stand down there, and while the sound
   // dialog is up.
   const keysRef = useRef({ markRead, toast, thread, soundDialog, agentNoteOpen: false, feedbackOpen: false });
-  keysRef.current = { markRead, toast, thread, soundDialog, agentNoteOpen: typeof agentNote === 'object', feedbackOpen };
+  keysRef.current = { markRead, toast, thread, soundDialog, agentNoteOpen: typeof agentNote === 'object', feedbackOpen: feedbackOpen !== false };
   /**
    * What E or Z does now, or null when it stands down (the rules: guards.ts
    * for typing, composition and repeat; the rest is the thread's own).
@@ -5471,7 +5471,7 @@ function Inbox() {
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
             seenOnSight, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
-            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen || compose !== null,
+            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen !== false || compose !== null,
             fullSidebar: sidebarOpen && !sidebarHeld, inboxLink, holdSidebarIfTight, backFromFile,
           }}
         />
@@ -5668,8 +5668,8 @@ function Inbox() {
             onCheckFailing={() => leave({ page: 'settings', project: null, thread: null, section: 'about' })}
             onRestartSessions={() => leave({ page: 'settings', project: null, thread: null, section: 'agents' })}
             mcpCommand={settings?.mcp_command ?? null}
-            onShortcuts={() => setMapOpen(true)}
-            onFeedback={() => setFeedbackOpen(true)}
+            onShortcuts={() => setMapOpen(true)} onTour={settings?.tour && !tourOn ? startTour : undefined} version={latest?.version ?? settings?.version ?? 'dev'}
+            onFeedback={setFeedbackOpen /* the Help menu's Feedback or Common questions: the dialog on that tab */}
             onUsage={(row) => {
               setUsageRow(usageRow ? null : row);
               if (!usageRow) void readAccounts();
@@ -5955,7 +5955,7 @@ function Inbox() {
       <SystemSetupHost settings={settings} phone={phone} showToast={showToast} />
       {feedbackOpen && (
         <FeedbackDialog
-          version={latest?.version ?? settings?.version ?? 'dev'}
+          version={latest?.version ?? settings?.version ?? 'dev'} tab={feedbackOpen}
           phone={phone}
           onSend={async (input) => {
             await inboxApi.sendFeedback(input);

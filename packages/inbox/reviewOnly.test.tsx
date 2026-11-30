@@ -40,7 +40,7 @@ describe('the sidebar', () => {
       expect([item, full.has(item)]).toEqual([item, true]);
       expect([item, only.has(item)]).toEqual([item, false]);
     }
-    for (const item of ['starred', 'tags', 'grid', 'search', 'reviews', 'drafts', 'usage', 'feedback', 'settings'] as const) expect([item, only.has(item)]).toEqual([item, full.has(item)]);
+    for (const item of ['starred', 'tags', 'grid', 'search', 'reviews', 'drafts', 'usage', 'help', 'settings'] as const) expect([item, only.has(item)]).toEqual([item, full.has(item)]);
   });
 
   test('the Inbox row comes back while something there waits on the person', () => {
