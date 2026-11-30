@@ -140,7 +140,7 @@ import { SEND_MAY_NOT_HAVE_GONE, sendFailure, UPLOADING_LINE } from '../sendFail
 import type { ReplyBoxRecipients } from './reply/replyBoxSeams';
 import { aimable, headFolder, knownRecipients, latestBy, RECIPIENTS_MAX, sessionFolder, toggleRecipient, type RecipientRow } from '../replyRecipients';
 import { replyRecipientList } from '../thread/recipientList';
-import { removeAgentAction } from '../thread/removeAgent';
+import { recipientRowActions } from '../thread/recipientRowActions';
 import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
 import { ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
@@ -4058,7 +4058,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // The agents typed with `@` count toward the most one reply goes to.
     toggle: (row) => toggleRecipient(rcptPicked ?? rcptLead, row.session, RECIPIENTS_MAX - taggedIds.filter((id) => !(rcptPicked ?? rcptLead).includes(id)).length, rcptAlone),
     onTagAnother: tagAnother,
-    onRemove: removeAgentAction({ threadId: thread.thread_id, onToast, changed: onChanged, labels: sessionLabels, folderOf: rcptFolderOf, rows: rcptAgents, picked: rcptPicked, aim: aimReply, field: () => textRef.current }),
+    ...recipientRowActions({ threadId: thread.thread_id, onToast, changed: onChanged, labels: sessionLabels, folderOf: rcptFolderOf, rows: rcptAgents, picked: rcptPicked, aim: aimReply, field: () => textRef.current, machine, announce }),
     section: sectionRef.current,
     labels: sessionLabels,
     folderOf: rcptFolderOf,

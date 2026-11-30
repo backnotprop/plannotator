@@ -15,6 +15,9 @@
  * ended, a start row closes the list: New message's "+ [mark] New Claude Code
  * session in ledger" (thread/replyStart.ts); it takes the reply alone.
  *
+ * With `rename` (the owner's pick "Rename in the thread", 2026-11-30), each agent row has a ⋯ before its Remove, whose
+ * one item, Rename…, puts the host's field in the name's place (RecipientRowMenu.tsx, useRowRename.ts).
+ *
  * The rules are recipientRules.ts; the host owns the choice and Send (in the
  * Inbox, ThreadPane). The rows are named as a phone's sheet names them
  * (recipientNames.ts). Agent marks are the host's (hostMarks.tsx); every
@@ -24,7 +27,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
-import type { RecipientRow, SessionLabels } from '../types';
+import type { RecipientRename, RecipientRow, SessionLabels } from '../types';
 import { namesList } from './agentNames';
 import { skillMenuHost } from '../../field/ComposerFieldBase';
 import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
@@ -37,6 +40,9 @@ import { TagStack } from './TagStack';
 import { isTextCut, Tip } from '../../Tip';
 import { markRecipientList } from './recipientListMark';
 import { RecipientRowName } from './RecipientRowName';
+import { RecipientRowMenu } from './RecipientRowMenu';
+import { useListFocusBack } from './useListFocusBack';
+import { renameOffers, useRowRename } from './useRowRename';
 import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
@@ -422,6 +428,7 @@ export function ReplyRecipient({
   onToggle,
   onTagAnother,
   onRemove,
+  rename,
   labels = NO_LABELS,
   folderOf = NO_FOLDER,
   noun = 'reply',
@@ -443,6 +450,8 @@ export function ReplyRecipient({
   onTagAnother?: () => void;
   /** Remove a row's agent from the thread (a row with `removable`). Absent: no Remove. */
   onRemove?: (row: RecipientRow) => void;
+  /** Rename… in each agent row's ⋯ menu (RecipientRowMenu.tsx); the row's name becomes the host's field. Absent: no ⋯. */
+  rename?: RecipientRename;
   /** Each session's title, where it has one: the pill and the list show it over the fallback name. */
   labels?: SessionLabels;
   /** The folder a session works in, as the thread knows it. */
@@ -469,16 +478,20 @@ export function ReplyRecipient({
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
+  const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
+  const holdsEscape = renames.holdsEscape;
+  useListFocusBack(listOpen, pillRef);
 
-  // A press outside the pill and its list closes the list; so does Escape, before anything else hears it.
+  // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
+  // hears it, unless a row's ⋯ menu or its rename field is open: Escape closes that first.
   useEffect(() => {
     if (!listOpen) return;
     const press = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target?.closest?.('[data-recipient-list], [data-recipient]')) onOpen(false);
+      if (!target?.closest?.('[data-recipient-list], [data-recipient], [data-recipient-menu]')) onOpen(false);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeCompositionKey(event)) return;
+      if (event.key !== 'Escape' || isImeCompositionKey(event) || holdsEscape) return;
       event.preventDefault();
       event.stopPropagation();
       onOpen(false);
@@ -489,7 +502,7 @@ export function ReplyRecipient({
       document.removeEventListener('pointerdown', press);
       window.removeEventListener('keydown', key, true);
     };
-  }, [listOpen, onOpen]);
+  }, [listOpen, onOpen, holdsEscape]);
 
   const button = (
     <button
@@ -515,10 +528,35 @@ export function ReplyRecipient({
         const on = chosenIds.includes(row.session);
         const { title, agent, added } = named.get(row.session)!;
         const quiet = quietWord(row.state, w);
+        // Rename… (`rename`): the name's place holds the host's field; a press in it is the field's, not the list's, and
+        // a paste in it is the field's, not the reply's (whose paste attaches the files it carries).
+        const offers = renameOffers(rename, row);
+        const renaming = offers && renames.renaming === row.session;
+        const field = renaming ? (
+          <div className="ib-rpick-field" data-recipient-rename={row.session} onMouseDown={(event) => event.stopPropagation()} onPaste={(event) => event.stopPropagation()}>
+            <span className="ib-atile">
+              <Mark host={row.host} agent={row.session} />
+            </span>
+            {renames.field(row, title ?? row.label)}
+          </div>
+        ) : null;
+        // Its ⋯, before Remove: Remove stays beside the circle.
+        const dots =
+          offers && !renaming ? (
+            <RecipientRowMenu
+              session={row.session}
+              name={nameOf(row)}
+              words={w}
+              open={renames.menuFor === row.session}
+              onOpenChange={(next) => renames.onMenu(row.session, next)}
+              onRename={() => renames.start(row.session)}
+              container={host}
+            />
+          ) : null;
         if (row.start || !onToggle) {
           // Picked like a name; its circle only shows the choice (a new session is never a second recipient).
           return (
-            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-start={row.host ?? ''} data-on={on ? '' : undefined}>
+            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-start={row.host ?? ''} data-on={on ? '' : undefined} data-menu={renames.menuFor === row.session ? '' : undefined}>
               {row.start ? (
                 <button type="button" className="ib-rpick-name" aria-label={w.recipientStartLabel(row.label, row.start.project)} onClick={() => onOnly(row)}>
                   <StartTile host={row.host} />
@@ -531,7 +569,7 @@ export function ReplyRecipient({
                   {row.start.asleep && <span className="ib-rpick-q">{w.recipientStartsLater}</span>}
                 </button>
               ) : (
-                <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
+                field ?? <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
                   <span className="ib-atile">
                     <Mark host={row.host} agent={row.session} />
                   </span>
@@ -544,6 +582,7 @@ export function ReplyRecipient({
                   </span>
                 </button>
               )}
+              {dots}
               <button type="button" role="checkbox" aria-checked={on} aria-hidden="true" tabIndex={-1} className="ib-rpick-tick" onClick={() => onOnly(row)}>
                 <span>
                   <Icon name="check" size={12} />
@@ -553,22 +592,25 @@ export function ReplyRecipient({
           );
         }
         return (
-          <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined}>
-            <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
-              <span className="ib-atile">
-                <Mark host={row.host} agent={row.session} />
-              </span>
-              <span className="ib-rpick-ol">
-                <RecipientRowName name={nameOf(row)} added={added} title={!!title} />
-                <span className="ib-rpick-d" dir="auto">
-                  {agent && `${agent} · `}
-                  {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}
+          <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined} data-menu={renames.menuFor === row.session ? '' : undefined}>
+            {field ?? (
+              <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
+                <span className="ib-atile">
+                  <Mark host={row.host} agent={row.session} />
                 </span>
-              </span>
-            </button>
+                <span className="ib-rpick-ol">
+                  <RecipientRowName name={nameOf(row)} added={added} title={!!title} />
+                  <span className="ib-rpick-d" dir="auto">
+                    {agent && `${agent} · `}
+                    {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}
+                  </span>
+                </span>
+              </button>
+            )}
+            {dots}
             {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
-                circle, which never moves; one press, no dialog. */}
-            {row.removable && onRemove && (
+                circle, which never moves; one press, no dialog. Not while the row's name is the rename field. */}
+            {row.removable && onRemove && !renaming && (
               <button type="button" className="ib-rpick-rm" data-recipient-remove={row.session} aria-label={w.recipientRemove(nameOf(row))} onClick={() => onRemove(row)}>
                 {w.recipientRemoveButton}
               </button>

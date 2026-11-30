@@ -9961,14 +9961,37 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
-   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. */
+   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
+   hover, while the row's ⋯ menu is open (`[data-menu]`, Rename… below) it stays shown: the pointer or focus has left
+   the row for the menu, and the ⋯ before it, and the menu under that, must not slide over by its width. A screen that
+   cannot hover never showed it there, so a tap on the ⋯ must not make it appear and push the ⋯ out from under the
+   finger. */
 .pn-inbox .ib-rpick-rm { flex: none; max-width: 0; height: 30px; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; white-space: nowrap; opacity: 0; cursor: pointer; }
 .pn-inbox .ib-rpick-row:focus-within .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
 @media (hover: hover) {
-  .pn-inbox .ib-rpick-row:hover .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
+  .pn-inbox .ib-rpick-row:is(:hover, [data-menu]) .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
   .pn-inbox .ib-rpick-rm:hover { color: var(--foreground); }
 }
 .pn-inbox .ib-rpick-rm:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* Rename… on an agent's row (the owner's pick "Rename in the thread", 2026-11-30; RecipientRowMenu.tsx): its ⋯ sits
+   before Remove and shows as Remove does (hover, focus), and while its menu is open; hidden it takes no room. Rename…
+   puts the sidebar's agent name field in the name's place, at the row's own height. A screen that cannot hover (an
+   iPad with the computer's layout) shows the ⋯ always, muted, as the sidebar's rows do: a tap on the name picks the
+   row and closes the list, so a ⋯ shown on hover could never be reached. */
+.pn-inbox .ib-rpick-dots { flex: none; display: grid; place-items: center; width: 0; height: 30px; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); opacity: 0; cursor: pointer; }
+.ib-rpick-dots .ib-ic { width: 16px; height: 16px; stroke-width: 2.2; }
+.pn-inbox .ib-rpick-row:is(:focus-within, [data-menu]) .ib-rpick-dots { width: 30px; opacity: 1; }
+@media (hover: none) { .pn-inbox .ib-rpick-dots { width: 30px; opacity: 1; } }
+@media (hover: hover) {
+  .pn-inbox .ib-rpick-row:hover .ib-rpick-dots { width: 30px; opacity: 1; }
+  .pn-inbox .ib-rpick-dots:hover { color: var(--foreground); }
+}
+.pn-inbox .ib-rpick-row[data-menu] .ib-rpick-dots { color: var(--foreground); }
+.pn-inbox .ib-rpick-dots:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* Its menu over the list (`.ib-tg-menu` is 110). */
+.ib-pm-pos.ib-rpick-pm { z-index: 120; }
+.ib-rpick-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 4px 0 8px; }
+.ib-rpick-field > div { flex: 1; min-width: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* The Draft line is above the box, at the right, once something is saved (the owner, 2026-11-03): the foot is held
      at the bottom, so the line grows it upward and the box, its row, the mic and Send stay where they are. Nothing is
