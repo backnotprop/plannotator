@@ -4,6 +4,7 @@
  * popover, the phone's sheet and the Board's opened card. Read only: nothing here changes a step.
  */
 
+import { useState } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListLabels, stepsName } from './model';
@@ -98,7 +99,7 @@ export function StepsHead({
   );
 }
 
-/** Every shown list: one head and its rows each, in the server's order; one list reads "Checklist". */
+/** Every shown list keeps its head and its place in the server's order. */
 export function StepsLists({
   lists,
   onWaiting,
@@ -115,18 +116,35 @@ export function StepsLists({
   /** Each head's label is a section heading (the opened card). */
   heading?: boolean;
 }) {
+  const [expandedPast, setExpandedPast] = useState<Record<string, boolean>>({});
+  const hasLiveList = lists.some((list) => list.presence !== 'ended');
   // Two sessions of one agent each get a number, so the person can tell the lists apart.
   const labels = stepsListLabels(lists);
   return (
     <>
-      {lists.map((list, index) => (
-        <section key={list.id} className={`ib-st-group ${presenceClass(list.presence)}`} data-steps-group={list.agent.session ?? ''} data-presence={list.presence} aria-label={stepsName(labels[index]!, list)}>
-          <StepsHead list={list} label={lists.length > 1 ? labels[index]! : 'Checklist'} named={lists.length > 1} now={now} heading={heading}>
-            {index === 0 ? headExtra : null}
-          </StepsHead>
-          <StepsList list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />
-        </section>
-      ))}
+      {lists.map((list, index) => {
+        const ended = list.presence === 'ended';
+        const expanded = !ended || (expandedPast[list.id] ?? !hasLiveList);
+        return (
+          <section key={list.id} className={`ib-st-group ${presenceClass(list.presence)}`} data-steps-group={list.agent.session ?? ''} data-presence={list.presence} aria-label={stepsName(labels[index]!, list)}>
+            <StepsHead list={list} label={lists.length > 1 ? labels[index]! : 'Checklist'} named={lists.length > 1} now={now} heading={heading}>
+              {ended && (
+                <button
+                  type="button"
+                  className="ib-st-card"
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? 'Collapse' : 'Expand'} ${labels[index]}'s checklist`}
+                  onClick={() => setExpandedPast((past) => ({ ...past, [list.id]: !expanded }))}
+                >
+                  <Icon name={expanded ? 'chevD' : 'chevR'} size={14} />
+                </button>
+              )}
+              {index === 0 ? headExtra : null}
+            </StepsHead>
+            {expanded && <StepsList list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />}
+          </section>
+        );
+      })}
     </>
   );
 }

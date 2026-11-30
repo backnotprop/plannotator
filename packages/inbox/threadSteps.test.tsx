@@ -457,6 +457,28 @@ test.skipIf(!hasDom)('two sessions: each list under its agent\'s name; the butto
   expect(panel()!.getAttribute('aria-label')).toBe('Checklist');
 });
 
+test.skipIf(!hasDom)('an ended checklist starts collapsed beside a live checklist and can still be read', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended', B), list('working')] });
+  await render();
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+
+  const ended = panel()!.querySelector('[data-steps-group="ses_b"]')!;
+  const live = panel()!.querySelector('[data-steps-group="ses_a"]')!;
+  expect(live.querySelectorAll('[data-step-status]')).toHaveLength(7);
+  expect(ended.querySelector('[data-steps-as-of]')).not.toBeNull();
+  expect(ended.querySelectorAll('[data-steps-list]')).toHaveLength(0);
+
+  const toggle = ended.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(ended.querySelectorAll('[data-step-status]')).toHaveLength(7);
+  await act(async () => toggle.click());
+  expect(ended.querySelectorAll('[data-steps-list]')).toHaveLength(0);
+  expect(live.querySelectorAll('[data-step-status]')).toHaveLength(7);
+});
+
 // Part 4: "the head reads Steps ◑ 3/6 plus a small Board icon that opens the thread's card".
 test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the thread; it closes the list and opens the card', async () => {
   await render();
