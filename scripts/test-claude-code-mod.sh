@@ -70,8 +70,11 @@ strip() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g"; }
 # EXPERIMENT: where this engine decides the outcomes above (module refusal, one
 # module per plugin, registration after register(), how tool.run picks hooks),
 # a few short pieces of the installed build around fixed phrases, for the
-# experiment's notes. Only when asked (CI sets it for this job).
-if [ "${ENGINE_EXCERPTS:-}" = 1 ]; then
+# experiment's notes. Only when asked, and only into the file named by
+# ENGINE_EXCERPTS_FILE, never into the job log (CI does not set it).
+if [ -n "${ENGINE_EXCERPTS_FILE:-}" ]; then
+  echo "engine excerpts written to $ENGINE_EXCERPTS_FILE (not printed)"
+  exec 3>&1 1>>"$ENGINE_EXCERPTS_FILE"
   echo "== engine excerpts (${version:-unknown}) =="
   bin=$(command -v claude || true)
   real=$(readlink -f "$bin" 2>/dev/null || echo "$bin")
@@ -87,6 +90,7 @@ if [ "${ENGINE_EXCERPTS:-}" = 1 ]; then
       LC_ALL=C grep -aoE ".{0,160}$(printf '%s' "$phrase" | sed 's/[][\.*^$()+?{}|]/\\&/g').{0,160}" "$f" 2>/dev/null | head -n 3 | LC_ALL=C tr -cd '\11\12\40-\176' | sed "s|^|[$(basename "$f")] |" || true
     done
   done
+  exec 1>&3 3>&-
 fi
 
 echo "== claude plugin validate: plannotator (main) =="

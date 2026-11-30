@@ -545,7 +545,6 @@ jobs:
         env:
           DISABLE_AUTOUPDATER: "1"
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-          ENGINE_EXCERPTS: "1"
           ENGINE_INSTALL_PROBE: "1"
         run: |
           export HOME="$(mktemp -d)"
