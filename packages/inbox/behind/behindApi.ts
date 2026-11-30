@@ -11,6 +11,8 @@ export type BehindRow = BehindVerdict & { machine?: string; machine_name?: strin
 export interface BehindAnswer {
   count: number;
   rows: BehindRow[];
+  /** "Nudge on its own" is on (one switch for every linked computer). Absent from an Inbox without it: off. */
+  auto?: boolean;
 }
 
 export type BehindPressAnswer = BehindAnswer & { nudged: string[]; skipped: string[] };
@@ -48,7 +50,7 @@ export function withPressAnswers(base: BehindAnswer, answers: readonly { machine
     }
   }
   rows.sort(behindOrder);
-  return { count: behindCount(rows), rows };
+  return { count: behindCount(rows, base.auto === true), rows, ...(base.auto === undefined ? {} : { auto: base.auto }) };
 }
 
 /**
@@ -80,8 +82,8 @@ async function press(threads: readonly string[], idempotency_key: string, resume
   const far = answered.flatMap(({ machine, answer }) => (machine ? [{ machine, rows: answer.rows }] : []));
   const merged = await list().catch(() => null);
   const own = answered.find((a) => !a.machine)?.answer;
-  const rows = withPressAnswers(merged ?? { count: own?.count ?? 0, rows: own?.rows ?? [] }, far);
-  return { count: rows.count, rows: rows.rows, nudged, skipped };
+  const rows = withPressAnswers(merged ?? { count: own?.count ?? 0, rows: own?.rows ?? [], ...(typeof own?.auto === 'boolean' ? { auto: own.auto } : {}) }, far);
+  return { ...rows, nudged, skipped };
 }
 
 /**
@@ -94,4 +96,13 @@ export const behindApi = {
   list,
   nudge: (threads: readonly string[], idempotency_key: string) => press(threads, idempotency_key, false),
   resume: (thread: string, idempotency_key: string) => press([thread], idempotency_key, true),
+  /**
+   * "Nudge on its own" (inbox-behind-auto.ts), saved as the Inbox's other switches are. Turning it on nudges this
+   * computer's threads as it saves; every linked computer takes the switch and nudges its own. Throws when not saved.
+   */
+  setAuto: async (on: boolean): Promise<boolean> => {
+    const saved = await apiPost<{ behind_nudge?: { on?: unknown } }>(inboxUrl('/settings'), { behind_nudge: { on } });
+    if (saved?.behind_nudge?.on !== on) throw new Error('not saved');
+    return on;
+  },
 };

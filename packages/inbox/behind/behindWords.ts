@@ -21,14 +21,19 @@ export const BEHIND_WORDS = {
   all: (n: number) => (n === 1 ? 'Nudge' : `Nudge all ${n}`),
   sent: (n: number) => `${n} nudged`,
   failed: 'That did not work; try again.',
+  /** The switch (design M1) and its one line (the owner, 2026-11-30: "from now on out the system will nudge agents"). */
+  autoLabel: 'Nudge on its own',
+  autoLine: 'From now on, the system will nudge agents.',
 };
 
-/** "How this decides": the design's card. Its line on nudging by itself (3 nudges over a day) waits for piece 2. */
+/** "How this decides": the design's card. */
 export const BEHIND_HOW_YES = [
   'A checklist is unfinished and the agent is idle (2 hours), or nothing moved on it for a day.',
   'A PR is a draft or open and stuck: checks failed, a conflict, changes requested, no push for a day, or green and unmerged for a day.',
   'Everything is done, PRs merged or closed, and the thread is still open a day later.',
 ];
+/** Under "Nudges when": the schedule "Nudge on its own" keeps (shared/inbox/behind.ts `BEHIND_AUTO_GAPS_MS`). */
+export const BEHIND_HOW_SCHEDULE = 'At most 3 nudges: after 2 hours, 8 hours and a day. One note per agent.';
 export const BEHIND_HOW_NO = [
   'It waits on you: a question, an action item, a step marked waiting.',
   'The agent wrote or pushed in the last 2 hours, or checks are still running.',

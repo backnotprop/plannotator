@@ -5,7 +5,8 @@ import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { StepsPie } from '../steps/StepsMarks';
 import { behindApi, type BehindAnswer, type BehindPressAnswer, type BehindRow } from './behindApi';
-import { BEHIND_HOW_NO, BEHIND_HOW_YES, BEHIND_WORDS } from './behindWords';
+import { BehindAutoSwitch } from './BehindAutoSwitch';
+import { BEHIND_HOW_NO, BEHIND_HOW_SCHEDULE, BEHIND_HOW_YES, BEHIND_WORDS } from './behindWords';
 
 /** The lead column: the PR's mark and number, or the checklist's pie and n/m. */
 function Signal({ row }: { row: BehindRow }) {
@@ -35,6 +36,9 @@ function Signal({ row }: { row: BehindRow }) {
 /** Where focus goes when the pill that opened the dialog is gone (Nudge all took the count to 0): the sidebar foot. */
 const sidebarFoot = (): HTMLElement | null => document.querySelector<HTMLElement>('.ib-side .ib-cpill') ?? document.querySelector<HTMLElement>('.ib-side button');
 
+/** With "Nudge on its own" on, what is left to the person: a thread nudged 3 times, and a session that ended. */
+const needsPerson = (row: BehindRow): boolean => row.ended || row.action === 'stuck';
+
 /** The threads a press skipped that its answer no longer lists (not behind now): they leave the dialog. */
 const pressGone = (result: BehindPressAnswer): string[] => result.skipped.filter((id) => !result.rows.some((r) => r.id === id));
 
@@ -42,9 +46,9 @@ let pressSeq = 0;
 const pressKey = (what: string) => `behind-${what}-${Date.now().toString(36)}-${++pressSeq}`;
 
 /**
- * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"; piece 1: the switch is not built): one
- * sheet of aligned rows (signal, agent, thread, age, action). Nudge shows on a row's hover or focus (always on a
- * phone); a session that ended sits last, on two lines, with "Resume <agent>" always shown. "Nudge all N" in the foot.
+ * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"): one sheet of aligned rows (signal,
+ * agent, thread, age, action). Nudge shows on a row's hover or focus (always on a phone); a session that ended sits
+ * last, on two lines, with "Resume <agent>" always shown. The foot: "Nudge on its own" and, while it is off, "Nudge all N".
  * A row's name opens its thread and closes the dialog.
  */
 export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answer: BehindAnswer; onAnswer: (next: BehindAnswer) => void; onClose: () => void; onOpenThread: (thread: string) => void }) {
@@ -60,16 +64,49 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
   const howId = useId();
   const leaving = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => () => leaving.current.forEach(clearTimeout), []);
-  const shown = useRef(answer.rows);
+  // "Nudge on its own": opened with it on, the dialog lists only what still needs the person (design M1, "On, a later
+  // visit"): a thread nudged 3 times, and a session that ended. Flipped on here, the rows stay and turn "Nudged".
+  const [auto, setAuto] = useState(answer.auto === true);
+  const [saving, setSaving] = useState(false);
+  const autoAtOpen = useRef(answer.auto === true);
+  const shown = useRef(autoAtOpen.current ? answer.rows.filter(needsPerson) : answer.rows);
   // Rows stay where they were while the dialog is open; a Resume that started leaves.
   const rows = useMemo(() => {
     const now = new Map(answer.rows.map((r) => [r.id, r]));
     const kept = shown.current.map((r) => now.get(r.id) ?? r);
-    const added = answer.rows.filter((r) => !shown.current.some((k) => k.id === r.id));
+    const added = answer.rows.filter((r) => !shown.current.some((k) => k.id === r.id) && (!autoAtOpen.current || needsPerson(r)));
     shown.current = [...kept, ...added];
     return shown.current.filter((r) => !left.has(r.id));
   }, [answer, left]);
   const nudgeable = rows.filter((r) => r.action === 'nudge' && !busy.has(r.id));
+  // Another window or a linked computer turned it: the switch follows, unless a flip here is saving.
+  useEffect(() => {
+    if (!saving && typeof answer.auto === 'boolean') setAuto(answer.auto);
+  }, [answer.auto, saving]);
+
+  const flip = async () => {
+    const next = !auto;
+    setAuto(next);
+    setSaving(true);
+    setError(null);
+    try {
+      await behindApi.setAuto(next);
+    } catch {
+      // Not saved: the switch goes back.
+      setAuto(!next);
+      setSaving(false);
+      return;
+    }
+    if (next) say(BEHIND_WORDS.autoLine);
+    // Turned on, this computer nudged its own threads as it saved. A linked computer's rows are pressed here as Nudge
+    // all would press them, so they turn at once; each is checked again there, so one that computer already nudged on
+    // taking the switch is skipped, never nudged twice. Either way the list (and the pill's count) is read again.
+    const far = next ? rows.filter((r) => r.machine && r.action === 'nudge').map((r) => r.id) : [];
+    const result = far.length > 0 ? await behindApi.nudge(far, pressKey('auto')).catch(() => null) : null;
+    const read = result ?? (await behindApi.list().catch(() => null));
+    onAnswer({ ...(read ?? answer), auto: next });
+    setSaving(false);
+  };
   const say = (words: string) => setSaid((last) => (last === words ? `${words} ` : words));
 
   const nudge = async (ids: readonly string[], all: boolean) => {
@@ -175,6 +212,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
           <div>
             <b>{BEHIND_WORDS.howYes}</b>
             <ul>{BEHIND_HOW_YES.map((line) => <li key={line}>{line}</li>)}</ul>
+            <p className="ib-fb-crit-p">{BEHIND_HOW_SCHEDULE}</p>
           </div>
           <div>
             <b>{BEHIND_WORDS.howNo}</b>
@@ -210,20 +248,23 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
           {error}
         </p>
       )}
-      {(nudgeable.length > 0 || allSent !== null) && (
-        <div className="ib-fb-foot">
-          {allSent !== null && nudgeable.length === 0 ? (
+      {/* One row: the switch at the left; while it is off, the one main button at the right (on: nothing left to press). */}
+      <div className="ib-fb-foot">
+        <BehindAutoSwitch on={auto} busy={saving} onFlip={() => void flip()} />
+        {!auto &&
+          (allSent !== null && nudgeable.length === 0 ? (
             <button type="button" className="ib-btn ib-fb-sent" disabled>
               <Icon name="check" size={15} />
               {BEHIND_WORDS.sent(allSent)}
             </button>
           ) : (
-            <button type="button" className="ib-btn ib-pri ib-fb-all" onClick={() => void nudge(nudgeable.map((r) => r.id), true)} data-fb-all="">
-              {BEHIND_WORDS.all(nudgeable.length)}
-            </button>
-          )}
-        </div>
-      )}
+            nudgeable.length > 0 && (
+              <button type="button" className="ib-btn ib-pri ib-fb-all" onClick={() => void nudge(nudgeable.map((r) => r.id), true)} data-fb-all="">
+                {BEHIND_WORDS.all(nudgeable.length)}
+              </button>
+            )
+          ))}
+      </div>
       <span className="ib-sr" aria-live="polite" data-fb-live="">
         {said}
       </span>

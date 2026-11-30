@@ -37,11 +37,20 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let opened: string[] = [];
 
-const answerOf = (): BehindAnswer => ({ count: rows.filter((r) => r.action !== 'nudged' && r.action !== 'none').length, rows });
+/** "Nudge on its own" on the stand-in server, and whether its save sticks. */
+let auto = false;
+let autoSaves = true;
+const answerOf = (): BehindAnswer => ({
+  count: rows.filter((r) => (auto ? r.action === 'stuck' || r.action === 'resume' : r.action !== 'nudged' && r.action !== 'none')).length,
+  rows,
+  auto,
+});
 
 beforeEach(() => {
   if (!hasDom) return;
   rows = ROWS.map((r) => ({ ...r }));
+  auto = false;
+  autoSaves = true;
   changed = {};
   gets = 0;
   posts = [];
@@ -53,6 +62,14 @@ beforeEach(() => {
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ path, body });
+      if (path.endsWith('/settings') && 'behind_nudge' in body) {
+        if (!autoSaves) return new Response(JSON.stringify({ error: 'config.json could not be saved', code: 'config_not_saved' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        const on = (body.behind_nudge as { on: boolean }).on;
+        // Turned on, the server nudges this computer's threads that offer Nudge as it saves (Nudge all's pass).
+        if (on && !auto) rows = rows.map((r) => (r.action === 'nudge' && !r.machine ? { ...r, action: 'nudged' as const } : r));
+        auto = on;
+        return json({ behind_nudge: { on } });
+      }
       if (!path.includes('/behind/nudge')) return json({});
       const ids = body.threads as string[];
       // What changed since the dialog read: the server skips these (gone: no longer behind; or redrawn).
@@ -329,4 +346,77 @@ test.skipIf(!hasDom)('Nudge all with a linked computer that could not take it: i
   expect(q('[data-fb-row="msg_far2"] [data-fb-nudged]')).toBeNull();
   expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
   expect(live()).toBe(BEHIND_WORDS.sent(2));
+});
+
+const autoSwitch = () => q<HTMLButtonElement>('.ib-fb-foot [role="switch"]');
+const textOf = (ids: string | null) => (ids ? document.getElementById(ids)?.textContent?.trim() : undefined);
+
+test.skipIf(!hasDom)('"Nudge on its own" is a real switch in the foot\'s one row, beside Nudge all, named by its label and described by its line', async () => {
+  await openDialog();
+  const sw = autoSwitch()!;
+  expect(sw.getAttribute('aria-checked')).toBe('false');
+  expect(textOf(sw.getAttribute('aria-labelledby'))).toBe(BEHIND_WORDS.autoLabel);
+  expect(textOf(sw.getAttribute('aria-describedby'))).toBe(BEHIND_WORDS.autoLine);
+  expect(sw.disabled).toBe(false);
+  expect(sw.closest('.ib-fb-foot')!.querySelector('[data-fb-all]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('flipping it on saves it, the rows turn Nudged, Nudge all goes, it is announced, and no other line appears', async () => {
+  await openDialog();
+  await click(autoSwitch());
+  expect(posts.map((p) => [p.path, p.body])).toEqual([['/api/inbox/settings', { behind_nudge: { on: true } }]]);
+  expect(autoSwitch()!.getAttribute('aria-checked')).toBe('true');
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
+  expect(q('[data-fb-row="msg_b"] [data-fb-nudged]')).not.toBeNull();
+  // Never the ones it does not touch: Nudged 3× waits for the person, and an ended session keeps its Resume.
+  expect(q('[data-fb-row="msg_d"]')!.getAttribute('data-stuck')).toBe('true');
+  expect(q('[data-fb-row="msg_c"] [data-fb-resume]')).not.toBeNull();
+  expect(q('[data-fb-all]')).toBeNull();
+  expect(q('.ib-fb-foot')!.textContent).toBe(`${BEHIND_WORDS.autoLabel}${BEHIND_WORDS.autoLine}`);
+  expect(live()).toBe(BEHIND_WORDS.autoLine);
+  // The pill counts what still needs the person.
+  expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('2');
+});
+
+test.skipIf(!hasDom)("flipping it on presses a linked computer's rows as Nudge all would, so they turn at once", async () => {
+  rows = [...rows, ...farRows()];
+  await openDialog();
+  await click(autoSwitch());
+  expect(posts.map((p) => [p.path, p.body.threads ?? p.body.behind_nudge])).toEqual([
+    ['/api/inbox/settings', { on: true }],
+    [`/api/inbox/m/${LAPTOP}/behind/nudge`, ['msg_far1', 'msg_far2']],
+  ]);
+  expect(q('[data-fb-row="msg_far1"] [data-fb-nudged]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a save that fails puts the switch back, with no new words and nothing nudged', async () => {
+  autoSaves = false;
+  await openDialog();
+  await click(autoSwitch());
+  expect(autoSwitch()!.getAttribute('aria-checked')).toBe('false');
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).toBeNull();
+  expect(q('[data-dialog="fallen-behind"] [role="alert"]')).toBeNull();
+  expect(q('[data-fb-all]')).not.toBeNull();
+  expect(live()).toBe('');
+});
+
+test.skipIf(!hasDom)('opened with it on: only what still needs the person, the switch on, and no Nudge all', async () => {
+  auto = true;
+  await openDialog();
+  expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('2');
+  expect([...document.querySelectorAll('[data-fb-row]')].map((r) => r.getAttribute('data-fb-row'))).toEqual(['msg_d', 'msg_c']);
+  expect(autoSwitch()!.getAttribute('aria-checked')).toBe('true');
+  expect(q('[data-fb-all]')).toBeNull();
+  // Turned off here: Nudge all is back for what is listed (nothing listed offers Nudge, so there is none to press).
+  await click(autoSwitch());
+  expect(posts.map((p) => p.body)).toEqual([{ behind_nudge: { on: false } }]);
+  expect(autoSwitch()!.getAttribute('aria-checked')).toBe('false');
+});
+
+test.skipIf(!hasDom)('"How this decides" says the schedule under Nudges when', async () => {
+  await openDialog();
+  await click(q('.ib-fb-how'));
+  const card = q('[data-fb-how]')!;
+  expect(card.querySelector('div > p')!.textContent).toBe('At most 3 nudges: after 2 hours, 8 hours and a day. One note per agent.');
+  expect(card.querySelector('div > p')!.parentElement!.querySelector('b')!.textContent).toBe(BEHIND_WORDS.howYes);
 });

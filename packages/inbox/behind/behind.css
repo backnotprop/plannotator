@@ -50,8 +50,14 @@
 .ib-fb-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.3; }
 .pn-inbox .ib-fb-resume { gap: 5px; white-space: nowrap; }
 
-/* The foot: the one primary at its right. */
-.ib-fb-foot { flex: none; display: flex; justify-content: flex-end; align-items: center; gap: 14px; margin: 2px 20px 14px; padding-top: 12px; box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
+/* The foot, one row: "Nudge on its own" at its left, the one primary at its right. */
+.ib-fb-foot { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 2px 20px 14px; padding-top: 12px; box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
+.ib-fb-auto { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ib-fb-auto-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.pn-inbox .ib-fb-auto-l { color: var(--foreground); font-size: var(--ib-fs-13, 13px); font-weight: 550; cursor: pointer; }
+.ib-fb-auto-d { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.pn-inbox .ib-fb-auto .ib-sw { cursor: pointer; }
+.pn-inbox .ib-fb-auto .ib-sw:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pn-inbox .ib-fb-all { height: 34px; padding: 0 16px; font-weight: 550; }
 .pn-inbox .ib-fb-sent { color: var(--muted-foreground); gap: 5px; }
 .pn-inbox .ib-fb-sent:disabled { opacity: 1; }
@@ -64,6 +70,7 @@
 .ib-fb-crit b { display: block; color: var(--foreground); font-weight: 600; margin-bottom: 4px; }
 .ib-fb-crit ul { margin: 0; padding-left: 15px; list-style: disc; }
 .ib-fb-crit li + li { margin-top: 3px; }
+.ib-fb-crit-p { margin: 8px 0 0; }
 
 /* Phone: a sheet from the bottom; each row on two lines, Nudge always shown. */
 .pn-inbox dialog.ib-fb-dlg.ib-fb-phone { inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: 88vh; max-height: 88dvh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; font-size: 15px; }
@@ -88,7 +95,9 @@
 .ib-fb-phone .ib-fb-r:hover:not(:focus-within) { background: none; }
 .pn-inbox .ib-fb-phone .ib-fb-r .ib-fb-nudge { background: var(--muted); }
 .pn-inbox .ib-fb-phone .ib-btn.ib-sm { height: 34px; font-size: 14px; padding: 0 12px; }
-.ib-fb-phone .ib-fb-all, .ib-fb-phone .ib-fb-sent { width: 100%; justify-content: center; height: 42px; font-size: 15px; }
+.ib-fb-phone .ib-fb-all, .ib-fb-phone .ib-fb-sent { flex: none; justify-content: center; height: 42px; font-size: 15px; }
+.ib-fb-phone .ib-fb-auto-l { font-size: 15px; }
+.ib-fb-phone .ib-fb-auto-d { font-size: 13px; }
 .ib-fb-phone .ib-fb-crit { grid-template-columns: 1fr; left: 10px; right: 10px; width: auto; }
 @media (prefers-reduced-motion: reduce) { .ib-fb-nudge, .ib-fb-stuck { transition: none; } }
 
