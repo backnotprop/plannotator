@@ -24413,6 +24413,48 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-door-post-grid-hidden",
+      "title": "door:POST grid/hidden",
+      "surface": [
+        "door:POST grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-grid-hidden",
+      "title": "window:/api/inbox/grid/hidden",
+      "surface": [
+        "window:/api/inbox/grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-grid-hidden",
+      "title": "field:InboxListRow.grid_hidden",
+      "surface": [
+        "field:InboxListRow.grid_hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
