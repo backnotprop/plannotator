@@ -34,8 +34,13 @@ function Title({ onRefresh }: { onRefresh: () => void }) {
   );
 }
 
-async function renderDesk(open: boolean) {
+const AT = '2026-11-30T09:00:00.000Z';
+/** The first list read's Inboxes (one Inbox). */
+const learnOne = () => act(() => learnInboxes({ inboxes: { current: INBOX_FIRST_ID, list: [{ id: INBOX_FIRST_ID, name: 'Inbox', colour: 'violet', order: 0, created_at: AT, waiting: 0, new: 0, top: null, tab: 0 }] } }));
+
+async function renderDesk(open: boolean, known = true) {
   let refreshed = 0;
+  if (known) learnOne();
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -50,6 +55,17 @@ async function renderDesk(open: boolean) {
   await settle();
   return () => refreshed;
 }
+
+// First in the file: the Inboxes are module state, not known until a test learns them.
+test.skipIf(!hasDom)('sidebar closed, the Inboxes not known yet (first read out, or an older Inbox): no chevron, the ↻ stays; it comes once they are', async () => {
+  await renderDesk(false, false);
+  expect(host!.querySelector('[data-ibx-chevron]')).toBeNull();
+  expect(host!.querySelector('[data-ibx-desk-title]')).toBeNull();
+  expect(host!.querySelector('.ib-lhead-h > .ib-ibx-dwrap')).toBeNull();
+  learnOne();
+  await settle();
+  expect(host!.querySelector('h1 > .ib-ibx-dwrap > [data-ibx-chevron]')).not.toBeNull();
+});
 
 test.skipIf(!hasDom)('sidebar closed: the chevron after the name opens the card; the name still refreshes and opens nothing', async () => {
   const refreshed = await renderDesk(false);

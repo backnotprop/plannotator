@@ -178,4 +178,30 @@ describe("inboxOf and the side files", () => {
     expect(again.sessionInbox("ses_b")).toBeUndefined();
     expect(again.lastShown()).toBe(HOME);
   });
+
+  test("a session still bound to a deleted Inbox (its placement write was lost) is bound again, and kept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-inboxes-files-"));
+    roots.push(dir);
+    const inboxes = new InboxInboxes(dir);
+    inboxes.create("Home lab", "teal", HOME);
+    inboxes.delete(HOME);
+    // What a delete whose session-inboxes.json write failed leaves behind: the session still names the tombstone.
+    writeFileSync(join(dir, "session-inboxes.json"), `${JSON.stringify({ v: 1, last_shown: null, sessions: { ses_a: HOME } })}\n`);
+    const again = new InboxInboxes(dir);
+    expect(again.sessionInbox("ses_a")).toBe(HOME);
+    again.bindSession("ses_a", INBOX_FIRST_ID);
+    expect(again.sessionInbox("ses_a")).toBe(INBOX_FIRST_ID);
+    expect(new InboxInboxes(dir).sessionInbox("ses_a")).toBe(INBOX_FIRST_ID);
+  });
+
+  test("hadAnother: false with only the first Inbox; true once another was made, deleted since or not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-inboxes-files-"));
+    roots.push(dir);
+    const inboxes = new InboxInboxes(dir);
+    expect(inboxes.hadAnother()).toBe(false);
+    inboxes.create("Home lab", "teal", HOME);
+    expect(inboxes.hadAnother()).toBe(true);
+    inboxes.delete(HOME);
+    expect(new InboxInboxes(dir).hadAnother()).toBe(true);
+  });
 });

@@ -24,6 +24,8 @@ function initial(): string {
 
 let current = typeof window === 'undefined' ? INBOX_FIRST_ID : initial();
 let wire: InboxesWire | null = null;
+/** Every switch counts one (readsInView). */
+let switches = 0;
 const listeners = new Set<() => void>();
 let reader: (() => unknown) | null = null;
 let snapshot: { current: string; wire: InboxesWire | null } = { current, wire };
@@ -61,6 +63,7 @@ export function learnInboxes(model: object): void {
   if (!read) return;
   wire = read;
   if (wire.current !== current) {
+    switches += 1;
     current = wire.current;
     writeAddress(current);
   }
@@ -74,9 +77,11 @@ export function learnInboxes(model: object): void {
  */
 export function readsInView<T extends object>(read: () => Promise<T>): () => Promise<T> {
   const inView = (): Promise<T> => {
-    const asked = current;
+    // The switch count, not the Inbox: across A → B → A the old read for A is still from before the switches (a move
+    // between Inboxes does not move the store's cursor, so nothing else tells it apart).
+    const asked = switches;
     return read().then((model) => {
-      if (current !== asked) return inView();
+      if (switches !== asked) return inView();
       learnInboxes(model);
       return model;
     });
@@ -92,6 +97,7 @@ export function registerInboxListReader(read: (() => unknown) | null): void {
 /** Switch this window to another Inbox: the list is read again for it. */
 export function switchInbox(id: string): void {
   if (id === current) return;
+  switches += 1;
   current = id;
   writeAddress(id);
   emit();

@@ -291,6 +291,12 @@ export class InboxInboxes {
     }
   }
 
+  /** An Inbox besides the first was ever made here (deleted since or not): the New Inbox tip is no longer due. */
+  hadAnother(): boolean {
+    for (const id of this.stored.keys()) if (id !== INBOX_FIRST_ID) return true;
+    return false;
+  }
+
   /** An Inbox deleted here or on a linked computer (its tombstone), as opposed to one not known here yet. */
   isDeleted(id: string): boolean {
     return this.stored.get(id)?.deleted !== undefined;
@@ -342,9 +348,14 @@ export class InboxInboxes {
     return this.sessions.get(session);
   }
 
-  /** Fix a session's Inbox, unless it already has one. */
+  /**
+   * Fix a session's Inbox, unless it already has one. A binding to a deleted Inbox is no binding (a tombstone that came
+   * from a linked computer, or a delete whose placement write failed): it is replaced.
+   */
   bindSession(session: string, inbox: string): void {
-    if (!session || this.sessions.has(session)) return;
+    if (!session) return;
+    const held = this.sessions.get(session);
+    if (held !== undefined && !this.isDeleted(held)) return;
     this.sessions.set(session, inbox);
     try {
       this.savePlacement();

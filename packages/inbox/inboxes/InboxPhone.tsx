@@ -69,7 +69,10 @@ function DeskTitle() {
 export function InboxPhoneTitle() {
   const sidebar = useSidebar();
   const phone = useIsMobile();
-  if (!phone && !sidebar.isMobile && !sidebar.open) return <DeskTitle />;
+  const { wire } = useInboxes();
+  // Not before the Inboxes are known (the first list read, or an older Inbox that sends none): a chevron then would
+  // open an empty card, and the title keeps its ↻.
+  if (!phone && !sidebar.isMobile && !sidebar.open) return wire ? <DeskTitle /> : null;
   return <PhoneTitle phone={phone} />;
 }
 

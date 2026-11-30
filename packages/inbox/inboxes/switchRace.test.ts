@@ -59,3 +59,30 @@ test("a slow read for the old Inbox, landing after a switch, neither switches ba
   expect(listed(late)).toBe(OTHER);
   expect(late.sections[0]!.threads.map((row) => row.thread_id)).toEqual(['msg_other']);
 });
+
+test('A → B → A: the read for A from before both switches is not learned; its caller gets a read made after them', async () => {
+  const held: (() => void)[] = [];
+  let firstReads = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const inbox = new URL(String(input), 'http://localhost').searchParams.get('inbox')!;
+    if (inbox === OTHER) return new Response(JSON.stringify(listOf(OTHER, 'other')), { status: 200 });
+    firstReads += 1;
+    // The first read for A answers late with what A held then (a thread since moved out); later ones at once.
+    const body = JSON.stringify(listOf(INBOX_FIRST_ID, firstReads === 1 ? 'moved-out' : 'first'));
+    const answer = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (firstReads > 1) return answer;
+    return new Promise<Response>((resolve) => held.push(() => resolve(answer)));
+  }) as typeof fetch;
+
+  const slow = inboxApi.list();
+  while (held.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  switchInbox(OTHER);
+  resetListReads();
+  await inboxApi.list();
+  switchInbox(INBOX_FIRST_ID);
+  resetListReads();
+  held.shift()!();
+  const late = await slow;
+  expect(currentInbox()).toBe(INBOX_FIRST_ID);
+  expect(late.sections[0]!.threads.map((row) => row.thread_id)).toEqual(['msg_first']);
+});
