@@ -19,6 +19,16 @@ export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: b
   return null;
 }
 
+/**
+ * Whether `record`'s answer (or action item mark) rides on a reply that can still be taken back (`takeBackable`: the
+ * store's own take-back rule). Until it cannot, a surface any agent reads (export-decisions) shows the record as that
+ * take-back would leave it (`inboxUnsentRecord`), so Take back's "never got it" stays true. The thread's own read
+ * marks the reply read instead (inbox-mcp-read-answers.ts), which ends the take-back.
+ */
+export function inboxAnswerStillHeld(record: InboxQuestionRecord, takeBackable: (replyId: string) => boolean): boolean {
+  return record.sent_reply_id !== null && takeBackable(record.sent_reply_id);
+}
+
 /** A record's link to the reply that sent it: none (`sent_reply_id` null, `sent_revision` 0) before any Send. */
 export interface InboxSentLink {
   sent_revision: number;

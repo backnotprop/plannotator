@@ -134,7 +134,7 @@ import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
-import { inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
+import { inboxAnswerStillHeld, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
 import { planSkillReaction } from "./skill-reaction";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
@@ -7370,19 +7370,24 @@ export class InboxStore {
 
   /**
    * What a thread's decision export reads (decision-export.ts), from memory: its messages and the newest record of
-   * each of their questions, with the rules Decision data reads them by. Null for no such thread.
+   * each of their questions, with the rules Decision data reads them by. Null for no such thread. `agent`: an agent
+   * asks (export-decisions), so a reply whose answers can still be taken back reads as taken back (`recordsHeldBack`).
    */
-  decisionExportInput(threadId: string): DecisionExportInput | null {
+  decisionExportInput(threadId: string, agent = false): DecisionExportInput | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
-    const messages = this.threadMessages(threadId);
+    const all = this.threadMessages(threadId);
+    const records = all.flatMap((message) => this.questionRecords(message.id));
+    const questions = agent ? this.recordsHeldBack(records) : records;
+    // The replies those records left read as taken back: gone, as `threadMessages` leaves a taken-back one out.
+    const held = new Set(records.flatMap((record, i) => (record !== questions[i] && record.sent_reply_id ? [record.sent_reply_id] : [])));
     return {
       thread: { id: threadId, subject: this.threadSubject(threadId), project: this.decisionProjectLabel(root.project_id) },
-      messages,
+      messages: held.size > 0 ? all.filter((message) => !held.has(message.id)) : all,
       byId: this.messages,
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
       closedByArchive: (message) => this.closedByArchive(message),
-      questions: messages.flatMap((message) => this.questionRecords(message.id)),
+      questions,
     };
   }
 
@@ -7962,10 +7967,8 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) return message;
-    const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
-    if (refusal) throw new InboxError("cannot_take_back", refusal);
-    const holder = this.heldBy(message) ?? this.handover.holder(message);
-    if (holder) throw new InboxError("agent_has_it", "The agent already has this message.", { ...holder });
+    const blocked = this.takeBackBlock(message);
+    if (blocked) throw blocked;
     const at = this.stamp();
     // A saved reply's Resume not taken yet goes with it: the resume, starting or failed, never delivers it now.
     const { launch, ...rest } = message;
@@ -7977,6 +7980,36 @@ export class InboxStore {
     this.appendMessage(taken, at);
     for (const record of carried) this.appendQuestion(this.unsentByTakeBack(record), at);
     return taken;
+  }
+
+  /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
+  private takeBackBlock(message: InboxMessage): InboxError | null {
+    const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
+    if (refusal) return new InboxError("cannot_take_back", refusal);
+    const holder = this.heldBy(message) ?? this.handover.holder(message);
+    return holder ? new InboxError("agent_has_it", "The agent already has this message.", { ...holder }) : null;
+  }
+
+  /** Whether `takeBack(messageId)` would take it back now. */
+  takeBackable(messageId: string): boolean {
+    const message = this.messages.get(messageId);
+    return !!message && !message.taken_back_at && this.takeBackBlock(message) === null;
+  }
+
+  /**
+   * The records as an agent other than by its own read of the reply may see them: one whose answer rides on a reply
+   * that can still be taken back reads as that take-back would leave it (take-back.ts `inboxAnswerStillHeld`).
+   */
+  recordsHeldBack(records: readonly InboxQuestionRecord[]): InboxQuestionRecord[] {
+    const able = new Map<string, boolean>();
+    const takeBackable = (id: string) => able.get(id) ?? able.set(id, this.takeBackable(id)).get(id)!;
+    return records.map((record) => (inboxAnswerStillHeld(record, takeBackable) ? this.unsentByTakeBack(record) : record));
+  }
+
+  /** Whether a reply sent answers or action item marks that stand on their cards now (each record's `sent_reply_id`). */
+  carriesAnswers(messageId: string): boolean {
+    for (const record of this.questions.values()) if (record.sent_reply_id === messageId) return true;
+    return false;
   }
 
   recordAgentRead(ids: Iterable<string>, reader: string | null): void {
