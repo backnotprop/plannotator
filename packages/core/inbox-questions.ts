@@ -1012,7 +1012,7 @@ export function inboxOtherStillOpenLine(questions: readonly InboxQuestionRecord[
 /**
  * Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body), with or without its
  * last sentence (`inboxStillOpenRevise`): replies stored before it came have none. The phone keeps a copy
- * (apps/mobile/ios/InboxCore/Sources/InboxCore/ReplyQuoteExcerpt.swift `stillOpen`).
+ * (the iOS app's InboxCore, ReplyQuoteExcerpt.swift `stillOpen`).
  */
 export const INBOX_STILL_OPEN_LINE =
   /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.)?$/;
