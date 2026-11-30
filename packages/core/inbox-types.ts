@@ -1002,7 +1002,7 @@ export interface InboxMessage {
    * the root is written again with the name and this field. Absent while the
    * thread has no name, and on every other message. An agent never replaces a
    * name set here, except compose's suggestion (`kind: "auto"`), which the first
-   * agent that may name the thread replaces. The person's Rename… writes the
+   * agent that may name the thread replaces. The person's "Rename thread…" writes the
    * root again with their name and `kind: "person"`, on any thread, an
    * agent's own too (`InboxStore.renameThread`).
    */
