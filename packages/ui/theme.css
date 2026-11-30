@@ -1083,6 +1083,26 @@ html:has([data-pn-compact-touch-layout='true'])
   min-inline-size: var(--pn-touch-target);
 }
 
+/* A phone's file header is as slim as a desktop's (32 px,
+ * COMPACT_FILE_HEADER_HEIGHT) so more of the diff fits. Its controls are
+ * drawn 28px tall and centred, and each is at least 44px wide, so
+ * neighbours never share a hit area. The hit area is the header's full
+ * height and stops at its bottom edge: a tap on the row under a stuck
+ * header reaches that row. Centred above the header's 1px bottom border, a
+ * control sits 1.5px under its top and 2.5px over its bottom. */
+[data-file-header][data-file-header-compact] [data-pn-touch-target] {
+  position: relative;
+  min-block-size: 28px;
+  min-inline-size: var(--pn-touch-target);
+  touch-action: manipulation;
+}
+
+[data-file-header][data-file-header-compact] [data-pn-touch-target]::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px 0 -2.5px;
+}
+
 html:has([data-pn-compact-touch-layout='true'])
   [data-pn-compact-diff-options]
   button {

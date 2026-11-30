@@ -1081,7 +1081,7 @@ test.skipIf(!hasDom)('the box on local changes: no PR choice needed, a session i
   const started: StartThreadInput[] = [];
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  // The project in view.
+  await act(async () => el('[data-review-with-agent]').click()); // Asked first (ReviewFirst.tsx): the folder in view, then its agent.
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_other');
   await act(async () => el('[data-review-choice="branch"]').click());
   await act(async () => el('[data-compose-send]').click());
@@ -1100,8 +1100,8 @@ test.skipIf(!hasDom)('the box as a Walkthrough: no changes or PR to pick, words 
   changedFiles = { prj_9: 0, prj_2: 0 };
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  // The button names what it starts: a review on Local, a walkthrough on Walkthrough.
-  expect(el('[data-compose-send]').textContent).toContain('Start review');
+  // Local asks first (no Start yet); a walkthrough is today's box, its button naming what it starts.
+  expect([!!document.querySelector('[data-compose-send]'), !!document.querySelector('[data-review-open-diff]')]).toEqual([false, true]);
   await act(async () => el('[data-review-choice="walkthrough"]').click());
   await settle();
   expect(el('[data-compose-send]').textContent).toContain('Start walkthrough');
@@ -1132,23 +1132,17 @@ test.skipIf(!hasDom)('the box as a Walkthrough: no changes or PR to pick, words 
   expect(posted).toEqual([]);
 });
 
-test.skipIf(!hasDom)('the box on local changes: To filled in on a project with no changes moves to an agent with some; with none anywhere, Start stays off and sends nothing', async () => {
+test.skipIf(!hasDom)('the box on local changes, asked first: the folder in view with no changes says so, and its agent stays To (never one in another project); Start stays off and sends nothing', async () => {
   const started: StartThreadInput[] = [];
   changedFiles = { prj_9: 0, prj_2: 3 };
   mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   await settle();
-  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_web');
-  expect(el('[data-review-size]').textContent).toContain('3 files');
-  expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(false);
-  act(() => root!.unmount());
-  root = null;
-
-  // The person's own pick of an agent with nothing to review stays: Start is off, as before a PR is picked.
-  changedFiles = { prj_9: 0, prj_2: 0 };
-  mount(<ComposeDialog request={{ review: {} }} phone={false} current={{ id: 'prj_9', root: '/home/dana/other', name: 'other' }} lastSent={null} home={null} transport={boxTransport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+  expect(el('[data-review-folder]').getAttribute('data-review-folder')).toBe('prj_9');
+  expect(el('[data-review-size]').textContent).toBe('No changes');
+  expect(el('[data-review-open-diff]').getAttribute('aria-disabled')).toBe('true');
+  await act(async () => el('[data-review-with-agent]').click());
   await settle();
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_other');
-  expect(el('[data-review-size]').textContent).toBe('No changes');
   expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(true);
   await act(async () => el('[data-compose-send]').click());
   await settle();

@@ -565,6 +565,18 @@ export function inboxAgentName(author: { kind: string; host?: string | null; nam
  * What was on screen when the person sent a reply from full screen's floating box. Context for the agent, not a
  * choice: it never touches the words, and only the agent's read gets it (`inboxViewingLine`), never the thread.
  */
+/**
+ * What a reply sent from a thread's canvas carries for the agent: the canvas revision, whether the person sent a
+ * drawing or picked part of the canvas to be worked on, and the text reading of those things (one line each).
+ */
+export interface InboxReplySketch {
+  kind: 'sketch' | 'selection';
+  rev: number;
+  /** The things' ids in the reading. */
+  things: string[];
+  reading: string;
+}
+
 export interface InboxReplyViewing {
   /** The open file's name. */
   name: string;
@@ -964,6 +976,8 @@ export interface InboxMessage {
   rows_ask?: true;
   /** On a person's reply sent from full screen's floating box: the file on screen. Rendered for the agent at read time; the body never holds it. */
   viewing?: InboxReplyViewing;
+  /** On a person's reply sent from the thread's canvas (prototype): what they drew or selected, as the agent reads it. The body never holds it. */
+  sketch?: InboxReplySketch;
   /**
    * On a person's message written away from this computer (another device, the phone app, a linked computer), as the
    * server told it from the request (inbox-sent-from.ts). Rendered for the agent at read time; absent from this computer.
@@ -986,9 +1000,11 @@ export interface InboxMessage {
    * it in compose; otherwise the first reply from a session that may name it
    * (`InboxStore.canNameThread`) carrying a valid `thread` names it, once, and
    * the root is written again with the name and this field. Absent while the
-   * thread has no name, and on every other message. A name set here is never
-   * replaced, except compose's suggestion (`kind: "auto"`), which the first
-   * agent that may name the thread replaces.
+   * thread has no name, and on every other message. An agent never replaces a
+   * name set here, except compose's suggestion (`kind: "auto"`), which the first
+   * agent that may name the thread replaces. The person's "Rename thread…" writes the
+   * root again with their name and `kind: "person"`, on any thread, an
+   * agent's own too (`InboxStore.renameThread`).
    */
   named_by?: InboxThreadNamedBy;
   /**
@@ -1421,6 +1437,26 @@ export interface InboxLaunchRecord {
    * token or start), so it started in the background as usual.
    */
   t3?: InboxLaunchT3;
+  /**
+   * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
+   * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
+   * falls back. `unavailable`: Orca was not open on this computer at the start; `refused`: Orca said no (with
+   * `missing`: Orca's command is not on this computer, so Orca was never asked). Either way it started in the background
+   * as usual.
+   */
+  orca?: InboxLaunchOrca;
+}
+
+/** `InboxLaunchRecord.orca`. */
+export interface InboxLaunchOrca {
+  unavailable?: true;
+  refused?: true;
+  missing?: true;
+}
+
+/** The launch runs (or starts) as an Orca chat: it asked for Orca and didn't fall back to the background. */
+export function inboxLaunchInOrca(launch: Pick<InboxLaunchRecord, "orca">): boolean {
+  return !!launch.orca && !launch.orca.unavailable && !launch.orca.refused;
 }
 
 /**
@@ -1580,6 +1616,12 @@ export interface InboxRun {
    * in the background. Absent: not a T3 Code start. Additive.
    */
   t3?: { started?: true; unavailable?: true; refused?: true; why?: "no_model" | "project"; declined?: string; declined_effort?: string };
+  /**
+   * Started in Orca (`InboxLaunchRecord.orca`): `{}` while Orca is asked, `started` once it made the chat;
+   * `unavailable` / `refused`: it started in the background instead (`missing` with `refused`: Orca's command is not on
+   * this computer). Absent: not an Orca start. Additive.
+   */
+  orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -2262,6 +2304,12 @@ export interface InboxListRow extends InboxThreadSummary {
    * until a line of it was shown, and from an older Inbox.
    */
   grid_seen?: { through: number; at: number };
+  /**
+   * Grid: the person hid this thread's line (server inbox-grid-hidden.ts), kept on the thread's own machine, so a hide
+   * on a phone or a linked computer hides it everywhere. New messages do not bring it back; only Unhide does. The
+   * thread stays in the Inbox as before. Absent when not hidden, and from an older Inbox.
+   */
+  grid_hidden?: true;
   /**
    * The thread's checklist as Grid reads it (approval "inbox-agent-grid": "checklist steps may show"): the latest
    * list's steps done and counted (a dropped step not counted), the step in progress, and when a step last changed.
@@ -3246,7 +3294,9 @@ export interface InboxAgentRow {
   /**
    * Claude Code, Pi and OpenCode only: their `plannotator_inbox` tool switch (`inboxTool`), shown whether or not the agent was found.
    * `chosen_off`: config.json turns it off by name (not the host's default), so the first-run screen never offers turning it on.
-   * `mod_off` (Claude Code): Plannotator's Claude Code mod is off (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod), so there is no tool whatever inboxTool says.
+   * `mod_off` (Claude Code): Plannotator's Claude Code mod does not run, so there is no tool whatever inboxTool says: turned off
+   * (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod; `reach.state` "off"), or the `claude` on PATH is older than CLAUDE_CODE_MOD_MIN_VERSION,
+   * which has no hooks modules (`reach.state` "not_connected", `reach.reason` says so). Absent from an older Inbox for the second.
    */
   tool?: { on: boolean; locked: boolean; chosen_off?: boolean; mod_off?: boolean } | null;
   /** Claude Code, Pi and OpenCode only. `needs_tool`: the tool is off, so there is no reminder. */
@@ -3393,6 +3443,15 @@ export interface InboxAgentsModel {
   sessions?: Partial<Record<InboxToolHostId, InboxHostSessions>>;
   /** T3 Code when it is on this computer, else null. Absent from an Inbox older than the field: no T3 Code group. */
   t3?: InboxT3Status | null;
+  /**
+   * The one-time "Update Claude Code to use the Inbox" dialog (packages/shared/inbox/old-claude-code.ts): the version
+   * of the `claude` this read found too old for Plannotator's mod (Claude Code's `reach.state` "not_connected"), while
+   * the dialog was never shown on this computer and the Inbox has run its start grace (OLD_CLAUDE_CODE_GRACE_MS); else
+   * null, and always null for a window on another device. Absent from an older Inbox.
+   */
+  old_claude_code?: { version: string } | null;
+  /** While only the start grace keeps `old_claude_code` null: the ms until it ends (the page reads the agents again then); else null. */
+  old_claude_code_in_ms?: number | null;
 }
 
 /** The hosts that connect through Plannotator's own plugin or extension. */
@@ -3958,8 +4017,12 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `decisions`: decision mode works on its threads from a linked machine's window: its door gives the decisions waiting
  * there (`GET decisions`; inbox-decisions-merged.ts in the server). A Can't do it's reason stays the window's own
  * Inbox's comment draft, named by that machine (no door route). A machine without it is never asked: its threads offer no "Decide these N".
+ * `canvas`: its door answers a linked machine's reads of its threads' canvases (`threads/:id/canvas`, its files,
+ * `canvases`; inbox-canvas.ts in the server). Not yet its writes: a window offers no pen on its threads until then.
+ * `thread-name`: its threads are renamed from a linked machine's window (`threads/:id/name`), so that window offers
+ * Rename… on them.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4110,7 +4173,7 @@ export interface InboxAgent {
    * a project), absent from an older Inbox. `adopted`: the Inbox only resumed it (the saved line's Resume), a session
    * it did not start: no Delete for it, as for an agent it did not launch. Additive.
    */
-  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; adopted?: true };
+  launch?: { id: string; thread_id: string; started?: boolean; run?: InboxRunState | null; scratch?: string | null; inner?: InboxLaunchInner; rex?: true; t3?: true; orca?: true; adopted?: true };
   /** `claude-code`, `codex`, `pi`, ... (`InboxAuthor.host`); null when nothing said. */
   host: string | null;
   /** The app it runs in when not its host's own (`INBOX_OH_MY_PI_RUNTIME`): its name is that app's (`inboxHostName`). Additive. */
@@ -4303,6 +4366,19 @@ export interface InboxLaunchUntrusted {
 export type InboxLaunchNotReady = "missing" | "too_old" | "plugin_off" | "tool_off" | "signed_out" | "unknown";
 
 /**
+ * Additive, on a `too_old` entry of `not_ready` (approval "new-message-holds-old-claude-code", 2026-11-30): the agent's
+ * CLI is too old for the plugin that carries its messages, so a session started now would never answer. New message
+ * still offers it in To, and holds Start with these facts: `version`, what its `--version` said; `needs`, the version
+ * that makes Start work (the higher of CLAUDE_CODE_MOD_MIN_VERSION and launch's own floor); `plannotator`, the release this Inbox runs. Only Claude Code, with
+ * Plannotator's plugin, its mod and its Inbox tool on; an older window says the entry's `too_old` words.
+ */
+export interface InboxLaunchHeld {
+  version: string;
+  needs: string;
+  plannotator: string;
+}
+
+/**
  * Compose's launch block (`GET /api/inbox/sessions` `launch`, only while
  * `inboxLaunch.enabled`, on unless false): the agents To offers to start (only those
  * available: no grey rows), and the projects the folder menu lists, the most
@@ -4323,7 +4399,7 @@ export interface InboxComposeLaunch {
    * machine's window can say so with this machine's name (`inboxLaunchNotReadyWords`). `over_ssh`: this Inbox was
    * started over SSH, which is why Claude Code reads as signed out (macOS keeps its login locked for SSH).
    */
-  not_ready?: { agent: InboxLaunchAgent; name: string; code: InboxLaunchNotReady; over_ssh?: true }[];
+  not_ready?: { agent: InboxLaunchAgent; name: string; code: InboxLaunchNotReady; over_ssh?: true; held?: InboxLaunchHeld }[];
   /** The folder menu's "New scratch folder": the root new scratch folders go in (Settings → Agents). Absent from an older Inbox. */
   scratch?: { root: string };
   /**
@@ -4387,6 +4463,36 @@ export function inboxEngineTooOldForSendNow(version: string | null | undefined):
   const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === "string" ? version.trim() : "");
   if (!parts) return false;
   const min = INBOX_SEND_NOW_MIN_ENGINE.split(".").map(Number);
+  const have = parts.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (have[i]! !== min[i]!) return have[i]! < min[i]!;
+  }
+  return false;
+}
+
+/**
+ * The oldest Claude Code that loads Plannotator's mod, and so has the
+ * `plannotator_inbox` tool and the reply wake: the first with hooks modules
+ * (below it there are none). The mod's one `tool.run` hook, which
+ * 2.1.287-2.1.325 refuse a whole module for (#3915), lives in the companion
+ * plugin `plannotator-run`, so the main module loads from here; see "Version
+ * skew" in docs/agent-guides/claude-code-mod.md. Lower than launch's own floor
+ * (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314). The one copy in code: Settings →
+ * Agents and the first-run screen read it.
+ */
+export const CLAUDE_CODE_MOD_MIN_VERSION = "2.1.287";
+
+/**
+ * Whether a Claude Code version (a `claude --version` line such as
+ * `2.1.280 (Claude Code)`) is older than CLAUDE_CODE_MOD_MIN_VERSION; false
+ * when it is unknown or unreadable, so only a version known to be too old counts.
+ * The version must be followed by ` (Claude Code)`, as every Claude Code prints it: another
+ * program named `claude` printing a bare `0.4.2` is unknown, not an old Claude Code.
+ */
+export function claudeCodeTooOldForMod(version: string | null | undefined): boolean {
+  const parts = /^(\d+)\.(\d+)\.(\d+)\S*\s+\(Claude Code\)/.exec(typeof version === "string" ? version.trim() : "");
+  if (!parts) return false;
+  const min = CLAUDE_CODE_MOD_MIN_VERSION.split(".").map(Number);
   const have = parts.slice(1, 4).map(Number);
   for (let i = 0; i < 3; i++) {
     if (have[i]! !== min[i]!) return have[i]! < min[i]!;

@@ -7,7 +7,7 @@
 
 import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
-import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto } from '@plannotator/core/inbox-types';
+import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel } from '@plannotator/core/inbox-types';
 import type { FaviconStyle } from '@plannotator/core/favicon';
 import type { InboxShowMeTarget } from '@plannotator/core/inbox-review';
 import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannotator/core/inbox-system-setup';
@@ -16,8 +16,8 @@ import type { SystemModel } from '@plannotator/system';
 import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
-import { createListReader, listGridAsked, type ListReadAnswer } from './listRead';
-import { inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
+import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
@@ -59,8 +59,7 @@ import type {
   InboxUpload,
   InboxPromptsChange,
   InboxPromptsSettings,
-  InboxVoiceEngine,
-  InboxVoiceFailure,
+  InboxVoiceEngine, InboxVoiceFailure,
   InboxVoiceKeyState,
   InboxVoiceSettings,
   InboxVoiceStatus,
@@ -76,7 +75,6 @@ import { learnDebugLog, resumeDebugLog } from './debugLog';
 import type { RecipientConnection } from './deliveryLine';
 export { dispatchInboxFrame, INBOX_EVENT_FRAMES, openInboxEventFrames, subscribeInboxEvents, type InboxEventFrame, type InboxEventFrameName, type InboxEventHandlers, type InboxEventWindow, type MachineRecordFrame } from './eventFrames';
 import type { PatchBlobIds } from '@plannotator/core/diff-files';
-import type { InboxFileContents, InboxPullDetailsAnswer, InboxPullDiffAnswer, InboxPullDiffScope, InboxPullRiskAnswer, InboxPullRiskModels, InboxPullsAnswer, InboxReviewChanges, InboxReviewChangesAnswer, InboxReviewLinkAnswer, InboxReviewsAnswer, InboxTidyPlan, InboxTidyRun, InboxActivityModel } from '@plannotator/core/inbox-types';
 import { InboxApiError, readJson } from './apiError';
 import { cardUrl, learnCards, type CardsModel } from './cardsWire';
 export type { CardsModel } from './cardsWire';
@@ -112,7 +110,9 @@ import type {
 } from '@plannotator/core/inbox-types';
 
 import { newUuid } from './uuid';
-import { trackCommentWrite } from './commentSaves';
+import { annotationBody, trackCommentWrite } from './commentSaves';
+import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
+export { InboxHeldError, heldWords } from './outboxReceipt';
 import { threadHeader, threadOfMessage } from './forwardThread';
 
 /**
@@ -123,7 +123,7 @@ export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' |
 /** What the line claims (`POST /api/inbox/reveal`): every offer, and the tab icon, the one update-day dialog claimed through the line. */
 export type InboxRevealOfferId = Exclude<InboxRevealId, 'sound' | 'list_intro' | 'voice'>;
 /** What a page claims through `POST /api/inbox/reveal`: Snooze, an offer, the agent note, the Launch tip or the Sidebar tip (both outside the line). */
-export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip';
+export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip' | 'ticks_tip' | 'old_claude_code';
 
 /**
  * This page load's id, sent with every read and write (`X-Plannotator-Load`): the Inbox keeps it with a one-time
@@ -346,7 +346,7 @@ export interface SettingsModel {
   list_intro?: { due: boolean };
   /** The one-time Snooze announcement waits to be claimed by this page (POST /api/inbox/snooze-intro). Absent from an older Inbox. */
   snooze_intro?: { due: boolean };
-  reveal?: { next: InboxRevealId | null; ahead?: InboxRevealId[]; setup?: boolean; line?: boolean; aside?: InboxRevealId[]; launch_tip?: boolean; sidebar_tip?: boolean; band_tip?: boolean; search_tip?: boolean; /** The launch dialog is due here (launchDialog.tsx). */ launch?: boolean; /** ms until a date can change the line, or null (reveals.ts `revealAgainAt`). */ again_in?: number | null };
+  reveal?: { next: InboxRevealId | null; ahead?: InboxRevealId[]; setup?: boolean; line?: boolean; aside?: InboxRevealId[]; launch_tip?: boolean; sidebar_tip?: boolean; band_tip?: boolean; search_tip?: boolean; ticks_tip?: boolean; /** The launch dialog is due here (launchDialog.tsx). */ launch?: boolean; /** ms until a date can change the line, or null (reveals.ts `revealAgainAt`). */ again_in?: number | null };
   /** Voice dictation (config.json inboxVoice). Absent from an Inbox that predates it. */
   voice?: InboxVoiceSettings;
   /** Settings → About: update notices and automatic updates (`env`: the env var decides). Absent from an older Inbox. */
@@ -422,6 +422,7 @@ export interface SettingsModel {
    * draws folded. Absent: on.
    */
   chapter_diagrams?: { on: boolean };
+  /** The canvas in every thread (config.json `inboxCanvas`; no Settings row): on unless false. Absent: an Inbox without it. */ canvas?: { on: boolean };
   /**
    * Settings → General: "Open Plannotator at plannotator.localhost" (#2184): config.json
    * `urlHost: "plannotator.localhost"`. `env` is PLANNOTATOR_URL_HOST and `url_host`
@@ -729,29 +730,6 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   return answer;
 }
 
-/**
- * A write to another machine its Inbox could not confirm yet (linked machines, rule 12): held in this Inbox's
- * outbox (`202`), "Sending…" while that machine is online, "Will send when … is back" while it is not. Never
- * "done": the window waits for the outbox's own frame.
- */
-export class InboxHeldError extends InboxApiError {
-  constructor(
-    readonly outbox: OutboxView,
-    readonly machine: MachineView | null,
-  ) {
-    super(202, 'held', heldWords(machine));
-    this.name = 'InboxHeldError';
-  }
-}
-
-/** What a held write says, by its machine's state. */
-export function heldWords(machine: Pick<MachineView, 'name' | 'state'> | null): string {
-  const name = machine?.name ?? 'the other machine';
-  return machine && machine.state !== 'online' && machine.state !== 'connecting'
-    ? `Waiting for ${name}: this applies when ${name} is back.`
-    : `Sending to ${name}: this applies once ${name} confirms.`;
-}
-
 /** A read that gives no answer in `timeoutMs` (a held connection, a stalled server) fails with this. */
 export class InboxReadTimeout extends Error {
   constructor(readonly timeoutMs: number) {
@@ -906,23 +884,15 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Plannotator-Load': pageLoad, ...(machine ? threadHeader(path, init.about) : {}), ...(zipped ? { 'Content-Encoding': 'gzip' } : {}) },
     body: zipped ?? text,
-    ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}),
+    ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}), // the bytes sent count (compressed, when it is)
   }), sent);
   if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init);
   if (machine && response.status === 202) {
     const held = (await response.clone().json().catch(() => ({}))) as { outbox?: OutboxView; machine?: MachineView | null };
     if (held.outbox) {
-      const entry = held.outbox;
-      // Still on its way: held. A key sent before and already settled (replayed) says how it ended instead.
-      if (entry.state === 'queued' || entry.state === 'sending') throw new InboxHeldError(entry, held.machine ?? null);
-      if (entry.state === 'delivered') {
-        rememberMachine(idsIn(entry.answer), machine);
-        return entry.answer as T;
-      }
-      // Taken back with Cancel: a Send retried with its key never sends it after all.
-      if (entry.state === 'cancelled') throw new InboxApiError(409, 'outbox_cancelled', `Cancelled. It was never sent to ${held.machine?.name ?? 'the other machine'}.`);
-      const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
-      throw new InboxApiError(409, 'not_delivered', typeof why === 'string' && why ? why : `Not delivered to ${held.machine?.name ?? 'the other machine'}.`);
+      const answer = await outboxResult<T>(held.outbox, held.machine ?? null, !!body.diagram_annotation);
+      rememberMachine(idsIn(answer), machine);
+      return answer;
     }
   }
   const answer = await readJson<T>(response);
@@ -932,17 +902,26 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
   return answer;
 }
 
+/** A native pin keeps its editor open through a held write. Other threads' Sends need not wait for that machine. */
+function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}) {
+  type Saved = { annotation: InboxAnnotationRecord };
+  const body = annotationBody(annotation);
+  const how = { on, id: (annotation as { id?: unknown }).id, annotation };
+  const write = trackCommentWrite(post<Saved>(path, { ...target, ...body }, init), how);
+  if (!body.diagram_annotation) return write;
+  return write.catch(async cause => {
+    if (!(cause instanceof InboxHeldError)) throw cause;
+    const key = cause.outbox.key;
+    const receipt = await waitForPinReceipt(key, () => get<{ entry: OutboxView }>(inboxUrl(`/outbox/${encodeURIComponent(key)}`)));
+    const saved = await trackCommentWrite(outboxResult<Saved>(receipt, cause.machine, true), how);
+    rememberMachine(idsIn(saved), receipt.machine);
+    return saved;
+  });
+}
+
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
 const remoteThreadCursor = new Map<string, number>();
 
-/** `/threads/<id><rest>` on the machine that owns the thread. */
-const threadUrl = (threadId: string, rest = '', query?: string) => inboxUrl(`/threads/${encodeURIComponent(threadId)}${rest}`, query, machineOf(threadId));
-/** `/messages/<id><rest>` on the machine that owns the message. */
-const messageUrl = (messageId: string, rest = '', query?: string) => inboxUrl(`/messages/${encodeURIComponent(messageId)}${rest}`, query, machineOf(messageId));
-/** `/attachments/<id><rest>` on the machine that owns the file. */
-const attachmentUrl = (attachmentId: string, rest = '', query?: string) => inboxUrl(`/attachments/${encodeURIComponent(attachmentId)}${rest}`, query, machineOf(attachmentId));
-/** `/projects/<id><rest>` on the machine that owns the project. */
-const projectUrl = (projectId: string, rest = '') => inboxUrl(`/projects/${encodeURIComponent(projectId)}${rest}`, undefined, machineOf(projectId));
 /** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
 function learnMachines(model: ListModel): void {
   setSelfMachine(model.self, model.machines);
@@ -1115,8 +1094,8 @@ export interface StartThreadInput {
   thread_name_numbered?: true;
   /** Compose's Board chip was on: the agent is asked to track the work on the Board (approval "inbox-compose-board-chip"). */
   board_request?: true;
-  /** New review on local changes: what it is of, so its row shows "Curating…" before a review arrives. */
-  review?: { kind: 'local'; changes: InboxReviewChanges; branch: string | null; base: string | null; ask: 'guide' | 'custom' | 'picture_it' } | { kind: 'link'; url: string; title: string; mine: boolean; ask: 'guide' | 'custom' | 'picture_it' } | { kind: 'walkthrough' };
+  /** New review on local changes: what it is of, so its row shows "Curating…" before a review arrives (none with `comments`). */
+  review?: { kind: 'local'; changes: InboxReviewChanges; branch: string | null; base: string | null; ask: 'guide' | 'custom' | 'picture_it' | 'comments' } | { kind: 'link'; url: string; title: string; mine: boolean; ask: 'guide' | 'custom' | 'picture_it' } | { kind: 'walkthrough' };
   /** Asked from Settings -> Decision data: the agent also receives how to answer it. */
   decision_ask?: true;
   /** Settings → Rows' ask box: the agent also receives how to change the rows. */
@@ -1194,9 +1173,9 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }
 
-/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list. */
+/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list; a held one fails after LIST_READ_MS. */
 const listReader = createListReader<ListModel>((since) =>
-  get<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&since=${encodeURIComponent(since)}`)),
+  getWithin<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&since=${encodeURIComponent(since)}`), LIST_READ_MS),
 );
 
 /** Tests only: the next list read is a whole one. */
@@ -1430,6 +1409,7 @@ export const inboxApi = {
       annotation_ids?: string[];
       /** The file on screen, on the reply a Send from full screen's floating box writes its words on. */
       viewing?: ReplyViewing;
+      /** Sent from the thread's canvas (canvas/canvasApi.ts): the Inbox writes what the agent reads of the drawing. */ sketch?: { kind: 'sketch' | 'selection'; elements: string[]; pictures: Record<string, string> };
       /** Another live session takes the reply, or a new one starts for it (`launch`): the session that asked has ended. */
       to?: { host?: string; session: string } | { launch: { agent: string; project_id: string; model?: string; effort?: string } };
       /**
@@ -1503,10 +1483,10 @@ export const inboxApi = {
     post<{ message_id: string; viewed: string[] }>(messageUrl(messageId, `/guide/viewed`), { path, viewed }),
   /** A comment on that guide's diff (the review app's line comment), new or edited; removed through `removeAnnotation`. */
   saveGuideAnnotation: (messageId: string, annotation: object) =>
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(messageUrl(messageId, `/guide/annotations`), { annotation }, WITHIN), { on: messageId, id: (annotation as { id?: unknown }).id }),
+    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(messageUrl(messageId, `/guide/annotations`), { annotation }, WITHIN), { on: messageId, id: (annotation as { id?: unknown }).id, annotation }),
   /** A comment on the text of an agent's message (the words selected), new or edited; removed through `removeAnnotation`. */
   saveMessageAnnotation: (messageId: string, annotation: object) =>
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(messageUrl(messageId, `/annotations`), { annotation }, WITHIN), { on: messageId, id: (annotation as { id?: unknown }).id }),
+    saveAnnotationAt(messageUrl(messageId, '/annotations'), messageId, annotation, {}, WITHIN),
   // A question choice's running-app prototype, through the live proxy (packages/server/inbox-live.ts). `probe`: the
   // app is asked first, so a stopped one answers 422 live_not_answering instead of the proxy framing its error.
   liveSite: (threadId: string, siteId: string, probe = false) =>
@@ -1594,9 +1574,8 @@ export const inboxApi = {
    */
   saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string }) => {
     const machine = machineOf(attachmentId);
-    const body = { attachment_id: attachmentId, version, annotation, ...(row && machine ? { idempotency_key: row.key } : {}) };
-    const saved = post<{ annotation: InboxAnnotationRecord }>(inboxUrl('/annotations', undefined, machine), body, { ...WITHIN, about: row?.message });
-    return trackCommentWrite(saved, { on: attachmentId, id: (annotation as { id?: unknown }).id });
+    const target = { attachment_id: attachmentId, version, ...(row && machine ? { idempotency_key: row.key } : {}) };
+    return saveAnnotationAt(inboxUrl('/annotations', undefined, machine), attachmentId, annotation, target, { ...WITHIN, about: row?.message });
   },
   removeAnnotation: (id: string) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
@@ -1610,7 +1589,7 @@ export const inboxApi = {
   referencedFile: (scope: ReferencedFileScope, path: string) => get<ReferencedFileView>(referencedFileUrl('view', scope, path)),
   /** The person commented on a file a message names: it becomes one of that message's attachments (once), on its thread's machine. */
   attachReferencedFile: (scope: ReferencedFileScope, path: string) =>
-    post<{ attachment: InboxAttachmentState }>(inboxUrl('/open-in/file/attach', undefined, machineOf(scope.thread)), { thread: scope.thread, message: scope.message, path, idempotency_key: crypto.randomUUID() }),
+    post<{ attachment: InboxAttachmentState }>(inboxUrl('/open-in/file/attach', undefined, machineOf(scope.thread)), { ...scope, path, idempotency_key: crypto.randomUUID() }),
   openInFileCode: async (scope: OpenInFileScope, path: string, signal?: AbortSignal): Promise<OpenInFileCode> => 'thread' in scope && !readsServedFor(scope.thread) ? { found: false } : farRead('thread' in scope ? scope.thread : null, () => get<OpenInFileCode>(inboxUrl('/open-in/file/code', new URLSearchParams({ ...scope, path }).toString(), 'thread' in scope ? machineOf(scope.thread) : null), signal)),
   openInFile: (scope: OpenInFileScope, path: string, appId: string, line?: number) =>
     post<{ ok: boolean; error?: string }>(inboxUrl('/open-in/file'), { ...scope, path, app_id: appId, ...(line ? { line } : {}) }),

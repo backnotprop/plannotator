@@ -1010,13 +1010,19 @@ try { Repair-LegacyPluginHooks -Clone $pluginMarketplaceDir } catch { }
 # Claude Code's plugin registry (<claude config>\plugins\installed_plugins.json,
 # at user scope), run the two commands this script used to only print. Runs
 # after the repair above, so a repaired clone is what gets copied. It never
-# installs the plugin, never touches another marketplace or plugin, never
+# installs the plugin, never touches another marketplace or plugin (apart
+# from the companion plannotator-run, below), never
 # prompts (stdin is a pipe closed at once), and never fails the install: each command
 # is time-bounded and a failure prints the manual commands. Opt out with
 # -SkipClaudePlugin, PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or
 # skipInstall.claudePlugin; -Minimal exits before this. Same steps as
 # install.sh and install.cmd (keep the three in step).
 $claudePluginId = "plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+$claudeRunPluginId = "plannotator-run@plannotator"
+$claudeRunPluginMinClaude = "2.1.326"
 $claudePluginRegistry = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\plugins\installed_plugins.json" } else { "$env:USERPROFILE\.claude\plugins\installed_plugins.json" }
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1025,17 +1031,19 @@ $claudePluginVersion = ""
 # The installed plugin's version before this run (for Show-ClaudePluginReloadAlert).
 $claudePluginFromVersion = ""
 
-# The user-scope install record for plannotator@plannotator, or $null. A record
+# The user-scope install record for plannotator@plannotator (or the plugin id
+# in -Id), or $null. A record
 # without a scope (the v1 registry) counts as the user install; a project- or
 # local-scope-only install is left alone (the update below targets
 # --scope user).
 function Get-ClaudePluginUserRecord {
+    param([string]$Id = $claudePluginId)
     if (-not (Test-Path -LiteralPath $claudePluginRegistry -PathType Leaf)) { return $null }
     try {
         $registry = Get-Content -LiteralPath $claudePluginRegistry -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch { return $null }
     if ($null -eq $registry -or $null -eq $registry.plugins) { return $null }
-    $entry = $registry.plugins.$claudePluginId
+    $entry = $registry.plugins.$Id
     if ($null -eq $entry) { return $null }
     return @($entry) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq "user")) } | Select-Object -First 1
 }
@@ -1051,9 +1059,11 @@ function Get-ClaudePluginFingerprint {
 # -RedirectStandardInput copies a file into the pipe after the start and throws
 # "Broken pipe" when claude exits first): stdin is a pipe closed right away in
 # its own try/catch, so a claude that exits before that is not an error, and
-# only a failing start is reported as "could not run claude".
+# only a failing start is reported as "could not run claude". With
+# -KeepOutput, a successful run's stdout is left in $script:claudeOutput.
 function Invoke-ClaudeWithTimeLimit {
-    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds)
+    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds, [switch]$KeepOutput)
+    $script:claudeOutput = ""
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $ClaudePath
     $info.Arguments = ($Arguments -join " ")
@@ -1077,7 +1087,10 @@ function Invoke-ClaudeWithTimeLimit {
         return "timed out after ${Seconds}s"
     }
     $p.WaitForExit()
-    if ($p.ExitCode -eq 0) { return "" }
+    if ($p.ExitCode -eq 0) {
+        if ($KeepOutput) { try { if ($outTask.Wait(5000)) { $script:claudeOutput = [string]$outTask.Result } } catch { } }
+        return ""
+    }
     # A process claude left behind may keep a pipe open; never wait long.
     $texts = @()
     foreach ($task in @($errTask, $outTask)) {
@@ -1192,6 +1205,27 @@ function Update-ClaudePluginIfInstalled {
         $script:claudePluginState = "current"
         $at = if ($script:claudePluginVersion) { " ($($script:claudePluginVersion))" } else { "" }
         Write-Host "Claude Code plugin: already up to date$at."
+    }
+    # The companion plugin, after both commands above, only when one local
+    # `claude --version` reads 2.1.326 or later (an unknown version does
+    # nothing). It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result above. `--version` gets its own short
+    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
+    # the tests): a check that takes seconds must not hold an install for 11 min.
+    $versionSeconds = 20
+    if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
+    $claudeCodeVersion = $null
+    if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
+        try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
+    }
+    # The companion's own install or update: 60 s (the marketplace was just
+    # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
+    # prints nothing and the install goes on.
+    $runPluginSeconds = 60
+    if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
+    if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
+        $verb = if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) { "update" } else { "install" }
+        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
     }
 }
 try { Update-ClaudePluginIfInstalled } catch { }
@@ -1328,7 +1362,7 @@ if ($vibeAvailable -and $skipVibeResolved) {
     Write-Host "2.25+, so no config.toml flag is needed."
     Write-Host ""
     Write-Host "The Vibe-specific skills are not installed on Windows. Vibe picks up the"
-    Write-Host "shared review and annotate skills from ~/.agents/skills instead;"
+    Write-Host "shared review, annotate and /diagram skills from ~/.agents/skills instead;"
     Write-Host "/plannotator-last is not supported for Vibe on Windows yet."
 }
 
@@ -1961,6 +1995,18 @@ $checkoutFailed = $false
 $skillsTmp = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-skills-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $skillsTmp | Out-Null
 
+# Preserve an existing personal /diagram or a link created by another skills installer.
+function Install-DiagramSkill([string]$TargetDir) {
+    $source = "apps\skills\core\diagram"
+    if (-not (Test-Path "$source\SKILL.md")) { return }
+    $dest = Join-Path $TargetDir "diagram"
+    $entry = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    if ($entry -and (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not (Test-Path "$dest\.plannotator-installed"))) { return }
+    New-Item -ItemType Directory -Force -Path "$dest\agents" | Out-Null
+    Copy-Item -LiteralPath "$source\agents\openai.yaml" -Destination "$dest\agents" -Force
+    Copy-Item -LiteralPath "$source\.plannotator-installed", "$source\SKILL.md" -Destination $dest -Force
+}
+
 function Copy-SkillIfPresent {
     param(
         [string]$SourceDir,
@@ -2195,6 +2241,7 @@ try {
                 # Claude-only injection form, so Claude installs the same
                 # single-sourced copy Codex gets from apps\skills\core.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $claudeSkillsDir
+                Install-DiagramSkill $claudeSkillsDir
                 Write-Host "Installed Claude Code skills to $claudeSkillsDir\"
             } else {
                 Write-Host "Tag $latestTag predates the per-agent skill layout - skipping Claude Code skill install"
@@ -2205,6 +2252,7 @@ try {
                     Copy-SkillIfPresent "apps\skills\core\$skill" $agentsSkillsDir
                 }
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $agentsSkillsDir
+                Install-DiagramSkill $agentsSkillsDir
                 Write-Host "Installed shared agent skills to $agentsSkillsDir\"
             } else {
                 Write-Host "Tag $latestTag predates the core/extra skill layout - skipping shared agent skill install"
@@ -2223,6 +2271,7 @@ try {
                 # The plannotator knowledge skill (CLI reference) has no Kiro-specific
                 # form, so Kiro receives the single-sourced core copy like every other scope.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $kiroSkillsDir
+                Install-DiagramSkill $kiroSkillsDir
                 # Two extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-setup-goal" $kiroSkillsDir
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-visual-explainer" $kiroSkillsDir
@@ -2770,7 +2819,7 @@ if ($vibeAvailable) {
         Write-Host "No files under $vibeHome were written or removed."
     } else {
         Write-Host "Vibe detected. The Windows installer writes nothing under $vibeHome."
-        Write-Host "Vibe uses the shared review and annotate skills from ~/.agents/skills"
+        Write-Host "Vibe uses the shared review, annotate and /diagram skills from ~/.agents/skills"
         Write-Host "(/plannotator-last is not supported for Vibe on Windows yet). The"
         Write-Host "plan-review hook is macOS/Linux-only; see the manual setup instructions"
         Write-Host "printed above to wire plan review on a macOS/Linux box."

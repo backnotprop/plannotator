@@ -136,6 +136,11 @@ export interface DiagramBlockProps {
    * closes (`where`: the inline diagram's or the popout's composer). Reads
    * only. Absent: nothing changes. */
   onComposerAnchor?: (blockId: string, where: 'inline' | 'popout', anchor: DiagramAnchor | null) => void;
+  /** Opt-out: `false` leaves the page where it is when one of this diagram's
+   * comments is selected. Absent or `true`: the block scrolls into view
+   * (`block: 'nearest'`), as before. The diagram still pans its part into
+   * view inside its own frame either way. */
+  scrollOnSelect?: boolean;
 }
 
 const NO_ANNOTATIONS: readonly Annotation[] = [];
@@ -154,6 +159,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   sourceOnError = false,
   reopenComment,
   onComposerAnchor,
+  scrollOnSelect = true,
 }) => {
   const onComposerAnchorRef = useRef(onComposerAnchor);
   onComposerAnchorRef.current = onComposerAnchor;
@@ -229,6 +235,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           ann.diagramAnchor != null &&
           ann.blockId !== block.id &&
           !claims.blockIds.includes(ann.blockId) &&
+          ann.diagramAnchor.family !== 'plannotator-diagram' &&
           // A Graphviz anchor names a DOT part; it is never a Mermaid one.
           (ann.diagramAnchor?.family === 'graphviz') === (kind === 'graphviz'),
       ),
@@ -255,8 +262,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
     () => (selectedAnnotationId !== null && comments.some((c) => c.id === selectedAnnotationId) ? selectedAnnotationId : null),
     [comments, selectedAnnotationId],
   );
+  const scrollOnSelectRef = useRef(scrollOnSelect);
+  scrollOnSelectRef.current = scrollOnSelect;
   useEffect(() => {
-    if (selectedCommentId === null) return;
+    if (selectedCommentId === null || !scrollOnSelectRef.current) return;
     rootRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedCommentId]);
 

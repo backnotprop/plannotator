@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_WAKE_CLOSING_LINE, inboxWakeText } from "./connection";
 import type { InboxAuthor, InboxQuestion } from "@plannotator/core/inbox-types";
+import { inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -33,7 +34,7 @@ const THREE = [
   question("Show paid invoices?", ["Yes", "No"]),
 ].join("\n");
 
-const STILL_OPEN_3 = "No questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox.";
+const STILL_OPEN_3 = `No questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(3)}`;
 
 function setup(body = THREE) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-words-only-"));
@@ -84,7 +85,7 @@ describe("a reply that answers nothing", () => {
   test("one question: the line in the singular", () => {
     const { store, asked } = setup(question("Ship it today?", ["Yes", "No"]));
     const result = store.sendReply(asked.id, { words: "Later.", idempotency_key: "k-1" });
-    expect(result.reply.body).toBe("Later.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.");
+    expect(result.reply.body).toBe(`Later.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`);
   });
 
   test("a pick saved but not in this reply still counts as open", () => {
@@ -100,7 +101,7 @@ describe("a reply that answers nothing", () => {
     store.sendReply(asked.id, { idempotency_key: "k-1", questions: [{ key: questions[0]!.key, revision: 0, answer: pickFor(questions[0]!, "Cards") }] });
     const result = store.sendReply(asked.id, { words: "The rest tomorrow.", idempotency_key: "k-2" });
     expect(result.reply.body).toBe(
-      "The rest tomorrow.\n\nNo new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox.",
+      `The rest tomorrow.\n\nNo new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(2)}`,
     );
   });
 
@@ -143,7 +144,7 @@ describe("a session asked, then posted a plain update (the words go to the updat
     const { store, project, asked } = setup();
     const update = store.sendMessage({ project_id: project.id, author: AGENT, reply_to: asked.id, body: question("Deploy tonight?", ["Yes", "No"]) }).message;
     const result = store.sendReply(update.id, { words: "Later.", idempotency_key: "k-1" });
-    expect(result.reply.body).toBe("Later.\n\nNo questions answered yet; all 4 are still open. Don't re-ask them; the person will answer in the Inbox.");
+    expect(result.reply.body).toBe(`Later.\n\nNo questions answered yet; all 4 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(4)}`);
   });
 
   test("a partial answer on the update: its own questions in the section, and a line for the session's other questions", () => {
@@ -154,7 +155,7 @@ describe("a session asked, then posted a plain update (the words go to the updat
     expect(result.reply.body.split("\n\n").slice(0, 2)).toEqual(["Answered 1 question.", "Yes."]);
     expect(result.reply.body).toContain("1 of 1 question answered.");
     expect(result.reply.body.split("\n\n")[2]).toBe(
-      "You have 3 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.",
+      `You have 3 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(3)}`,
     );
     expect(store.questionsOf(asked.id).map((q) => q.state)).toEqual(["open", "open", "open"]);
   });
@@ -186,7 +187,7 @@ describe("a reply that answers at least one question (approval inbox-explicit-sk
     });
     expect(result.reply.body.split("\n\n").slice(0, 2)).toEqual([
       "Answered 1 question.",
-      "You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.",
+      `You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(2)}`,
     ]);
     expect(result.reply.body).toContain("### Unanswered");
     expect(result.questions.map((q) => q.state)).toEqual(["sent", "open", "open"]);

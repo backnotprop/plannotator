@@ -1745,12 +1745,18 @@ repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true
 # (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/installed_plugins.json, at user
 # scope), run the two commands this script used to only print. This runs after
 # the repair above, so a repaired clone is what gets copied. It never installs
-# the plugin, never touches another marketplace or plugin, never prompts (stdin
+# the plugin, never touches another marketplace or plugin (apart from the
+# companion plannotator-run, below), never prompts (stdin
 # is /dev/null), and never fails the install: each command is time-bounded and
 # a failure prints the manual commands. Opt out with --skip-claude-plugin,
 # PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or skipInstall.claudePlugin; --minimal
 # exits before this. install.ps1 / install.cmd carry the same steps.
 CLAUDE_PLUGIN_ID="plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+CLAUDE_RUN_PLUGIN_ID="plannotator-run@plannotator"
+CLAUDE_RUN_PLUGIN_MIN_CLAUDE="2.1.326"
 CLAUDE_PLUGIN_REGISTRY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1759,11 +1765,12 @@ claude_plugin_version=""
 # The installed plugin's version before this run (for notify_claude_plugin_reload).
 claude_plugin_from_version=""
 
-# The registry value for plannotator@plannotator (a JSON array of per-scope
-# install records; an object in the older v1 file), or nothing.
+# The registry value for plannotator@plannotator, or the plugin id in $1 (a
+# JSON array of per-scope install records; an object in the older v1 file),
+# or nothing.
 claude_plugin_registry_entry() {
     [ -f "$CLAUDE_PLUGIN_REGISTRY" ] || return 0
-    awk -v key="\"$CLAUDE_PLUGIN_ID\"" '
+    awk -v key="\"${1:-$CLAUDE_PLUGIN_ID}\"" '
         { buf = buf $0 "\n" }
         END {
             pos = 1
@@ -1803,7 +1810,7 @@ claude_plugin_registry_entry() {
 # project- or local-scope-only install is left alone, because `claude plugin
 # update` works on the user scope by default.
 claude_plugin_user_record() {
-    _cp_entry=$(claude_plugin_registry_entry | tr -d '\r\n')
+    _cp_entry=$(claude_plugin_registry_entry "${1:-}" | tr -d '\r\n')
     [ -n "$(printf '%s' "$_cp_entry" | tr -d ' \t[]{}')" ] || return 0
     if printf '%s' "$_cp_entry" | grep -q '"scope"[[:space:]]*:'; then
         printf '%s' "$_cp_entry" | tr '}' '\n' |
@@ -1953,6 +1960,34 @@ update_claude_plugin_if_installed() {
         fi
         [ -z "$_cp_failed" ] || break
     done
+    # The companion plugin, after both commands above, only when one local
+    # `claude --version` reads 2.1.326 or later (an unknown version does
+    # nothing). It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result. `--version` gets its own short limit
+    # (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for the
+    # tests): a check that takes seconds must not hold an install for 11 min.
+    # The companion's own install or update gets 60 s (the marketplace was
+    # just fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too): on a
+    # time-out nothing is printed and the install goes on.
+    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ]; then
+        _cp_run_secs="${PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT:-60}"
+        case "$_cp_run_secs" in ''|*[!0-9]*|0) _cp_run_secs=60 ;; esac
+        _cp_ver_secs="${PLANNOTATOR_CLAUDE_VERSION_TIMEOUT:-20}"
+        case "$_cp_ver_secs" in ''|*[!0-9]*|0) _cp_ver_secs=20 ;; esac
+        _cp_cc=""
+        if run_with_time_limit "$_cp_ver_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" --version >"$_cp_log" 2>/dev/null; then
+            _cp_cc=$(grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' "$_cp_log" 2>/dev/null | head -n 1)
+        fi
+        if [ -n "$_cp_cc" ] && awk -v a="$_cp_cc" -v b="$CLAUDE_RUN_PLUGIN_MIN_CLAUDE" 'BEGIN {
+            split(a, x, "."); split(b, y, ".")
+            for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0)
+            exit 0
+        }'; then
+            _cp_run_verb="install"
+            [ -z "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ] || _cp_run_verb="update"
+            run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin "$_cp_run_verb" "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+        fi
+    fi
     rm -rf "$_cp_tmp" 2>/dev/null || true
     if [ "$_cp_missing" -eq 1 ]; then
         claude_plugin_state="no-marketplace"
@@ -2840,6 +2875,17 @@ copy_skill_if_present() {
     fi
 }
 
+# /diagram may already be a personal or Effective HTML skill. Only update our copy.
+install_diagram_skill() {
+    local src="apps/skills/core/diagram" dest="$1/diagram"
+    [ -f "$src/SKILL.md" ] || return 0
+    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/.plannotator-installed" ]; }; then
+        return 0
+    fi
+    mkdir -p "$dest/agents" && cp "$src/agents/openai.yaml" "$dest/agents/" &&
+        cp "$src/.plannotator-installed" "$src/SKILL.md" "$dest/"
+}
+
 # Copy every command file in a directory if the source dir exists.
 # Used for OpenCode (.md stubs) and Gemini (.toml) commands, both of
 # which are checked out from the repo rather than generated by heredocs.
@@ -2983,6 +3029,7 @@ checkout_failed=0
         # injection form — its body is pure prose — so Claude installs the
         # same single-sourced copy Codex gets from apps/skills/core.
         copy_skill_if_present apps/skills/core/plannotator "$CLAUDE_SKILLS_DIR"
+        install_diagram_skill "$CLAUDE_SKILLS_DIR"
         echo "Installed Claude Code skills to ${CLAUDE_SKILLS_DIR}/"
     else
         echo "Tag ${latest_tag} predates the per-agent skill layout — skipping Claude Code skill install"
@@ -2994,6 +3041,7 @@ checkout_failed=0
         copy_skill_if_present apps/skills/core/plannotator-last "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-inbox "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator "$AGENTS_SKILLS_DIR"
+        install_diagram_skill "$AGENTS_SKILLS_DIR"
         echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/"
     else
         echo "Tag ${latest_tag} predates the core/extra skill layout — skipping shared agent skill install"
@@ -3026,6 +3074,7 @@ checkout_failed=0
         # form, so Kiro receives the single-sourced core copy like every other
         # scope. Without it, Kiro users get the action skills but no reference.
         copy_skill_if_present apps/skills/core/plannotator "$KIRO_SKILLS_DIR"
+        install_diagram_skill "$KIRO_SKILLS_DIR"
         # Extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
         copy_skill_if_present apps/skills/extra/plannotator-setup-goal "$KIRO_SKILLS_DIR"
         copy_skill_if_present apps/skills/extra/plannotator-visual-explainer "$KIRO_SKILLS_DIR"
@@ -3074,6 +3123,7 @@ checkout_failed=0
         # other scope does. Without it, Vibe users get launchers but no CLI
         # reference.
         copy_skill_if_present apps/skills/core/plannotator "$VIBE_SKILLS_DIR"
+        install_diagram_skill "$VIBE_SKILLS_DIR"
         echo "Installed Vibe skills to ${VIBE_SKILLS_DIR}/"
     fi
 ) || checkout_failed=1

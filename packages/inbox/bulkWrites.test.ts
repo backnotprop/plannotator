@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { bulkToast, bulkWrites, eachRow, batchAllToast, tagsToast, type BulkHost } from './bulkWrites';
+import { archiveLeave } from './archiveLeave';
 import { projectBatchToast } from './projectMenu';
 
 const row = (id: string) => ({ thread_id: id, subject: id }) as InboxListRow;
@@ -93,6 +94,7 @@ describe('one Undo', () => {
         restored.push(`priority ${id} ${priority ? 'on' : 'off'}`);
         if (id === 'b') throw held('Mac mini');
       },
+      leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
       closeThread: () => {},
       openThread: () => {},
     } as unknown as BulkHost;
@@ -226,17 +228,19 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
   /** A host whose list on screen (`shown`) holds still while `latest` (what `rowOf` reads) has moved on. */
   function listHost(shown: InboxListSection[], latest: InboxListRow[], over: Partial<BulkHost> = {}) {
     const state = { shown, toasts: [] as Record<string, unknown>[], asked: [] as unknown[], failed: [] as string[], said: [] as string[] };
+    const setShown = (next: unknown) => {
+      state.shown = typeof next === 'function' ? (next as (c: InboxListSection[]) => InboxListSection[])(state.shown) : (next as InboxListSection[]);
+    };
+    const shownRef = {
+      get current() {
+        return state.shown;
+      },
+    };
     const host = {
       rowOf: (id: string) => latest.find((r) => r.thread_id === id),
       rowWrites: { draw: (id: string) => ({ failed: () => void state.failed.push(id), done: () => {} }) },
-      setShown: (next: unknown) => {
-        state.shown = typeof next === 'function' ? (next as (c: InboxListSection[]) => InboxListSection[])(state.shown) : (next as InboxListSection[]);
-      },
-      shownRef: {
-        get current() {
-          return state.shown;
-        },
-      },
+      setShown,
+      shownRef,
       latestRef: { current: null },
       routeRef: { current: {} },
       listCovered: () => false,
@@ -248,6 +252,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       warnSetAside: async (count: unknown) => (state.asked.push(count), true),
       restoreSnooze: async () => {},
       restorePriority: async () => {},
+      leave: archiveLeave({ shownRef, setShown, armSlide: () => {}, leaving: new Set(), routeRef: { current: {} }, closeThread: () => {}, panesBeside: () => false }),
       closeThread: () => {},
       openThread: () => {},
       ...over,
@@ -338,8 +343,9 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       expect(calls).toEqual(['archive plain']);
       expect(state.toasts).toHaveLength(1);
       expect(state.toasts[0]).toMatchObject({ lead: 'Archived 1 thread', icon: 'archive' });
+      // The archived row has left the list on screen (archiveLeave.ts); the one left out is still there, as it was.
       expect(shownRow(state, 'asked').resolved_at).toBeNull();
-      expect(shownRow(state, 'plain').resolved_at).not.toBeNull();
+      expect(shownRow(state, 'plain')).toBeUndefined();
       // Only news waiting: nothing written, no toast.
       expect(await bulk.archiveAll([full('asked')])).toBe(false);
       expect(state.said).toEqual(['Nothing to archive.']);

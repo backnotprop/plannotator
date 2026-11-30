@@ -12,18 +12,10 @@
  */
 import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import {
-  INBOX_SIDEBAR_DEFAULT,
-  inboxSidebarHideable,
-  inboxSidebarSame,
-  inboxSidebarSetShown,
-  inboxSidebarShown,
-  inboxSidebarSpec,
-  type InboxSidebarItem,
-  type InboxSidebarLayout,
-} from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, inboxSidebarSpec, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { Icon } from '../icons';
-import { openSidebarCustomizer, readSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
+import { openSidebarCustomizer, writeSidebarLayout } from '../sidebarLayout';
+import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 /** A touch (or a long press a phone turns into `contextmenu`) never opens the menu. */
 const TOUCH_WINDOW_MS = 1500;
@@ -71,15 +63,20 @@ export function useSidebarMenu(aside: RefObject<HTMLElement | null>, enabled = t
   };
 }
 
-/** The items the menu offers, as the sidebar reads top to bottom: the logo, the top stack, Starred, Tags, Agents, Projects, the bottom stack, the Settings row's buttons. */
-export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<InboxSidebarItem>): InboxSidebarItem[] {
-  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'tags', 'agents', 'projects', ...layout.bottom, 'shortcuts', 'theme'];
-  return order.filter((item) => drawn.has(item) && inboxSidebarHideable(item));
+/**
+ * The items the menu offers, as the sidebar reads top to bottom: the logo, the top stack, Starred, Tags, Agents,
+ * Projects, the bottom stack, the Settings row's buttons. A hidden one too, unticked, as Reviews with Code review off
+ * (sidebarShow.ts `sidebarListedItems`). Not a locked one (sidebarShow.ts: Reviews while code review only).
+ */
+export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<InboxSidebarItem>, reviewOnly = false): InboxSidebarItem[] {
+  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'tags', 'agents', 'projects', ...layout.bottom, 'help', 'theme'];
+  const listed = sidebarListedItems(drawn, reviewOnly);
+  return order.filter((item) => listed.has(item) && !sidebarItemLocked(item, reviewOnly));
 }
 
-export function SidebarMenu({ menu, layout, drawn }: { menu: SidebarMenuState; layout: InboxSidebarLayout; drawn: ReadonlySet<InboxSidebarItem> }) {
+export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu: SidebarMenuState; layout: InboxSidebarLayout; drawn: ReadonlySet<InboxSidebarItem>; reviewOnly?: boolean }) {
   const opener = menu.open?.opener ?? null;
-  const items = sidebarMenuItems(layout, drawn);
+  const items = sidebarMenuItems(layout, drawn, reviewOnly);
   // "Customize sidebar…" hands focus to the panel's title: the menu's close puts it nowhere.
   const toPanel = useRef(false);
   const focusBack = () => {
@@ -99,14 +96,15 @@ export function SidebarMenu({ menu, layout, drawn }: { menu: SidebarMenuState; l
             <Menu.Group>
               <Menu.GroupLabel className="ib-pm-glabel">Show in sidebar</Menu.GroupLabel>
               {items.map((item) => {
-                const on = inboxSidebarShown(layout, item);
+                const on = sidebarItemOn(item, layout, drawn);
                 return (
                   <Menu.CheckboxItem
                     key={item}
                     className="ib-pmi"
                     checked={on}
                     closeOnClick={false}
-                    onCheckedChange={(next: boolean) => void writeSidebarLayout(inboxSidebarSetShown(readSidebarLayout(), item, next))}
+                    // Reviews: unticked or ticked turns Code review off or on, as its Settings switch does (sidebarShow.ts).
+                    onCheckedChange={(next: boolean) => setSidebarItemShown(item, next)}
                     data-sidebar-toggle={item}
                   >
                     <span className="ib-pmi-box" aria-hidden="true" data-on={on ? '' : undefined}>

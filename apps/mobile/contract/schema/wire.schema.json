@@ -1786,6 +1786,10 @@
               "type": "boolean",
               "const": true
             },
+            "orca": {
+              "type": "boolean",
+              "const": true
+            },
             "adopted": {
               "type": "boolean",
               "const": true
@@ -2257,6 +2261,12 @@
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
         },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
+        },
         "sent_sha256": {
           "type": "string"
         },
@@ -2308,6 +2318,7 @@
         "markdown",
         "mermaid",
         "pdf",
+        "plannotator-diagram",
         "text",
         "video"
       ],
@@ -2425,6 +2436,12 @@
         },
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
+        },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
         },
         "sent_sha256": {
           "type": "string"
@@ -2824,6 +2841,7 @@
         "handed",
         "idle",
         "inbox_off",
+        "link",
         "next_turn",
         "reads",
         "sending_now",
@@ -3539,6 +3557,12 @@
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
         },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
+        },
         "sent_sha256": {
           "type": "string"
         },
@@ -3715,6 +3739,25 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchOrca": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "missing": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3807,6 +3850,9 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "orca": {
+          "$ref": "#/$defs/InboxLaunchOrca"
         }
       },
       "required": [
@@ -4043,6 +4089,10 @@
             "at"
           ],
           "additionalProperties": true
+        },
+        "grid_hidden": {
+          "type": "boolean",
+          "const": true
         },
         "steps_progress": {
           "type": "object",
@@ -5006,6 +5056,9 @@
         },
         "viewing": {
           "$ref": "#/$defs/InboxReplyViewing"
+        },
+        "sketch": {
+          "$ref": "#/$defs/InboxReplySketch"
         },
         "sent_from": {
           "anyOf": [
@@ -6197,6 +6250,39 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxReplySketch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "sketch"
+          ],
+          "x-open": true
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "things": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reading": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "rev",
+        "things",
+        "reading"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxReplyViewing": {
       "type": "object",
       "properties": {
@@ -7028,6 +7114,28 @@
             },
             "declined_effort": {
               "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "orca": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "missing": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": true

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
+import type { CanvasReplyPart } from '../canvas/replyPart';
 import type { MachinesModel } from '../machines';
 import type { FrameMove } from '../fullScreenOrigin';
 import type { InboxToastModel } from '../components/Toast';
@@ -23,6 +24,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
+  footNote?: ReactNode;
   thread: InboxThread;
   machine?: MachineView | null;
   onMachineUpdate?: (machineId: string) => void;
@@ -78,6 +81,14 @@ export interface ThreadPaneProps {
   onSideWords?: (words: string, taken?: () => void) => void;
   replyWords?: string | null;
   onReplyWordsTaken?: () => void;
+  /** What the thread's canvas puts in the reply box (canvas/replyPart.ts), and that the box took it. */
+  replyPart?: CanvasReplyPart | null;
+  onReplyPartTaken?: () => void;
+  /** How the canvas's own Send ended: it went, or it stays in the box for the person (a refused file, a choice at Send). */
+  onReplyPartOutcome?: (outcome: 'sent' | 'held') => void;
+  /** The reply box's + → Canvas (null: no canvas here), and the thread header's canvas button (canvas/useThreadCanvas.tsx). */
+  onOpenCanvas?: (() => void) | null;
+  sketchHeader?: ReactNode;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

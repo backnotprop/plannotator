@@ -44,6 +44,7 @@
 
 import { runInboxRowsCommand } from "./inbox-rows-command";
 import { runInboxIconCommand } from "./inbox-icon-command";
+import { INBOX_HELP_TOPIC_NAMES, inboxHelpText } from "./inbox-help-text";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT, LIVE_BRIDGE_BOOTSTRAP } from "@plannotator/ui/components/html-viewer/bridge-script";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -89,6 +90,7 @@ import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
@@ -457,6 +459,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       liveBridge: { bridgeScript: BRIDGE_SCRIPT, bridgeBootstrap: LIVE_BRIDGE_BOOTSTRAP, annotationCss: ANNOTATION_HIGHLIGHT_CSS },
       semDiff: loadEmbeddedSemDiff,
       selfCommand: selfCommand(),
+      // The MCP `inbox_help` tool: what `plannotator inbox --help` prints, from the same function (inbox-help-text.ts).
+      inboxHelp: { text: (topic) => inboxHelpText(selfCommand(), topic, { quiet: true }), topics: INBOX_HELP_TOPIC_NAMES },
       publishTailnet: tailscale,
       // Testing knob: how long a reply waits on a busy agent before it goes in by itself (default 5 minutes).
       ...autoSendAfterMsFromEnv(),
@@ -822,6 +826,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
       startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
+      agyPrint: () => agyPrintRunAbove(process.ppid),
     });
     process.exit(0);
   }

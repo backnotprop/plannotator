@@ -8,9 +8,13 @@
  * run exactly as they do without mods.
  *
  * Loaded from `hooks/hooks.json` ("modules") only where Claude Code runs
- * hooks modules (function hooks, 2.1.287+, CLI). Elsewhere the same plugin's
- * classic command hooks and the `/plannotator-*` skills behave exactly as
- * before. It runs in every session, interactive or not (what it does in each
+ * hooks modules (function hooks, CLI; Claude Code 2.1.287 and later). It names
+ * no `tool.run`, which Claude Code before 2.1.326 refuses: from 2.1.329 that
+ * event reaches only a hook registered by its name (#3915), and that one hook
+ * lives in the companion plugin `plannotator-run` (apps/hook-run), which calls
+ * back into this module (openForCompanion). Where no module runs, the same
+ * plugin's classic command hooks and the `/plannotator-*` skills behave exactly
+ * as before. It runs in every session, interactive or not (what it does in each
  * kind of session: `SESSION_KIND_FEATURES` in enabled.ts), and stands down in
  * Plannotator's own Ask AI children and where it finds no shell for its
  * scripts (shell.ts), leaving those classic paths in place.
@@ -154,7 +158,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxPlaceFromEnv, inboxReminderFor, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
@@ -169,6 +173,7 @@ import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER }
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
+import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
@@ -748,6 +753,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     const continuedIn = new TranscriptContinuedIn(host, String(sessionId), transcriptCandidatesOf($, String(sessionId)))
     const offState = inboxOffState()
     offState.off = inboxOffCarriesAcrossClear(offState.off)
+    // Before the instance is reachable: this load is the live one in the process (run-live.ts), so a module a reload
+    // replaced stops opening calls, and this one opens after `/clear`, a resume or a fork.
+    await markLiveHere($)
     const instance = new PlannotatorMod(host, {
       sessionId,
       dataDir: settings.dataDir,
@@ -766,6 +774,8 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
       place: () => placeOf($),
+      // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
+      ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),
       ...(inboxTools ? { inboxTools } : {}),
       ...(settings.t3Thread ? { inboxAs: inboxT3Agent(settings.t3Thread), inboxOwner: () => t3ThreadOwnHere($) } : {}),
       ...(settings.wake ? {} : { inboxWake: false }),
@@ -914,6 +924,41 @@ async function placeOf($: Engine): Promise<InboxPlace | null> {
     NODE_ENV: text(await $.env.get('NODE_ENV')),
     PLANNOTATOR_TEST_SANDBOX: text(await $.env.get('PLANNOTATOR_TEST_SANDBOX')),
   })
+}
+
+/**
+ * The Orca chat this session is (INBOX_ORCA_CHAT_POLL_FIELD): Orca's ORCA_AGENT_SESSION_ID under Orca's entrypoint
+ * (`inboxOrcaChatFromEnv`). Each variable named as a literal (env-get-literal.test.ts).
+ */
+async function orcaChatOf($: Engine): Promise<string | null> {
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+  return inboxOrcaChatFromEnv({
+    CLAUDE_CODE_ENTRYPOINT: text(await $.env.get('CLAUDE_CODE_ENTRYPOINT')),
+    ORCA_AGENT_SESSION_ID: text(await $.env.get('ORCA_AGENT_SESSION_ID')),
+  })
+}
+
+/** How long the Orca doorbell's prompt waits for what the Inbox has for it; past that its note goes in alone. */
+const ORCA_DOORBELL_WAIT_MS = 2_500
+
+type DoorbellTake = { words: string; entered: (ok: boolean) => Promise<void> }
+
+/**
+ * The Orca doorbell (#3869, `isInboxOrcaDoorbell`): in Orca's own chat session, the Inbox's mail woke the chat, and
+ * the reply waiting here goes into the mail's own turn (`InboxLink.takeForDoorbell`). Null: this prompt is not the
+ * doorbell. `take` null: nothing in hand (none waits, the Inbox did not answer in time). A take that lands after the
+ * wait is given back, so it goes in as any reply does.
+ */
+async function orcaDoorbellOf($: Engine, text: unknown): Promise<{ take: DoorbellTake | null } | null> {
+  if (!isInboxOrcaDoorbell(text)) return null
+  if (!modDecided) await reminderGateDecided($)
+  if (!allowed?.panel || allowed.entrypoint !== 'orca' || !(await orcaChatOf($).catch(() => null))) return null
+  const instance = await currentMod($).catch(() => null)
+  if (!instance) return { take: null }
+  const taking = instance.takeInboxForDoorbell().catch(() => null)
+  const take = await withinMs($, ORCA_DOORBELL_WAIT_MS, () => taking)
+  if (!take) void taking.then((late) => late?.entered(false))
+  return { take }
 }
 
 /**
@@ -1187,6 +1232,11 @@ function toolArgsOf(e: Record<string, unknown>): Record<string, unknown> {
 async function answerModTool($: Engine, e: any): Promise<{ result: string } | { deny: string }> {
   const instance = await currentMod($)
   if (!instance) return { deny: 'Plannotator is not available in this session; run the plannotator CLI instead.' }
+  return answerModToolWith(instance, e)
+}
+
+/** answerModTool with the session's instance already in hand (the companion's path has no `$` of this module). */
+async function answerModToolWith(instance: PlannotatorMod, e: any): Promise<{ result: string } | { deny: string }> {
   // `last` reads the main session's transcript, so from a subagent it
   // would annotate a message the subagent never wrote.
   if (e.agentId && e.action === 'last') {
@@ -1207,7 +1257,157 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
   return true
 }
 
+/**
+ * Calls already taken at `tool.run`, by `tool_use_id` (by the event object
+ * when it has none), with the first taker's answer. Two hooks can hear one
+ * call there: this module's `tool.*` hook (Claude Code 2.1.326-2.1.328) and
+ * the companion plugin `plannotator-run`'s `tool.run` hook (apps/hook-run,
+ * 2.1.326+). Whichever comes first opens the call; the other finds it taken
+ * and gets the same answer back without launching anything, in either order
+ * and when both hold it at once. The check and the mark happen with no await
+ * between them, so a review is never opened twice.
+ */
+const takenAtRun = new Map<string, { at: number; answer: Promise<object | undefined> }>()
+const takenAtRunByEvent = new WeakMap<object, Promise<object | undefined>>()
+const TAKEN_AT_RUN_KEEP_MS = 10 * 60_000
+const TAKEN_AT_RUN_MAX = 500
+
+function openAtRunOnce(e: any, open: () => Promise<object | undefined>): Promise<object | undefined> {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (!id) {
+    const known = e && typeof e === 'object' ? takenAtRunByEvent.get(e) : undefined
+    if (known) return known
+    const answer = open()
+    if (e && typeof e === 'object') takenAtRunByEvent.set(e, answer)
+    return answer
+  }
+  const now = Date.now()
+  const known = takenAtRun.get(id)
+  if (known && now - known.at < TAKEN_AT_RUN_KEEP_MS) return known.answer
+  const answer = open()
+  takenAtRun.set(id, { at: now, answer })
+  if (takenAtRun.size > TAKEN_AT_RUN_MAX) {
+    for (const [key, entry] of takenAtRun) if (now - entry.at >= TAKEN_AT_RUN_KEEP_MS) takenAtRun.delete(key)
+    // Still full: the oldest go first (a Map keeps insertion order).
+    for (const key of takenAtRun.keys()) {
+      if (takenAtRun.size <= TAKEN_AT_RUN_MAX) break
+      takenAtRun.delete(key)
+    }
+  }
+  return answer
+}
+
+/**
+ * This module load's live mark (run-live.ts), and the store and mark of the `$` its last new instance was made with
+ * (`$` itself can't be kept: the engine refuses a module that binds it). `markedLive`: that write went through, so a
+ * mark naming another load means this one was replaced.
+ */
+const MODULE_LOAD = newModuleLoadToken()
+let runStore: RunLiveStore | null = null
+let runLive: RunLiveMark | null = null
+let markedLive = false
+
+/** `$.store` for run-live.ts (the engine refuses `$.store` passed as a value). */
+function runStoreOf($: Engine): RunLiveStore {
+  return { get: (key) => $.store.get(key), set: (key, value) => $.store.set(key, value) }
+}
+
+/** The process's live mark for run-live.ts, in its environment (each variable named as a literal). */
+function runLiveMarkOf($: Engine): RunLiveMark {
+  return { read: () => $.env.get('PLANNOTATOR_RUN_LOAD'), write: (token) => $.env.set('PLANNOTATOR_RUN_LOAD', token) }
+}
+
+/** This load takes the process's live mark: each new instance (session.start, `/clear`, a resume, a fork). */
+async function markLiveHere($: Engine): Promise<void> {
+  runStore = runStoreOf($)
+  runLive = runLiveMarkOf($)
+  markedLive = await markRunLive(runLive, MODULE_LOAD)
+}
+
+/**
+ * The call has a `tool_use_id` another module load (before a reload) already took at `tool.run`: that load's hook
+ * answers it in its own chain, so this one opens nothing. Asked only for calls this module would open.
+ */
+async function takenByAnotherLoad(store: RunLiveStore | null, e: any): Promise<boolean> {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (!store || !id || takenAtRun.has(id)) return false
+  return takenElsewhere(store, id, Date.now())
+}
+
+/** Note a call this load opened, off its path. */
+function noteTakenHere(store: RunLiveStore | null, e: any): void {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (store && id) void noteTaken(store, id, Date.now())
+}
+
+/** This module would open the call at `tool.run` (its tool, or a Bash command it takes over). */
+function servesAtRun(e: any): boolean {
+  if (toolName && e.tool === toolName) return true
+  return !!allowed?.reviews && e.tool === SHELL_TOOL && !!shellTakeOver(e.command, !!e.agentId)
+}
+
+/** What this module's own `tool.*` hook opens at `tool.run` (2.1.326-2.1.328), or `undefined` to pass the call on. */
+async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined> {
+  if (!allowed || !servesAtRun(e)) return undefined
+  const store = runStoreOf($)
+  if (await takenByAnotherLoad(store, e)) return undefined
+  noteTakenHere(store, e)
+  return openAtRunOnce(e, async () => {
+    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const input = shellTakeOver(e.command, !!e.agentId)
+      if (!input) return undefined
+      const instance = await currentMod($)
+      if (!instance) return undefined
+      return answerAtRun(await answerShellCall(instance, input))
+    }
+    return undefined
+  })
+}
+
+/**
+ * The named action `$.plannotatorRun.open({ e, sessionId })` that this module
+ * adds in `engine.create` for the companion plugin `plannotator-run`, whose one
+ * hook is `tool.run` by name (from 2.1.329 no glob hears `tool.run`, #3915).
+ * Each plugin's module has its own global, so the engine's `$` is the only way
+ * across. The call is opened as this module's own run hook would, through the
+ * same once-only gate, with the instance of the session the call is in; the
+ * answer is `undefined` (the companion passes the call on) when the mod is
+ * off, has no instance for that session, or does not serve the call. The
+ * instance exists: the call reached `tool.call` first, which made it.
+ */
+async function openForCompanion(input: any): Promise<object | undefined> {
+  const e = input && typeof input === 'object' ? input.e : null
+  if (!e || typeof e !== 'object') return undefined
+  const current = mod
+  const instance = allowed && current && !current.isDisposed && String(current.session.sessionId) === String(input.sessionId) ? current : null
+  if (!instance) return undefined
+  if (typeof e.tool_use_id === 'string' && e.tool_use_id) instance.onToolRan(e.tool_use_id)
+  if (!servesAtRun(e)) return undefined
+  // A module a reload replaced (the engine kept its action): the process's mark names the newer load, so this one
+  // opens nothing from its old state and the companion passes the call on. Any doubt opens (run-live.ts).
+  if (markedLive && runLive && (await replacedInThisProcess(runLive, MODULE_LOAD))) return undefined
+  const store = runStore
+  if (await takenByAnotherLoad(store, e)) return undefined
+  noteTakenHere(store, e)
+  return openAtRunOnce(e, async () => {
+    if (toolName && e.tool === toolName) return answerAtRun(await answerModToolWith(instance, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const command = shellTakeOver(e.command, !!e.agentId)
+      if (!command) return undefined
+      return answerAtRun(await answerShellCall(instance, command))
+    }
+    return undefined
+  })
+}
+
 export function register(on: On) {
+  // The named action for the companion plugin (openForCompanion). An engine
+  // with no `tool.run` (before 2.1.326) loads this too; nothing calls it there.
+  on('engine.create', async ($: Engine, e: any, next: Next) => {
+    const built = await next(e)
+    return { ...built, plannotatorRun: { open: openForCompanion } }
+  })
   on('session.start', async ($: Engine, e: any, next: Next) => {
     const result = await next(e)
     if (allowed) return result
@@ -1340,12 +1540,11 @@ export function register(on: On) {
     // Opened, the model also gets the Inbox briefing as hidden context (no
     // turn starts; the person sees only the address): people type the command
     // to teach their agent the Inbox. `context` on a hook's own answer is on
-    // the mod's floor engine (checked in the 2.1.287 binary). Known gap: the
-    // command the mod registers itself (`immediate: true`, only where no skill
-    // holds the name) typed while Claude works runs on the mid-turn path,
-    // which shows the text and drops `context` (2.1.287 through 2.1.312): the
-    // person gets the address, the model no briefing. The installer's skill
-    // holds the name, so a queued command takes the normal path.
+    // every engine the mod loads on (checked in the 2.1.287 binary). A former
+    // gap, the mod's own command typed while Claude works dropping `context`
+    // on the mid-turn path, is on 2.1.287 through 2.1.312 only (the mod loads
+    // there again; inbox-foundation.md). The installer's skill holds the name,
+    // so a queued command takes the normal path.
     if (!isModCommand(name)) return await instance.openInbox(inboxToolName, !inboxSilent())
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
@@ -1449,29 +1648,31 @@ export function register(on: On) {
   // launch (early-run.ts); the guard has forgotten the call by now. It asks
   // nothing of `tool.call` or `tool.check` having run: every call of the mod's
   // own tool that reaches here is answered (nothing else serves it), and a
-  // Bash command is taken over by the same rule as at `tool.call`. Registered
-  // through `tool.*`: an engine before 2.1.326 refuses to load a module that
-  // names `tool.run` ("registered "tool.run", which is not an event"), and
-  // there no call ever reaches this hook as `tool.run`. The glob puts the mod
-  // in the chain of every `tool.*` event (the engine picks a module's hooks by
-  // pattern; a matcher only decides whether this hook runs), so where the
-  // guard sends one past the user tier Claude Code reports this hook skipped
-  // (claude-code-mod.md, "Behind Claude Code's guard"). A refusal here is the
-  // guard holding another call with the same words: Claude reads our words
-  // for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at tool.run.
+  // Bash command is taken over by the same rule as at `tool.call`. A refusal
+  // here is the guard holding another call with the same words: Claude reads
+  // our words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
+  // tool.run.
+  //
+  // Registered through `tool.*`, as in v0.29.8: this module names no
+  // `tool.run`, which Claude Code before 2.1.326 refuses (the whole module),
+  // so it loads on every engine with hooks modules (2.1.287+). The glob hears
+  // `tool.run` on 2.1.326-2.1.328 only; from 2.1.329 no glob does (#3915), and
+  // the companion plugin `plannotator-run` (apps/hook-run), whose one hook is
+  // `tool.run` by name, opens the call through `$.plannotatorRun.open`
+  // (openForCompanion). Where both hear a call, openAtRunOnce opens it once.
+  // The glob puts the mod in the chain of every `tool.*` event (the engine
+  // picks a module's hooks by pattern; a matcher only decides whether this
+  // hook runs), so where the guard sends one past the user tier Claude Code
+  // reports this hook skipped (claude-code-mod.md, "Behind Claude Code's
+  // guard"). A string and a function literal: the engine reads the source and
+  // takes nothing else in on(); `$` goes only to functions declared at the top
+  // of this file.
   on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
     if (next?.event !== RUN_EVENT) return next(e)
     // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
     if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
-    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-    if (allowed?.reviews && e.tool === SHELL_TOOL) {
-      const input = shellTakeOver(e.command, !!e.agentId)
-      if (!input) return next(e)
-      const instance = await currentMod($)
-      if (!instance) return next(e)
-      return answerAtRun(await answerShellCall(instance, input))
-    }
-    return next(e)
+    const answer = await openFromOwnRunHook($, e)
+    return answer === undefined ? next(e) : answer
   })
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends
@@ -1622,15 +1823,20 @@ export function register(on: On) {
         recordFor = null
       }
     }
-    const added = [...offTexts, ...reminderTexts]
+    // The Orca doorbell: the reply waiting here goes in with it, and the note says the mail needs no answer.
+    const doorbell = !ref.fromUs && e.isMeta !== true && !e.command ? await orcaDoorbellOf($, e.text) : null
+    const added = [...offTexts, ...reminderTexts, ...(doorbell ? [inboxOrcaDoorbellContext(doorbell.take?.words ?? null)] : [])]
     if (added.length > 0) entering = { ...e, context: [...(Array.isArray(e.context) ? e.context : []), ...added] }
     let result
     try {
       result = await next(entering)
     } catch (error) {
+      await doorbell?.take?.entered(false)
       if (live) instance.onPromptDropped(ref)
       throw error
     }
+    // Not awaited: the turn never waits on the Inbox's acknowledgement.
+    void doorbell?.take?.entered(!!result && typeof result.text === 'string')
     // Entered: the conversation has its first prompt's context now (a dropped prompt does not), or, resumed with no open thread, needs none.
     if (offTexts.length > 0 && result && typeof result.text === 'string') {
       if (owedSent && offNow.owed === owedSent) offNow.owed = null

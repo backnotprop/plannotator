@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
@@ -125,7 +126,10 @@ export function RunLine({
 
   // Started in T3 Code: T3 runs its thread and has no Stop from outside, so no Stop here.
   const inT3 = inboxRunInT3(run);
-  const stop = inT3 ? null : (
+  // Started in Orca: the same, its chat is Orca's (no public command stops it).
+  const inOrca = !!run.orca && !run.orca.unavailable && !run.orca.refused;
+  const orcaAway = run.state === 'starting' || run.state === 'working' ? inboxOrcaFallbackWords(run.orca) : null;
+  const stop = inT3 || inOrca ? null : (
     <Tip content={STOP_TIP}>
       <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-stop="">
         Stop
@@ -164,7 +168,9 @@ export function RunLine({
   const stopHere = inRex && !run.rex!.stops ? null : stop;
   switch (run.state) {
     case 'starting':
-      text = run.again ? `Starting ${name} again…` : inT3 ? (
+      text = run.again ? `Starting ${name} again…` : inOrca ? (
+        run.orca!.started ? <span data-run-orca="">{INBOX_ORCA_STARTED}</span> : inboxOrcaStartingWords(name)
+      ) : inT3 ? (
         run.t3!.started ? (
           <span data-run-t3="">Started in T3 Code</span>
         ) : (
@@ -398,6 +404,10 @@ export function RunLine({
             <b>{name} opened in Rex but hasn't connected to the Inbox.</b>
           ) : inT3 && run.cause === INBOX_RUN_T3_NOT_CONNECTED ? (
             <b>{name} opened in T3 Code but hasn't connected to the Inbox.</b>
+          ) : inOrca && run.cause === INBOX_ORCA_IN_TERMINAL ? (
+            <b>{inboxOrcaInTerminalWords(name)}</b>
+          ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
+            <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
             <b>{name} didn't start.</b>
           )} {run.cause ?? ''} Your message is kept.
@@ -471,6 +481,11 @@ export function RunLine({
           {run.t3?.unavailable && (run.state === 'starting' || run.state === 'working') && (
             <span className="ib-run-sub" data-run-t3-away="">
               {INBOX_T3_NOT_HERE}
+            </span>
+          )}
+          {orcaAway && (
+            <span className="ib-run-sub" data-run-orca-away="">
+              {orcaAway}
             </span>
           )}
           {run.t3?.refused && (run.state === 'starting' || run.state === 'working') && (

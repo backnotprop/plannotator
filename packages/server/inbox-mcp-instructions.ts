@@ -25,7 +25,7 @@ const INBOX_MCP_INSTRUCTIONS_INTRO =
  * person's own rules or not.
  */
 const INBOX_MCP_INSTRUCTIONS_OWN_LINES = [
-  "- send_message posts markdown. With no reply_to or thread, a message starts a new thread; to add to a thread, reply_to its latest message (an id from the Inbox, never from memory) or use the same `thread` name. Question syntax: send_message's description.",
+  "- send_message posts markdown. With no reply_to or thread, a message starts a new thread; to add to a thread, reply_to its latest message (an id from the Inbox, never from memory) or use the same `thread` name. Question syntax: send_message's description; everything else: inbox_help.",
   "- attachments: files to open beside the thread (link one: `[the mock](mock.html)`); pictures go in the body, `![alt](path)`.",
 ];
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { inboxPullStacks, type InboxPull, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { composeActions, type ComposeTarget } from './model';
 import { pullHandoffMessage, pullHandoffThreadName } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, unsentReview, type ReviewBoxPull } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
 
 const pull = (number: number, over: Partial<InboxPull> = {}): InboxPull =>
   ({
@@ -121,6 +121,30 @@ describe('the words and the name', () => {
     expect(unknown).not.toContain('()');
   });
 
+  test("the person's own comments: the agent is asked to act on them, never for a guided review; their words sit between", () => {
+    const feedback = '# Feedback on these changes\n\nI left these comments on the diff.';
+    const parts = localReviewMessage({ ...base, words: ' Start with the retries. ', feedback }).split('\n\n');
+    expect(parts[0]).toBe('Please work through my comments on the uncommitted changes in web-app (on jitter).');
+    expect(parts[1]).toBe('Start with the retries.');
+    expect(parts.slice(2).join('\n\n')).toBe(feedback);
+    expect(parts.join('\n\n')).not.toMatch(/guided review|review-curate|updated review/);
+    // Blank feedback is no comments: today's ask.
+    expect(localReviewMessage({ ...base, feedback: '  ' })).toContain('/review-curate');
+  });
+
+  test('what a Send asks for and its message follow the same comments: never `comments` with a guided-review message, or the reverse', () => {
+    const cases = [
+      { words: '', feedback: '# Feedback on these changes\n\nI left these comments on the diff.' },
+      { words: 'Start with the retries.', feedback: '# Feedback' },
+      { words: 'Start with the retries.', feedback: '   ' },
+      { words: '', feedback: undefined },
+    ];
+    const asks = cases.map((c) => localReviewAsk(c));
+    expect(asks).toEqual(['comments', 'comments', 'custom', 'guide']);
+    cases.forEach((c, i) => expect([asks[i], localReviewMessage({ ...base, ...c }).startsWith('Please work through my comments')]).toEqual([asks[i], asks[i] === 'comments']));
+    expect(localReviewAsk({ ask: 'picture_it', words: '', feedback: '# Feedback' })).toBe('picture_it');
+  });
+
   test('the name tells the choices apart, and reads without a branch', () => {
     expect(localReviewName('uncommitted', 'web-app', 'main', 'main')).toBe('Review web-app: uncommitted on main');
     expect(localReviewName('branch', 'web-app', 'jitter', 'main')).toBe('Review web-app: jitter against main');
@@ -217,5 +241,45 @@ describe('Picture it from the review box', () => {
     expect(reviewBoxPullAsk('picture_it', 'x')).toEqual({ kind: 'picture_it', words: 'x' });
     expect(reviewBoxPullAsk(undefined, 'x')).toEqual({ kind: 'custom', words: 'x' });
     expect(reviewBoxPullAsk(undefined, '  ')).toEqual({ kind: 'guide' });
+  });
+});
+
+// The review page's comments ride only with the work they were written on: another project's agent in To, another
+// branch, another kind of changes, or a PR or walkthrough carries none (they stay kept for their own work).
+describe("the review page's comments in the box", () => {
+  const onBranch: ReviewBoxComments = { work: { project: 'prj_h', changes: 'branch', branch: 'charlie/berths' }, count: 2, feedback: 'x', onSent: () => {} };
+  test('only the same project, kind and branch', () => {
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'branch', 'charlie/berths')).toBe(onBranch);
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_fern', 'branch', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'branch', 'main')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', 'prj_h', 'uncommitted', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'pr', 'prj_h', 'branch', 'charlie/berths')).toBeNull();
+    expect(reviewBoxCommentsHere(onBranch, 'local', null, 'branch', 'charlie/berths')).toBeNull();
+    // Uncommitted changes are the project's, whatever branch is checked out.
+    const uncommitted = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted' as const, branch: null } };
+    expect(reviewBoxCommentsHere(uncommitted, 'local', 'prj_h', 'uncommitted', 'main')).toBe(uncommitted);
+  });
+  test("a branch box: the branch the box reviews in To's project, before and after its summary is read", () => {
+    const box = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, box, 'branch', { projectId: 'prj_h' }, 'local').comments).toBe(onBranch);
+    // To moved to an agent in another project: that project's checked-out branch is not this work.
+    expect(reviewWorkHere(null, box, 'branch', { projectId: 'prj_fern' }, 'local').comments).toBeNull();
+    expect(reviewWorkHere({ git: true, files: 1, additions: 1, deletions: 0, branch: 'charlie/berths', base: 'main' }, box, 'branch', { projectId: 'prj_h' }, 'local').comments).toBe(onBranch);
+  });
+  const uncommitted: ReviewBoxComments = { ...onBranch, work: { project: 'prj_h', changes: 'uncommitted', branch: null } };
+  const folder = { project: 'prj_h', changes: 'uncommitted' as const, comments: uncommitted };
+  test('To empty (no live agent, none to start): the box still carries the comments of the work it was opened on, and only those', () => {
+    const empty = null;
+    expect(reviewWorkHere(null, folder, 'uncommitted', empty, 'local').comments).toBe(uncommitted);
+    expect(reviewWorkHere(null, folder, 'last', empty, 'local').comments).toBeNull();
+    expect(reviewWorkHere(null, folder, 'uncommitted', empty, 'walkthrough').comments).toBeNull();
+    const branchBox = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, branchBox, 'branch', empty, 'local').comments).toBe(onBranch);
+    expect(reviewWorkHere(null, branchBox, 'uncommitted', empty, 'local').comments).toBeNull();
+  });
+  test('To an agent in a folder the Inbox has not seen (its project has no id): not this work, so no comments go', () => {
+    expect(reviewWorkHere(null, folder, 'uncommitted', { projectId: null }, 'local').comments).toBeNull();
+    const branchBox = { branch: { name: 'charlie/berths', projectId: 'prj_h' }, comments: onBranch };
+    expect(reviewWorkHere(null, branchBox, 'branch', { projectId: null }, 'local').comments).toBeNull();
   });
 });

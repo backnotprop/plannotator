@@ -250,8 +250,10 @@ test('the stream stalls with a thread open: the agent\'s new message shows withi
   // The reconnect is held too: after the grace, the quiet line under the list.
   await expect(note(page)).toBeVisible({ timeout: NOTE_DELAY_MS + 10_000 });
   // The words are pinned on purpose: the owner approved "Reconnecting…" as the note's and the live region's copy.
-  await expect(note(page)).toHaveText('Reconnecting…');
+  await expect(note(page).locator('span')).toHaveText('Reconnecting…');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Reconnecting…');
+  // Its Reload shows with the line from the start (the owner, 2026-11-30: the person decides, nothing reloads by itself).
+  await expect(note(page).getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
   expect(Date.now() - stalledAt).toBeLessThan(STALE_MS + NOTE_DELAY_MS + 10_000);
   // The catch-up read the list and the open thread through the usual paths, after the stall (not the page's first reads).
   const afterStall = requests.slice(sinceStall);

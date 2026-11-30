@@ -57,6 +57,7 @@ import {
   INBOX_ANTIGRAVITY_LINKS_FOLDER,
   antigravityConversationOfCall,
   antigravityLoopbackAddress,
+  antigravityPrintRun,
   isAntigravityConversationId,
   isAntigravityToken,
   type InboxAntigravityLink,
@@ -178,6 +179,14 @@ export interface InboxAntigravityWake {
   /** A send whose outcome is not known and not found in the transcript: saved for the agent's next read. */
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
+  /**
+   * Whether a reply waits only on this conversation's hand-over: its calls say it is an agy CLI conversation, not a
+   * print run (`agy -p`), with no hand-over file and no server found for it. False again once it hands over. A
+   * hand-over file that is there but cannot be reached now (no agent API client, a timeout) is not this: the person's
+   * line is the plain saved one and the agent is not told to run the command again. The one rule for both: the
+   * agent's results (`meta`: the call's own `_meta`, noted first) and the window's line.
+   */
+  linkNeeded(session: string, meta?: unknown): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
   sweep(): Promise<void>;
@@ -644,9 +653,14 @@ export function createInboxAntigravityWake(options: {
   });
   void sweep();
 
+  /** Conversations whose last call came from an agy print run: it ends after its turn, so no hand-over links it. */
+  const printRuns = new Set<string>();
   const remember = (session: string, meta: unknown) => {
     const call = antigravityConversationOfCall(meta);
-    if (call && call.conversation === session && call.product) products.set(session, call.product);
+    if (!call || call.conversation !== session) return;
+    if (call.product) products.set(session, call.product);
+    if (antigravityPrintRun(meta)) printRuns.add(session);
+    else printRuns.delete(session);
   };
 
   return {
@@ -684,6 +698,11 @@ export function createInboxAntigravityWake(options: {
     },
     uncertain: (session, itemId) => uncertain.has(keyOf(itemId, session)),
     uncertainItems: (session) => [...uncertain.keys()].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
+    linkNeeded: (session, meta) => {
+      if (meta !== undefined) remember(session, meta);
+      // The hand-over file decides, not an earlier answer: another conversation's hand-over removes a dead one's file.
+      return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
+    },
     canWake: () => clientFor(null) !== null,
     sweep,
     stop: () => {

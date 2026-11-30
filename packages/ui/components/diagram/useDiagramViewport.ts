@@ -95,6 +95,29 @@ export function fitInHost(
   return { viewport: { x, y: (above - height) / 2, scale }, reserve };
 }
 
+/** Opt-in Fit for a host whose box hugs the drawing: fit its width, not the whole box (`fitWidthInHost`). */
+export interface FitWidth {
+  /** Air at the top and at each side, px. */
+  readonly pad: number;
+  /** Air at the bottom, px: where the host's controls stand. */
+  readonly bottom: number;
+  /** The largest scale Fit may choose. */
+  readonly maxScale: number;
+}
+
+/**
+ * Fit `content` to the width of `host` less `pad` at each side (at most `maxScale`). It is centred across, and down
+ * in the room between `pad` and `bottom`; a drawing taller than that room starts at its top and the rest is a pan away.
+ * `whole`: also fit its height in that room, so all of it shows (Fit, after the first view).
+ */
+export function fitWidthInHost(host: ContentSize, content: ContentSize, fit: FitWidth, whole = false): Viewport {
+  const room = host.height - fit.pad - fit.bottom;
+  const across = Math.max(1, host.width - fit.pad * 2) / content.width;
+  const scale = clampScale(Math.min(fit.maxScale, across, whole ? Math.max(1, room) / content.height : Infinity));
+  const height = content.height * scale;
+  return { x: (host.width - content.width * scale) / 2, y: fit.pad + Math.max(0, (room - height) / 2), scale };
+}
+
 export function useDiagramViewport(
   hostRef: RefObject<HTMLElement | null>,
   content: ContentSize | null,
@@ -102,28 +125,43 @@ export function useDiagramViewport(
   fitMaxScale: number = ZOOM_MAX,
   /** Opt-in: keep the drawing clear of this strip at rest by growing the host's box (`fitInHost`). */
   keepClear?: { readonly stripRef: RefObject<HTMLElement | null>; readonly reserve: ControlsReserve },
+  /** Opt-in: Fit fits the host's width (`fitWidthInHost`). Absent: the whole drawing in the box, as before. */
+  fitWidth?: FitWidth,
 ): {
   readonly viewport: Viewport;
   readonly fit: () => void;
   readonly zoomBy: (factor: number, clientX?: number, clientY?: number) => void;
   readonly toggleZoom: (clientX: number, clientY: number) => void;
   readonly panBy: (dx: number, dy: number) => void;
+  readonly nudgeBy: (dx: number, dy: number) => () => boolean;
   readonly panIntoView: (rect: ScreenRect) => void;
 } {
-  const [viewport, setViewport] = useState<Viewport>(IDENTITY);
+  const [viewport, setViewportState] = useState<Viewport>(IDENTITY);
+  // Counts every move of the view, so `nudgeBy`'s undo can tell whether anything moved it since.
+  const movesRef = useRef(0);
+  const setViewport = useCallback((next: Viewport | ((current: Viewport) => Viewport)) => {
+    movesRef.current++;
+    setViewportState(next);
+  }, []);
   const contentRef = useRef(content);
   contentRef.current = content;
   const fitMaxRef = useRef(fitMaxScale);
   fitMaxRef.current = fitMaxScale;
   const keepClearRef = useRef(keepClear);
   keepClearRef.current = keepClear;
+  const fitWidthRef = useRef(fitWidth);
+  fitWidthRef.current = fitWidth;
+  const fitWidthKey = fitWidth && `${fitWidth.pad} ${fitWidth.bottom} ${fitWidth.maxScale}`;
   // Whether the person zoomed or panned since the last fit. While true, a
   // new render (the draft preview) or a host resize (the Source pane
   // opening, the window) keeps their view; a fit (the key, the control, a
   // first arrival) clears it.
   const adjustedRef = useRef(false);
+  // With `fitWidth`: the first view fits the width; once the person asks for Fit (the control, 0, a double tap), Fit
+  // shows the whole drawing, and keeps doing so when the host resizes.
+  const wholeRef = useRef(false);
 
-  const fit = useCallback(() => {
+  const refit = useCallback(() => {
     const host = hostRef.current;
     const size = contentRef.current;
     if (host === null || size === null || size.width <= 0 || size.height <= 0) {
@@ -134,6 +172,12 @@ export function useDiagramViewport(
     if (rect.width <= 0 || rect.height <= 0) {
       // No layout (a hidden tab, happy-dom): identity until a size arrives.
       setViewport(IDENTITY);
+      return;
+    }
+    const byWidth = fitWidthRef.current;
+    if (byWidth !== undefined) {
+      adjustedRef.current = false;
+      setViewport(fitWidthInHost({ width: rect.width, height: rect.height }, size, byWidth, wholeRef.current));
       return;
     }
     const keep = keepClearRef.current;
@@ -156,20 +200,25 @@ export function useDiagramViewport(
     if (keep !== undefined && reserve !== applied) keep.reserve.onChange(reserve);
   }, [hostRef]);
 
+  const fit = useCallback(() => {
+    wholeRef.current = true;
+    refit();
+  }, [refit]);
+
   // Fit on arrival and on every new content size (a first render, a
   // re-render with a different bounding box) and on host resize (the
   // Source pane opening, the window), unless the person has zoomed or
   // panned since the last fit: then their view stands until they fit again.
   useEffect(() => {
-    if (!adjustedRef.current) fit();
+    if (!adjustedRef.current) refit();
     const host = hostRef.current;
     if (host === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (!adjustedRef.current) fit();
+      if (!adjustedRef.current) refit();
     });
     observer.observe(host);
     return () => observer.disconnect();
-  }, [fit, hostRef, content, fitMaxScale]);
+  }, [refit, hostRef, content, fitMaxScale, fitWidthKey]);
 
   const zoomBy = useCallback(
     (factor: number, clientX?: number, clientY?: number) => {
@@ -207,7 +256,19 @@ export function useDiagramViewport(
   const panBy = useCallback((dx: number, dy: number) => {
     adjustedRef.current = true;
     setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
-  }, []);
+  }, [setViewport]);
+
+  // A move made for the person, not by them (a note making room): a resize still refits, and a double tap still zooms
+  // in. It is instant. The returned undo moves the view back and says so, unless something has moved it since.
+  const nudgeBy = useCallback((dx: number, dy: number) => {
+    setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
+    const at = movesRef.current;
+    return () => {
+      if (movesRef.current !== at) return false;
+      setViewport((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
+      return true;
+    };
+  }, [setViewport]);
 
   const panIntoView = useCallback(
     (target: ScreenRect) => {
@@ -228,5 +289,5 @@ export function useDiagramViewport(
     [hostRef],
   );
 
-  return { viewport, fit, zoomBy, toggleZoom, panBy, panIntoView };
+  return { viewport, fit, zoomBy, toggleZoom, panBy, nudgeBy, panIntoView };
 }

@@ -65,8 +65,15 @@ export interface StackItem {
  * A top for every card. A card sits level with its words; a later one moves
  * down just enough when two would meet. The active card is always level with
  * its words: the cards above it move up, past `minTop` if they must, and the
- * ones below keep clear of it. Items with the same `anchorTop` keep the order
- * they came in.
+ * ones below keep clear of it.
+ *
+ * Ties: cards are taken in order of `anchorTop`, and cards whose `anchorTop`
+ * is exactly equal keep the order they have in `items`. Several comments on
+ * one diagram part (their marks share a top) therefore stack in the order the
+ * host lists them; list them by number to read 1, 2, 3 downward. When the
+ * active card is one of them, the tied cards listed before it go above it and
+ * the ones after it below. Tops that differ by a fraction of a pixel are not a
+ * tie; round measured tops first if they should be.
  */
 export function stackBeside(
   items: readonly StackItem[],

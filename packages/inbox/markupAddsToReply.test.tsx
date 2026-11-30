@@ -256,11 +256,55 @@ test.skipIf(!hasDom)('the ✓ adds the drawing to the reply at once: a comment, 
   expect($('[data-showing-markup]')).not.toBeNull();
   expect(toasts.map((t) => t.lead)).toEqual(['Markup added to your reply']);
   expect(typeof toasts[0]!.onUndo).toBe('function');
-  // The box: the picture with its check and ×, "Note (optional)", Add note waiting for words.
+  // The box: the picture with its check and ×, "Note (optional)", and Comment lit with no words (the owner typed a word to get past a dim one).
   expect($('[data-image-composer] [data-markup-kept] img')).not.toBeNull();
   expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.placeholder).toBe('Note (optional)');
-  expect($<HTMLButtonElement>('[data-image-comment-save]')!.textContent).toBe('Add note');
+  expect($<HTMLButtonElement>('[data-image-comment-save]')!.textContent).toBe('Comment');
+  expect($<HTMLButtonElement>('[data-image-comment-save]')!.disabled).toBe(false);
+});
+
+test.skipIf(!hasDom)('Comment with no words makes the comment just the drawing: one comment, nothing saved again, the box clear', async () => {
+  await render(<Harness attachment={shot} />);
+  await openAndDraw();
+  await press('Enter');
+  await settle();
+  const id = saved()[0]!.id as string;
+  await act(async () => $<HTMLButtonElement>('[data-image-comment-save]')!.click());
+  await settle();
+  // The ✓ made it; the press adds no second comment and does not save it again.
+  expect(saved()).toHaveLength(1);
+  expect(removed()).toEqual([]);
+  expect(document.querySelectorAll('[data-annotation-id]')).toHaveLength(1);
+  expect($(`[data-annotation-id="${id}"] [data-markup-picture] img`)).not.toBeNull();
+  // The box is clear for the next comment, its Comment dim again.
+  expect($('[data-markup-kept]') !== null).toBe(false);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.placeholder).toBe('Comment on this image…');
   expect($<HTMLButtonElement>('[data-image-comment-save]')!.disabled).toBe(true);
+  // The drawing is still laid over the image, and the toast's Undo still takes it out.
+  expect($('[data-showing-markup]')).not.toBeNull();
+  await act(async () => toasts[0]!.onUndo!());
+  await settle();
+  expect(removed()).toEqual([id]);
+});
+
+test.skipIf(!hasDom)('a video frame: Comment is lit after the ✓ and with no words leaves the one comment at its moment', async () => {
+  stub(HTMLMediaElement.prototype, 'pause', { value: () => {}, writable: true });
+  stub(HTMLVideoElement.prototype, 'videoWidth', { get: () => 1920 });
+  stub(HTMLVideoElement.prototype, 'videoHeight', { get: () => 1080 });
+  await render(<Harness attachment={film} />);
+  await openAndDraw();
+  await press('Enter');
+  await settle();
+  expect(saved()).toHaveLength(1);
+  const save = $<HTMLButtonElement>('[data-video-comment-save]')!;
+  expect(save.textContent).toBe('Comment');
+  expect(save.disabled).toBe(false);
+  await act(async () => save.click());
+  await settle();
+  expect(saved()).toHaveLength(1);
+  expect(document.querySelectorAll('[data-annotation-id]')).toHaveLength(1);
+  expect($('[data-markup-kept]') !== null).toBe(false);
+  expect($<HTMLButtonElement>('[data-video-comment-save]')!.disabled).toBe(true);
 });
 
 test.skipIf(!hasDom)('a note goes onto the same comment; the stand-in words give way to the note', async () => {

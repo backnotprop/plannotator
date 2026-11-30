@@ -69,7 +69,7 @@ import {
 } from '../listFilter';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
-function FilterGlyph({ size }: { size: number }) {
+export function FilterGlyph({ size }: { size: number }) {
   return (
     <svg className="ib-ic" viewBox="0 0 24 24" style={{ width: size, height: size }} aria-hidden="true" focusable="false">
       <path d="M3 6h18M7 12h10M10 18h4" />

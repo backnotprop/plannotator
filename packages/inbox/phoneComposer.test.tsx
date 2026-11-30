@@ -353,7 +353,11 @@ test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line ove
   expect(to().getAttribute('data-compose-to')).toBe('start');
   expect(to().querySelector('.ib-apill-n')!.textContent).toBe('Claude Code');
   const line = q('[data-compose-start-line]')!;
-  expect(line.textContent).toContain('New Claude Code session in');
+  // Its first words are the field that names the session (compose/StartName.tsx), today's words as its placeholder.
+  expect(line.querySelector<HTMLInputElement>('input[data-compose-start-name]')!.placeholder).toBe('New Claude Code session');
+  // The line reads as it did, in that order: "New Claude Code session in [web-app ⌄]".
+  const parts = [...line.children].map((el) => (el.querySelector('input[data-compose-start-name]') ? 'field' : el.matches('[data-compose-folder]') ? 'folder' : el.textContent));
+  expect(parts.slice(0, 3)).toEqual(['field', 'in', 'folder']);
   const folder = line.querySelector<HTMLButtonElement>('[data-compose-folder]')!;
   expect(folder.textContent).toContain('web-app');
   expect(folder.getAttribute('aria-expanded')).toBe('false');
