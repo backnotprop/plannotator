@@ -58,6 +58,10 @@ let posts: { path: string; body: Record<string, unknown> }[] = [];
 let toasts: Omit<InboxToastModel, 'id'>[] = [];
 /** What the Inbox answers a claim of the tip. */
 let claimShows = true;
+/** While set, the Inbox's answer to a claim waits for it (a claim in flight). */
+let claimGate: Promise<void> | null = null;
+/** The thread's scroller height: a very short pane merges the rail to one tick, which draws nothing. */
+let bodyHeight = 600;
 let setSettings: ((next: SettingsModel | null) => void) | null = null;
 
 function stub<T extends object>(target: T, key: string, descriptor: PropertyDescriptor) {
@@ -73,6 +77,8 @@ beforeEach(() => {
   posts = [];
   toasts = [];
   claimShows = true;
+  claimGate = null;
+  bodyHeight = 600;
   localStorage.removeItem(pref.TICK_RAIL_HIDDEN_KEY);
   pref.resetTickRailForTests();
   tip.resetTickRailTipForTests();
@@ -84,7 +90,10 @@ beforeEach(() => {
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       posts.push({ path, body });
-      if (path.endsWith('/api/inbox/reveal')) return Response.json({ show: claimShows, reveal: { next: null } });
+      if (path.endsWith('/api/inbox/reveal')) {
+        if (claimGate) await claimGate;
+        return Response.json({ show: claimShows, reveal: { next: null } });
+      }
       if (path.endsWith('/api/inbox/settings')) return Response.json(body);
       return Response.json({ questions: [] });
     }
@@ -95,7 +104,7 @@ beforeEach(() => {
   const isBody = (el: Element) => el.classList.contains('ib-pbody');
   const proto = HTMLElement.prototype;
   const clientHeight = Object.getOwnPropertyDescriptor(proto, 'clientHeight') ?? Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
-  stub(proto, 'clientHeight', { get(this: HTMLElement) { return isBody(this) ? 600 : (clientHeight?.get?.call(this) ?? 0); } });
+  stub(proto, 'clientHeight', { get(this: HTMLElement) { return isBody(this) ? bodyHeight : (clientHeight?.get?.call(this) ?? 0); } });
   stub(proto, 'offsetParent', { get(this: HTMLElement) { return this.parentElement; } });
   stub(proto, 'clientWidth', { get(this: HTMLElement) { return this.classList.contains('ib-pane') || isBody(this) ? 1000 : 0; } });
   stub(proto, 'offsetWidth', { get(this: HTMLElement) { return this.classList.contains('ib-pane') || isBody(this) ? 1000 : 0; } });
@@ -292,4 +301,78 @@ test.skipIf(!hasDom)('no tip on a thread with no rail, nor when the Inbox refuse
   await wait(40);
   expect(document.querySelector('[data-thread-ticks-tip]')).toBeNull();
   expect(rail()).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a rail hidden before the tip came, then shown again from ⋯, never brings the tip on that load', async () => {
+  // The tip would come after the rail settles; the person hides it first, from its right-click menu.
+  tip.TICK_RAIL_TIP_TIMES.settleMs = 5_000;
+  await render(railed(), settingsWith(true, true), true);
+  const tick = rail()!.querySelector<HTMLButtonElement>('button')!;
+  await act(async () => void tick.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 900, clientY: 300 })));
+  await until(() => !!document.querySelector('[data-thread-ticks-hide]'), 'the rail menu');
+  await press(document.querySelector<HTMLElement>('[data-thread-ticks-hide]')!);
+  await wait();
+  expect(rail()).toBeNull();
+  // Back from ⋯, with App's settings still saying the tip is due (its snapshot from before the hide).
+  tip.TICK_RAIL_TIP_TIMES.settleMs = 30;
+  await press((await openMore()).querySelector<HTMLElement>('[data-thread-ticks-item]')!);
+  await until(() => !!rail(), 'the rail back');
+  await wait(120);
+  expect(claims()).toEqual([]);
+  expect(document.querySelector('[data-thread-ticks-tip]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a keyboard press on the tip puts focus somewhere: Keep it back where it came from, Hide it on the thread’s ⋯', async () => {
+  await render(railed(), settingsWith(true, true), true);
+  await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip');
+  // Tab from a tick into the card, then Enter on Keep it (a keyboard click: no pointer press).
+  const tick = rail()!.querySelector<HTMLButtonElement>('button:last-child')!;
+  act(() => tick.focus());
+  const keep = document.querySelector<HTMLButtonElement>('[data-thread-ticks-tip-keep]')!;
+  act(() => keep.focus());
+  expect(document.activeElement).toBe(keep);
+  await act(async () => keep.click());
+  expect(document.activeElement).toBe(tick);
+  await until(() => !document.querySelector('[data-thread-ticks-tip]'), 'the tip gone');
+
+  // A fresh load: the tip again, and Hide it from the keyboard.
+  act(() => root!.unmount());
+  root = createRoot(host!);
+  pref.resetTickRailForTests();
+  tip.resetTickRailTipForTests();
+  reveal.resetOneTimeDialogShownForTests();
+  await render(railed('msg_R3'), settingsWith(true, true), true);
+  await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip again');
+  const hide = document.querySelector<HTMLButtonElement>('[data-thread-ticks-tip-hide]')!;
+  act(() => hide.focus());
+  await act(async () => hide.click());
+  await until(() => document.activeElement === document.querySelector('section.ib-pane [data-thread-more]'), 'focus on the thread’s ⋯');
+  expect(rail()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a yes that lands after the person left the thread is not lost: the next rail asks again with the same key and shows it', async () => {
+  let open!: () => void;
+  claimGate = new Promise<void>((resolve) => (open = resolve));
+  await render(railed(), settingsWith(true, true), true);
+  await until(() => claims().length === 1, 'the claim in flight');
+  // The person opens a thread with no rail before the answer comes back.
+  await render(bare(), settingsWith(true, true), true);
+  claimGate = null;
+  await act(async () => open());
+  await wait(40);
+  expect(document.querySelector('[data-thread-ticks-tip]')).toBeNull();
+  // The next thread with a rail: asked again with this page's key (the Inbox says yes without a new stamp), and drawn.
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip on the next rail');
+  const keys = posts.filter((p) => p.path.endsWith('/api/inbox/reveal')).map((p) => p.body.key);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test.skipIf(!hasDom)('a pane too short for the rail to draw (one merged tick) offers no Hide or Show in ⋯', async () => {
+  bodyHeight = 40;
+  await render(railed(), settingsWith(true));
+  expect(rail()).toBeNull();
+  const menu = await openMore();
+  expect(menu.querySelector('[data-thread-ticks-item]')).toBeNull();
 });

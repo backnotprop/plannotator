@@ -56,10 +56,19 @@ function keepHere(shown: boolean): void {
 
 let state: State = { saved: !readHiddenHere(), asked: null, tip: false };
 let fromSettings: boolean | null = null;
+/**
+ * The rail was hidden on this load (here, or in another window): the tip is never offered again on it, as the Inbox
+ * then never reports it due (ticks-tip.ts `hiddenAt`). Someone who hid the rail knows it.
+ */
+let hidThisLoad = false;
+function hid(): void {
+  hidThisLoad = true;
+  if (state.tip) emit({ tip: false });
+}
 let toast: Toast | null = null;
 let say: ((words: string) => void) | null = null;
 const listeners = new Set<() => void>();
-/** Thread id → how many rails drawn for it have entries to show (a thread can be in more than one pane). */
+/** Thread id → how many of its rails would draw ticks now, hidden or not (a thread can be in more than one pane). */
 const rails = new Map<string, number>();
 
 function emit(next: Partial<State>): void {
@@ -90,9 +99,11 @@ export function useTickRailHost(settings: SettingsModel | null, tipOffered: bool
     fromSettings = setting;
     keepHere(setting);
     emit({ saved: setting });
+    if (!setting) hid();
   }, [setting]);
   useEffect(() => {
-    if (state.tip !== tipOffered) emit({ tip: tipOffered });
+    const offer = tipOffered && !hidThisLoad;
+    if (state.tip !== offer) emit({ tip: offer });
   }, [tipOffered]);
 }
 
@@ -116,6 +127,7 @@ export const tickRailTipOffered = (): boolean => state.tip;
 export function setTickRailShown(next: boolean, options: { quiet?: boolean } = {}): void {
   if ((state.asked ?? state.saved) === next) return;
   emit({ asked: next });
+  if (!next) hid();
   if (!next && !options.quiet) {
     toast?.({ icon: 'check', lead: TICK_RAIL_WORDS.hidden, detail: TICK_RAIL_WORDS.where, onUndo: () => setTickRailShown(true, { quiet: true }) });
   }
@@ -137,7 +149,7 @@ export function sayTickRail(words: string): void {
   say?.(words);
 }
 
-/** The rail for `threadId` has entries to show (hidden or not): the thread's ⋯ menu offers Hide or Show for it. */
+/** The rail for `threadId` would draw ticks (hidden or not): the thread's ⋯ menu offers Hide or Show for it. */
 export function useRailPresence(threadId: string, present: boolean): void {
   useEffect(() => {
     if (!present) return;
@@ -160,6 +172,7 @@ export function useThreadHasRail(threadId: string): boolean {
 export function resetTickRailForTests(): void {
   state = { saved: !readHiddenHere(), asked: null, tip: false };
   fromSettings = null;
+  hidThisLoad = false;
   toast = null;
   say = null;
   rails.clear();

@@ -76,7 +76,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   const navRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const uid = useId();
-  const extras = useTickRailLayer(threadId, entries.length >= 2, !!box && ticks.length >= 2, navRef);
+  const extras = useTickRailLayer(threadId, !!box && ticks.length >= 2, navRef);
 
   useEffect(() => {
     const body = bodyRef.current;

@@ -827,8 +827,11 @@ export interface PlannotatorConfig {
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
-    /** The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line. */
-    ticks_tip?: { shownAt?: string; key?: string };
+    /**
+     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
+     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     */
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string };
   };
   /** `enabled` / `volume` are settings (config.json); `dialogDueFor` / `dialogShownFor` are machine state (state.json). */
   inboxSound?: {

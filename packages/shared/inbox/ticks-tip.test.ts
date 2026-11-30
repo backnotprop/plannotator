@@ -3,7 +3,7 @@
  * who hid the rail; the same page's retry is shown it again, any other page once stamped is not.
  */
 import { describe, expect, test } from "bun:test";
-import { ticksTipClaim, ticksTipDue, type TicksTipState } from "./ticks-tip";
+import { ticksTipClaim, ticksTipDue, ticksTipOnHide, type TicksTipState } from "./ticks-tip";
 
 const FIRST = "2026-11-01T09:00:00.000Z";
 const DAY_LATER = "2026-11-02T09:00:01.000Z";
@@ -24,6 +24,19 @@ describe("ticksTipDue", () => {
   test("never for someone who already hid the rail", () => {
     expect(ticksTipDue(state({ hidden: true }), DAY_LATER)).toBe(false);
     expect(ticksTipClaim(state({ hidden: true }), "page-key-1", DAY_LATER)).toEqual({ show: false, save: null });
+  });
+
+  test("a rail hidden before the tip ever showed, then shown again, never brings the tip", () => {
+    // Hidden on the first day, before it was due: the mark is kept, and only it (no shownAt, which starts the gap).
+    const mark = ticksTipOnHide(undefined, SAME_DAY);
+    expect(mark).toEqual({ hiddenAt: SAME_DAY });
+    expect(mark?.shownAt).toBeUndefined();
+    // The rail is back (hidden: false) a day later: still not due, and the claim says no.
+    expect(ticksTipDue(state({ saved: mark! }), DAY_LATER)).toBe(false);
+    expect(ticksTipClaim(state({ saved: mark! }), "page-key-1", DAY_LATER)).toEqual({ show: false, save: null });
+    // Hiding again, or hiding after the tip showed: nothing more to write.
+    expect(ticksTipOnHide(mark!, DAY_LATER)).toBeNull();
+    expect(ticksTipOnHide({ shownAt: DAY_LATER, key: "page-key-1" }, DAY_LATER)).toBeNull();
   });
 });
 

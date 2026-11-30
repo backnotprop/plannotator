@@ -357,7 +357,7 @@ import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } 
 import { sidebarTipClaim, sidebarTipDue, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { bandTipClaim, bandTipDue, bandTipUsed, type BandTipState } from "@plannotator/shared/inbox/band-tip";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
-import { ticksTipClaim, ticksTipDue, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
+import { ticksTipClaim, ticksTipDue, ticksTipOnHide, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
 import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
 import { routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
@@ -3733,7 +3733,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const on = (input as { on: boolean }).on;
     if (validateOnly) return { on: threadTicksOn() };
     const was = threadTicksOn();
-    saveConfig({ inboxThreadTicks: on });
+    // Hidden before the rail's tip ever showed: the tip is never due again (ticks-tip.ts `hiddenAt`), rail back or not.
+    const reveals = loadConfig().inboxReveals;
+    const marked = on ? null : ticksTipOnHide(reveals?.ticks_tip, new Date().toISOString());
+    saveConfig({ inboxThreadTicks: on, ...(marked ? { inboxReveals: { ...reveals, ticks_tip: marked } } : {}) });
     if (threadTicksOn() !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     if (was !== on) for (const listener of capabilityListeners) listener("thread_ticks");
     return { on };
@@ -4042,7 +4045,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The grill-me tip's too: the gap counts from either (`revealGapFree`).
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
       // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip, the message rail tip) and the launch dialog: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt,...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };

@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { savedConfig } from "../../tests/helpers/saved-config";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -63,6 +64,23 @@ test("hide and show write config.json's key, answer with it, and refuse anything
     expect((await save({ thread_ticks: bad })).status).toBe(422);
   }
   expect(saved()).toBe(true);
+});
+
+test("a hide before the rail's tip ever showed marks the tip for good (hiddenAt, kept once); a hide after it showed leaves its stamp alone", async () => {
+  const before = await world({ inboxMarkReadWarning: false });
+  // The tip's records are machine state (state.json beside config.json): read both, as loadConfig does.
+  const tip = () => savedConfig(process.env.PLANNOTATOR_DATA_DIR!).inboxReveals?.ticks_tip as Record<string, string> | undefined;
+  expect((await before.save({ thread_ticks: { on: false } })).status).toBe(200);
+  const first = tip();
+  expect(first).toEqual({ hiddenAt: expect.stringMatching(/^\d{4}-/) });
+  expect((await before.save({ thread_ticks: { on: true } })).status).toBe(200);
+  expect((await before.save({ thread_ticks: { on: false } })).status).toBe(200);
+  expect(tip()).toEqual(first);
+
+  const shown = { shownAt: "2026-11-02T09:00:00.000Z", key: "page-key-1" };
+  const after = await world({ inboxReveals: { ticks_tip: shown } });
+  expect((await after.save({ thread_ticks: { on: false } })).status).toBe(200);
+  expect(tip()).toEqual(shown);
 });
 
 test("a change reaches every window's stream as `event: capabilities` naming thread_ticks; another switch's frame leaves it out", async () => {

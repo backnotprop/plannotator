@@ -11,7 +11,9 @@
  *    dialog or tip is claimed or up (App's `revealBlocked`, `lineBusy`), never within the gap of one shown on this
  *    load (`oneTimeDialogShownThisLoad`), and never while a dialog, menu or popover is open (`PAGE_OVERLAYS`): it waits.
  *  - It shows only on the Inbox's yes, and from then on the other one-time things hold back for the gap
- *    (`noteOneTimeDialogShown`). One claim per page.
+ *    (`noteOneTimeDialogShown`). One claim per page; a yes that lands with no rail on screen is asked again (same
+ *    key, no new stamp) by the next rail on this load. A reload before then loses it, as the other tips do.
+ *  - Never once the rail was hidden on this load (thread/tickRailPref.ts): the person knows it.
  *  - Keep it, Escape (with nothing else open) and a right-click on the rail close it and the rail stays; Hide it hides
  *    the rail (thread/tickRailPref.ts, which says so in a toast with Undo). Leaving the thread takes it away too. Every
  *    way out is final. No timer.
@@ -79,7 +81,14 @@ export function useTickRailTip(ready: boolean) {
       spentThisLoad = true;
       void claimRevealOnce('ticks_tip', pageKey).then(
         (answer) => {
-          if (!answer.show || !live.current || !readyRef.current) return;
+          if (!answer.show) return;
+          // A yes with no rail to draw it on (the person left the thread, or a file opened beside it): not shown, so
+          // not spent on this load. The next rail asks again with this page's key, which the Inbox answers yes again
+          // without a new stamp (ticksTipClaim), and no other window can take it meanwhile.
+          if (!live.current || !readyRef.current) {
+            spentThisLoad = false;
+            return;
+          }
           noteOneTimeDialogShown();
           setStage('open');
           sayTickRail(TICK_RAIL_TIP_SAID);

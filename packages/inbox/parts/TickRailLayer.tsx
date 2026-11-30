@@ -10,12 +10,12 @@ import { TickRailMenu, useTickRailMenu } from './TickRailMenu';
 import { TickRailTipCard } from './TickRailTipCard';
 
 /**
- * `present`: the thread has entries for a rail (the thread's ⋯ then offers Hide or Show, hidden or not). `drawn`: the
- * ticks are measured and drawn now (before the choice to hide them is read).
+ * `drawn`: the rail would draw its ticks now (measured, two or more after merging for the pane's height), whether or
+ * not the person hid it: the thread's ⋯ offers Hide or Show exactly then, so Show always brings a rail back.
  */
-export function useTickRailLayer(threadId: string | undefined, present: boolean, drawn: boolean, nav: RefObject<HTMLDivElement | null>) {
+export function useTickRailLayer(threadId: string | undefined, drawn: boolean, nav: RefObject<HTMLDivElement | null>) {
   const shown = useTickRailShown();
-  useRailPresence(threadId ?? '', present && !!threadId);
+  useRailPresence(threadId ?? '', drawn && !!threadId);
   const tip = useTickRailTip(drawn && shown);
   const menu = useTickRailMenu(nav, tip.keep);
   return {

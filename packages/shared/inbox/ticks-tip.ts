@@ -7,8 +7,8 @@
  * spends the claim (`POST /api/inbox/reveal` `id: "ticks_tip"`).
  *
  * Who: the person's pages, a day or more after the person's first use (the Sidebar tip's tenure: never on a first-run
- * day, which has the tour), until it was shown once. Not for someone who already hid the rail (config.json
- * `inboxThreadTicks: false`): they found it. It stands outside the order of the line of one-time dialogs (reveals.ts)
+ * day, which has the tour), until it was shown once. Not for someone who hid the rail, now (config.json
+ * `inboxThreadTicks: false`) or ever (`hiddenAt`, kept when they hide it): they found it. It stands outside the order of the line of one-time dialogs (reveals.ts)
  * but keeps its 40-minute gap both ways, as the other tips do (the server: `tipFree`, `RevealState.tipShownAt`). The
  * claim stamps only config.json `inboxReveals.ticks_tip`, when it shows (every way out is final), with the page's key
  * so that page's retry after a lost answer is shown it again and no other window is.
@@ -19,6 +19,11 @@ import { SIDEBAR_TIP_TENURE_MS } from "./sidebar-tip";
 export interface TicksTipSaved {
   shownAt?: string;
   key?: string;
+  /**
+   * When the person first hid the rail while the tip had never shown: they know the rail and how to hide it, so the
+   * tip is never due again, even once the rail is back. Not `shownAt`: that starts the other tips' gap.
+   */
+  hiddenAt?: string;
 }
 
 export interface TicksTipState {
@@ -39,7 +44,16 @@ function tenured(state: TicksTipState, now: number): boolean {
 
 /** The tip may show on this Inbox at `at`: what settings report as `reveal.ticks_tip` (with the line's gap free). */
 export function ticksTipDue(state: TicksTipState, at: string): boolean {
-  return !state.hidden && !state.saved?.shownAt && tenured(state, Date.parse(at));
+  return !state.hidden && !state.saved?.shownAt && !state.saved?.hiddenAt && tenured(state, Date.parse(at));
+}
+
+/**
+ * The person hides the rail at `at`: what to write to config.json (`inboxReveals.ticks_tip`), or null for nothing. A
+ * hide before the tip ever showed marks it for good, so showing the rail again never brings the tip.
+ */
+export function ticksTipOnHide(saved: TicksTipSaved | undefined, at: string): TicksTipSaved | null {
+  if (saved?.shownAt || saved?.hiddenAt) return null;
+  return { ...saved, hiddenAt: at };
 }
 
 /**
