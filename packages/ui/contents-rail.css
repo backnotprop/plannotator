@@ -503,7 +503,8 @@
   .pn-contents-rail[data-revealed] .pn-contents-rail-more {
     animation: none;
   }
-  .pn-contents-rail-line {
+  .pn-contents-rail-line,
+  .pn-contents-rail[data-revealed] .pn-contents-rail-line {
     transition: none;
   }
   .pn-contents-rail-surface,
