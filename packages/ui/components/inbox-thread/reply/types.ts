@@ -727,6 +727,8 @@ export interface ReplyBoxWords {
   recipientRemove: (name: string) => string;
   recipientAlso: (name: string) => string;
   recipientTagAnother: string;
+  /** An agent with no name and no host, where the list says its agent's name. */
+  recipientUnknownAgent: string;
   /** The joiners of a list of names: "Pi, Codex and OpenCode" (the chip's names and its accessible name). */
   listJoin: string;
   listJoinLast: string;

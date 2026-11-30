@@ -10,11 +10,19 @@
  * `@` list does ("Review (Claude Code 2)"): two sessions of one agent stay told apart. The fallback is the row's
  * `fallback` (named as if no session were renamed), so two sessions renamed alike never read "Reviewer (Reviewer)".
  */
-import type { RecipientRow, SessionLabels } from '../types';
+import type { RecipientRow, ReplyBoxWords, SessionLabels } from '../types';
+import { REPLY_BOX_WORDS } from '../words';
 import { agentName } from './agentNames';
 import { labelOf } from './sessionLabel';
+import { quietWord } from './words';
 
-export const RECIPIENT_QUIET: Record<RecipientRow['state'], string | null> = { live: null, ended: 'ended', reader: 'Not woken', old: 'Update' };
+/** Each state's quiet word by default (`REPLY_BOX_WORDS`); null while live. A host's words: `quietWord`. */
+export const RECIPIENT_QUIET: Readonly<Record<RecipientRow['state'], string | null>> = Object.freeze({
+  live: quietWord('live'),
+  ended: quietWord('ended'),
+  reader: quietWord('reader'),
+  old: quietWord('old'),
+});
 
 export interface RecipientName {
   /** The row's name: its title (with the fallback name after it when another row reads the same), else the fallback. */
@@ -29,15 +37,20 @@ export interface RecipientName {
   detail: string;
 }
 
-export function recipientNames(rows: readonly RecipientRow[], labels: SessionLabels, folderOf: (session: string) => string): Map<string, RecipientName> {
+export function recipientNames(
+  rows: readonly RecipientRow[],
+  labels: SessionLabels,
+  folderOf: (session: string) => string,
+  words: Pick<ReplyBoxWords, 'recipientEnded' | 'recipientReader' | 'recipientOld' | 'recipientUnknownAgent'> = REPLY_BOX_WORDS,
+): Map<string, RecipientName> {
   const titles = new Map(rows.map((row) => [row.session, labelOf(labels, row.session)]));
   const plain = new Set(rows.filter((row) => !titles.get(row.session)).map((row) => row.label));
   const out = new Map<string, RecipientName>();
   for (const row of rows) {
     const title = titles.get(row.session) ?? null;
     const shared = title !== null && (plain.has(title) || rows.some((o) => o !== row && titles.get(o.session) === title));
-    const agent = title === null ? null : agentName(row.host);
-    const quiet = RECIPIENT_QUIET[row.state];
+    const agent = title === null ? null : agentName(row.host, null, words);
+    const quiet = quietWord(row.state, words);
     out.set(row.session, {
       // Two alike: each says its fallback name (as if none were renamed), never its own label, which may be the title itself.
       name: title === null ? row.label : shared ? `${title} (${row.fallback ?? row.label})` : title,

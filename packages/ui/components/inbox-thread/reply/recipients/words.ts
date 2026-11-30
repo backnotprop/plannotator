@@ -1,50 +1,46 @@
 /**
- * Every word the recipient chip and its list say, as `words?: Partial<RecipientWords>`. The box's own recipient words
- * come from the contract's `ReplyBoxWords`; the list's start rows, its Remove and the joiners of a list of names are
- * here until the contract carries them. The defaults are the Inbox's, character for character, so the Inbox passes
+ * Every word the recipient chip and its list say, as `words?: Partial<RecipientWords>`: the contract's own keys
+ * (`ReplyBoxWords`), whose defaults are `REPLY_BOX_WORDS`, the Inbox's character for character, so the Inbox passes
  * none. A host may pass its whole `Partial<ReplyBoxWords>`: the keys here are read, the others ignored.
  */
-import type { ReplyBoxWords } from '../types';
+import type { RecipientState, ReplyBoxWords } from '../types';
 import { REPLY_BOX_WORDS } from '../words';
-import type { NamesJoiners } from './agentNames';
-
-/** The list's words the contract's `ReplyBoxWords` does not carry yet. */
-export interface RecipientListWords extends NamesJoiners {
-  /** A start row's folder: "in ledger". */
-  startIn: (project: string) => string;
-  /** A start row's accessible name: "New Claude Code session in ledger". */
-  startLabel: (label: string, project: string) => string;
-  /** A start row whose computer is away. */
-  startAsleep: string;
-  /** A row's Remove button. */
-  remove: string;
-}
 
 export type RecipientWords = Pick<
   ReplyBoxWords,
-  'recipientTo' | 'recipientState' | 'recipientCount' | 'recipientChange' | 'recipientList' | 'recipientRemove' | 'recipientAlso' | 'recipientTagAnother'
-> &
-  RecipientListWords;
+  | 'recipientTo'
+  | 'recipientEnded'
+  | 'recipientReader'
+  | 'recipientOld'
+  | 'recipientCount'
+  | 'recipientChange'
+  | 'recipientList'
+  | 'recipientStartLabel'
+  | 'recipientStartIn'
+  | 'recipientStartsLater'
+  | 'recipientRemoveButton'
+  | 'recipientRemove'
+  | 'recipientAlso'
+  | 'recipientTagAnother'
+  | 'recipientUnknownAgent'
+  | 'listJoin'
+  | 'listJoinLast'
+>;
 
-export const RECIPIENT_WORDS: RecipientWords = {
-  recipientTo: REPLY_BOX_WORDS.recipientTo,
-  recipientState: REPLY_BOX_WORDS.recipientState,
-  recipientCount: REPLY_BOX_WORDS.recipientCount,
-  recipientChange: REPLY_BOX_WORDS.recipientChange,
-  recipientList: REPLY_BOX_WORDS.recipientList,
-  recipientRemove: REPLY_BOX_WORDS.recipientRemove,
-  recipientAlso: REPLY_BOX_WORDS.recipientAlso,
-  recipientTagAnother: REPLY_BOX_WORDS.recipientTagAnother,
-  // components/ReplyRecipient.tsx (the list) and tags.ts `namesList`.
-  startIn: (project) => `in ${project}`,
-  startLabel: (label, project) => `${label} in ${project}`,
-  startAsleep: "starts when it's back",
-  remove: 'Remove',
-  namesComma: ', ',
-  namesAnd: ' and ',
-};
-
-/** The defaults with a host's words over them; the same object while the host passes none. */
+/**
+ * The defaults with a host's words over them; the defaults themselves while the host passes none. A key the host
+ * leaves undefined keeps its default.
+ */
 export function recipientWords(words: Partial<RecipientWords> | undefined): RecipientWords {
-  return words ? { ...RECIPIENT_WORDS, ...words } : RECIPIENT_WORDS;
+  if (!words) return REPLY_BOX_WORDS;
+  const given = Object.fromEntries(Object.entries(words).filter(([, value]) => value !== undefined));
+  return { ...REPLY_BOX_WORDS, ...given };
+}
+
+/** A row's quiet word for its state ("ended"), or null while it is live. */
+export function quietWord(state: RecipientState, words: Pick<ReplyBoxWords, 'recipientEnded' | 'recipientReader' | 'recipientOld'> = REPLY_BOX_WORDS): string | null {
+  if (state === 'ended') return words.recipientEnded;
+  if (state === 'reader') return words.recipientReader;
+  if (state === 'old') return words.recipientOld;
+  return null;
 }

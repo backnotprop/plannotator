@@ -91,7 +91,7 @@
     "components/inbox-thread/reply/recipients/ReplyBoxRecipients.tsx",
     "components/inbox-thread/reply/recipients/ReplyRecipientControl.tsx",
     "components/inbox-thread/reply/recipients/ReplyRecipient.tsx",
-    "components/inbox-thread/reply/recipients/RecipientMark.tsx",
+    "components/inbox-thread/reply/recipients/hostMarks.tsx",
     "components/inbox-thread/reply/recipients/TagStack.tsx",
     "components/inbox-thread/reply/index.ts",
     "components/inbox-thread/reply/types.ts",

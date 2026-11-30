@@ -5,15 +5,15 @@
  */
 import type { ComponentProps } from 'react';
 import { ReplyRecipient as SharedReplyRecipient } from '@plannotator/ui/components/inbox-thread/reply/recipients/ReplyRecipient';
-import { RecipientMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientMark';
-import { HostMark } from '../icons';
+import { HostMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/hostMarks';
+import { INBOX_HOST_MARKS } from '../parts/hostMarks';
 
 export { chipDropsTo, saysWords, type ChipWidths } from '@plannotator/ui/components/inbox-thread/reply/recipients/ReplyRecipient';
 
 export function ReplyRecipient(props: ComponentProps<typeof SharedReplyRecipient>) {
   return (
-    <RecipientMarkProvider mark={HostMark}>
+    <HostMarkProvider marks={INBOX_HOST_MARKS}>
       <SharedReplyRecipient {...props} />
-    </RecipientMarkProvider>
+    </HostMarkProvider>
   );
 }

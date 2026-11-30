@@ -17,7 +17,7 @@
  *
  * The rules are recipientRules.ts; the host owns the choice and Send (in the
  * Inbox, ThreadPane). The rows are named as a phone's sheet names them
- * (recipientNames.ts). Agent marks are the host's (RecipientMark.tsx); every
+ * (recipientNames.ts). Agent marks are the host's (hostMarks.tsx); every
  * word is `words` (words.ts).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
@@ -32,11 +32,11 @@ import { leadMaxWidth } from '../../field/FieldLead';
 import { skillListRoom } from '../../field/caretMenu';
 import { recipientNames } from './recipientNames';
 import { canAddRecipient } from './recipientRules';
-import { useRecipientMark } from './RecipientMark';
+import { useHostMark } from './hostMarks';
 import { TagStack } from './TagStack';
 import { isTextCut, Tip } from '../../Tip';
 import { markRecipientList } from './recipientListMark';
-import { recipientWords, type RecipientWords } from './words';
+import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
@@ -57,7 +57,7 @@ function Face({ tile, full, short, ended, words, plain = false }: { tile: ReactN
           {short}
         </span>
       </span>
-      {ended && <span className="ib-rto-q">{words.recipientState.ended}</span>}
+      {ended && <span className="ib-rto-q">{words.recipientEnded}</span>}
       {!plain && (
         <svg className="ib-rto-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -67,12 +67,9 @@ function Face({ tile, full, short, ended, words, plain = false }: { tile: ReactN
   );
 }
 
-/** A row's state word, or null while it is live. */
-const quietOf = (state: RecipientRow['state'], words: RecipientWords): string | null => (state === 'live' ? null : words.recipientState[state]);
-
 /** A start row's lead: New message's "+" and the agent's mark. */
 const StartTile = ({ host }: { host: string | null }) => {
-  const Mark = useRecipientMark();
+  const Mark = useHostMark();
   return (
     <>
       <span className="ib-cp-plus" aria-hidden="true">
@@ -155,9 +152,9 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
 }
 
 /** What the pill and the chip show and say for the chosen recipients, named as the list names them. */
-function recipientFace(rows: readonly RecipientRow[], chosen: readonly RecipientRow[], labels: SessionLabels, folderOf: (session: string) => string, w: RecipientWords, Mark: ReturnType<typeof useRecipientMark>) {
+function recipientFace(rows: readonly RecipientRow[], chosen: readonly RecipientRow[], labels: SessionLabels, folderOf: (session: string) => string, w: RecipientWords, Mark: ReturnType<typeof useHostMark>) {
   const one = chosen.length === 1 ? chosen[0]! : null;
-  const named = recipientNames(rows, labels, folderOf);
+  const named = recipientNames(rows, labels, folderOf, w);
   const nameOf = (row: RecipientRow) => named.get(row.session)?.name ?? row.label;
   /** The wide name: the row's name while it is short enough to fit, else the fallback name. */
   const pillOf = (row: RecipientRow) => {
@@ -319,9 +316,14 @@ function useTightChip(chipRef: RefObject<HTMLElement | null>): boolean {
  * name is the pill's, led by the words it shows when those differ ("To Pi · Copy pass on the order summary").
  *
  * `plain` (the one row there is, with nothing else to pick): the same words and mark, with no chevron, as words and
- * not a button: no list, no press, not in the tab order. The Inbox never draws it: its threads with one agent have
- * no chip at all.
+ * not a button: no list, no press, not in the tab order. A screen reader reads it as one phrase, "to" and every name
+ * whole, whatever the chip shows. The Inbox never draws it: its threads with one agent have no chip at all.
  */
+/** The plain chip's words for a screen reader: out of the layout and never seen (the chip is `position: relative`). */
+const SPOKEN_ONLY: CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, border: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
+/** Its drawn face, hidden from a screen reader: no box of its own, so the chip lays out its parts as the button does. */
+const DRAWN_ONLY: CSSProperties = { display: 'contents' };
+
 function RecipientChip({
   rows,
   chosen,
@@ -348,7 +350,7 @@ function RecipientChip({
   words: RecipientWords;
   plain?: boolean;
 }) {
-  const Mark = useRecipientMark();
+  const Mark = useHostMark();
   const { one, names, ended, tile, words, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
   const ownRef = useRef<HTMLElement | null>(null);
   const narrow = useNarrowField(ownRef);
@@ -373,7 +375,11 @@ function RecipientChip({
           data-narrow={narrow ? '' : undefined}
           data-tight={tight ? '' : undefined}
         >
-          <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} plain />
+          {/* Read whole, as a sighted person reads it ("to" even when a tight chip hides it), every name untruncated. */}
+          <span style={SPOKEN_ONLY}>{[w.recipientTo, spoken, ended ? w.recipientEnded : ''].filter(Boolean).join(' ')}</span>
+          <span aria-hidden="true" style={DRAWN_ONLY}>
+            <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} plain />
+          </span>
         </span>
       </Tip>
     );
@@ -452,7 +458,7 @@ export function ReplyRecipient({
   words?: Partial<RecipientWords>;
 }) {
   const w = recipientWords(words);
-  const Mark = useRecipientMark();
+  const Mark = useHostMark();
   const asWords = chip && plain;
   /** The list shows: never under a chip that is only words. */
   const listOpen = open && !asWords;
@@ -507,21 +513,21 @@ export function ReplyRecipient({
       {rows.map((row) => {
         const on = chosenIds.includes(row.session);
         const { title, agent } = named.get(row.session)!;
-        const quiet = quietOf(row.state, w);
+        const quiet = quietWord(row.state, w);
         if (row.start || !onToggle) {
           // Picked like a name; its circle only shows the choice (a new session is never a second recipient).
           return (
             <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-start={row.host ?? ''} data-on={on ? '' : undefined}>
               {row.start ? (
-                <button type="button" className="ib-rpick-name" aria-label={w.startLabel(row.label, row.start.project)} onClick={() => onOnly(row)}>
+                <button type="button" className="ib-rpick-name" aria-label={w.recipientStartLabel(row.label, row.start.project)} onClick={() => onOnly(row)}>
                   <StartTile host={row.host} />
                   <span className="ib-rpick-l" dir="auto">
                     {row.label}
                   </span>
                   <span className="ib-cp-stin" dir="auto">
-                    {w.startIn(row.start.project)}
+                    {w.recipientStartIn(row.start.project)}
                   </span>
-                  {row.start.asleep && <span className="ib-rpick-q">{w.startAsleep}</span>}
+                  {row.start.asleep && <span className="ib-rpick-q">{w.recipientStartsLater}</span>}
                 </button>
               ) : (
                 <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
@@ -567,7 +573,7 @@ export function ReplyRecipient({
                 circle, which never moves; one press, no dialog. */}
             {row.removable && onRemove && (
               <button type="button" className="ib-rpick-rm" data-recipient-remove={row.session} aria-label={w.recipientRemove(nameOf(row))} onClick={() => onRemove(row)}>
-                {w.remove}
+                {w.recipientRemoveButton}
               </button>
             )}
             <button

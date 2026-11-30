@@ -71,7 +71,8 @@ export function useTagConnections(threadId: string, sessions: readonly string[],
 }
 import type { ComponentProps } from 'react';
 import { mentionGroups } from '@plannotator/ui/components/MentionPicker';
-import { RecipientMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientMark';
+import { HostMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/hostMarks';
+import { INBOX_HOST_MARKS } from '../parts/hostMarks';
 import { TagStack as SharedTagStack } from '@plannotator/ui/components/inbox-thread/reply/recipients/TagStack';
 import { HostMark, Icon } from '../icons';
 import { TAG_READERS_GROUP, TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
@@ -207,9 +208,9 @@ export function TagPicker({
  */
 export function TagStack(props: ComponentProps<typeof SharedTagStack>) {
   return (
-    <RecipientMarkProvider mark={HostMark}>
+    <HostMarkProvider marks={INBOX_HOST_MARKS}>
       <SharedTagStack {...props} />
-    </RecipientMarkProvider>
+    </HostMarkProvider>
   );
 }
 

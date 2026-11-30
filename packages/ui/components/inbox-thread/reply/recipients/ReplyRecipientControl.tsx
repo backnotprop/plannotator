@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { HostMarkProps, RecipientControlProps } from '../types';
-import { RecipientMarkProvider } from './RecipientMark';
+import { HostMarkProvider } from './hostMarks';
 import { ReplyRecipient } from './ReplyRecipient';
 import type { RecipientWords } from './words';
 
@@ -8,7 +8,7 @@ import type { RecipientWords } from './words';
 export interface RecipientParts {
   /** A phone's control, in the box's row (the Inbox's PhoneReplyRecipient). Absent: a phone draws no control. */
   PhoneRecipient?(props: RecipientControlProps): ReactNode;
-  /** The agent mark (RecipientMark.tsx). Absent: the nearest provider's, else ui's plain mark. */
+  /** The agent mark (hostMarks.tsx). Absent: the nearest provider's, else ui's plain mark. */
   HostMark?(props: HostMarkProps): ReactNode;
 }
 
@@ -29,8 +29,8 @@ export function ReplyRecipientControl({
   if (phone) return PhoneRecipient ? <PhoneRecipient {...props} /> : null;
   const { section: _section, ...rest } = props;
   return (
-    <RecipientMarkProvider mark={parts?.HostMark}>
+    <HostMarkProvider marks={parts}>
       <ReplyRecipient chip {...rest} plain={plain} words={words} />
-    </RecipientMarkProvider>
+    </HostMarkProvider>
   );
 }
