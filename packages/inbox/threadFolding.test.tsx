@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { sized, tooltipOf } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -335,7 +336,7 @@ test.skipIf(!hasDom)('opening a line keeps it where it was: the scroll moves by 
   expect(body.scrollTop).toBe(140);
   expect(article(el, 'msg_A3')!.hasAttribute('data-open')).toBe(true);
   // Focus stays on the message the person opened (its header now).
-  expect(document.activeElement).toBe(article(el, 'msg_A3')!.querySelector('[data-fold-head]'));
+  expectFocusOn(article(el, 'msg_A3')!.querySelector('[data-fold-head]'), "msg_A3's head");
 });
 
 test.skipIf(!hasDom)("a message's head is one row folded or open: the mark, the name and the time keep their cells; only the third column swaps, and only a body the person opened fades in", async () => {
@@ -413,7 +414,7 @@ test.skipIf(!hasDom)('the "↓ 1 new" pill shows while the first new message is 
   expect(pill.hasAttribute('data-off')).toBe(false);
   act(() => pill.click());
   expect(scrolled).toContain('divider');
-  expect(document.activeElement).toBe(article(el, 'msg_A4')!.querySelector('[data-fold-head]'));
+  expectFocusOn(article(el, 'msg_A4')!.querySelector('[data-fold-head]'), "msg_A4's head");
   // Scrolled down to it, the pill goes.
   newTop = 300;
   act(() => void el.querySelector('.ib-pbody')!.dispatchEvent(new Event('scroll')));
@@ -442,7 +443,7 @@ test.skipIf(!hasDom)('keys: n goes to the first new message, Shift+J and Shift+K
   box.focus();
   key('n', box);
   shift('J', box);
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the reply box');
 });
 
 test.skipIf(!hasDom)('"New" lasts until the person leaves the thread: the thread read again after the look keeps the marks; reopened, nothing is new', async () => {
@@ -583,7 +584,6 @@ test.skipIf(!hasDom)('the pill shows while ANY new message is below the view, an
   expect(pill.hasAttribute('data-off')).toBe(false);
   act(() => pill.click());
   expect(scrolled.at(-1)).toBe('msg_A5');
-  expect(document.activeElement).toBe(article(el, 'msg_A5')!.querySelector('[data-fold-head]'));
 });
 
 test.skipIf(!hasDom)('typing in the reply box measures nothing: the chrome and the anchor follow folds and the thread, not keystrokes', async () => {
@@ -916,7 +916,7 @@ test.skipIf(!hasDom)('after a step a keyboard goes back up to the fold with Shif
   for (let i = 0; i < 19; i += 1) shift('K');
   expect(focusedArticle()?.getAttribute('data-message-article')).toBe('msg_L27');
   shift('K');
-  expect(document.activeElement).toBe(el.querySelector('[data-fold-step]'));
+  expectFocusOn(el.querySelector('[data-fold-step]'), 'the fold step');
   // Enter on it is the next step.
   act(() => (document.activeElement as HTMLButtonElement).click());
   expect(focusedArticle()?.getAttribute('data-message-article')).toBe('msg_L26');

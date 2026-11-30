@@ -17,6 +17,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation } from '../../types';
 import type { QuickLabel } from '../../utils/quickLabels';
+import { expectFocusWithin } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Settings, the Viewer and web-highlighter read the DOM at module scope; load
@@ -141,7 +142,7 @@ describe.if(hasDom)('Settings → Labels: reorder and editable emoji (#1736)', (
     expect(moved.querySelector<HTMLInputElement>('[data-quick-label-emoji]')!.value).toBe(verify.emoji);
     // At the top the up button is disabled; focus stays on this row's controls.
     expect(moved.querySelector<HTMLButtonElement>('[data-quick-label-move="up"]')!.disabled).toBe(true);
-    expect(moved.contains(document.activeElement)).toBe(true);
+    expectFocusWithin(moved, "the moved label's row");
     await unmount();
 
     expect(await labelForAltDigit(1)).toEqual(verify);

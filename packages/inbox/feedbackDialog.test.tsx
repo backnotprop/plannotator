@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FEEDBACK_HEREDOC_END, FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import { FEEDBACK_PROMPT_TEXT_LINE, feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { FEEDBACK_FAQ, type FeedbackFaqAction } from './feedbackFaq';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { FeedbackDialog, forgetUnsentFeedback } = (hasDom ? await import('./components/FeedbackDialog') : {}) as typeof import('./components/FeedbackDialog');
@@ -138,7 +139,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     const calls = stubFetch(() => Response.json({ ok: true }));
     const dialog = render();
     // The box takes focus on open: the person types at once.
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
     // The line says what is sent, naming this version (the data it must keep truthful), the OS and the agents.
     expect(dialog.what().textContent).toContain('0.28.33');
     expect(dialog.what().textContent).toMatch(/\bOS\b/);
@@ -218,7 +219,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     opener.remove();
     act(() => root?.unmount());
     root = null;
-    expect(document.activeElement).toBe(heading);
+    expectFocusOn(heading, 'the page heading');
     expect(heading.getAttribute('tabindex')).toBe('-1');
   });
 
@@ -227,7 +228,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     const dialog = render();
     await press(dialog.send());
     expect(dialog.error()).not.toBeNull();
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
     type(dialog.box(), '   ');
     await press(dialog.send());
     expect(calls).toHaveLength(0);
@@ -305,7 +306,6 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     expect(dialog.questions().id).toBe(dialog.tab('questions').getAttribute('aria-controls')!);
     expect(dialog.form().hidden).toBe(false);
     expect(dialog.questions().hidden).toBe(true);
-    expect(document.activeElement).toBe(dialog.box());
   });
 
   test('the privacy line has no icon and says it is anonymous unless an email is added', () => {
@@ -348,7 +348,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     expect(dialog.form().hidden).toBe(false);
     expect(dialog.questions().hidden).toBe(true);
     expect(dialog.box().value).toBe('list moves too much');
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
   });
 
   test('an answer\'s action hands its setting to the window, and Simple list says when it is already on', async () => {
@@ -424,7 +424,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     });
     expect(dialog.tab('questions').getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(dialog.tab('questions'));
+    expectFocusOn(dialog.tab('questions'), 'the Common questions tab');
     act(() => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
     });

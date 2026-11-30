@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { HostMarkProps, RecipientRow, ReplyBoxRecipients } from '../types';
+import { expectFocusNotOn, expectFocusOn } from '../../../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ReplyBoxRecipientControl } = (hasDom ? await import('./ReplyBoxRecipients') : {}) as typeof import('./ReplyBoxRecipients');
@@ -174,7 +175,7 @@ test.skipIf(!hasDom)("`rename`: each agent row's ⋯ (never a start row's) offer
   });
   expect(document.querySelector('[data-host-field]')).toBeNull();
   expect(opened).not.toContain(false);
-  expect(document.activeElement).toBe(row('ses_bob').querySelector('[data-recipient-more]'));
+  expectFocusOn(row('ses_bob').querySelector('[data-recipient-more]'), "the row's ⋯");
   act(() => root!.unmount());
   host!.remove();
   root = null;
@@ -221,7 +222,7 @@ test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename)
   expect(document.activeElement?.getAttribute('data-recipient-more')).toBe('ses_bob');
   await act(async () => document.querySelector<HTMLElement>('[data-recipient-row="ses_ada"] .ib-rpick-name')!.click());
   expect(document.querySelector('[data-recipient-list]')).toBeNull();
-  expect(document.activeElement).toBe(words);
+  expectFocusOn(words, "the reply's words");
   // Open again, Tab to a row's Remove, then a press on the thread's text, in a browser's order: pointerdown closes the
   // list (and its effects run) before mousedown, which focuses nothing there. The reply's words are not focused (on a
   // touch screen that raises the keyboard).
@@ -230,7 +231,7 @@ test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename)
   await act(async () => outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
   expect(document.querySelector('[data-recipient-list]')).toBeNull();
   await act(async () => outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })));
-  expect(document.activeElement).not.toBe(words);
+  expectFocusNotOn(words, "the reply's words");
   outside.remove();
 });
 

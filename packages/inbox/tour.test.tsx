@@ -26,6 +26,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { savedConfig } from '../../tests/helpers/saved-config';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -1186,6 +1187,7 @@ test.skipIf(!hasDom)('a coach title focused after a click shows no ring; a key o
   await act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   });
-  expect(document.activeElement).toBe(title());
+  // Still on the title, so the ring check below means something.
+  expectFocusOn(title(), 'the step 1 title');
   expect(title()!.hasAttribute('data-quiet-focus')).toBe(false);
 }, 90_000);

@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import { resetCommentCardPolicy, setCommentCardEnabled, setVisibleCommentDrafts } from '../utils/commentCardPolicy';
 
 const hasDom = typeof document !== 'undefined';
@@ -239,7 +240,7 @@ describe.if(hasDom)('Viewer: visible comment drafts (the Inbox opts in)', () => 
     await settle();
     expect(popover()).toBeNull();
     expect(badges()).toHaveLength(1);
-    expect(document.activeElement).toBe(badge());
+    expectFocusOn(badge(), 'the draft badge');
     expect(draftMarks(container).length).toBeGreaterThan(0);
   });
 

@@ -24,6 +24,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { listRegistryShortcuts, resolveShortcutBindings, useShortcutScope } from '@plannotator/ui/shortcuts';
 import { bareKeyAllowed, inboxAppShortcuts, inboxThreadShortcuts } from '../shortcuts';
 import { openReviewKeys } from '../shortcuts/review';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // review-editor reads `window` as it loads: only under happy-dom (the plain unit lane loads this file too).
@@ -288,7 +289,7 @@ describe.skipIf(!hasDom)('the review’s keys in the Inbox', () => {
     await mount();
     press('j');
     await frames();
-    expect(document.activeElement).toBe(host.querySelector('[data-file-header-path="src/b.ts"]'));
+    expectFocusOn(host.querySelector('[data-file-header-path="src/b.ts"]'), "src/b.ts's header");
     (document.activeElement as HTMLElement).blur();
     // Deep in the last file (its top above the view): there is no next file, so J does nothing.
     scrollTop = 1100;

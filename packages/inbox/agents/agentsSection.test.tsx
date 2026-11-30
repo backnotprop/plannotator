@@ -18,6 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxComposeLaunch, InboxListRow } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import type { SidebarProps } from '../components/Sidebar';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -597,7 +598,7 @@ test.skipIf(!hasDom)('Add agent opens New message with "New … session" chosen:
   open('pi', { id: 'prj_bill', root: '/Users/me/code/billing-svc', name: 'billing-svc' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project looked at in To');
   expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expectFocusOn(inDialog('textarea'), 'the message box');
   unmountAll();
   // Nothing started yet, no project looked at: the first agent in the most recently active project.
   open(null, null);
