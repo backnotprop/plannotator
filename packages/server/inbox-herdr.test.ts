@@ -210,6 +210,67 @@ describe("ended and Stop", () => {
     expect(kills(slow.fake)).toEqual([]);
   });
 
+  test("its program lost and not brought back yet (holder died, Mac restarted): still the agent's; Stop ends it for good, so it never comes back", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    fake.loseProgram(mine.terminal);
+    expect(await herdr.gone(mine)).toBe(false);
+    expect(await herdr.kill(mine)).toBe("closed");
+    expect(kills(fake)).toEqual([{ terminal: "t1" }]);
+    fake.keepAsShell(mine.terminal);
+    expect(fake.terminals[0]!.state).toBe("finished");
+    // After a reboot (the core stopped with it), the same.
+    const rebooted = await setup();
+    const agent = mineOf(await rebooted.herdr.open(START));
+    rebooted.fake.loseProgram(agent.terminal, "server_stop");
+    expect(await rebooted.herdr.kill(agent)).toBe("closed");
+  });
+
+  test("no pid without Herdr bringing its program back, or a lost program whose argv is a shell now: not the agent's, never ended", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    // Live with no pid and no reason: not the state Herdr brings a program back from.
+    fake.terminals[0]!.pid = null;
+    expect(await herdr.gone(mine)).toBe(true);
+    expect(await herdr.kill(mine)).toBe("gone");
+    // Lost, and Herdr already put its shell's argv in (it sets the pid next).
+    fake.loseProgram(mine.terminal);
+    fake.terminals[0]!.argv = ["/bin/zsh", "-l"];
+    expect(await herdr.gone(mine)).toBe(true);
+    expect(await herdr.kill(mine)).toBe("gone");
+    // Lost, then brought back as a shell.
+    const kept = await setup();
+    const agent = mineOf(await kept.herdr.open(START));
+    kept.fake.loseProgram(agent.terminal);
+    kept.fake.keepAsShell(agent.terminal);
+    expect(await kept.herdr.kill(agent)).toBe("gone");
+    expect(kills(fake)).toEqual([]);
+    expect(kills(kept.fake)).toEqual([]);
+    expect(kept.fake.terminals[0]!.state).toBe("live");
+  });
+
+  test("Stop when the core doesn't answer hello: no answer, and nothing is ended; when it does, the kill follows the terminal's read at once", async () => {
+    const { fake, herdr } = await setup();
+    const mine = mineOf(await herdr.open(START));
+    fake.options.refuse = { hello: "unavailable" };
+    expect(await herdr.kill(mine)).toBe("no_answer");
+    expect(await herdr.gone(mine)).toBeNull();
+    expect(kills(fake)).toEqual([]);
+    expect(fake.terminals[0]!.state).toBe("live");
+    fake.options.refuse = {};
+    const before = fake.calls.length;
+    expect(await herdr.kill(mine)).toBe("closed");
+    expect(fake.calls.slice(before).map((call) => call.method)).toEqual(["hello", "terminal.get", "terminal.kill"]);
+  });
+
+  test("after a run with no answer, a terminal of the same launch made before the run was sent is never taken for it", async () => {
+    const { fake, herdr } = await setup({ hangOn: ["terminal.run"] });
+    const stale = fake.personRun({ "plannotator.launch": START.launch });
+    stale.created_ms -= 10_000;
+    expect(await herdr.open(START)).toEqual({ opened: false, sent: true });
+    expect(await herdr.find(START.launch, Date.now())).toBeNull();
+  });
+
   test("a record from before the Inbox kept what tells its terminal apart is never ended blind, and nothing is asked", async () => {
     const { fake, herdr } = await setup();
     const { terminal } = mineOf(await herdr.open(START));

@@ -329,7 +329,7 @@ export function createInboxLaunch(options: {
    * terminal in the project's Plannotator space), as Rex is. Stop ends that terminal; a reply finds out at once when it
    * ended. Absent: no Herdr.
    */
-  herdr?: Pick<InboxHerdr, "open" | "here" | "gone" | "kill">;
+  herdr?: Pick<InboxHerdr, "open" | "here" | "gone" | "kill" | "find">;
   /** Where a live session says it runs (its polls' place hint): Stop of a launch in Rex finds out whether it is still in its own pane. */
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
@@ -1735,8 +1735,26 @@ ${result.text}`);
     if (ended.length === 0) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_COULDNT);
     return { exitCode: 0, text: `herdr: ended ${ended.join(", ")}` };
   };
+  /**
+   * Try again on a start in Herdr whose terminal the Inbox never learned (Herdr never answered its run, or this Inbox
+   * closed during it): Herdr is asked first for the terminal carrying this launch's label, as after a run's timeout (the
+   * process list misses a program Herdr is still starting). One found is recorded, so Stop can end it; true while it
+   * may still run (or Herdr can't say), so no second agent starts beside it.
+   */
+  const herdrStartMayRun = async (root: InboxMessage): Promise<boolean> => {
+    const launch = root.launch;
+    const asked = launch?.herdr;
+    if (!launch || launch.error || !options.herdr || !asked || asked.terminal || asked.unavailable || asked.refused || asked.missing) return false;
+    const found = await options.herdr.find(launch.id, Date.parse(launch.started_at)).catch(() => null);
+    if (!found) return false;
+    const current = store.message(root.id);
+    if (current?.launch?.id === launch.id && current.to && current.launch.session_ref && !current.launch.deleted_at) store.settleLaunch(root.id, { to: current.to, session_ref: current.launch.session_ref, herdr: found });
+    return (await options.herdr.gone({ terminal: found.terminal, launch: launch.id, own: found.own }).catch(() => null)) !== true;
+  };
   /** Try again on a Rex (or Herdr) launch: refused while its old process may still run (the words say why). */
-  const refuseIfRexHeld = async (launch: InboxLaunchRecord) => {
+  const refuseIfRexHeld = async (root: InboxMessage) => {
+    const launch = root.launch!;
+    if (await herdrStartMayRun(root)) throw new InboxError("launch_in_rex", INBOX_HERDR_MAY_RUN);
     if (launch.error || !inboxLaunchInTab(launch)) return;
     const held = await rexHeld(launch);
     if (held) throw new InboxError("launch_in_rex", held === "may_run" ? (inboxLaunchInHerdr(launch) ? INBOX_HERDR_MAY_RUN : INBOX_REX_MAY_RUN) : INBOX_REX_STILL_RUNS);
@@ -2305,7 +2323,7 @@ ${result.text}`);
         }
         if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
         // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
-        await refuseIfRexHeld(launch);
+        await refuseIfRexHeld(root);
         if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
         // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
         if (store.message(root.id)?.launch?.id !== launch.id) return json({ run: null });
@@ -2330,7 +2348,7 @@ ${result.text}`);
           // The write can wait on the agent's own lock: a Delete may have come through meanwhile.
           const current = store.message(root.id)!;
           if (refusedForTrust(current)) {
-            await refuseIfRexHeld(current.launch!);
+            await refuseIfRexHeld(current);
             tryAgain(current, host);
           }
           return runNow();

@@ -14,7 +14,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_RUN_IN_HERDR_OPEN, INBOX_RUN_IN_HERDR_NO_TAB } from "@plannotator/core/inbox-launch-choice";
+import { INBOX_HERDR_MAY_RUN, INBOX_RUN_IN_HERDR_OPEN, INBOX_RUN_IN_HERDR_NO_TAB } from "@plannotator/core/inbox-launch-choice";
+import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startFakeHerdr, type FakeHerdr, type FakeHerdrOptions } from "../../tests/helpers/fake-herdr";
@@ -215,6 +216,53 @@ describe("Start in Herdr", () => {
     await post(id, "stop");
     expect(kills(fakeCore!)).toEqual([]);
     expect(fakeCore!.terminals[0]!.state).toBe("live");
+  });
+
+  test("Stop while Herdr is about to bring back its lost program (its holder died): Herdr ends it for good, and it never comes back", async () => {
+    const { clock, fake, fakeCore, store, send, post } = await setup();
+    const { root, id } = await send();
+    fake.poll("session-r1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    fakeCore!.loseProgram("t1");
+    const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string } };
+    expect(kills(fakeCore!)).toEqual([{ terminal: "t1" }]);
+    expect(stopped.run.state).toBe("stopped");
+    fakeCore!.keepAsShell("t1");
+    expect(fakeCore!.terminals[0]!.state).toBe("finished");
+  });
+
+  test("a reply right after a restart, while Herdr is about to bring back the agent's lost program: it waits, and no second agent starts on the session", async () => {
+    const { clock, fake, fakeCore, store, send, runs, launch } = await setup();
+    const { root } = await send();
+    fake.poll("session-r1", false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
+    const answer = store.sendMessage({ project_id: root.project_id, author: { kind: "agent", host: FAKE, session: "session-r1", name: "Fake Agent" }, body: "Done.", reply_to: root.id, idempotency_key: "answer" }).message;
+    fakeCore!.loseProgram("t1", "server_stop");
+    fake.ended("session-r1");
+    clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+    const asked = () => fakeCore!.calls.filter((call) => call.method === "terminal.get").length;
+    const before = asked();
+    store.sendReply(answer.id, { words: "One more thing.", idempotency_key: "reply-1" });
+    await until(() => asked() > before);
+    await Bun.sleep(50);
+    expect(runs()).toHaveLength(1);
+    expect((await launch.runOf(root.thread_id))?.herdr?.held).toBe("may_run");
+    expect(kills(fakeCore!)).toEqual([]);
+  });
+
+  test("Try again after a start Herdr never answered, whose terminal it made late: found by its label, so no second agent starts, and Stop can end it", async () => {
+    const { clock, fakeCore, store, send, post, runs } = await setup({ herdr: { hangOn: ["terminal.run"] } });
+    // Herdr's clock and the Inbox's are the same one.
+    clock.now = Date.now();
+    const { root, id } = await send();
+    expect(root.launch!.herdr).toEqual({});
+    fakeCore!.startHung();
+    clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS + INBOX_RUN_START_GRACE_MS + 1_000;
+    await expect(post(id, "retry")).rejects.toMatchObject({ code: "launch_in_rex", message: INBOX_HERDR_MAY_RUN });
+    expect(runs()).toHaveLength(1);
+    expect(store.message(root.id)!.launch!.herdr).toMatchObject({ terminal: "t1", own: { created_ms: fakeCore!.terminals[0]!.created_ms } });
+    await post(id, "stop");
+    expect(kills(fakeCore!)).toEqual([{ terminal: "t1" }]);
   });
 
   test("a launch record without what tells its terminal apart (written before the Inbox kept it): Stop never ends the terminal at its address", async () => {

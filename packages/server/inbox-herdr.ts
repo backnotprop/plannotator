@@ -236,6 +236,7 @@ interface HerdrTerminalRecord {
   created_ms?: unknown;
   pid?: unknown;
   argv?: unknown;
+  reason?: unknown;
 }
 
 /** A digest of a terminal's `argv`: Herdr sets it anew (to a shell) when it brings a kept terminal back. */
@@ -249,9 +250,17 @@ function ownOf(record: HerdrTerminalRecord, core: string | undefined): InboxLaun
 }
 
 /**
+ * A kept terminal whose program was lost (its holder died, the core stopped, the Mac restarted) and that Herdr has not
+ * brought back yet: live, no pid, and why it ended (herdr-core terminals.rs `program_lost`). It still runs what it
+ * ran (Herdr sets its new pid and argv only when it brings it back), and a kill now is final.
+ */
+const programLost = (record: HerdrTerminalRecord): boolean => record.state === "live" && record.pid === null && typeof record.reason === "string" && record.reason !== "spawn_pending";
+
+/**
  * Whether the terminal at a launch's address is still the one the Inbox made for it: our label names the launch, and
- * Herdr's own facts match what its start's answer said (a pid known then must be the same now). A record without them
- * is never ours. The core's id is checked by the caller (it takes a `hello`).
+ * Herdr's own facts match what its start's answer said (a pid known then must be the same now, unless Herdr is about
+ * to bring back its lost program, whose argv must then still be the agent's). A record without them is never ours.
+ * The core's id is checked by the caller (it takes a `hello`).
  */
 function isMine(record: HerdrTerminalRecord, mine: InboxHerdrMine): boolean {
   const own = mine.own;
@@ -259,7 +268,7 @@ function isMine(record: HerdrTerminalRecord, mine: InboxHerdrMine): boolean {
   const labels = record.labels && typeof record.labels === "object" ? (record.labels as Record<string, unknown>) : {};
   if (labels[INBOX_HERDR_LAUNCH_LABEL] !== mine.launch) return false;
   if (record.created_ms !== own.created_ms) return false;
-  if (own.pid !== undefined && record.pid !== own.pid) return false;
+  if (own.pid !== undefined && record.pid !== own.pid && !(own.argv !== undefined && programLost(record))) return false;
   if (own.argv !== undefined && argvDigest(record.argv) !== own.argv) return false;
   return true;
 }
@@ -337,6 +346,12 @@ export function createInboxHerdr(options: InboxHerdrOptions) {
    */
   const check = async (mine: InboxHerdrMine): Promise<{ mine: false } | { mine: true; live: boolean } | null> => {
     if (!mine.own) return { mine: false };
+    // The core first, so a kill follows the terminal's read at once (Herdr has no kill that checks it).
+    if (mine.own.core) {
+      const core = coreIdOf(await hello());
+      if (core === null) return null;
+      if (core !== mine.own.core) return { mine: false };
+    }
     let record: HerdrTerminalRecord | null;
     try {
       record = (await call("terminal.get", { terminal: mine.terminal }, callMs)) as HerdrTerminalRecord | null;
@@ -345,11 +360,6 @@ export function createInboxHerdr(options: InboxHerdrOptions) {
     }
     if (!record || typeof record !== "object" || typeof record.state !== "string") return null;
     if (!isMine(record, mine)) return { mine: false };
-    if (mine.own.core) {
-      const core = coreIdOf(await hello());
-      if (core === null) return null;
-      if (core !== mine.own.core) return { mine: false };
-    }
     return { mine: true, live: record.state === "live" };
   };
 
@@ -434,6 +444,16 @@ export function createInboxHerdr(options: InboxHerdrOptions) {
         if (error instanceof HerdrCallError && herdrNotStarted(error)) return { opened: false, sent: false, refused: true };
         return await mayHaveStarted();
       }
+    },
+
+    /**
+     * A start whose terminal the Inbox never learned (Herdr never answered its run, or the Inbox closed during it): the
+     * terminal with this launch's label Herdr made since `since`, as after a run's timeout; null when there is none or
+     * Herdr doesn't answer.
+     */
+    async find(launch: string, since: number): Promise<{ terminal: string; own: InboxLaunchHerdrOwn } | null> {
+      const said = await hello();
+      return said === null ? null : await lookUp(launch, since, coreIdOf(said) ?? undefined);
     },
 
     /**

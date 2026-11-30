@@ -5,8 +5,9 @@
  * garbled. Its terminal records carry what the real core's do and the Inbox reads (herdr-core terminals.rs: labels,
  * pid, created_ms, argv), and it can do what makes an address name another terminal later: forget its terminals and
  * count from t1 again under a new core id (`reset`: its state wiped, or the disk on another machine), take a terminal
- * of the person's own (`personRun`), and bring a kept terminal back as a new shell at the same address
- * (`keepAsShell`: its program lost, as after a reboot). No real Herdr is ever reached: the socket lives in a fresh
+ * of the person's own (`personRun`), lose a kept terminal's program and keep it live until it is brought back
+ * (`loseProgram`), and bring it back as a new shell at the same address (`keepAsShell`, as after a reboot). It can also
+ * make a never-answered run's terminal late (`startHung`). No real Herdr is ever reached: the socket lives in a fresh
  * temp folder.
  */
 import { mkdtempSync } from "node:fs";
@@ -62,8 +63,18 @@ export interface FakeHerdr {
   reset(): void;
   /** A terminal of the person's own (their `hc run`): the next address, the labels given (none by default). */
   personRun(labels?: Record<string, string>): FakeHerdrTerminal;
-  /** A kept terminal whose program was lost comes back as a new shell at the same address (a new pid and argv; same labels). */
+  /**
+   * A kept terminal's program is lost (its holder died, or the Mac restarted) and not brought back yet: still live, no
+   * pid, the reason why, the same argv (herdr-core terminals.rs `finish` and `program_lost`).
+   */
+  loseProgram(address: string, reason?: string): void;
+  /**
+   * A kept terminal whose program was lost comes back as a new shell at the same address (a new pid and argv; same
+   * labels). One that was killed stays ended (Herdr: kills are final).
+   */
   keepAsShell(address: string): void;
+  /** Each `terminal.run` that was never answered (`hangOn`) makes its terminal now: Herdr started it late. */
+  startHung(): void;
   stop(): Promise<void>;
 }
 
@@ -72,6 +83,7 @@ export function startFakeHerdr(options: FakeHerdrOptions = {}): Promise<FakeHerd
   const calls: FakeHerdrCall[] = [];
   const terminals: FakeHerdrTerminal[] = [];
   const sockets = new Set<Socket>();
+  const hungRuns: Record<string, unknown>[] = [];
   let core = 1;
   let nextId = 1;
   let nextPid = 4100;
@@ -152,6 +164,7 @@ export function startFakeHerdr(options: FakeHerdrOptions = {}): Promise<FakeHerd
         const message = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
         if (options.mode === "hang" || options.hangOn?.includes(message.method ?? "")) {
           calls.push({ method: message.method ?? "", params: message.params ?? {} });
+          if (message.method === "terminal.run") hungRuns.push(message.params ?? {});
           continue;
         }
         if (options.mode === "garble") {
@@ -192,13 +205,24 @@ export function startFakeHerdr(options: FakeHerdrOptions = {}): Promise<FakeHerd
         personRun(labels = {}) {
           return make({ line: "", cwd: "/work/elsewhere", labels, argv: ["/bin/zsh", "-l"], pid: nextPid++ });
         },
+        loseProgram(address, reason = "holder_lost") {
+          const terminal = terminals.find((each) => each.address === address && each.state === "live");
+          if (!terminal) return;
+          terminal.pid = null;
+          terminal.reason = reason;
+        },
         keepAsShell(address) {
           const terminal = terminals.find((each) => each.address === address);
-          if (!terminal) return;
-          terminal.state = "live";
+          if (!terminal || terminal.state !== "live") return;
           terminal.reason = undefined;
           terminal.pid = nextPid++;
           terminal.argv = ["/bin/zsh", "-l"];
+        },
+        startHung() {
+          for (const params of hungRuns.splice(0)) {
+            const line = String(params.line ?? "");
+            make({ line, cwd: String(params.cwd ?? ""), labels: (params.labels as Record<string, string>) ?? {}, argv: ["sh", "-c", line], pid: nextPid++ });
+          }
         },
         stop: () =>
           new Promise<void>((done) => {

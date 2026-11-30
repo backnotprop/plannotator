@@ -2,7 +2,8 @@
  * Herdr (herdr.dev: Herdr Core, the `hc` runtime, and the Herdr app that shows its terminals as spaces and tabs) as a
  * place new agents start (Settings → Agents' "Start new agents in" Herdr, as Rex is). Only modern Herdr: the old
  * terminal multiplexer (`herdr`, Herdr 1) counts as not on this computer. The Inbox talks to Herdr Core's documented
- * JSON-RPC socket only (`hello`, `terminal.run`, `terminal.get`, `terminal.kill`), never the app's own files.
+ * JSON-RPC socket only (`hello`, `terminal.run`, `terminal.get`, `terminal.kill`, `terminal.list`), never the app's own
+ * files.
  *
  * Every sentence here is Rex's (or Orca's, where Rex has none), with Herdr's name.
  */
