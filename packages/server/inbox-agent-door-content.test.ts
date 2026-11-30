@@ -16,6 +16,7 @@ import { createInboxAgentDoor } from "./inbox-agent-door";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxImageCapture, inboxMessageImageRoute } from "./inbox-message-images";
+import { createInboxScheduled, type InboxScheduled } from "./inbox-scheduled";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const TOKEN = `tok_${"A".repeat(43)}`;
@@ -140,6 +141,56 @@ describe("a cloud agent's files are the bytes it sent", () => {
     const fetched = await w.call("fetch_file", { message_id: person.id, file: "pay.ts" });
     expect(w.error(fetched)).toBeNull();
     expect(Buffer.from(fetched.structuredContent!.data as string, "base64").toString("utf8")).toBe("export const pay = 1;\n");
+  });
+});
+
+/** A world with Routines on and the Inbox's own routine engine; `launchOn` false, so a run that passes every check stops at the launch switch. */
+function routineWorld() {
+  let engine: InboxScheduled | null = null;
+  const w = contentWorld({ scheduledOn: () => true, scheduled: () => engine });
+  engine = createInboxScheduled({
+    store: w.store,
+    launch: { availableFor: () => true, runOfMessage: () => null, startFolder: async (path: string) => path } as never,
+    on: () => true,
+    launchOn: () => false,
+    resolveProject: async (path) => w.store.projectByRoot(path)!,
+    recordAttachments: async () => [],
+    displayFolder: (path) => path,
+  });
+  const approved = async (enabled = true) => {
+    const made = await engine!.create({ name: "Nightly", prompt: "Triage the issues.", agent: "claude-code", folder: { path: w.ledger.root }, enabled: true }, { kind: "person" });
+    if (!enabled) await engine!.setOn(made.record.id, false, { kind: "person" });
+    return made.record.id;
+  };
+  return { ...w, engine: engine!, approved };
+}
+
+describe("a cloud agent's change to a routine the person turned on", () => {
+  test("any change hands it back: off, the person's line says so, and run and on are refused until the person turns it on", async () => {
+    for (const change of [{ prompt: "Something else." }, { schedule: { cron: "0 * * * *" } }, { model: "other" }, { effort: "high" }, { name: "Renamed" }, { attachments: [] as string[] }]) {
+      const w = routineWorld();
+      const id = await w.approved();
+      if ("attachments" in change) w.store.putScheduledThread({ ...w.store.scheduledThread(id)!, attachments: ["/kept.md"] });
+      expect(w.error(await w.call("routine", { op: "update", id, ...change }))).toBeNull();
+      const after = w.store.scheduledThread(id)!;
+      expect([Object.keys(change)[0], after.enabled, after.approved_at]).toEqual([Object.keys(change)[0]!, false, null]);
+      expect(w.store.listRows({}).some((row) => w.store.thread(row.thread_id)!.messages.some((m) => m.body.includes("It is off until you turn it on again.")))).toBe(true);
+      expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("routine_not_approved:");
+      expect(w.error(await w.call("routine", { op: "on", id }))).toStartWith("routine_not_approved:");
+    }
+  });
+
+  test("it runs only a routine that is on; an agent on this computer is as before", async () => {
+    const w = routineWorld();
+    const off = await w.approved(false);
+    expect(w.error(await w.call("routine", { op: "run", id: off }))).toBe("routine_not_approved: Nightly is off until the person turns it on in Routines in the Inbox. Nothing was run.");
+    // Past every check of its own, a local agent's run stops only at the launch switch (off in this world).
+    expect((await w.localCall("routine", { op: "run", id: off })).content[0]!.text).toStartWith("launch_off:");
+    const on = await w.approved();
+    expect(w.error(await w.call("routine", { op: "run", id: on }))).toStartWith("launch_off:");
+    // A local agent's prompt change keeps it on, as before.
+    expect((await w.localCall("routine", { op: "update", id: on, prompt: "Triage, then label." })).isError ?? false).toBe(false);
+    expect([w.store.scheduledThread(on)!.enabled, w.store.scheduledThread(on)!.approved_at !== null]).toEqual([true, true]);
   });
 });
 

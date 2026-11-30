@@ -98,6 +98,7 @@ export function registerInboxScheduledTool(server: McpServer, context: InboxSche
           session: input.agent_session?.trim() || "",
           name: input.agent_name?.trim() || input.agent_host?.trim() || "Agent",
           thread_id: input.thread_id?.trim() || null,
+          ...(context.noLocalReads ? { cloud: true as const } : {}),
         };
         if (input.op === "list") {
           const rows = scheduled.list();

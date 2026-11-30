@@ -41,7 +41,8 @@ export const INBOX_SCHEDULED_OFF_TEXT =
   "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.";
 
 /** Who asked: the person in the window, or an agent session (and the thread it asked from). */
-export type InboxScheduledBy = { kind: "person" } | { kind: "agent"; host: string; session: string; name: string; thread_id: string | null };
+/** `cloud`: a paired cloud agent (inbox-no-local-reads.ts): any change it makes hands the switch back, and it runs only one that is on. */
+export type InboxScheduledBy = { kind: "person" } | { kind: "agent"; host: string; session: string; name: string; thread_id: string | null; cloud?: true };
 
 /** The fields a create or an update takes, as the routes and the tool read them. */
 export interface InboxScheduledInput {
@@ -544,8 +545,8 @@ export function createInboxScheduled(deps: {
       if (input.schedule !== undefined) fields.schedule = scheduleOf(input.schedule, before.schedule);
       const changed = (Object.keys(fields) as (keyof InboxScheduledThread)[]).filter((key) => JSON.stringify(fields[key] ?? null) !== JSON.stringify(before[key] ?? null));
       if (changed.length === 0) return { record: before, changed: false, told: null };
-      // An agent that changes where it works or which agent runs it hands the switch back to the person.
-      const moved = by.kind === "agent" && (changed.includes("folder") || changed.includes("agent"));
+      // An agent that changes where it works or which agent runs it hands the switch back to the person; a cloud agent's change of anything does.
+      const moved = by.kind === "agent" && (changed.includes("folder") || changed.includes("agent") || by.cloud === true);
       const patch: Partial<InboxScheduledThread> = { ...fields, ...(moved ? { enabled: false, approved_at: null } : {}) };
       // A new schedule counts from now: nothing it would have run before is caught up.
       if (changed.includes("schedule") && before.enabled) patch.handled_through = iso();
@@ -576,6 +577,7 @@ export function createInboxScheduled(deps: {
     async runNow(id: string, by: InboxScheduledBy): Promise<{ message: InboxMessage; told: string | null }> {
       const record = found(id);
       if (by.kind === "agent" && !record.approved_at) throw new InboxError("routine_not_approved", `The person turns ${record.name} on the first time, in the Inbox. Nothing was run.`);
+      if (by.kind === "agent" && by.cloud && !record.enabled) throw new InboxError("routine_not_approved", `${record.name} is off until the person turns it on in Routines in the Inbox. Nothing was run.`);
       if (runningOf(record)) throw new InboxError("routine_running", `${record.name} is running now.`);
       if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
       const message = await startRun(id, { due_at: iso(), late: false, missed_before: 0, by: by.kind });
