@@ -456,7 +456,7 @@ import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
-import { claimOldClaudeCode, oldClaudeCodeField } from "./inbox-old-claude-code";
+import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./inbox-old-claude-code";
 import { answerInboxCapabilities, capabilitiesFrame, capabilitiesWire, checkInboxCapabilities, inboxCapabilities, namesInboxCapability, routeInboxCapabilities, startInboxCapabilities, stopInboxCapabilities } from "./inbox-capability";
 import {
   agentSpec,
@@ -706,6 +706,8 @@ export interface InboxServerOptions {
    * `CODE_REVIEW_OFFER_SHOWN`), so either state can be tested whichever way the release has it. Absent: the entry decides.
    */
   codeReviewOffer?: boolean;
+  /** Tests: when this Inbox counts as started (`Date.now()` ms; the "Update Claude Code" dialog's start grace). Absent: now. */
+  startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
   branchReviews?: boolean;
   /** System, decided here instead of config.json `inboxSystem` (tests). Absent: config.json decides on every request. Shown only while Code review is on. */
@@ -1259,6 +1261,7 @@ export function inboxUsedBefore(dataDir: string): boolean {
 /** Start the Inbox server and write the registry. */
 export async function startInboxServer(options: InboxServerOptions = {}): Promise<InboxServer> {
   assertTestHome();
+  const startedAtMs = options.startedAtMs ?? Date.now();
   const dataDir = options.dataDir ?? getPlannotatorDataDir();
   const version = options.version ?? "dev";
   // Read before the store, the update state and the registry are written below.
@@ -2820,8 +2823,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
       }),
       t3: await t3SettingsStatus(agentEnvironment, t3Local, t3Wake),
-      // The one-time "Update Claude Code" dialog (inbox-old-claude-code.ts): due while this read found it too old, never shown.
-      old_claude_code: oldClaudeCodeField(options, agents.find((row) => row.id === "claude-code")?.reach.state, loadConfig().inboxReveals?.old_claude_code),
+      // The one-time "Update Claude Code" dialog (inbox-old-claude-code.ts): due while this read found it too old, never
+      // shown, past the start grace. The route leaves it out for a window on another device (`oldClaudeCodeHere`).
+      ...oldClaudeCodeFields(options, agents.find((row) => row.id === "claude-code")?.reach.state, loadConfig().inboxReveals?.old_claude_code, Date.now() - startedAtMs),
     };
   };
 
@@ -7779,13 +7783,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // The agents on this computer: paths in the person's home, and writes to their real agent files.
       if (path === "/api/inbox/agents" || path.startsWith("/api/inbox/agents/")) {
-        // The person's own agent files.
-        if (path === "/api/inbox/agents" && req.method === "GET") return json(await agentsModel());
+        // The person's own agent files. The "Update Claude Code" dialog is about this computer's `claude` and names no
+        // computer: a window on another device (the tailnet, a phone's door) is never told about it.
+        const agentsJson = <T extends Parameters<typeof oldClaudeCodeHere>[0]>(model: T) => json(oldClaudeCodeHere(model, thisComputersWindow(req, via)));
+        if (path === "/api/inbox/agents" && req.method === "GET") return agentsJson(await agentsModel());
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        if (path === "/api/inbox/agents") return json(await saveAgent(body));
-        if (path === "/api/inbox/agents/notes") return json(await answerNotes(body));
+        if (path === "/api/inbox/agents") return agentsJson(await saveAgent(body));
+        if (path === "/api/inbox/agents/notes") return agentsJson(await answerNotes(body));
         if (path === "/api/inbox/agents/seen") {
           // The window's line said the last run's news and the notes written by themselves: only what it showed
           // (`report_at`: the report's time, null for none; `notes`), so news that came after its read is said next
@@ -7798,7 +7804,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             writeInboxAgents(dataDir, { ...file, last_report: { ...report, seen: true } });
           }
           markAutoNotesSaid(shown.notes);
-          return json(await agentsModel());
+          return agentsJson(await agentsModel());
         }
         return json({ error: "Not found", code: "not_found" }, 404);
       }
@@ -8191,15 +8197,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // The "Update Claude Code" dialog: an alert outside the line, with no gap before it; shown once, only while
         // Claude Code is too old for the mod now (inbox-old-claude-code.ts). Its stamp starts the gap for what follows.
+        // Only this computer's own window may spend it: a window on another device is never shown it.
         if (id === "old_claude_code") {
-          const show = await claimOldClaudeCode(
-            {
-              read: agentReadOptions,
-              load: () => loadConfig().inboxReveals?.old_claude_code,
-              save: (saved) => saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, old_claude_code: saved } }),
-            },
-            key ?? null,
-          );
+          const show =
+            thisComputersWindow(req, via) &&
+            (await claimOldClaudeCode(
+              {
+                read: agentReadOptions,
+                load: () => loadConfig().inboxReveals?.old_claude_code,
+                save: (saved) => saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, old_claude_code: saved } }),
+                upMs: () => Date.now() - startedAtMs,
+              },
+              key ?? null,
+            ));
           return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The message rail tip: outside the line, its own stamp only (packages/shared/inbox/ticks-tip.ts).

@@ -4,6 +4,7 @@
  * components/OldClaudeCodeDialog.tsx, the page's gate in oldClaudeCodeAlert.tsx).
  */
 import { CLAUDE_CODE_MOD_MIN_VERSION } from '@plannotator/core/inbox-types';
+import { soonMayClaim } from './reveal';
 
 export const OLD_CLAUDE_CODE_WORDS = {
   title: 'Update Claude Code to use the Inbox',
@@ -19,17 +20,22 @@ export function oldClaudeCodeLine(claudeVersion: string, plannotatorVersion: str
   return `Claude Code ${claudeVersion} is too old for ${ours}, so its sessions can't reach the Inbox. ${CLAUDE_CODE_MOD_MIN_VERSION} or newer works.`;
 }
 
-/** What the page knows at one render. */
+/** What the page knows at the moment it would claim. */
 export interface OldClaudeCodeMoment {
-  /** The agents read's `old_claude_code`: the version while the Inbox has it due, else null (or absent from an older Inbox). */
-  due: { version: string } | null | undefined;
   /** The list has loaded on the Inbox page, past the first-run screen and the tour, with no update under way. */
   ready: boolean;
   /** Another dialog, a modal panel, a reply being typed, a question waiting in the open thread (App's `oneTimeHeldBack`). */
   heldBack: boolean;
+  /** How long this page has been loaded (ms). */
+  pageAge: number;
 }
 
-/** The page may claim the dialog now. No 40-minute gap: it is an alert, not a tip. */
+/**
+ * The page may claim the dialog now, so it can open at once: ready, nothing over the page, and the "soon" gate of the
+ * tab icon and themes dialogs (reveal.ts `soonMayClaim`: the page 15 s old and the tab visible), so a background tab
+ * never spends it. No 40-minute gap: it is an alert, not a tip.
+ */
 export function oldClaudeCodeMayClaim(moment: OldClaudeCodeMoment): boolean {
-  return !!moment.due?.version && moment.ready && !moment.heldBack;
+  // `ready` already says the list is up past the first-run screen.
+  return moment.ready && !moment.heldBack && soonMayClaim({ listLoaded: true, firstRun: false }, moment.pageAge);
 }

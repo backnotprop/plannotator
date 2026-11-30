@@ -736,7 +736,10 @@ by the next pass that finds it new enough: a later start, or a connecting run
 `packages/core/inbox-types.ts` is the one copy of the floor in code; see
 `/api/inbox/agents` in `server-and-storage.md`. The same signal opens the
 Inbox window's one-time "Update Claude Code to use the Inbox" dialog, once
-ever per computer ("The \"Update Claude Code\" alert" in `inbox-window.md`).
+ever per computer, but only after the Inbox has run 3 minutes with no Claude
+Code poll (longer than the bridge's 60 s backoff cap, `BRIDGE_RETRY_MS.max`, so
+sessions reconnecting after an update or restart count) ("The \"Update Claude
+Code\" alert" in `inbox-window.md`).
 Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.

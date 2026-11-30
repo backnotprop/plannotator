@@ -3446,9 +3446,12 @@ export interface InboxAgentsModel {
   /**
    * The one-time "Update Claude Code to use the Inbox" dialog (packages/shared/inbox/old-claude-code.ts): the version
    * of the `claude` this read found too old for Plannotator's mod (Claude Code's `reach.state` "not_connected"), while
-   * the dialog was never shown on this computer; else null. Absent from an older Inbox.
+   * the dialog was never shown on this computer and the Inbox has run its start grace (OLD_CLAUDE_CODE_GRACE_MS); else
+   * null, and always null for a window on another device. Absent from an older Inbox.
    */
   old_claude_code?: { version: string } | null;
+  /** While only the start grace keeps `old_claude_code` null: the ms until it ends (the page reads the agents again then); else null. */
+  old_claude_code_in_ms?: number | null;
 }
 
 /** The hosts that connect through Plannotator's own plugin or extension. */

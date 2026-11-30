@@ -7,11 +7,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { OldClaudeCodeSaved } from "@plannotator/shared/inbox/old-claude-code";
+import { OLD_CLAUDE_CODE_GRACE_MS, type OldClaudeCodeSaved } from "@plannotator/shared/inbox/old-claude-code";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor, inboxAgentReach, type ConnectOptions } from "./inbox-agents";
 import { claudeCodeFloorRead } from "./inbox-claude-code-floor";
-import { claimOldClaudeCode, oldClaudeCodeField, type OldClaudeCodeStore } from "./inbox-old-claude-code";
+import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere, type OldClaudeCodeStore } from "./inbox-old-claude-code";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 
@@ -19,8 +19,11 @@ let fake: FakeAgents;
 let dataDir: string;
 let savedDataDir: string | undefined;
 let polled = false;
+/** How long the Inbox has been up: past its start grace unless a case says otherwise. */
+let upMs = OLD_CLAUDE_CODE_GRACE_MS;
 
 beforeEach(() => {
+  upMs = OLD_CLAUDE_CODE_GRACE_MS;
   fake = createFakeAgents("plannotator-old-claude-code-");
   dataDir = join(fake.root, "data");
   mkdirSync(dataDir, { recursive: true });
@@ -65,14 +68,17 @@ function store(start?: OldClaudeCodeSaved): OldClaudeCodeStore & { saved: OldCla
       s.writes++;
       s.saved = next;
     },
+    upMs: () => upMs,
   };
   return s;
 }
-/** What `GET /api/inbox/agents` says now. */
-async function field(saved: OldClaudeCodeSaved | undefined) {
+/** What `GET /api/inbox/agents` says now, both fields. */
+async function fields(saved: OldClaudeCodeSaved | undefined) {
   const r = await read();
-  return oldClaudeCodeField(r, (await inboxAgentReach("claude-code", r)).state, saved);
+  return oldClaudeCodeFields(r, (await inboxAgentReach("claude-code", r)).state, saved, upMs);
 }
+/** `old_claude_code` now. */
+const field = async (saved: OldClaudeCodeSaved | undefined) => (await fields(saved)).old_claude_code;
 
 test("too old and never shown: due with the version found, and one claim gets it, ever", async () => {
   pluginOn();
@@ -90,6 +96,52 @@ test("too old and never shown: due with the version found, and one claim gets it
   expect(s.writes).toBe(1);
   // And the agents read no longer says due.
   expect(await field(s.saved)).toBeNull();
+});
+
+test("right after a start (an update, a restart): not due and not claimable inside the grace; the read says when it ends", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)");
+  const s = store();
+  // 0.3 s after the restarted Inbox answers: the running sessions are still in their reconnect backoff.
+  upMs = 300;
+  expect(await fields(s.saved)).toEqual({ old_claude_code: null, old_claude_code_in_ms: OLD_CLAUDE_CODE_GRACE_MS - 300 });
+  expect(await claimOldClaudeCode(s, "window-one-key")).toBe(false);
+  expect(s.writes).toBe(0);
+  upMs = OLD_CLAUDE_CODE_GRACE_MS - 1;
+  expect(await fields(s.saved)).toEqual({ old_claude_code: null, old_claude_code_in_ms: 1 });
+  expect(await claimOldClaudeCode(s, "window-one-key")).toBe(false);
+  // The grace over with no Claude Code poll: due, no hint, and the claim gets it.
+  upMs = OLD_CLAUDE_CODE_GRACE_MS;
+  expect(await fields(s.saved)).toEqual({ old_claude_code: { version: "2.1.300" }, old_claude_code_in_ms: null });
+  expect(await claimOldClaudeCode(s, "window-one-key")).toBe(true);
+});
+
+test("a session polls inside the grace: no hint, never due after it", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)");
+  upMs = 30_000;
+  polled = true;
+  expect(await fields(undefined)).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
+  upMs = OLD_CLAUDE_CODE_GRACE_MS * 2;
+  expect(await fields(undefined)).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
+});
+
+test("no signal, or already shown: no hint inside the grace either (the page reads nothing more)", async () => {
+  pluginOn();
+  upMs = 1_000;
+  claudeAnswers("2.1.326 (Claude Code)");
+  expect(await fields(undefined)).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
+  claudeAnswers("2.1.300 (Claude Code)");
+  expect(await fields({ shownAt: "2026-11-30T10:00:00.000Z", key: "k", version: "2.1.300" })).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
+});
+
+test("a window on another device: the agents answer carries neither field; this computer's keeps them", () => {
+  const model: { agents: never[]; old_claude_code: { version: string } | null; old_claude_code_in_ms: number | null } = { agents: [], old_claude_code: { version: "2.1.300" }, old_claude_code_in_ms: null };
+  expect(oldClaudeCodeHere(model, false)).toEqual({ agents: [], old_claude_code: null, old_claude_code_in_ms: null });
+  expect(oldClaudeCodeHere(model, true)).toBe(model);
+  // An answer with no agents model (an error) is left alone.
+  const failed: { error: string; old_claude_code?: null } = { error: "x" };
+  expect(oldClaudeCodeHere(failed, false)).toEqual({ error: "x" });
 });
 
 test("two windows claiming at once: only one is shown it", async () => {
