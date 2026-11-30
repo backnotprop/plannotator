@@ -53,7 +53,9 @@ export interface InboxBehindDeps {
    * A PR's checks from the thread-PR reader's memory (no forge call): undefined with no read yet, `problem` set after a
    * failed read. Either way the reader has no current answer.
    */
-  pullLive: (key: string) => { checks: BehindPullIn["checks"]; problem?: unknown } | null | undefined;
+  pullLive: (
+    key: string,
+  ) => { checks: BehindPullIn["checks"]; review?: string | null; signals?: { conflict: boolean | null; pushedAt: string | null; changesRequestedAt: string | null } | null; problem?: unknown } | null | undefined;
   isSessionLive: (session: string) => boolean;
   /** The session's connection polls busy now (mid-turn). */
   busy: (session: string) => boolean;
@@ -130,9 +132,24 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       const progress = steps ? inboxStepsProgress(steps.steps) : null;
       const own = (pulls.get(row.thread_id) ?? []).sort((a, b) => a.added_at.localeCompare(b.added_at));
       const pullMoves = own.flatMap((pull) => [ms(pull.added_at), ms(pull.read_at)]).filter((v): v is number => v !== null);
-      // The agent moved: a message, a checklist change, or its last turn ending (a session that worked for hours
-      // without writing here was not idle).
-      const agentMovedAt = Math.max(ms(row.last_agent_at) ?? 0, ms(steps?.updated_at) ?? 0, (owner && deps.idleSince(owner.session)) || 0) || null;
+      const ins = own.map((pull): BehindPullIn => {
+        const read = deps.pullLive(pull.pull);
+        const known = !!read && read.problem === undefined;
+        const facts = known ? (read?.signals ?? null) : null;
+        return {
+          label: behindPullLabel(pull.pull),
+          state: pull.state,
+          known,
+          checks: known ? (read?.checks ?? null) : null,
+          conflict: facts?.conflict ?? null,
+          pushedAt: ms(facts?.pushedAt),
+          // Counts only while the review still asks for changes (a later approval clears it).
+          changesRequestedAt: known && read?.review === "changes_requested" ? ms(facts?.changesRequestedAt) : null,
+        };
+      });
+      // The agent moved: a message, a checklist change, its last turn ending (a session that worked for hours
+      // without writing here was not idle), or a push to one of the thread's PRs.
+      const agentMovedAt = Math.max(ms(row.last_agent_at) ?? 0, ms(steps?.updated_at) ?? 0, (owner && deps.idleSince(owner.session)) || 0, ...ins.map((p) => p.pushedAt ?? 0)) || null;
       const movedAt = Math.max(ms(row.last_at) ?? 0, agentMovedAt ?? 0, ...pullMoves, ms(row.created_at) ?? 0);
       const snoozeUntil = ms(row.snoozed?.until);
       const live = owner ? reach(owner.session) !== null : false;
@@ -151,11 +168,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         agentMovedAt,
         movedAt,
         steps: progress ? { done: progress.done, total: progress.total } : null,
-        pulls: own.map((pull) => {
-          const read = deps.pullLive(pull.pull);
-          const known = !!read && read.problem === undefined;
-          return { label: behindPullLabel(pull.pull), state: pull.state, known, checks: known ? (read?.checks ?? null) : null };
-        }),
+        pulls: ins,
         nudges: nudges.get(row.thread_id) ?? [],
       };
     });

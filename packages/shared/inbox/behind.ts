@@ -4,10 +4,10 @@
  * the person can do about it (Nudge its live agent, or Resume a session that ended).
  *
  * What counts (the owner's marked-up list):
- * - a pull request is stuck: a draft or open PR whose checks fail, or with no movement for a day. Only on what the
- *   thread-PR reader knows now: a PR it has no current answer for (no read yet, a failed read) is never stuck.
- *   "Changes requested" is no reason: GitHub keeps it until the reviewer looks again, and the reader cannot tell
- *   whether the agent pushed since (the quiet-a-day rule still catches a PR nobody touched);
+ * - a pull request is stuck: a draft or open PR whose checks fail, that has a conflict, whose review asks for changes
+ *   with no push since that request, or with no push for a day (green and unmerged, or not). Only on what the
+ *   thread-PR reader knows now: a PR it has no current answer for (no read yet, a failed read) is never stuck, and a
+ *   fact the forge did not give (GitLab and Bitbucket give no push time, conflict or review time) is no reason;
  * - the checklist is unfinished ("two out of seven") and the agent has been idle on it for 2 hours (the Checklist
  *   switch off: no checklist is read at all);
  * - nothing has moved for a day while work is plainly unfinished (covered by the two above: an open PR or an
@@ -43,6 +43,12 @@ export interface BehindPullIn {
   /** The reader has a current answer for this PR (read, not failed). Without one its checks may be running. */
   known: boolean;
   checks: "passing" | "failing" | "running" | null;
+  /** From the reader's current answer (GitHub only); null when not known. Unknown never lists. */
+  conflict?: boolean | null;
+  /** The head commit's time, ms: the last push. */
+  pushedAt?: number | null;
+  /** The review asks for changes now (`reviewDecision`), and when that latest request was made, ms; null otherwise. */
+  changesRequestedAt?: number | null;
 }
 
 /** One thread as the rule reads it. Times are ms on the server's clock. */
@@ -72,7 +78,8 @@ export interface BehindThreadIn {
 }
 
 export type BehindSignal =
-  | { kind: "pr"; state: "open" | "draft"; label: string; why: "failing" | "quiet" }
+  /** `quiet`: no push for a day; `green`: checks pass, unmerged, no push for a day; `changes`: changes requested, no push since. */
+  | { kind: "pr"; state: "open" | "draft"; label: string; why: "failing" | "conflict" | "changes" | "green" | "quiet" }
   | { kind: "steps"; done: number; total: number }
   /** `state`: the shown PR's own (merged, or closed unmerged), null with no PR. */
   | { kind: "done"; label: string | null; state: "merged" | "closed" | null; done: number; total: number };
@@ -115,6 +122,8 @@ const days = (ms: number) => {
 export function behindReason(signal: BehindSignal, quietMs: number): string {
   if (signal.kind === "pr") {
     if (signal.why === "failing") return `the checks on PR ${signal.label} are failing`;
+    if (signal.why === "conflict") return `PR ${signal.label} has a conflict`;
+    if (signal.why === "changes") return `changes were requested on PR ${signal.label}`;
     return `PR ${signal.label} has not moved for ${days(quietMs)}`;
   }
   if (signal.kind === "steps") return `its checklist is at ${signal.done} of ${signal.total}`;
@@ -128,24 +137,49 @@ export function behindNudgeText(reason: string): string {
 
 const inPlay = (pull: BehindPullIn) => pull.state === "open" || pull.state === "draft";
 
-/** The one signal that makes the thread behind, or null when nothing does. PRs lead, then the checklist, then done-not-closed. */
-function signalOf(t: BehindThreadIn, now: number): BehindSignal | null {
+/** A PR's facts as the card names them: a conflict, changes requested with no push since, no push for a day (green or not). */
+function pullWhy(pull: BehindPullIn, now: number): Extract<BehindSignal, { kind: "pr" }>["why"] | null {
+  if (pull.checks === "failing") return "failing";
+  if (pull.conflict === true) return "conflict";
+  const pushedAt = pull.pushedAt ?? null;
+  // Unknown push time: neither "changes requested" (was it answered?) nor "no push for a day" can be told.
+  if (pushedAt === null) return null;
+  if (pull.changesRequestedAt != null && pushedAt < pull.changesRequestedAt) return "changes";
+  if (now - pushedAt >= BEHIND_QUIET_MS) return pull.checks === "passing" ? "green" : "quiet";
+  return null;
+}
+
+/** Each reason in the order it leads: checks failed, a conflict, changes requested, then quiet (green first). */
+const PULL_WHY_ORDER = ["failing", "conflict", "changes", "green", "quiet"] as const;
+
+/**
+ * The one signal that makes the thread behind and when that began (what the age counts from), or null when nothing
+ * does. PRs lead, then the checklist, then done-not-closed.
+ */
+function signalOf(t: BehindThreadIn, now: number): { signal: BehindSignal; since: number } | null {
   const quiet = now - t.movedAt;
   const agentQuiet = now - (t.agentMovedAt ?? t.movedAt);
   // `behindNever` already left out a thread with an open PR the reader does not know: every one here is known.
-  for (const pull of t.pulls) {
-    if (inPlay(pull) && pull.checks === "failing") return { kind: "pr", state: pull.state as "open" | "draft", label: pull.label, why: "failing" };
+  const stuck = t.pulls.flatMap((pull) => {
+    const why = inPlay(pull) ? pullWhy(pull, now) : null;
+    return why ? [{ pull, why }] : [];
+  });
+  stuck.sort((a, b) => PULL_WHY_ORDER.indexOf(a.why) - PULL_WHY_ORDER.indexOf(b.why));
+  const lead = stuck[0];
+  if (lead) {
+    const signal: BehindSignal = { kind: "pr", state: lead.pull.state as "open" | "draft", label: lead.pull.label, why: lead.why };
+    // A quiet PR counts from its last push; the others from the thread's last movement.
+    const since = (lead.why === "quiet" || lead.why === "green") && lead.pull.pushedAt != null ? lead.pull.pushedAt : t.movedAt;
+    return { signal, since };
   }
-  const quietPull = t.pulls.find(inPlay);
-  if (quietPull && quiet >= BEHIND_QUIET_MS) return { kind: "pr", state: quietPull.state as "open" | "draft", label: quietPull.label, why: "quiet" };
   const steps = t.steps && t.steps.total > 0 ? t.steps : null;
-  if (steps && steps.done < steps.total && agentQuiet >= BEHIND_IDLE_MS) return { kind: "steps", done: steps.done, total: steps.total };
+  if (steps && steps.done < steps.total && agentQuiet >= BEHIND_IDLE_MS) return { signal: { kind: "steps", done: steps.done, total: steps.total }, since: t.agentMovedAt ?? t.movedAt };
   const pullsDone = t.pulls.length > 0 && t.pulls.every((pull) => pull.state === "merged" || pull.state === "closed");
   const stepsDone = steps ? steps.done >= steps.total : true;
   if ((pullsDone || steps) && (t.pulls.length === 0 || pullsDone) && stepsDone && quiet >= BEHIND_QUIET_MS) {
     const shown = t.pulls.find((pull) => pull.state === "merged") ?? t.pulls[0] ?? null;
     const state = shown ? (shown.state as "merged" | "closed") : null;
-    return { kind: "done", label: shown?.label ?? null, state, done: steps?.done ?? 0, total: steps?.total ?? 0 };
+    return { signal: { kind: "done", label: shown?.label ?? null, state, done: steps?.done ?? 0, total: steps?.total ?? 0 }, since: t.movedAt };
   }
   return null;
 }
@@ -166,9 +200,10 @@ export function behindNever(t: BehindThreadIn, now: number): boolean {
 /** One thread's verdict, or null when it has not fallen behind. */
 export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
   if (behindNever(t, now)) return null;
-  const signal = signalOf(t, now);
-  if (!signal) return null;
-  const quietMs = Math.max(0, now - (signal.kind === "steps" ? (t.agentMovedAt ?? t.movedAt) : t.movedAt));
+  const found = signalOf(t, now);
+  if (!found) return null;
+  const { signal } = found;
+  const quietMs = Math.max(0, now - found.since);
   const since = Math.max(t.movedAt, t.agentMovedAt ?? 0);
   const after = t.nudges.filter((at) => at > since);
   const last = after.length > 0 ? after[after.length - 1]! : null;

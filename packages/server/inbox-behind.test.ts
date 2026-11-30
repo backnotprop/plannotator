@@ -26,7 +26,8 @@ function row(n: number, over: Partial<InboxListRow> = {}): InboxListRow {
   } as unknown as InboxListRow;
 }
 
-type Read = { checks: "passing" | "failing" | "running" | null; problem?: unknown } | undefined;
+type Signals = { conflict: boolean | null; pushedAt: string | null; changesRequestedAt: string | null };
+type Read = { checks: "passing" | "failing" | "running" | null; review?: string | null; signals?: Signals | null; problem?: unknown } | undefined;
 
 function world(rows: InboxListRow[], opts: { pulls?: InboxThreadPull[]; steps?: InboxSteps[]; ended?: Set<string>; resumes?: boolean; stepsOn?: boolean; busy?: Set<string>; idle?: number; read?: Read; notes?: InboxMessage[] } = {}) {
   const notes: InboxMessage[] = opts.notes ?? [];
@@ -46,8 +47,8 @@ function world(rows: InboxListRow[], opts: { pulls?: InboxThreadPull[]; steps?: 
     rows: () => rows,
     stepsWaiting: () => false,
     stepsOn: () => opts.stepsOn ?? true,
-    // The reader has a current answer by default: no checks reported.
-    pullLive: () => ("read" in opts ? opts.read : { checks: null }),
+    // The reader has a current answer by default: no checks reported, mergeable, last pushed when the agent last wrote.
+    pullLive: () => ("read" in opts ? opts.read : { checks: null, review: null, signals: { conflict: false, pushedAt: ago(100), changesRequestedAt: null } }),
     isSessionLive: () => true,
     busy: (session) => opts.busy?.has(session) ?? false,
     idleSince: () => opts.idle ?? null,
@@ -114,6 +115,21 @@ describe("the list", () => {
       const { behind } = world([row(1)], { pulls: [pull(id(1), "open")], read });
       expect(behind.answer().rows).toEqual([]);
     }
+  });
+
+  test("a push counts as the agent moving: pushed an hour ago, a quiet checklist is not listed", () => {
+    const read: Read = { checks: null, review: null, signals: { conflict: false, pushedAt: ago(1), changesRequestedAt: null } };
+    expect(world([row(1)], { pulls: [pull(id(1), "draft")], steps: [steps(id(1), 2, 7)], read }).behind.answer().rows).toEqual([]);
+  });
+
+  test("the reader's facts reach the rule: a conflict, and changes requested only while the review still asks", () => {
+    const conflict: Read = { checks: null, review: null, signals: { conflict: true, pushedAt: ago(5), changesRequestedAt: null } };
+    expect(world([row(1, { last_agent_at: ago(5) })], { pulls: [pull(id(1), "open")], read: conflict }).behind.answer().rows[0]?.reason).toContain("conflict");
+    const asks: Read = { checks: null, review: "changes_requested", signals: { conflict: false, pushedAt: ago(10), changesRequestedAt: ago(6) } };
+    expect(world([row(1, { last_agent_at: ago(5) })], { pulls: [pull(id(1), "open")], read: asks }).behind.answer().rows[0]?.signal).toMatchObject({ why: "changes" });
+    // Approved since: the old request is no reason.
+    const approved: Read = { ...asks, review: "approved" };
+    expect(world([row(1, { last_agent_at: ago(5) })], { pulls: [pull(id(1), "open")], read: approved }).behind.answer().rows).toEqual([]);
   });
 
   test("with the Checklist switch off, no checklist is a reason", () => {

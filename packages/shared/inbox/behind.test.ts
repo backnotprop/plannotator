@@ -7,7 +7,13 @@ import { BEHIND_DAY, BEHIND_HOUR, behindAge, behindCount, behindList, behindNudg
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const h = (n: number) => NOW - n * BEHIND_HOUR;
 
+/** A made-up thread. A PR given no `pushedAt` was last pushed when the thread last moved; `pushedAt: null` is not known. */
 function thread(over: Partial<BehindThreadIn> = {}): BehindThreadIn {
+  const t = threadOf(over);
+  return { ...t, pulls: t.pulls.map((pull) => (pull.pushedAt === undefined ? { ...pull, pushedAt: t.movedAt } : pull)) };
+}
+
+function threadOf(over: Partial<BehindThreadIn>): BehindThreadIn {
   return {
     id: "msg_harbor",
     name: "Harbor deploy window",
@@ -60,6 +66,34 @@ describe("what counts as fallen behind", () => {
     expect(behindOf(thread({ pulls: [draft()], steps: { done: 2, total: 7 }, movedAt: h(50), agentMovedAt: h(50) }), NOW)?.signal.kind).toBe("pr");
   });
 
+  // "How this decides": each part of the PR sentence, on what the reader knows.
+  const open = (over: Partial<BehindThreadIn["pulls"][number]>) => draft({ state: "open", label: "#57", ...over });
+  test("a conflict, agent idle 3 hours", () => {
+    const v = behindOf(thread({ pulls: [open({ conflict: true, pushedAt: h(3) })], movedAt: h(3), agentMovedAt: h(3) }), NOW);
+    expect(v?.signal).toEqual({ kind: "pr", state: "open", label: "#57", why: "conflict" });
+    expect(v?.reason).toContain("#57");
+    expect(v?.reason).toContain("conflict");
+  });
+  test("changes requested with no push since", () => {
+    const v = behindOf(thread({ pulls: [open({ changesRequestedAt: h(5), pushedAt: h(10) })], movedAt: h(4), agentMovedAt: h(4) }), NOW);
+    expect(v?.signal).toEqual({ kind: "pr", state: "open", label: "#57", why: "changes" });
+    expect(v?.reason).toContain("#57");
+  });
+  test("changes requested, then pushed: no reason until it sits a day", () => {
+    expect(behindOf(thread({ pulls: [open({ changesRequestedAt: h(10), pushedAt: h(5) })], movedAt: h(5), agentMovedAt: h(5) }), NOW)).toBeNull();
+  });
+  test("green and unmerged for a day: counted from the last push, though the agent wrote since", () => {
+    const v = behindOf(thread({ pulls: [open({ checks: "passing", pushedAt: h(30) })], movedAt: h(3), agentMovedAt: h(3) }), NOW);
+    expect(v?.signal).toEqual({ kind: "pr", state: "open", label: "#57", why: "green" });
+    expect(v?.age).toBe("1d");
+  });
+  test("no push for two days though the thread talked since: its age and words count from the push", () => {
+    const v = behindOf(thread({ pulls: [draft({ pushedAt: h(50) })], movedAt: h(2.5), agentMovedAt: h(3) }), NOW);
+    expect(v?.signal).toEqual({ kind: "pr", state: "draft", label: "#212", why: "quiet" });
+    expect(v?.age).toBe("2d");
+    expect(v?.reason).toContain("2 days");
+  });
+
   test("a merged PR with steps left open is the checklist, not done", () => {
     expect(behindOf(thread({ pulls: [draft({ state: "merged" })], steps: { done: 3, total: 5 }, movedAt: h(30), agentMovedAt: h(30) }), NOW)?.signal).toEqual({ kind: "steps", done: 3, total: 5 });
   });
@@ -86,6 +120,10 @@ describe("never listed", () => {
     { name: "the person wrote last, days ago, on a thread whose work is all running fine", t: thread({ steps: { done: 1, total: 4 }, movedAt: h(48), agentMovedAt: h(60), running: true }) },
     { name: "a PR whose state is not known yet and no checklist", t: thread({ pulls: [draft({ state: "unknown" })], movedAt: h(50), agentMovedAt: h(50) }) },
     // gh signed out since the PR was added: it may be open with checks running, so the checklist rule may not list it.
+    // Unknown stays unknown: no push time (GitLab, Bitbucket), no conflict answer yet.
+    { name: "a PR with no push time known, quiet 4 days", t: thread({ pulls: [draft({ pushedAt: null })], movedAt: h(96), agentMovedAt: h(96) }) },
+    { name: "changes requested with no push time known", t: thread({ pulls: [draft({ pushedAt: null, changesRequestedAt: h(10) })], movedAt: h(5), agentMovedAt: h(5) }) },
+    { name: "a conflict not known yet, pushed 5 hours ago", t: thread({ pulls: [draft({ conflict: null, pushedAt: h(5) })], movedAt: h(5), agentMovedAt: h(5) }) },
     { name: "a PR whose state is unknown beside an unfinished checklist", t: thread({ pulls: [draft({ state: "unknown", known: false })], steps: { done: 2, total: 7 }, movedAt: h(5), agentMovedAt: h(5) }) },
     { name: "a PR whose state is unknown beside a merged one and a done checklist", t: thread({ pulls: [draft({ state: "merged" }), draft({ state: "unknown", label: "#9" })], steps: { done: 3, total: 3 }, movedAt: h(40), agentMovedAt: h(40) }) },
   ];
