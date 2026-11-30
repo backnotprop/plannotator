@@ -723,7 +723,12 @@ below the floor. Anything else (no `claude`, a timeout, a failure, a line
 without ` (Claude Code)`) keeps "Connected". The `--version` answer is asked
 once per read and kept a minute whatever it was, so a `claude` that hangs
 costs one 5 s wait a minute, not one per read; an updated binary is asked at
-once. The automatic note in `CLAUDE.md` follows the same rule: for a Claude
+once. It is asked by every read of the agents (`GET /api/inbox/agents`: each
+window load reads it, Settings → Agents again while open), by each start's
+automatic note pass (not with `PLANNOTATOR_INBOX_NOTES=0`), after a connecting
+run, and when code review only is turned off; an e2e spec whose Inbox
+has the plugin enabled therefore needs `PLANNOTATOR_TEST_SANDBOX` and a PATH
+of its own (`tests/e2e/agent-cli-stubs.ts`). The automatic note in `CLAUDE.md` follows the same rule: for a Claude
 Code judged too old it is not written and not marked asked, so it is written
 by the next pass that finds it new enough: a later start, or a connecting run
 (where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and

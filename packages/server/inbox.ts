@@ -453,7 +453,7 @@ import { createInboxWindows, parseWindowId, parseWindowOrigin, parseWindowPermis
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
-import { claudeCodeFloorRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
+import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
 import { answerInboxCapabilities, capabilitiesFrame, capabilitiesWire, checkInboxCapabilities, inboxCapabilities, namesInboxCapability, routeInboxCapabilities, startInboxCapabilities, stopInboxCapabilities } from "./inbox-capability";
 import {
   agentSpec,
@@ -2723,8 +2723,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     load: () => loadConfig(),
     save: (patch) => saveConfig(patch),
     markAsked: async (agents) => markNotesAsked(agents, await agentReadOptions()),
-    // A Claude Code whose mod polled this Inbox gets its note even when the `claude` found on PATH is old.
-    autoAdd: async (mayWrite) => autoAddInboxNotes(await agentReadOptions(), mayWrite),
+    // A Claude Code whose mod polled this Inbox gets its note even when the `claude` found on PATH is old. Notes off: no `claude` asked.
+    autoAdd: async (mayWrite) => autoAddInboxNotes(await claudeCodeNotesRead({ dataDir, selfCommand, environment: agentEnvironment }, claudeCodeFloorSources), mayWrite),
     stopped: () => connectStop.signal.aborted,
   });
   const autoNotes = (): Promise<void> => agentNotes.auto();

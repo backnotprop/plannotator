@@ -7,7 +7,8 @@
  * answers `--version` with a Claude Code version below the floor. Anything
  * unknown keeps it connected.
  */
-import { claudeCodeModOn, claudeCodeModRefused, type AgentEnvironment, type ConnectOptions } from "./inbox-agents";
+import { agentHomeAllowed, claudeCodeModOn, claudeCodeModRefused, type AgentEnvironment, type ConnectOptions } from "./inbox-agents";
+import { inboxNotesDisabled } from "./inbox-agent-notes";
 
 /** What the server knows: its sessions table and where launch looks for `claude`. */
 export interface ClaudeCodeFloorSources {
@@ -28,6 +29,17 @@ export async function claudeCodeFloorRead<T extends ConnectOptions>(
   const asked = { ...base, claudeCodeSeen: sources.polled("claude-code"), claudeCodeVersionEnvironment: () => sources.versionEnvironment() };
   // Options that already carry an answer keep it (`claudeCodeModRefused` returns it).
   return { ...asked, claudeCodeTooOld: await claudeCodeModRefused(asked) };
+}
+
+/**
+ * The automatic note pass's options (autoAddInboxNotes, at every start): the floor asked only when that pass can
+ * write a note. With notes off (PLANNOTATOR_INBOX_NOTES=0) or an agents' home a test may not touch, it returns
+ * before reading any agent, so `base` goes as it is and the start runs no `claude --version`.
+ */
+export async function claudeCodeNotesRead<T extends ConnectOptions>(base: T, sources: ClaudeCodeFloorSources): Promise<T> {
+  const e = base.environment;
+  if (!agentHomeAllowed(e) || inboxNotesDisabled(e.env)) return base;
+  return claudeCodeFloorRead(base, sources);
 }
 
 /**

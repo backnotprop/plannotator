@@ -16,7 +16,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { CLAUDE_CODE_MOD_OFF_REASON, createAgentEnvironmentFor, inboxAgentReach, type ConnectOptions } from "./inbox-agents";
 import { noteCandidateIds } from "./inbox-agent-notes";
-import { claudeCodeFloorRead, claudeCodeToolGone } from "./inbox-claude-code-floor";
+import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone } from "./inbox-claude-code-floor";
 import { createInboxLiveSessions } from "./inbox-sessions";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
@@ -178,6 +178,18 @@ test("the server's read: a Claude Code session that polled once, long since gone
   expect(after).toMatchObject({ claudeCodeSeen: true, claudeCodeTooOld: null });
   expect(await inboxAgentReach("claude-code", after)).toMatchObject({ kind: "tool", on: true, state: "connected" });
   expect(claudeCodeToolGone(after)).toBe(false);
+  expect(runs()).toBe(1);
+});
+
+test("the start's automatic note pass asks no claude with notes off, and asks it with notes on", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)");
+  const off = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env, PLANNOTATOR_INBOX_NOTES: "0" } });
+  const quiet = await claudeCodeNotesRead(options({ environment: off }), { polled: () => false, versionEnvironment: () => off });
+  expect(quiet.claudeCodeTooOld).toBeUndefined();
+  expect(runs()).toBe(0);
+  const on = await claudeCodeNotesRead(options(), { polled: () => false, versionEnvironment: () => environmentWith() });
+  expect(on.claudeCodeTooOld).toBe("2.1.300");
   expect(runs()).toBe(1);
 });
 
