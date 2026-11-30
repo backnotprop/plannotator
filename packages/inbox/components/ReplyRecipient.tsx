@@ -33,6 +33,7 @@ import { recipientNames } from '../thread/recipientNames';
 import { TagStack } from './TagPicker';
 import { isTextCut, Tip } from './Tip';
 import { markRecipientList } from '../pageMarks';
+import { RecipientRowName } from './RecipientRowName';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
@@ -477,9 +478,7 @@ export function ReplyRecipient({
                     <HostMark host={row.host} agent={row.session} />
                   </span>
                   <span className="ib-rpick-ol">
-                    <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
-                      {nameOf(row)}
-                    </span>
+                    <RecipientRowName name={nameOf(row)} title={!!title} />
                     <span className="ib-rpick-d" dir="auto">
                       {agent && `${agent} · `}
                       {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}
@@ -502,9 +501,7 @@ export function ReplyRecipient({
                 <HostMark host={row.host} agent={row.session} />
               </span>
               <span className="ib-rpick-ol">
-                <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
-                  {nameOf(row)}
-                </span>
+                <RecipientRowName name={nameOf(row)} title={!!title} />
                 <span className="ib-rpick-d" dir="auto">
                   {agent && `${agent} · `}
                   {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}

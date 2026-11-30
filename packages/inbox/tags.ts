@@ -168,7 +168,8 @@ export function tagOptions(model: TaggableModel | null, ownerSession: string | n
 
 /** The rows as ui's mention people: agents, grouped; an older Plannotator's row cannot be picked (`canOpen: false`). */
 export function tagPeople(options: readonly TagOption[]): MentionPerson[] {
-  return options.map((o) => ({ id: o.id, kind: 'agent' as const, label: o.label, detail: o.taggable ? o.detail : TAG_UPDATE_WORDS, group: o.group, canOpen: o.taggable }));
+  // The name the person gave finds the row too (it leads the row); the token stays the label the agent knows.
+  return options.map((o) => ({ id: o.id, kind: 'agent' as const, label: o.label, detail: o.taggable ? o.detail : TAG_UPDATE_WORDS, group: o.group, canOpen: o.taggable, ...(o.name ? { alsoKnownAs: [o.name] } : {}) }));
 }
 
 /**

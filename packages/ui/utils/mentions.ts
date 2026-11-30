@@ -41,6 +41,11 @@ export interface MentionPerson {
    * list, exactly as before.
    */
   readonly group?: string;
+  /**
+   * Other names a query finds this person by (a name the host's person gave
+   * it). Never drawn by the menu and never in the token: `label` stays both.
+   */
+  readonly alsoKnownAs?: readonly string[];
 }
 
 /** The opt-in `@` mention source for `CommentPopover`'s composer. */
@@ -162,6 +167,7 @@ export function mentionMatches(
     if (trigger.query === '') return true;
     return (
       person.label.toLowerCase().includes(trigger.query) ||
+      (person.alsoKnownAs ?? []).some((name) => name.toLowerCase().includes(trigger.query)) ||
       (matchDetail && (person.detail ?? '').toLowerCase().includes(trigger.query))
     );
   });
