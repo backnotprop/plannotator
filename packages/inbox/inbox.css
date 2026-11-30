@@ -3465,6 +3465,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox button.ib-phsubj-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; cursor: pointer; border-radius: 4px; }
 /* Open: the whole title, wrapped, the bar as tall as it needs up to about five lines, then the title scrolls. */
 .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 46px; }
+/* Rename… (thread/ThreadNameField.tsx): the title is the project rename field, in the bar's own height; on a phone
+   its text stays 16 px (the phone rule below) so the phone does not zoom into it. */
+.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; padding-inline: 4px; }
+.pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }

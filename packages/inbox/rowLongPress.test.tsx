@@ -113,8 +113,8 @@ test.skipIf(!hasDom)("a finger held on a row opens the row's own menu with its m
   expect(menu()).toBeNull();
   await wait(260);
   expect(menu()?.getAttribute('data-row-menu')).toBe('a');
-  // The right-click's items, as rowMenuActions gives them for this row.
-  expect(actions()).toEqual(['copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
+  // The right-click's items: "Rename thread…" leading the copies, then what rowMenuActions gives for this row.
+  expect(actions()).toEqual(['rename', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
   expect(look('a')).toBe(true);
   // The finger lifts: no click from it, and a click the browser sends anyway (on the row, or on the item now under
   // the finger) does nothing.

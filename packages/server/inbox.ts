@@ -8434,6 +8434,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json(read);
       }
 
+      // A thread's Rename… (its ⋯ menu and its row's menu): `{ name }` gives it the person's name
+      // (store.renameThread). The same guards as every window write. A linked machine's window and a phone send it
+      // through the door (`threads/:id/name`, mark `thread-name`); never an agent's (no MCP action).
+      const threadNameMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/name$/.exec(path);
+      if (threadNameMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const threadId = threadNameMatch[1]!;
+        if (!isInboxId("msg", threadId)) throw new InboxError("validation_error", "A thread id (msg_).", { field: "thread" });
+        if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
+        return json(store.renameThread(threadId, body.name));
+      }
+
       // Grid's look (inbox-grid-seen.ts): the lines a window showed the person, kept with this Inbox's threads. A
       // linked machine's window sends its look at this Inbox's threads here (rule 8's `set`), a phone through the door.
       if (path === "/api/inbox/grid/seen") {
