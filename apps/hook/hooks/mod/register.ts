@@ -8,9 +8,11 @@
  * run exactly as they do without mods.
  *
  * Loaded from `hooks/hooks.json` ("modules") only where Claude Code runs
- * hooks modules (function hooks, 2.1.287+, CLI). Elsewhere the same plugin's
- * classic command hooks and the `/plannotator-*` skills behave exactly as
- * before. It runs in every session, interactive or not (what it does in each
+ * hooks modules (function hooks, CLI), and loaded from Claude Code 2.1.326:
+ * 2.1.287-2.1.325 refuse it for its `tool.run` hook (#3915). Where no module
+ * runs, the same plugin's classic command hooks and the `/plannotator-*` skills
+ * behave exactly as before (on 2.1.287-2.1.325, after the refusal, that is
+ * expected of the command hooks and not tested). It runs in every session, interactive or not (what it does in each
  * kind of session: `SESSION_KIND_FEATURES` in enabled.ts), and stands down in
  * Plannotator's own Ask AI children and where it finds no shell for its
  * scripts (shell.ts), leaving those classic paths in place.
@@ -1311,12 +1313,11 @@ export function register(on: On) {
     // Opened, the model also gets the Inbox briefing as hidden context (no
     // turn starts; the person sees only the address): people type the command
     // to teach their agent the Inbox. `context` on a hook's own answer is on
-    // the mod's floor engine (checked in the 2.1.287 binary). Known gap: the
-    // command the mod registers itself (`immediate: true`, only where no skill
-    // holds the name) typed while Claude works runs on the mid-turn path,
-    // which shows the text and drops `context` (2.1.287 through 2.1.312): the
-    // person gets the address, the model no briefing. The installer's skill
-    // holds the name, so a queued command takes the normal path.
+    // every engine the mod loads on (checked in the 2.1.287 binary). A former
+    // gap, the mod's own command typed while Claude works dropping `context`
+    // on the mid-turn path, was 2.1.287 through 2.1.312 only, below the mod's
+    // 2.1.326 floor. The installer's skill holds the name, so a queued command
+    // takes the normal path.
     if (!isModCommand(name)) return await instance.openInbox(inboxToolName)
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
@@ -1420,18 +1421,23 @@ export function register(on: On) {
   // launch (early-run.ts); the guard has forgotten the call by now. It asks
   // nothing of `tool.call` or `tool.check` having run: every call of the mod's
   // own tool that reaches here is answered (nothing else serves it), and a
-  // Bash command is taken over by the same rule as at `tool.call`. Registered
-  // through `tool.*`: an engine before 2.1.326 refuses to load a module that
-  // names `tool.run` ("registered "tool.run", which is not an event"), and
-  // there no call ever reaches this hook as `tool.run`. The glob puts the mod
-  // in the chain of every `tool.*` event (the engine picks a module's hooks by
-  // pattern; a matcher only decides whether this hook runs), so where the
-  // guard sends one past the user tier Claude Code reports this hook skipped
-  // (claude-code-mod.md, "Behind Claude Code's guard"). A refusal here is the
-  // guard holding another call with the same words: Claude reads our words
-  // for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at tool.run.
-  on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
-    if (next?.event !== RUN_EVENT) return next(e)
+  // Bash command is taken over by the same rule as at `tool.call`. A refusal
+  // here is the guard holding another call with the same words: Claude reads
+  // our words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
+  // tool.run.
+  //
+  // Registered by name, the only way that hears `tool.run` on every engine
+  // that has it: from 2.1.329 the engine no longer raises it for `tool.*`,
+  // `*` or a negation (#3915). The one hook on the event, so a call is opened
+  // here once. An engine before 2.1.326 has no `tool.run` and refuses this
+  // whole module for naming it. The `/plannotator-*` skills are installed
+  // outside the plugin and stay; the plugin's classic ExitPlanMode hook should
+  // stay too (same hooks.json; not tested on those engines). So the mod needs
+  // Claude Code 2.1.326 or later (claude-code-mod.md, "Version skew").
+  // A string and a function literal: the engine reads the source and takes
+  // nothing else in on(); `$` goes only to functions declared at the top of
+  // this file.
+  on('tool.run', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
     // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
     if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
     if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))

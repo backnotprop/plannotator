@@ -2277,6 +2277,12 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   grid_seen?: { through: number; at: number };
   /**
+   * Grid: the person hid this thread's line (server inbox-grid-hidden.ts), kept on the thread's own machine, so a hide
+   * on a phone or a linked computer hides it everywhere. New messages do not bring it back; only Unhide does. The
+   * thread stays in the Inbox as before. Absent when not hidden, and from an older Inbox.
+   */
+  grid_hidden?: true;
+  /**
    * The thread's checklist as Grid reads it (approval "inbox-agent-grid": "checklist steps may show"): the latest
    * list's steps done and counted (a dropped step not counted), the step in progress, and when a step last changed.
    * Only while that machine's Checklist switch is on; a linked machine's rows carry their own. Absent otherwise.

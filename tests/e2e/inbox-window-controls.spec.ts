@@ -209,10 +209,12 @@ test('unset: nothing moves and nothing drags', async () => {
   expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
   await nothingDrags(page);
 
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
 
   await openRoute(page, world, '', 'collapsed');
-  expect(await contentInset(page, '.ib-lhead')).toBe(22);
+  // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.
+  expect(await contentInset(page, '.ib-lhead')).toBe(13);
   expect(await top(page, '.ib-peek-strip')).toBe(0);
   await nothingDrags(page);
 
