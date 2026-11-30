@@ -220,7 +220,7 @@ export const GATES: Record<string, Gate[]> = {
     },
     {
       key: 'claude_code_mod', title: 'Claude Code mod (engine harness)',
-      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'scripts/test-claude-code-mod.sh'],
+      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'apps/hook-run/**', '.claude-plugin/marketplace.json', 'scripts/test-claude-code-mod.sh'],
     },
   ],
   'browser-smoke.yml': [

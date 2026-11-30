@@ -3,7 +3,7 @@
 /**
  * Ask AI against a REAL Claude Code session, with this script as the Inbox
  * window. The first real agent test of Ask AI (step 3 of the build plan). It
- * needs an interactive Claude Code 2.1.326+ session: `claude -p` runs no mod,
+ * needs an interactive Claude Code 2.1.287+ session: `claude -p` runs no mod,
  * so nothing would ever answer. It logs how long a first question took, and
  * exits 1 when `--expect` is not what happened.
  *

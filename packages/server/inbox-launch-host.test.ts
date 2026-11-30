@@ -531,17 +531,17 @@ describe("a host whose plugin a project's own settings turn on (#3065)", () => {
 
 describe("a host too old for the plugin that carries its messages (held)", () => {
   const tooOld = (host: LaunchHost) => {
-    host.available = async () => ({ ok: false, missing: false, reason: "Fake Agent 2.1.320 is older than 2.1.326", code: "too_old", held: { version: "2.1.320", needs: "2.1.326" } });
+    host.available = async () => ({ ok: false, missing: false, reason: "Fake Agent 2.1.280 is older than 2.1.314", code: "too_old", held: { version: "2.1.280", needs: "2.1.314" } });
   };
 
   test("not among the agents anything starts, its facts in not_ready with this Inbox's release, and a Send is refused", async () => {
     const { project, launch } = setup({ adapt: tooOld, version: "0.29.9" });
     const block = (await launch.composeBlock())!;
     expect(block.agents).toEqual([]);
-    expect(block.not_ready).toContainEqual({ agent: FAKE, name: "Fake Agent", code: "too_old", held: { version: "2.1.320", needs: "2.1.326", plannotator: "0.29.9" } });
+    expect(block.not_ready).toContainEqual({ agent: FAKE, name: "Fake Agent", code: "too_old", held: { version: "2.1.280", needs: "2.1.314", plannotator: "0.29.9" } });
     await expect(launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project })).rejects.toMatchObject({
       code: "agent_unavailable",
-      message: "Fake Agent can't be started here: Fake Agent 2.1.320 is older than 2.1.326. Nothing was sent.",
+      message: "Fake Agent can't be started here: Fake Agent 2.1.280 is older than 2.1.314. Nothing was sent.",
     });
   });
 

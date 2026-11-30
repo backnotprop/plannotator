@@ -7,7 +7,8 @@
  * answers `--version` with a Claude Code version below the floor. Anything
  * unknown keeps it connected.
  */
-import { agentHomeAllowed, claudeCodeModOn, claudeCodeModRefused, type AgentEnvironment, type ConnectOptions } from "./inbox-agents";
+import { agentHomeAllowed, claudeCodeModOn, claudeCodeModRefused, claudeCodePluginEnabled, type AgentEnvironment, type ConnectOptions } from "./inbox-agents";
+import { ensureRunCompanion, runCompanionOptions } from "./claude-run-companion";
 import { inboxNotesDisabled } from "./inbox-agent-notes";
 
 /** What the server knows: its sessions table and where launch looks for `claude`. */
@@ -26,6 +27,10 @@ export async function claudeCodeFloorRead<T extends ConnectOptions>(
   base: T,
   sources: ClaudeCodeFloorSources,
 ): Promise<T & { claudeCodeSeen: boolean; claudeCodeTooOld: string | null }> {
+  // Claude Code's companion plugin, added by itself at most once a day, never awaited (claude-run-companion.ts).
+  if (claudeCodePluginEnabled(base.environment)) {
+    void ensureRunCompanion(runCompanionOptions(base.dataDir, () => sources.versionEnvironment())).catch(() => undefined);
+  }
   const asked = { ...base, claudeCodeSeen: sources.polled("claude-code"), claudeCodeVersionEnvironment: () => sources.versionEnvironment() };
   // Options that already carry an answer keep it (`claudeCodeModRefused` returns it).
   return { ...asked, claudeCodeTooOld: await claudeCodeModRefused(asked) };
