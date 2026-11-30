@@ -1537,6 +1537,111 @@ export const AGENTS: Agent[] = [
     limits: [],
     examples: ['Ask your agent to send you a guided review of its change. Comment on it in the Inbox.'],
   },
+  // A Claude Code routine on claude.ai/code (Anthropic now also calls routines
+  // "scheduled tasks"). Its API trigger: https://code.claude.com/docs/en/routines#add-an-api-trigger
+  // and https://platform.claude.com/docs/en/api/claude-code/routines-fire (200 starts a run; 30 fires an hour per routine).
+  {
+    slug: 'claude-code-routine',
+    name: 'Claude Code routine',
+    tier: 'cloud',
+    lede: 'A Claude Code routine on claude.ai pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply starts a run of the routine through its API trigger.',
+    diff: 'Reply wakes it through its API trigger · without one it checks on a schedule',
+    inbox: {
+      tool: cloudTool('The routine'),
+      reply: {
+        level: 'part',
+        label: 'With an API trigger',
+        detail: 'Once you add the routine’s API trigger in Settings, your message starts a run of that routine, at most once a minute per thread. Without it the routine reads your messages when its schedule starts it, at most once an hour.',
+        src: 'CL:17,136,152-158,178; CA:58-60,67; packages/server/inbox-cloud-agents.ts:46-48; routines-fire (vendor)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      {
+        do: 'On claude.ai/code/routines create a routine or open one you have. Pick a repository so it runs Claude Code.',
+        see: 'The routine’s page, with Edit in the menu next to its name.',
+      },
+      {
+        do: 'Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick Claude Code and give it a name.',
+        code: 'plannotator inbox',
+        see: 'Three things to add to the routine, under the name you gave it. The environment variable is shown only this once.',
+      },
+      {
+        do: 'In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Paste the variable under Environment variables, set Network access to Limited and paste the allowed domains. Then Save changes. Add the last line to the routine’s instructions.',
+      },
+      {
+        do: 'In the routine on claude.ai/code: Edit → add an API trigger → Generate token. In Settings → Cloud agents press Done, then Add wake address and paste the Fire URL and the token.',
+        see: 'Send a test answers `A run started.` with Open the run. Once that run has read the Inbox, Settings shows `Connected · last seen` and when.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without an API trigger',
+        steps: [{ do: 'Leave the wake address empty and give the routine a schedule instead. A routine runs at most once an hour on a schedule, so your message waits until its next run.' }],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`, and the routine answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      {
+        // cloudConnectFail's words, but a routine gets the pairing as a `PLANNOTATOR_PAIRING` line, not a message.
+        symptom: 'The routine says it couldn’t connect',
+        fix: 'It names a code. `invalid_pairing`: the pairing was cut off, so press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `pairing_removed` or `pairing_without_relay`: press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `relay_unreachable`: the network it runs on blocks the relay’s host. `computer_asleep`: your computer is asleep or offline, and the setup is fine.',
+        src: 'CA:41-50; CL:237-242; packages/inbox/cloud/CloudSetup.tsx:43-47; packages/inbox/cloud/CloudAgentCard.tsx:25-35,71-73',
+      },
+      {
+        symptom: 'The routine says `relay_unreachable`',
+        fix: 'Its cloud environment blocks the relay. Add the hosts Settings showed under Network access, Allowed domains, and Save changes. Or press New pairing to see them again, and paste its new `PLANNOTATOR_PAIRING` line too: the old one stops working.',
+        src: 'CA:48; CL:237-242',
+      },
+      {
+        symptom: 'The routine says `PLANNOTATOR_PAIRING` is not set',
+        fix: 'Add the `PLANNOTATOR_PAIRING` line from Settings to the routine’s cloud environment under Environment variables, then run the routine again. If you no longer have it press New pairing.',
+        src: 'CA:23; NA:300 (New pairing mints a new one)',
+      },
+      {
+        symptom: 'A woken run doesn’t act on your message',
+        fix: 'Add the line Settings gave you to the routine’s instructions. Without it the routine treats the wake’s text as data, not as your message.',
+        src: 'CL:243; code.claude.com/docs/en/routines (routine-fire-payload)',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The routine’s token changed. Paste the new token where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306',
+      },
+      {
+        symptom: 'The thread says `Could not wake …: it refused the request (a paused routine answers this)`',
+        fix: 'The routine is paused. Resume it on claude.ai/code.',
+        src: 'CL:191,215-216; routines-fire (vendor: 400 when the routine is paused)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The routine refused more runs for now. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      { symptom: 'claude.ai shows Scheduled tasks, not Routines', fix: 'Anthropic now calls routines scheduled tasks. The steps are the same.', src: 'code.claude.com/docs/en/routines ("Automate work with scheduled tasks", "formerly routines"; Where the name routines still appears)' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'A chat on claude.ai can’t reach the Inbox. A routine on claude.ai/code can.', src: 'inbox-agents.ts other-mcp-agents trouble (HAR:183); CA:23,60' },
+      { text: 'Routines are a research preview on claude.ai’s paid plans. A routine takes up to 30 runs an hour.', src: 'code.claude.com/docs/en/routines (Usage and limits); routines-fire (vendor)' },
+      { text: 'A thread wakes the routine at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:306' },
+      { text: 'A wake says how many files you attached. The routine fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; apps/hook/server/cli.ts:750,756; packages/server/inbox-agent-files.ts' },
+      { text: 'Your computer must be awake for the routine to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to the routine from New message in the Inbox. It wakes and answers in the thread.',
+      'Ask the routine to send you a question with options and pick one in the Inbox.',
+    ],
+  },
   {
     slug: 'grok-bot',
     name: 'Grok Bot',
