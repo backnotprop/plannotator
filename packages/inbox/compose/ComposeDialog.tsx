@@ -106,10 +106,10 @@ import {
 } from './model';
 import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewBoxRequest, type ReviewSummary } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewBoxRequest, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
 import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst } from './ReviewFirst';
-import { reviewNothingToOpen, reviewOpenOf, reviewToIn } from './reviewFirstModel';
+import { reviewNothingToOpen, reviewOpenOf, reviewToIn, reviewWithAgentFor } from './reviewFirstModel';
 import { FolderMissingNote } from './FolderMissingNote';
 import { LaunchTipCard } from './LaunchTipCard';
 import { LAUNCH_TIP_SAID, LAUNCH_TIP_TIMES, launchTipPlace, launchTipPlainOpen, type LaunchTipPlace } from './launchTip';
@@ -406,7 +406,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const block = startPick.machine ? there.reads.get(startPick.machine)?.launch : model?.launch;
     const agent = block?.agents.find((a) => a.agent === startPick.agent);
     // "Another folder…": a folder under that machine's home; the Send names it, and the far side makes it a project.
-    if (agent && startPick.folder && !pulls && (!box || reviewKind === 'local')) {
+    if (agent && startPick.folder && !pulls && !box) {
       return {
         agent: agent.agent,
         name: agent.name,
@@ -422,7 +422,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const project = block?.projects.find((p) => p.id === startPick.projectId && (!onlyProjects || onlyProjects.includes(p.id)));
     return agent && project ? { agent: agent.agent, name: agent.name, project, machine: startPick.machine } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch, reviewKind]);
+  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch]);
   // Add agent: the default start, once the launch block is read, unless the person chose To already.
   const launchPicked = useRef(false);
   useEffect(() => {
@@ -713,10 +713,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
       return;
     }
     const text = textRef.current;
-    if (text) {
-      text.focus();
-      text.setSelectionRange(text.value.length, text.value.length);
-    }
+    // Asked first (no words yet): the choice in force, Local, as the first step's own first stop.
+    if (!text) return void dialog.querySelector<HTMLElement>('[data-review-choice]:checked')?.focus();
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
   }, []);
 
   const requestClose = () => {
@@ -856,7 +856,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         idempotency_key: sendKey.current,
         ...(linkOnly ? { review: { kind: 'link' as const, url: linkOnly.pull.url, title: linkOnly.pull.title, mine: linkOnly.pull.mine, ask: box?.ask === 'picture_it' ? ('picture_it' as const) : body.trim() ? ('custom' as const) : ('guide' as const) } } : {}),
         ...(box && reviewKind === 'walkthrough' ? { review: { kind: 'walkthrough' as const } } : {}),
-        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: reviewWork.branch, base: reviewWork.base, ask: box?.ask === 'picture_it' ? ('picture_it' as const) : body.trim() || reviewWork.comments ? ('custom' as const) : ('guide' as const) } } : {}),
+        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: reviewWork.branch, base: reviewWork.base, ask: localReviewAsk({ ask: box.ask, words: body, feedback: reviewWork.comments?.feedback }) } } : {}),
         uploads: uploadIds,
         ...named,
         // A second review of the same changes is named too: "… (2)" rather than the request's first line.
@@ -1432,8 +1432,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The words, what is wrong with them, and the row with Send.
   const firstOpen = first.asking ? reviewOpenOf(first.folder, reviewChanges, reviewSummary) : null;
   // Asked first: Local's two ways forward in place of the words and Send. Review with an agent puts To in the folder picked.
-  const composer = first.asking ? <ReviewFirstFoot phone={phone} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
-    const to = first.folder ? reviewToIn(composeTargets(projects), launch, first.folder, lastSent) : null;
+  const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
+    const to = first.folder?.kind === 'project' ? reviewToIn(composeTargets(projects), launch, first.folder, lastSent) : null;
     if (to) ('session' in to ? setChosen(to.session) : setStartPick({ ...to, machine: null }));
     first.toAgent();
     requestAnimationFrame(() => textRef.current?.focus());
@@ -1448,7 +1448,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ariaLabel="Message"
             ariaDescribedBy={status ? statusId : undefined}
             destination="your message"
-            placeholder={box ? (reviewKind === 'walkthrough' ? 'What should it walk you through?' : reviewWork.comments ? 'Anything to add to your comments?' : 'A guided review, by default. Add words to curate it your way, or ask for a full review.') : 'Write an idea or a request. It starts a new thread.'}
+            placeholder={box ? (reviewKind === 'walkthrough' ? 'What should it walk you through?' : localReviewAsk({ ask: box.ask, words: '', feedback: reviewWork.comments?.feedback }) === 'comments' ? 'Anything to add to your comments?' : 'A guided review, by default. Add words to curate it your way, or ask for a full review.') : 'Write an idea or a request. It starts a new thread.'}
             // The field is tall and sits in a scrolling body above the footer: the picker opens at the
             // caret, inside the dialog and above its footer, and Escape closes it before the dialog.
             caretMenu={caretMenu}

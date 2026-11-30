@@ -301,6 +301,16 @@ test('a walkthrough says Walkthrough, not a branch, from its start (Writing…) 
   expect(reviewRowLine(row({ review: review({ walkthrough: true }) })).lead).toBe('Walkthrough');
 });
 
+test("the person's own comments sent (`comments`): no Curating anywhere, no New review label; the row says the person answered", () => {
+  // The row as the server gives it (core inboxReviewRows: no review asked for, so With your agents, feedback sent).
+  const started = { kind: 'local', changes: 'last', branch: 'tide-tables', base: 'main', ask: 'comments', host: 'claude-code', project_id: 'prj_h', at: '' };
+  const sent = row({ reviewed: true, move: 'agents', reason: 'feedback_sent', review: null, stacks: [], started } as unknown as Partial<InboxReviewRow>);
+  const view = reviewViewOf(sent, { messages: [{ id: 'm_1' }], subject: null }, { projectName: 'harbor', onWholeThread: () => {}, onOpenStack: () => {} });
+  expect(reviewRowLine(sent).status).toBe('You answered');
+  expect([view.curating, view.asked]).toEqual([null, null]);
+  expect(JSON.stringify([reviewRowLine(sent), view.curating, view.asked, reviewContextLine(sent, 'harbor')])).not.toMatch(/[Cc]urat|Guided review/);
+});
+
 test("the bar's name in Reviews is the row's title: the review's once it landed, none for a PR row or before a review", () => {
   const view = (r: InboxReviewRow) => reviewViewOf(r, { messages: [], subject: 'q', thread_name: 'Webhook delivery' }, { projectName: null, onWholeThread: () => {}, onOpenStack: () => {} });
   const started = { kind: 'local', changes: null, branch: 'retry-jitter', base: 'main', ask: 'guide', host: 'claude-code', project_id: 'p', at: '', name: 'Webhook delivery' };

@@ -155,6 +155,17 @@ const CHANGES_WORDS: Record<InboxReviewChanges, string> = {
   branch: 'the whole branch',
 };
 
+/**
+ * What a local Send asks for, from the same inputs as its message (`localReviewMessage`), so the two never disagree:
+ * Picture it; the person's own comments (`comments`: no review asked for, so nobody is curating); their words (a custom
+ * curation); else a guided review.
+ */
+export function localReviewAsk(input: { ask?: ReviewBoxRequest['ask']; words: string; feedback?: string }): 'picture_it' | 'comments' | 'custom' | 'guide' {
+  if (input.ask === 'picture_it') return 'picture_it';
+  if (input.feedback?.trim()) return 'comments';
+  return input.words.trim() ? 'custom' : 'guide';
+}
+
 /** The hand-off for local changes. The person's words sit with the ask; the second line is what feedback means here. */
 export function localReviewMessage(input: { changes: InboxReviewChanges; project: string | null; branch: string | null; base: string | null; words: string; ask?: ReviewBoxRequest['ask']; feedback?: string }): string {
   const where = input.project ? ` in ${input.project}` : '';
@@ -162,9 +173,9 @@ export function localReviewMessage(input: { changes: InboxReviewChanges; project
   const words = input.words.trim();
   // The person's own comments from the review page come last, as a review's feedback does after its words.
   const feedback = input.feedback?.trim() ?? '';
-  if (input.ask === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.', feedback].filter(Boolean).join('\n\n');
+  if (localReviewAsk(input) === 'picture_it') return [`Please send me a Picture page of ${CHANGES_WORDS[input.changes]}${where}${on}, using /picture-it.`, words, 'If I ask for changes, make them and send me the updated page in this thread.', feedback].filter(Boolean).join('\n\n');
   // The person's own comments are the review: the agent acts on them, and is never asked for a guided review as well.
-  if (feedback) return [`Please work through my comments on ${CHANGES_WORDS[input.changes]}${where}${on}.`, words, feedback].filter(Boolean).join('\n\n');
+  if (localReviewAsk(input) === 'comments') return [`Please work through my comments on ${CHANGES_WORDS[input.changes]}${where}${on}.`, words, feedback].filter(Boolean).join('\n\n');
   return [`Please send me a guided review of ${CHANGES_WORDS[input.changes]}${where}${on}, using /review-curate.`, words, 'If I ask for changes, make them and send me the updated review in this thread.', feedback]
     .filter(Boolean)
     .join('\n\n');

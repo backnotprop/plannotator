@@ -5,8 +5,7 @@
 /* The folder menu opens under the button, as the pull request picker opens under its own. */
 .ib-cp-rvfolder .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: 8px; width: min(480px, calc(100% - 22px)); }
 .ib-cp-foot.ib-cp-rvfirst { gap: 8px; }
-/* A phone: the two buttons share the row, each a full tap target. */
-dialog.ib-cp[data-phone] .ib-cp-foot.ib-cp-rvfirst { gap: 8px; padding: 8px 4px; border-top: 0; }
+/* A phone: the two buttons share the row, each a full tap target (the foot's own phone padding, phoneComposer.css). */
 /* No words to float over the keyboard: the phone's card holds only the two buttons, at the foot of the screen. */
 dialog.ib-cp[data-phone] .ib-cp-pcard:has(> .ib-cp-rvfirst) { flex: 0 0 auto; margin-top: auto; border: 0; background: transparent; box-shadow: none; }
 dialog.ib-cp[data-phone] .ib-cp-rvfirst .ib-sp { display: none; }

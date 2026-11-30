@@ -4,7 +4,11 @@
  *  - Open the diff sending anything, or opening other work than the folder and changes picked;
  *  - Review with an agent putting To on another project's agent (the one last sent to) instead of the folder picked;
  *  - Pull request and Walkthrough changing: they are today's box, with no folder row and no Open the diff;
- *  - a phone's two ways stacked, or Cancel twice (the bar has it).
+ *  - a phone's two ways stacked, or Cancel twice (the bar has it);
+ *  - a folder the Inbox has not seen offered to an agent (its changes are unknown: only Open the diff, which opens it
+ *    whole, as the Reviews +'s "Another folder…" does);
+ *  - focus landing nowhere when the first step opens (its first stop is the choice in force, Local);
+ *  - a box reopened on kept words (today's box, no first step) losing To's move to an agent with changes.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -12,7 +16,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { StartThreadInput } from '../api';
-import { forgetUnsentReview } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview } from './reviewBox';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./ComposeDialog') : {}) as typeof import('./ComposeDialog');
@@ -23,6 +27,8 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: string[] = [];
 let closed = 0;
+// Files changed per project the changes route answers (2 when not named).
+let changed: Record<string, number> = {};
 const live = (session: string) => ({ session, host: 'claude-code', started_at: '2026-11-03T08:00:00.000Z', last_seen_at: '2026-11-03T09:59:00.000Z', busy: false, idle_since: null, last_thread: null });
 const transport = (started: StartThreadInput[]) => ({
   sessions: async () => ({
@@ -43,6 +49,7 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   posts = [];
   closed = 0;
+  changed = {};
   window.localStorage.clear();
   window.history.replaceState(null, '', '/#');
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,7 +58,9 @@ beforeEach(() => {
       posts.push(url.pathname);
       return Response.json({ ok: true });
     }
-    if (url.pathname.endsWith('/reviews/changes')) return Response.json({ git: true, files: 2, additions: 10, deletions: 2, branch: 'tide-tables', base: 'main' });
+    if (url.pathname.endsWith('/reviews/changes')) return Response.json({ git: true, files: changed[url.searchParams.get('project') ?? ''] ?? 2, additions: 10, deletions: 2, branch: 'tide-tables', base: 'main' });
+    // The folder browser's own read ("Another folder…"): any folder typed is there, with nothing under it.
+    if (url.pathname.endsWith('/launch/folders')) return Response.json({ path: url.searchParams.get('path'), exists: true, state: 'folder', folders: [] });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -74,7 +83,7 @@ async function settle() {
   }
 }
 
-function open(started: StartThreadInput[], phone = false) {
+function open(started: StartThreadInput[], phone = false, lastSent: string | null = 'ses_fern') {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -82,7 +91,7 @@ function open(started: StartThreadInput[], phone = false) {
     root.render(
       <SidebarProvider>
         <div className="pn-inbox">
-          <ComposeDialog request={{ review: {} }} phone={phone} current={{ id: 'prj_h', root: '/home/charlie/harbor', name: 'harbor' }} lastSent="ses_fern" home="/home/charlie" transport={transport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => (closed += 1)} />
+          <ComposeDialog request={{ review: {} }} phone={phone} current={{ id: 'prj_h', root: '/home/charlie/harbor', name: 'harbor' }} lastSent={lastSent} home="/home/charlie" transport={transport(started) as never} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => (closed += 1)} />
         </div>
       </SidebarProvider>,
     );
@@ -200,6 +209,51 @@ test.skipIf(!hasDom)("Pull request and Walkthrough are today's box: no folder ro
   await click('[data-review-choice="local"]');
   await settle();
   expect([has('[data-review-open-diff]'), has('[data-compose-send]')]).toEqual([true, false]);
+});
+
+test.skipIf(!hasDom)('the first step opens with focus on its first stop: the choice in force, Local', async () => {
+  open([]);
+  await settle();
+  expect(document.activeElement).toBe(el('[data-review-choice="local"]'));
+});
+
+test.skipIf(!hasDom)('a folder the Inbox has not seen ("Another folder…"): only Open the diff, which opens it whole; nothing is offered to an agent, nothing sent', async () => {
+  const started: StartThreadInput[] = [];
+  open(started);
+  await settle();
+  await click('[data-review-folder]');
+  const other = [...document.querySelectorAll<HTMLElement>('[data-compose-folders] [role="option"]')].find((row) => row.textContent?.includes('Another folder'))!;
+  await act(async () => other.click());
+  await settle();
+  const field = el<HTMLInputElement>('[data-home-folders-path]');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '~/code/quill-docs/');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 200))));
+  await settle();
+  await click('[data-home-folder-start]');
+  await settle();
+  // Its changes are not known (not one of the Inbox's projects): no Changes choice, and no way to an agent.
+  expect(el('[data-review-folder]').getAttribute('data-review-folder')).toBe('~/code/quill-docs');
+  expect([has('[data-review-choice="uncommitted"]'), has('[data-review-with-agent]'), has('[data-compose-send]')]).toEqual([false, false, false]);
+  // ⌘Enter sends nothing while the first step shows.
+  await act(async () => void el('[data-review-first]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })));
+  await click('[data-review-open-diff]');
+  expect(decodeURIComponent(window.location.hash)).toMatch(/#reviews&local=&folder=~\/code\/quill-docs$/);
+  expect([closed, started.length, posts.length]).toEqual([1, 0, 0]);
+});
+
+test.skipIf(!hasDom)("a box reopened on kept words is today's box: To filled in on a project with no changes moves to an agent in a project with some", async () => {
+  changed = { prj_h: 0, prj_f: 3 };
+  keepUnsentReview({ body: 'focus on the retries', threadName: null, kind: 'local', pick: null, link: '' });
+  const started: StartThreadInput[] = [];
+  open(started, false, null);
+  await settle();
+  expect(has('[data-review-open-diff]')).toBe(false);
+  expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_fern');
+  expect(el('[data-review-size]').textContent).toContain('3 files');
+  expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(false);
 });
 
 test.skipIf(!hasDom)('a phone: the two ways side by side in one row, and Cancel only in the bar', async () => {

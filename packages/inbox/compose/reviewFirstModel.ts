@@ -61,22 +61,24 @@ export function reviewOpenOf(folder: ReviewFolder | null, changes: InboxReviewCh
 export const reviewNothingToOpen = (summary: ReviewSummary): boolean => !!summary && (!summary.git || summary.files === 0);
 
 /**
- * Review with an agent: To in the folder picked, never another project's agent. A live agent there (the one last sent
+ * Review with an agent: To in the project picked, never another project's agent. A live agent there (the one last sent
  * to first), else a new session there where one can start; null: none (To stays empty and says no agent is running).
+ * A folder the Inbox has not seen has no known changes to hand an agent: only Open the diff is offered for it, as the
+ * Reviews +'s "Another folder…" only opens it (`reviewWithAgentFor`).
  */
 export function reviewToIn(
   targets: readonly { session: string; project: { id: string | null } }[],
   launch: { agents: readonly { agent: string }[]; projects: readonly { id: string; exists?: boolean }[] } | null | undefined,
-  folder: ReviewFolder,
+  folder: Extract<ReviewFolder, { kind: 'project' }>,
   lastSent: string | null,
-): { session: string } | { agent: string; projectId: string; folder?: { path: string; name: string } } | null {
-  if (folder.kind === 'project') {
-    const here = targets.filter((t) => t.project.id === folder.id);
-    const live = here.find((t) => t.session === lastSent) ?? here[0];
-    if (live) return { session: live.session };
-  }
+): { session: string } | { agent: string; projectId: string } | null {
+  const here = targets.filter((t) => t.project.id === folder.id);
+  const live = here.find((t) => t.session === lastSent) ?? here[0];
+  if (live) return { session: live.session };
   const agent = launch?.agents[0];
   if (!agent) return null;
-  if (folder.kind === 'folder') return { agent: agent.agent, projectId: `folder:${folder.path}`, folder: { path: folder.path, name: folder.name } };
   return launch.projects.some((p) => p.id === folder.id && p.exists !== false) ? { agent: agent.agent, projectId: folder.id } : null;
 }
+
+/** Review with an agent is offered unless the folder picked is one the Inbox has not seen (its changes are not known). */
+export const reviewWithAgentFor = (folder: ReviewFolder | null): boolean => folder?.kind !== 'folder';

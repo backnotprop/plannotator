@@ -84,8 +84,11 @@ export function ReviewFolderRow({ projects, folder, home, phone, onPick }: { pro
   );
 }
 
-/** Local's two ways forward, side by side: Review with an agent (today's box, next) and Open the diff (no agent). */
-export function ReviewFirstFoot({ phone, canOpen, onCancel, onAgent, onOpen }: { phone: boolean; canOpen: boolean; onCancel: () => void; onAgent: () => void; onOpen: () => void }) {
+/**
+ * Local's two ways forward, side by side: Review with an agent (today's box, next) and Open the diff (no agent). A
+ * folder the Inbox has not seen offers only Open the diff (`withAgent` false): its changes are not known.
+ */
+export function ReviewFirstFoot({ phone, withAgent, canOpen, onCancel, onAgent, onOpen }: { phone: boolean; withAgent: boolean; canOpen: boolean; onCancel: () => void; onAgent: () => void; onOpen: () => void }) {
   return (
     <div className="ib-cp-foot ib-cp-rvfirst" data-review-first="">
       <span className="ib-sp" />
@@ -94,9 +97,11 @@ export function ReviewFirstFoot({ phone, canOpen, onCancel, onAgent, onOpen }: {
           Cancel
         </button>
       )}
-      <button type="button" className="ib-btn" onClick={onAgent} data-review-with-agent="">
-        Review with an agent
-      </button>
+      {withAgent && (
+        <button type="button" className="ib-btn" onClick={onAgent} data-review-with-agent="">
+          Review with an agent
+        </button>
+      )}
       <button type="button" className={`ib-btn ib-pri${canOpen ? '' : ' ib-dis'}`} aria-disabled={!canOpen || undefined} onClick={() => canOpen && onOpen()} data-review-open-diff="">
         Open the diff
       </button>

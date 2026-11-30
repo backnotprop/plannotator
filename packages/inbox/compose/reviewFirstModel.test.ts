@@ -7,7 +7,7 @@
  *  - Review with an agent putting To on an agent in another project than the folder picked.
  */
 import { expect, test } from 'bun:test';
-import { reviewAsksFirst, reviewFolderDefault, reviewFolderOfPath, reviewFolders, reviewNothingToOpen, reviewOpenOf, reviewToIn } from './reviewFirstModel';
+import { reviewAsksFirst, reviewFolderDefault, reviewFolderOfPath, reviewFolders, reviewNothingToOpen, reviewOpenOf, reviewToIn, reviewWithAgentFor } from './reviewFirstModel';
 
 const NONE = { body: '', threadName: null };
 const harbor = { id: 'prj_h', name: 'harbor', root: '/home/charlie/harbor', exists: true };
@@ -58,5 +58,6 @@ test('Review with an agent: To in the folder picked (the last one sent to first)
   expect(reviewToIn(targets.slice(0, 1), launch, h, 'ses_fern')).toEqual({ agent: 'claude-code', projectId: 'prj_h' });
   // No agent can start and none is live there: To stays empty rather than moving to fern-api's agent.
   expect(reviewToIn(targets.slice(0, 1), null, h, 'ses_fern')).toBeNull();
-  expect(reviewToIn([], launch, { kind: 'folder', path: '~/quill-docs', name: 'quill-docs' }, null)).toEqual({ agent: 'claude-code', projectId: 'folder:~/quill-docs', folder: { path: '~/quill-docs', name: 'quill-docs' } });
+  // A folder the Inbox has not seen: its changes are unknown, so no agent is offered it (only Open the diff).
+  expect([reviewWithAgentFor({ kind: 'folder', path: '~/quill-docs', name: 'quill-docs' }), reviewWithAgentFor(h), reviewWithAgentFor(null)]).toEqual([false, true, true]);
 });

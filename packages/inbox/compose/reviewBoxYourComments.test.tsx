@@ -7,7 +7,8 @@
  *  - the kept comments cleared though nothing went with a local review (the person switched to a walkthrough), or
  *    kept after they went;
  *  - the comments sent with, or cleared by, a review of other work: the person switched Changes in the box (they go
- *    only with the work they were written on, and come back when the box is switched back).
+ *    only with the work they were written on, and come back when the box is switched back);
+ *  - the Send asking for a curation (`custom`, a "Curating…" row until the agent ends) when it carries comments.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -109,7 +110,8 @@ test.skipIf(!hasDom)('the comments ride with New review: said in the box, sent o
   expect(body).not.toContain('/review-curate');
   expect(body).toContain('Half a metre of clearance is a guess.');
   expect(body.indexOf('# Feedback on these changes')).toBeGreaterThan(0);
-  expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'last', ask: 'custom' });
+  // `comments`, not a custom curation: the Inbox keeps no "Curating…" row for a review nobody was asked for.
+  expect(started[0]!.review).toMatchObject({ kind: 'local', changes: 'last', ask: 'comments' });
   expect(went).toBe(1);
 });
 
