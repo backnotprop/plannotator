@@ -209,7 +209,16 @@ describe("an agent's decision export reads an answer that can still be taken bac
       server.stop(true);
     }
 
-    const window = await handle(new Request(`http://127.0.0.1${path}`));
-    expect((JSON.parse(await window.text()) as DecisionExportV1).decisions.map((d) => d.answer?.sent)).toEqual([true]);
+    // The window's own request (the browser's same-origin mark) and the device door's (a phone, a linked computer's
+    // window) get the person's view.
+    const sent = (text: string) => (JSON.parse(text) as DecisionExportV1).decisions.map((d) => d.answer?.sent);
+    const window = await handle(new Request(`http://127.0.0.1${path}`, { headers: { "sec-fetch-site": "same-origin" } }));
+    expect(sent(await window.text())).toEqual([true]);
+    const viaDoor = new Request(`http://127.0.0.1${path}`);
+    expect(sent(await (await inboxDecisionExportRoute(new URL(viaDoor.url), store, { version: "test", agent: inboxAgentReads(viaDoor, true) }))!.text())).toEqual([true]);
+    // Any other caller without the header (an older command, curl): the agent's view, never the person's.
+    expect(states(await (await handle(new Request(`http://127.0.0.1${path}`))).text())).toEqual(["picked_unsent"]);
+    // The header still says agent through the device door.
+    expect(inboxAgentReads(new Request(`http://127.0.0.1${path}`, { headers: { "x-plannotator-reader": "agent", "sec-fetch-site": "same-origin" } }), true)).toBe(true);
   });
 });

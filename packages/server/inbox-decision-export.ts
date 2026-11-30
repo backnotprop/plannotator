@@ -81,9 +81,17 @@ export function threadDecisionExport(store: InboxStore, threadId: string, option
   });
 }
 
-/** Whether a request is an agent's: the header the agents' commands and the agent door send (agent-pairing.ts). */
-export function inboxAgentReads(req: Request): boolean {
-  return req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER;
+/**
+ * Whether a request reads as an agent's. The person's view is only for what the server knows is the person's: the
+ * window's own request (`Sec-Fetch-Site: same-origin`, the browser's mark, which no script or command sets; as
+ * inbox-ask.ts reads it) or the device door's (`viaDeviceDoor`: a phone or a linked computer's window, after its
+ * token). Any other caller (a command, an older one without the header, curl) is read as an agent's, which withholds
+ * only an answer the person can still take back. The header the agents' commands and the agent door send
+ * (agent-pairing.ts) says so outright.
+ */
+export function inboxAgentReads(req: Request, viaDeviceDoor = false): boolean {
+  if (req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER) return true;
+  return !(viaDeviceDoor || req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin");
 }
 
 /** The zone of the person's computer (this one), for a request that names none: a paired agent's, sent from a machine in another zone. */
