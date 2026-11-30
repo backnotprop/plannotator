@@ -28,6 +28,13 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
+/** OpenCode's lists in To once read: not the stand-in while they are read (past compose's 250 ms). */
+const listedChoices = (t: ReturnType<typeof setup>) =>
+  until("the lists", async () => {
+    const choices = (await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices;
+    return choices && choices.models.length > 0 ? choices : null;
+  });
+
 const cachedPlugin = (home: string, version: string, launches: boolean, generation = "1794443408253") => {
   const dir = join(home, ".cache", "opencode", "npm", "@plannotator", "opencode@latest", generation, "node_modules", "@plannotator", "opencode");
   mkdirSync(join(dir, "dist"), { recursive: true });
@@ -161,7 +168,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
 
   test("Send starts a private server in the folder whose plugin watches new sessions, makes the session with the picked model and variant, and the plugin takes the root", async () => {
     const t = setup();
-    const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices);
+    const choices = await listedChoices(t);
     expect(choices).toMatchObject({ models: ["opencode/flint-40b-free", "opencode/big-pickle"], effort_word: "Variant" });
     expect(choices.model_efforts).toEqual({ "opencode/flint-40b-free": ["low", "medium", "high", "xhigh", "max"], "opencode/big-pickle": [] });
 
@@ -190,7 +197,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
         ],
       },
     });
-    const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices);
+    const choices = await listedChoices(t);
     expect(choices.primary_agents).toEqual(["build", "plan"]);
     await expect(t.send("Not this one.", { primary_agent: "general" })).rejects.toThrow("OpenCode has no agent general");
 
@@ -223,7 +230,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
 
   test("Rex chosen: the session is made with the picked model on a server that then ends, and a Rex tab runs OpenCode's own UI on it, the plugin watching that session", async () => {
     const t = setup({ rex: true });
-    await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices);
+    await listedChoices(t);
     const root = await t.send("Tidy the readme in Rex.", { model: "opencode/big-pickle" });
     const session = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
     expect(t.store.message(root.id)!.launch).toMatchObject({ session, rex: { line: "Rex · project / OpenCode", block: "block:z" } });
@@ -281,17 +288,40 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(error).toMatchObject({ code: "failed", text: "Plannotator's OpenCode plugin did not load: Cannot find module 'x'." });
     await until("its server ended", () => t.fake.starts().every((start) => !t.fake.alive(start.pid)));
   });
+
+  test("OpenCode refusing to make the session fails the start with OpenCode's own reason: one line, home as ~, its password hidden", async () => {
+    const refused = { name: "ProviderModelNotFoundError", data: { providerID: "ollama", modelID: "qwen-local", message: "Model not found: ollama/qwen-local.\nIts config: {HOME}/.config/opencode/opencode.json (server key {PASSWORD})" } };
+    const t = setup({ state: { sessionRefusal: { status: 400, body: refused } } });
+    const root = await t.send("Hello.", { model: "ollama/qwen-local" });
+    const error = await until("the start failed", () => t.store.message(root.id)!.launch!.error);
+    expect(error).toMatchObject({ code: "failed", text: "OpenCode did not make a session: Model not found: ollama/qwen-local. Its config: ~/.config/opencode/opencode.json (server key ••••)." });
+    await until("its server ended", () => t.fake.starts().every((start) => !t.fake.alive(start.pid)));
+  });
+
+  test("a refusal's reason is at most 200 characters; one that is not JSON gives its first line; one that says nothing gives none", async () => {
+    const failedText = async (sessionRefusal: { status: number; body: unknown }) => {
+      const t = setup({ state: { sessionRefusal } });
+      const root = await t.send("Hello.", { model: "opencode/big-pickle" });
+      return (await until("the start failed", () => t.store.message(root.id)!.launch!.error)).text;
+    };
+    const long = await failedText({ status: 500, body: { message: `Provider said no: ${"very ".repeat(100)}long` } });
+    expect(long.startsWith("OpenCode did not make a session: Provider said no: very very")).toBe(true);
+    expect(long).toHaveLength("OpenCode did not make a session: ".length + 200 + 1);
+    expect(await failedText({ status: 502, body: "Bad gateway from the proxy\n<html><body>…</body></html>" })).toBe("OpenCode did not make a session: Bad gateway from the proxy.");
+    expect(await failedText({ status: 400, body: {} })).toBe("OpenCode did not make a session.");
+  }, 30_000);
 });
 
 describe("OpenCode host pieces", () => {
   test("the spawn env drops an outer OpenCode's markers and Plannotator's names, and sets what the plugin watches", () => {
-    expect(openCodeSpawnEnv({ PATH: "/bin", OPENCODE: "1", OPENCODE_SERVER_PASSWORD: "theirs", PLANNOTATOR_PORT: "1", XDG_CONFIG_HOME: "/c" }, "/data", "ses_abc", "pw")).toEqual({
+    expect(openCodeSpawnEnv({ PATH: "/bin", OPENCODE: "1", OPENCODE_PASSWORD: "inherited", OPENCODE_SERVER_PASSWORD: "theirs", PLANNOTATOR_PORT: "1", XDG_CONFIG_HOME: "/c" }, "/data", "ses_abc", "pw")).toEqual({
       PATH: "/bin",
       XDG_CONFIG_HOME: "/c",
       PLANNOTATOR_INBOX_TOOL: "1",
       PLANNOTATOR_INBOX_LAUNCHED: "1",
       PLANNOTATOR_INBOX_LAUNCHED_SESSION: "ses_abc",
       PLANNOTATOR_DATA_DIR: "/data",
+      OPENCODE_PASSWORD: "pw",
       OPENCODE_SERVER_USERNAME: "opencode",
       OPENCODE_SERVER_PASSWORD: "pw",
     });

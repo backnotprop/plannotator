@@ -36,7 +36,13 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts'],
 };
-export const UNIT_SHARDS = 3;
+/**
+ * Bun's --shard deals files out one by one, not by time, so the lanes differ
+ * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
+ * gave lanes of 12-20 min and one hit the job's 20 min limit; 5 keeps the
+ * slowest near 11 min.
+ */
+export const UNIT_SHARDS = 5;
 export const DOM_SHARDS = 4;
 export const DOM_LIST = 'tests/dom-test-list.txt';
 

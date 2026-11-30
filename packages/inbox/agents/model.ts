@@ -3,8 +3,10 @@
  * Pure: what each machine's group holds, each agent's name, the thread its row opens and the facts its hover card
  * says, from data the window already has (the list's `agents`, its rows and the linked machines). No read of its own.
  */
-import { INBOX_HOST_NAMES, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
+import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
 import { awayLine, isAway, type MachinesModel } from '../machines';
 
@@ -24,8 +26,22 @@ export interface AgentsGroup {
   agents: AgentEntry[];
 }
 
+/** The status order used by the Agents sidebar when "Show agent status" is on. */
+export function sortAgentEntries(entries: readonly AgentEntry[], statusOn: boolean): AgentEntry[] {
+  if (!statusOn) return [...entries];
+  const rank = (entry: AgentEntry): number => {
+    if (entry.agent.status_mark?.state === 'blocked') return 0;
+    if (entry.agent.status_mark?.state === 'working') return 1;
+    return 2;
+  };
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
+    .map(({ entry }) => entry);
+}
+
 /** An agent's host in words ("Claude Code"); "An agent" when nothing said. */
-export const agentHostName = (host: string | null): string => (host ? (INBOX_HOST_NAMES[host] ?? host) : 'An agent');
+export const agentHostName = (host: string | null, runtime?: unknown): string => (host ? inboxHostName(host, runtime) : 'An agent');
 
 const rowName = (row: InboxListRow) => (row.thread_name ?? row.subject ?? '').trim();
 
@@ -86,7 +102,7 @@ export type AgentNameContext = 'list' | 'thread';
  */
 export function agentRowName(agent: InboxAgent, context: AgentNameContext = 'list'): string {
   const fallback = context === 'list' ? agent.first_thread?.name.trim() || agent.project?.name : null;
-  return agentOwnName(agent) || fallback || agentHostName(agent.host);
+  return agentOwnName(agent) || fallback || agentHostName(agent.host, agent.runtime);
 }
 
 /**
@@ -100,8 +116,11 @@ export function agentRowName(agent: InboxAgent, context: AgentNameContext = 'lis
  * the person, so only the continuing one is drawn. Two agents that share a thread and do not continue one another
  * stay two rows.
  */
-export function agentsGroups(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[]): AgentsGroup[] {
-  return sectionGroups(groups, machines).map(({ group, machine, view }) => ({ machine: view, agents: groupEntries(group, machine, machines.self, rows).shown }));
+export function agentsGroups(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel, rows: readonly InboxListRow[], statusOn = false): AgentsGroup[] {
+  return sectionGroups(groups, machines).map(({ group, machine, view }) => ({
+    machine: view,
+    agents: sortAgentEntries(groupEntries(group, machine, machines.self, rows).shown, statusOn),
+  }));
 }
 
 /** Each group the section draws: one flat group of this Inbox's agents with no machine linked, else one per machine. */
@@ -218,9 +237,21 @@ export interface AgentFacts {
   rows: [string, string][];
 }
 
+export function modelName(id: string): string {
+  const parts = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id);
+  if (!parts) return id;
+  const family = parts[1]!.charAt(0).toUpperCase() + parts[1]!.slice(1);
+  return `${family} ${parts[2]}${parts[3] ? `.${parts[3]}` : ''}`;
+}
+
 export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
   const { agent } = entry;
-  const sub = [agentHostName(agent.host), agent.project?.name, machine?.name].filter(Boolean).join(' · ');
+  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
+  const inner = launchInnerWords(agent.launch?.inner);
+  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
+  const hostName = agentHostName(agent.host, agent.runtime);
+  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
+  const sub = [host, agent.project?.name, machine?.name].filter(Boolean).join(' · ');
   const away = machine && isAway(machine) ? awayLine(machine, now) : null;
   const state =
     away ??
@@ -240,10 +271,12 @@ export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: 
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);
   if (agent.last_seen_at) rows.push(['Last heard', whenTime(agent.last_seen_at, now)]);
+  if (agent.live && agent.model) rows.push(['Model', agent.effort ? `${modelName(agent.model)} · ${agent.effort}` : modelName(agent.model)]);
+  if (agent.live && typeof agent.context === 'number') rows.push(['Context', `${agent.context}% used`]);
   // Where it lives (a Rex pane, as Rex named it at the last read): a row of its own.
   if (agent.place?.line) rows.push(['Where', agent.place.line]);
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  return { title: entry.name, sub, state, rows };
+  return { title: entry.name, sub, state: agent.live && agent.inbox_off ? `${state} · ${INBOX_OFF_LABEL}` : state, rows };
 }
 
 /** What a session's line says it is doing: nothing for a live agent whose host reports no turns (never "idle"). */
@@ -303,7 +336,7 @@ export function threadSessions(
     // Only a name the session has itself (`agentOwnName`, else the labels' same ladder), else its agent. Never the
     // sidebar's fallbacks (a thread's name, a project), which inside a thread read as the thread's own title.
     const own = Object.hasOwn(labels, p.session) ? labels[p.session]?.trim() : '';
-    const name = (agent && agentOwnName(agent)) || own || p.name || agentHostName(p.host);
+    const name = (agent && agentOwnName(agent)) || own || p.name || agentHostName(p.host, agent?.runtime);
     const same = agent ? out.find((s) => s.agentId === agent!.id) : undefined;
     if (same) {
       if (!same.sessions.includes(p.session)) same.sessions.push(p.session);

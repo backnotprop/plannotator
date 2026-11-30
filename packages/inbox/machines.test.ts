@@ -160,6 +160,17 @@ describe('held answers', () => {
     expect(outboxLine({ ...refused, dismissed: true }, online)).toBeNull();
   });
 
+  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const raw = 'Question q-harbor1 changed since you read it (revision 1).';
+    const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
+    expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
+  });
+
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {
     const entries = new Map<string, OutboxView>(
       [
@@ -354,6 +365,33 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
       expect((refused as InboxApiError).code).toBe('machine_conflict');
     });
   }
+
+  test("pinned artifacts: the reads ask every machine; a far pin's and a far Wall tile's thread, message and file go to its machine; a pin goes to the thread's machine", async () => {
+    const FAR_THREAD = 'msg_01KREMOTE00000000000000T';
+    const FAR_FILE = 'att_01KREMOTE00000000000000F';
+    const FAR_PIN_FILE = 'att_01KREMOTE00000000000000P';
+    const LOCAL_FILE = 'att_01KLOCAL000000000000000F';
+    const row = (thread: string, file: string, machine?: string) => ({ key: file, thread_id: thread, message_id: thread, project: { id: REMOTE_PROJECT }, attachment: { id: file }, ...(machine ? { machine } : {}) });
+    const asked = await withFetch(
+      (url) => json(url.includes('/artifact-pins') ? { pins: [{ key: FAR_PIN_FILE, thread_id: FAR_THREAD, pinned_at: '2026-11-20T10:00:00.000Z', machine: MAC }] } : { artifacts: [row(FAR_THREAD, FAR_FILE, MAC), row(LOCAL, LOCAL_FILE)], next_cursor: null, total: 2 }),
+      async () => {
+        await inboxApi.artifactPins();
+        await inboxApi.artifacts({ pinned: true });
+      },
+    );
+    expect(asked.map((url) => new URL(url, 'http://x').searchParams.get('machines'))).toEqual(['1', '1']);
+    for (const id of [FAR_THREAD, FAR_FILE, FAR_PIN_FILE]) expect(machineOf(id)).toBe(MAC);
+    expect(machineOf(LOCAL_FILE)).toBeNull();
+    expect(machineOf(LOCAL)).toBeNull();
+    const posts = await withFetch(
+      () => json({ pins: [] }),
+      async () => {
+        await inboxApi.setArtifactPinned(FAR_THREAD, FAR_FILE, true);
+        await inboxApi.setArtifactPinned(LOCAL, LOCAL_FILE, true);
+      },
+    );
+    expect(posts).toEqual([`/api/inbox/m/${MAC}/artifact-pins`, '/api/inbox/artifact-pins']);
+  });
 
   test('a forwarded answer teaches only its routed id fields, never any string under a key ending in _id', () => {
     const ids = idsIn({

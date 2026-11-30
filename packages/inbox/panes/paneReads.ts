@@ -3,6 +3,7 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, type ListModel, type ThreadModel } from '../api';
 import { FIRST_LIST_WAIT_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
 import { dropThread, heldThread, isThreadStale, putThread, showableThread } from '../data/queries/thread';
+import { deletedHere } from '../data/deletedHere';
 import { sameThreadFiles } from '../data/queries/files';
 import { lookBoundary } from '../folding';
 import { machineOf } from '../inboxUrl';
@@ -11,6 +12,8 @@ import { perfThreadOpenDropped, perfThreadOpenStart, perfThreadReadLanded } from
 import { latestAgentSeq } from '../seenOnSight';
 import type { KeyedSignal } from '../signal';
 import { joinThreadRead, type ThreadFlight } from '../threadFlights';
+import { linkFailed } from '../linkRetry';
+import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { paneOf, paneThread, type PaneId, type PaneSet } from './model';
 
 /**
@@ -156,6 +159,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
       perfThreadOpenDropped(threadId);
       // Given up: the person moved on to another thread. Nothing to say or retry.
       if (reading?.controller.signal.aborted) return null;
+      // No answer at all (a phone's link failing fast): the window's one retry loop reads the list again (linkRetry.ts).
+      linkFailed(cause);
       failures.set(threadId, (failures.get(threadId) ?? 0) + 1);
       // Not on this Inbox, asked before the list named each id's machine: once the first list is read (it may have landed
       // while this read was out; else wait a few seconds at most), read the thread on the machine it names.
@@ -183,15 +188,22 @@ export function createPaneReads(deps: PaneReadsDeps) {
       }
       const pane = shownIn(threadId);
       if (pane !== null && mine > record(pane).applied) {
-        const missing = cause instanceof InboxApiError && cause.status === 404 && !waiting;
+        // What is open stays open (the owner, 2026-11-23): only the Inbox saying it has no such thread is "missing", and
+        // a thread already on screen keeps its last read through any 404 (a linked machine briefly not known answers
+        // `machine_not_linked`), read again as after any failure. Only one the person deleted here goes (deletedHere.ts).
+        const onScreen = record(pane).loaded?.thread_id === threadId ? record(pane).loaded : null;
+        const notHere = cause instanceof InboxApiError && cause.status === 404 && cause.code === 'thread_not_found' && !waiting;
+        const missing = notHere && (!onScreen || deletedHere(onScreen));
+        // Deleted elsewhere while on screen: it stays, says it is gone (ThreadGone.tsx), and is not read again.
+        const gone = notHere && !missing;
         // Two linked machines claim it: it opens on neither, and says so (no retry would change that).
         const refused = cause instanceof InboxApiError && cause.code === 'machine_conflict';
         if (missing) dropThread(client, threadId);
-        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: cause instanceof Error ? cause.message : String(cause), waiting });
+        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
         // The thread is on screen already (the open retries a first read itself): this re-read is tried again, or
         // what it would have brought (an agent's new message) waits until some other record re-reads the thread.
         const r = record(pane);
-        if (!missing && !refused && r.loaded?.thread_id === threadId) {
+        if (!missing && !gone && !refused && r.loaded?.thread_id === threadId) {
           const attempt = r.live?.threadId === threadId ? r.live.attempt : 0;
           stopLive(pane);
           const timer = setTimeout(() => {
@@ -290,7 +302,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
         if (read) break;
         // Another thread opened meanwhile, or the server said this one is not there.
         const load = view(paneId).load;
-        if (paneThread(deps.panes(), paneId) !== threadId || (load?.threadId === threadId && (load.state === 'missing' || load.state === 'refused'))) return;
+        if (paneThread(deps.panes(), paneId) !== threadId || (load?.threadId === threadId && (load.state === 'missing' || load.state === 'refused' || load.gone))) return;
         const waitMs = THREAD_READ_RETRY_MS[Math.min(attempt, THREAD_READ_RETRY_MS.length - 1)]!;
         await new Promise<void>((done) => {
           retry = setTimeout(done, waitMs);

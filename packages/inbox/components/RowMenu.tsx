@@ -19,6 +19,8 @@ import { hideKeysWords } from '../pulls/hiddenPulls';
 import { useThreadRowDrag } from './useThreadRowDrag';
 import type { BandMenuAction } from '../markAllRead';
 import { ListDrops, RowDragHelp, THREAD_DRAG_HELP_ID, useRowsDraggable } from './listDrops';
+import { canRenameThread } from '../data/actions/renameThread';
+import { startThreadRename } from '../thread/threadRename';
 export { useRowDragA11y } from './listDrops';
 
 export interface ThreadRowMenuProps {
@@ -66,7 +68,7 @@ export interface ThreadRowMenuProps {
   picks?: MenuPicks;
   /**
    * The group bands' menu (markAllRead.ts): a right-click, a held finger or the menu key on a band opens Mark all as
-   * read and Archive all for that band's threads, each where it has something to take. A band with neither, or none
+   * read, Archive all and (on a band of open questions) Re-ask all for that band's threads, each where it has something to take. A band with neither, or none
    * of this (absent): the browser's own menu, and its click is the band's toggle as ever.
    */
   bands?: BandMenu;
@@ -88,6 +90,7 @@ export interface BandMenu {
 const BAND_LABELS: Record<BandMenuAction, { label: string; icon: IconName }> = {
   read: { label: 'Mark all as read', icon: 'checkCircle' },
   archive: { label: 'Archive all', icon: 'archive' },
+  reask: { label: 'Re-ask all', icon: 'refresh' },
 };
 
 /** A band's id in the menu (a thread's is its own `msg_…` id). */
@@ -100,6 +103,7 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
   'priority-add': { label: 'Add to Priority', icon: 'toTop' },
   'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
+  rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
   'copy-id': { label: 'Copy thread ID', icon: 'hash' },
@@ -268,6 +272,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
           // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
           if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
+          // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx).
+          else if (action === 'rename') startThreadRename(target.thread_id);
           else if (action !== 'copy-thread' && action !== 'copy-link' && action !== 'copy-id' && action !== 'pin' && action !== 'unpin') menu.follow(target.thread_id);
           props.onAction(target, action);
         }}
@@ -416,6 +422,8 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 {(pinning.length > 0 || (target && tags?.can(target.thread_id))) && <Menu.Separator className="ib-pm-sep" />}
                 {/* Mention in reply (approval "inbox-drag-threads"): first in the group on a phone's sheet, last on a computer. */}
                 {props.phone && target && <MentionMenuItem rows={[target]} phone />}
+                {/* Rename… leads the copies, as in the thread's ⋯ (CopyMenus.tsx), where the thread's machine takes it. */}
+                {target && canRenameThread(target.thread_id) && item('rename')}
                 {copies.map(item)}
                 {!props.phone && target && <MentionMenuItem rows={[target]} phone={false} />}
                 {writes.length > 0 && <Menu.Separator className="ib-pm-sep" />}

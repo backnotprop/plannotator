@@ -6,8 +6,9 @@
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { QUESTION_ANSWERS_HEADING } from '@plannotator/core/question-block';
-import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
-import { KEPT_CHARS_MAX, SNIPPET_PROMPT_MAX, answerWords, cleanInline, cutAtWord, firstWords, foldSnippet, keptFirstWords, keptFirstWordsChars, lookBoundary, newSinceLook, plainLabel, planFolds, replyWords, snippetText } from './folding';
+import { composeInboxReplyBody, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { threadOpenQuestions } from '@plannotator/core/inbox-open-questions';
+import { KEPT_CHARS_MAX, SNIPPET_PROMPT_MAX, answerWords, cleanInline, cutAtWord, firstWords, foldSnippet, holdingsOf, keptFirstWords, keptFirstWordsChars, lookBoundary, newSinceLook, plainLabel, planFolds, replyWords, snippetText } from './folding';
 
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -241,6 +242,15 @@ test("a reply that answered nothing: the store's still-open line and what follow
   expect(replyWords('No questions answered yet, sorry.')).toBe('No questions answered yet, sorry.');
 });
 
+test("the still-open line the store writes today (with its supersedes sentence) is dropped too, so the person sees only their words", () => {
+  const open = (key: string) => ({ key, kind: 'single', prompt: 'Which?', answer: null, revision: 0, sent_revision: 0, superseded_by: null, parsed: { choices: [] } }) as never;
+  for (const questions of [[open('q0')], [open('q0'), open('q1')]]) {
+    const body = composeInboxReplyBody({ questions, sent: [], earlier: [], words: 'Redo the designs.' });
+    expect(body).toContain('supersedes');
+    expect(replyWords(body).trim()).toBe('Redo the designs.');
+  }
+});
+
 test("a reply that answered some (approval inbox-explicit-skip): the line about the others is dropped with the answers", () => {
   const line = "You have 10 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.";
   expect(replyWords(`Answered 1 question.\n\nShip it.\n\n${line}\n\n## Answers to your questions\n\n1 of 1 question answered.`).trim()).toBe('Ship it.');
@@ -301,4 +311,23 @@ test("an agent's message with a run or secret card stays open, like one with a p
   expect(plan.folded.has('m3')).toBe(true);
   // A person's message quoting a block is not a card.
   expect(planFolds([msg('m1', AGENT, 1), msg('m2', PERSON, 2, { body: card }), msg('m3', AGENT, 3)], new Set(), 9).folded.has('m2')).toBe(true);
+});
+
+test("questions Mark read closed leave a folded line with no open count, as the thread's foot button has none; an open one still counts", () => {
+  const ask = (key: string, state: 'open' | 'closed') => ({ key, prompt: key, kind: 'single', state, orphaned: false, answer: null, set_aside_at: state === 'closed' ? '2026-10-10T11:00:00.000Z' : null }) as never;
+  const openCount = (message: InboxMessageWire) => holdingsOf(message, { delivered: false }).find((h) => h.kind === 'open')?.count ?? 0;
+  const markedRead = msg('m1', AGENT, 2, { questions: [ask('q-1', 'closed'), ask('q-2', 'closed')] });
+  expect(openCount(markedRead)).toBe(0);
+  expect(threadOpenQuestions([markedRead]).questions).toHaveLength(0);
+  const oneLeft = msg('m2', AGENT, 3, { questions: [ask('q-1', 'closed'), ask('q-2', 'open')] });
+  expect(openCount(oneLeft)).toBe(1);
+  expect(threadOpenQuestions([oneLeft]).questions).toHaveLength(1);
+});
+
+test("a question the agent took as answered in the person's reply leaves the folded line's open count, as it leaves the foot", () => {
+  const ask = (key: string, state: 'open' | 'answered_in_reply') => ({ key, prompt: key, kind: 'single', state, orphaned: false, answer: null }) as never;
+  const openCount = (message: InboxMessageWire) => holdingsOf(message, { delivered: false }).find((h) => h.kind === 'open')?.count ?? 0;
+  const message = msg('m1', AGENT, 2, { questions: [ask('q-1', 'answered_in_reply'), ask('q-2', 'open')] });
+  expect(openCount(message)).toBe(1);
+  expect(threadOpenQuestions([message]).questions).toHaveLength(1);
 });

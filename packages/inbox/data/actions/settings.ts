@@ -3,6 +3,10 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { inboxApi, post, type AgentToolHost, type InboxStorageModel, type SettingsModel } from '../../api';
 import { inboxUrl } from '../../inboxUrl';
 import { scheduledApi } from '../../scheduled/client';
+import { saveFullInbox } from './fullInbox';
+import { onInboxReconnected } from '../../sessionAdopt';
+import { noteDeletedHere } from '../deletedHere';
+import { setCodeReviewSwitch } from '../../sidebarShow';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -11,7 +15,14 @@ export interface SettingsHost {
 }
 
 export function settingsSaver(host: SettingsHost) {
-  return async <A>(change: (current: SettingsModel) => SettingsModel, save: () => Promise<A>, adopt: (current: SettingsModel, saved: A) => SettingsModel, landed?: () => void): Promise<void> => {
+  /** `undo`: put back what the switch showed when the save fails, so it is right even if the read again fails too (offline). */
+  return async <A>(
+    change: (current: SettingsModel) => SettingsModel,
+    save: () => Promise<A>,
+    adopt: (current: SettingsModel, saved: A) => SettingsModel,
+    landed?: () => void,
+    undo?: (current: SettingsModel) => SettingsModel,
+  ): Promise<void> => {
     host.setError(null);
     host.setSettings((current) => (current ? change(current) : current));
     try {
@@ -19,6 +30,7 @@ export function settingsSaver(host: SettingsHost) {
       landed?.();
       host.setSettings((current) => (current ? adopt(current, saved) : current));
     } catch (cause) {
+      if (undo) host.setSettings((current) => (current ? undo(current) : current));
       host.setError(cause instanceof Error ? cause.message : 'The setting was not saved.');
       void host.refresh();
     }
@@ -30,6 +42,10 @@ export function useSettingsSaves(
 ) {
   const saveSetting = settingsSaver(app);
   const { setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList } = app;
+  // Every (re)connect of the page's stream, the first one too: a switch turned while this page was not listening (it
+  // reads its settings at load, before its stream opens; or the stream was away) is told only to the streams open then
+  // (`event: capabilities`), and no frame replays it, so the settings are read again.
+  useEffect(() => onInboxReconnected(() => void refreshSettings()), [refreshSettings]);
   adoptSplitView = (on) => setSettings((s) => (s ? ({ ...s, split_view: { on } } as SettingsModel) : s));
   const toggleTool = (host: AgentToolHost, next: boolean) =>
     saveSetting(
@@ -57,23 +73,45 @@ export function useSettingsSaves(
 
   const toggleSteps = (next: boolean) => saveSetting((s) => ({ ...s, steps: { on: next } }), () => inboxApi.saveSteps(next), (s, saved) => ({ ...s, steps: saved.steps }));
 
+  // A failed save puts the switch back (here, in the sidebar's menu and in Customize sidebar's Reviews line).
   const toggleCodeReview = (next: boolean) =>
-    saveSetting((s) => ({ ...s, code_review: { on: next } }), () => inboxApi.saveCodeReview(next), (s, saved) => ({ ...s, code_review: saved.code_review }), reloadSkillCatalog);
+    saveSetting(
+      (s) => ({ ...s, code_review: { on: next } }),
+      () => inboxApi.saveCodeReview(next),
+      (s, saved) => ({ ...s, code_review: saved.code_review }),
+      reloadSkillCatalog,
+      (s) => ({ ...s, code_review: { on: !next } }),
+    );
+  // The Reviews line (the sidebar's menu, Customize sidebar) is this same switch (sidebarShow.ts).
+  setCodeReviewSwitch(toggleCodeReview);
+
+  /** Full Inbox (reviewOnly.ts): off is the Inbox for code review only; the answer carries Code review, which stays on. */
+  const toggleFullInbox = (next: boolean) =>
+    saveSetting(
+      (s) => ({ ...s, full_inbox: { on: next } }),
+      () => saveFullInbox(next),
+      (s, saved) => ({ ...s, ...(saved.full_inbox ? { full_inbox: saved.full_inbox } : {}), ...(saved.code_review ? { code_review: saved.code_review } : {}) }),
+      reloadSkillCatalog,
+    );
 
   const toggleSystem = (next: boolean) => saveSetting((s) => ({ ...s, system: { on: next } }), () => inboxApi.saveSystem(next), (s, saved) => ({ ...s, system: saved.system ?? { on: next } }));
 
   const toggleChapterDiagrams = (next: boolean) =>
     saveSetting((s) => ({ ...s, chapter_diagrams: { on: next } }), () => inboxApi.saveChapterDiagrams(next), (s, saved) => ({ ...s, chapter_diagrams: saved.chapter_diagrams ?? { on: next } }));
 
-  const toggleShape = (next: boolean) => saveSetting((s) => ({ ...s, shape: { on: next } }), () => inboxApi.saveShape(next), (s, saved) => ({ ...s, shape: saved.shape }), reloadSkillCatalog);
 
   const toggleScheduled = (next: boolean) =>
     saveSetting((s) => ({ ...s, scheduled_threads: { ...s.scheduled_threads, on: next } }), () => scheduledApi.saveSwitch(next), (s, saved) => ({ ...s, scheduled_threads: saved.scheduled_threads ?? { on: next } }), reloadSkillCatalog);
 
-  const toggleExperimental = (next: boolean) =>
+  /** Decision mode (Settings → Capabilities): on unless turned off; every window follows through `event: capabilities`. */
+  const toggleDecisionMode = (next: boolean) =>
+    saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
+
+  /** The one experimental switch with a row: Grid (approval "inbox-agent-grid"). */
+  const toggleExperimental = (next: boolean, _feature: 'grid' = 'grid') =>
     saveSetting(
-      (s) => ({ ...s, experimental: { decision_mode: { on: next, env: s.experimental?.decision_mode.env ?? null } } }),
-      () => inboxApi.saveExperimental({ decision_mode: next }),
+      (s) => ({ ...s, experimental: { ...s.experimental, grid: { on: next, env: s.experimental?.grid?.env ?? null } } }),
+      () => inboxApi.saveExperimental({ grid: next }),
       (s, saved) => ({ ...s, experimental: saved.experimental }),
     );
 
@@ -95,6 +133,8 @@ export function useSettingsSaves(
   const deleteThread = async (threadId: string) => {
     setSettingsError(null);
     try {
+      // A pane still holding it (off the page) lets it go on its next read, as before (data/deletedHere.ts).
+      noteDeletedHere({ thread: threadId });
       adoptStore((await inboxApi.deleteThread(threadId)).store);
     } catch (cause) {
       setSettingsError(cause instanceof Error ? cause.message : 'The thread was not deleted.');
@@ -105,6 +145,7 @@ export function useSettingsSaves(
   const deleteProject = async (projectId: string) => {
     setSettingsError(null);
     try {
+      noteDeletedHere({ project: projectId });
       adoptStore((await inboxApi.deleteProject(projectId)).store);
     } catch (cause) {
       setSettingsError(cause instanceof Error ? cause.message : 'The project was not deleted.');
@@ -112,7 +153,7 @@ export function useSettingsSaves(
     }
     await refreshList(true);
   };
-  return { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleSystem, toggleChapterDiagrams, toggleShape, toggleScheduled, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
+  return { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject };
 }
 
 /** App's settings take a saved thread panes switch through this (set where App runs `useSettingsSaves`). */

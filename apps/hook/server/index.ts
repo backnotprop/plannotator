@@ -159,6 +159,7 @@ import {
 import { readHostMessages, takeHostMessagesPath } from "./host-messages";
 import { exitOnPortInUse } from "./port-in-use";
 import { exitWhenParentGone } from "./orphan-plan-review";
+import { cliReviewAgentWatch, endReviewWhenAgentGone, noTabMsFromEnv } from "./review-agent-watch";
 import { parseModPlanInput, readModPlanRevision, writeModPlanRevisionAck } from "./claude-mod-plan";
 import { INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 import { isInboxSessionId } from "@plannotator/core/inbox-types";
@@ -193,7 +194,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -264,26 +265,22 @@ import { completeAnnotateCommand } from "./annotate-command";
 import { ensureInboxRunning, inboxRemoteOpenHint, runInboxCommand, selfCommand as inboxSelfCommand } from "./inbox-command";
 import { runPlansCommand } from "./plans-command";
 import { runCardCommand } from "./card-command";
-import { runShapeCommand, runShapeSwitch, SHAPE_OFF_TEXT, shapeCommandFolder } from "./shape-command";
-// @ts-expect-error a text import of the optional helper file
-import SHAPE_KIT from "@plannotator/core/shape-kit.mjs" with { type: "text" };
-import { shapeBoardsOn } from "@plannotator/shared/shape/switch";
-import { isReviewDrawCommand } from "./review-draw-command";
-import { INBOX_REVIEW_DRAW_GONE } from "@plannotator/core/inbox-review";
-import { runShapeOpen, runShapeServe } from "./shape-open";
-import { runShapeFrame } from "./shape-frame";
-import { isShapeAnimateHelp, SHAPE_ANIMATE_HELP } from "@plannotator/core/shape-animate";
 import { inboxHelpTopic } from "./inbox-help-before-after";
-import { runInboxCallCommand } from "./inbox-call-command";
+import { inboxPairedRouteFetch, runInboxCallCommand } from "./inbox-call-command";
+import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
+import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
 import { runFeedbackCommand } from "./feedback-command";
-import { formatInboxHelp } from "./inbox-help";
+import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { runClaimedRunCompanion, runCompanionOptions, startRunCompanionFromCli } from "@plannotator/server/claude-run-companion";
+import { createAgentEnvironment } from "@plannotator/server/inbox-agents";
 import { isAgentSdkEntrypoint } from "@plannotator/shared/t3-hook-command";
 import {
   annotateStartupFailureExitCode,
@@ -316,10 +313,6 @@ import planHtmlPath from "../dist/index.html" with { type: "file" };
 import reviewHtmlPath from "../dist/review.html" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
 import inboxHtmlPath from "../dist/inbox.html" with { type: "file" };
-// The Shape page is embedded gzipped (about 3 MB instead of 13 MB; scripts/gzip-page.ts at build): the Shapes
-// server sends these bytes as they are to a browser that takes gzip, and unzips them once for one that does not.
-// @ts-ignore - Bun import attribute for file
-import shapeHtmlGzPath from "../dist/shape.html.gz" with { type: "file" };
 
 function embeddedPage(path: unknown): () => string {
   let html: string | undefined;
@@ -328,8 +321,6 @@ function embeddedPage(path: unknown): () => string {
 const planHtmlContent = embeddedPage(planHtmlPath);
 const reviewHtmlContent = embeddedPage(reviewHtmlPath);
 const inboxHtmlContent = embeddedPage(inboxHtmlPath);
-let shapeHtmlGz: Buffer | undefined;
-const shapeHtmlGzip = () => (shapeHtmlGz ??= readFileSync(shapeHtmlGzPath as unknown as string));
 
 // Code review's diagram engine: embedded too, read on first need.
 import { loadEmbeddedDiagramEngine } from "./diagram-engine";
@@ -380,81 +371,6 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
-// `plannotator review draw …` / `plannotator review drawings <msg_id>`: Show me makes a Shape now, so an older
-// agent that still calls them is told where to go. Before the review parse, which would take `draw` for a ref. Only
-// while the person has Code review on, and only arguments of the old command's own shape: otherwise (off included)
-// the review parse takes them. Read quietly: a broken config.json is Code review off, and the parse warns once.
-// Shape off too (approval "code-review-029-shape-off"): the refusal points at Shape, so it is given only with both on;
-// otherwise the review parse takes the words, as with Code review off.
-if (isReviewDrawCommand(rawArgs, () => {
-  const config = loadConfig({ quiet: true });
-  return config.inboxCodeReview === true && config.inboxShape === true;
-})) {
-  process.stderr.write(`${INBOX_REVIEW_DRAW_GONE}\n`);
-  process.exit(1);
-}
-// `plannotator shape …`: an agent's side of Shape (shape-command.ts; unreleased,
-// HIDDEN_SUBCOMMANDS). It reads and writes the Shape store directly. Before the
-// strict-annotate parse, which takes `--file`-style flags for itself.
-{
-  const args = rawArgs;
-  // Off unless the person turned Shape on (Settings → Capabilities; Code review alone brings none of it, approval
-  // "code-review-029-shape-off"): no command and no help, so an agent learns nothing of it (the same switch hides the
-  // Pebble and the routes).
-  // `shape on|off` is the switch itself, so it runs either way (`on --help` still gets the off line).
-  if (args[0] === "shape" && (args[1] === "on" || args[1] === "off") && !hasHelpFlag(args.slice(2))) {
-    process.exit(runShapeSwitch(args.slice(1)));
-  }
-  if (args[0] === "shape" && !shapeBoardsOn({ quiet: false })) {
-    process.stderr.write(`${SHAPE_OFF_TEXT}\n`);
-    process.exit(1);
-  }
-  if (args[0] === "shape" && args[1] === "kit") {
-    await writeWholeToStdout(SHAPE_KIT);
-    process.exit(0);
-  }
-  // `shape open`: the Shape page without the Inbox (shape-open.ts); `shape serve` is its detached server.
-  // Bare `plannotator shape` is `shape open` with no id (every board), as bare `plannotator inbox` opens the Inbox.
-  if (args[0] === "shape" && (args.length === 1 || (args[1] === "open" && !hasHelpFlag(args.slice(2))))) {
-    process.exit(
-      await runShapeOpen(args.slice(2), {
-        dataDir: getPlannotatorDataDir(),
-        openUrl: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }),
-        // Bare: the page already open, if there is one; `shape open` always opens a tab.
-        reuseOpenPage: args.length === 1,
-      }),
-    );
-  }
-  // `shape --help animate` (or `shape animate [--help]`): the animation guide, read once the agent decides to animate.
-  if (args[0] === "shape" && isShapeAnimateHelp(args.slice(1))) {
-    await writeWholeToStdout(`${SHAPE_ANIMATE_HELP}\n`);
-    process.exit(0);
-  }
-  // `shape frame`: a picture of a board at one moment, through the Chrome on this computer (shape-frame.ts).
-  if (args[0] === "shape" && args[1] === "frame" && !hasHelpFlag(args.slice(2))) {
-    process.exit(
-      await runShapeFrame(args.slice(2), {
-        dataDir: getPlannotatorDataDir(),
-        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
-        env: process.env,
-        pageGzip: shapeHtmlGzip,
-        version: getCliVersion() ?? "dev",
-      }),
-    );
-  }
-  if (args[0] === "shape" && args[1] === "serve" && args.length === 2) {
-    process.exit(await runShapeServe({ dataDir: getPlannotatorDataDir(), pageGzip: shapeHtmlGzip, version: getCliVersion() ?? "dev" }));
-  }
-  if (args[0] === "shape" && !hasHelpFlag(args.slice(1))) {
-    process.exit(
-      await runShapeCommand(args.slice(1), {
-        dataDir: getPlannotatorDataDir(),
-        cwd: shapeCommandFolder(process.env),
-        env: process.env,
-      }),
-    );
-  }
-}
 // `plannotator plans …`: Plans' switch and list (plans-command.ts; unreleased, HIDDEN_SUBCOMMANDS). Bare `plans`
 // turns Plans on and opens the Inbox on its Plans page; `plans off` turns it off; anything else runs only while it
 // is on (off, one line naming `plannotator plans`, exit 1, nothing started). Before the strict-annotate parse.
@@ -469,6 +385,13 @@ if (isReviewDrawCommand(rawArgs, () => {
         remoteHint: inboxRemoteOpenHint,
       }),
     );
+  }
+}
+{
+  const args = rawArgs;
+  if (args[0] === "diagram") {
+    const { runDiagramCommand } = await import("./diagram-command");
+    process.exit(await runDiagramCommand(args.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
   }
 }
 // `plannotator system …`: System's drawing of a project (system-command.ts;
@@ -500,9 +423,17 @@ if (isReviewDrawCommand(rawArgs, () => {
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        dataDir: callDataDir,
         ensureRunning: () => ensureInboxRunning(callDataDir),
       }),
     );
+  }
+}
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "off" || args[1] === "on")) {
+    const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+    process.exit(await runInboxOffCommand(args[1], args.slice(2), inboxOffDeps()));
   }
 }
 // `plannotator inbox antigravity`: an Antigravity CLI conversation hands its agent API to the Inbox (inbox-antigravity-command.ts).
@@ -549,10 +480,46 @@ if (isReviewDrawCommand(rawArgs, () => {
   const args = rawArgs;
   if (args[0] === "inbox" && args[1] === "export-decisions") {
     const exportDataDir = getPlannotatorDataDir();
+    // A paired cloud agent's machine has no Inbox: the person's, through the agent door (inbox-call-command.ts).
+    const pairedRoute = process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(exportDataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
+    if (pairedRoute && "code" in pairedRoute) {
+      process.stderr.write(`${pairedRoute.code}: ${pairedRoute.message}\n`);
+      process.exit(1);
+    }
     process.exit(
       await runInboxExportDecisionsCommand(args.slice(2), {
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         ensureRunning: () => ensureInboxRunning(exportDataDir),
+        ...(pairedRoute ? { fetchRoute: pairedRoute } : {}),
+      }),
+    );
+  }
+}
+// `plannotator inbox capability [<capability> on|off]`: the capability switches, a thin client over the Inbox's `/api/inbox/capability` (inbox-capability-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "capability") {
+    const capabilityDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxCapabilityCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(capabilityDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox canvas <thread> …`: a thread's canvas, a thin client over the Inbox's `/api/inbox/canvas/agent` (inbox-canvas-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "canvas") {
+    const canvasDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxCanvasCommand(args.slice(2), {
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(canvasDataDir),
       }),
     );
   }
@@ -975,15 +942,11 @@ if (isVersionInvocation(args)) {
   process.exit(0);
 }
 
-/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does either help mention cards. */
+/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-// Thread steps (approval "inbox-thread-steps"): the guide says nothing of them while the person has them off.
-const stepsOnForHelp = () => loadConfig().inboxSteps === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does either help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
 const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
-/** The person turned code review on (config.json `inboxCodeReview`): only then does the guide name submit_guide's `review`. */
-const codeReviewOnForHelp = () => loadConfig().inboxCodeReview === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));
@@ -1005,7 +968,7 @@ if (helpSubcommand) {
   // `inbox --help` is the Plannotator Inbox guide for agents (inbox-help.ts).
   const help =
     helpSubcommand === "inbox"
-      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true })
+      ? inboxHelpText(inboxSelfCommand())!
       : formatSubcommandHelp(helpSubcommand);
   await writeWholeToStdout(`${help}\n`);
   process.exit(0);
@@ -1150,6 +1113,14 @@ if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
 }
 
+// Internal: the daily check for Claude Code's companion plugin, in the detached
+// child a CLI session started after claiming the day (claude-run-companion.ts).
+// The name is RUN_COMPANION_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "claude-run-companion") {
+  await runClaimedRunCompanion(runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment)).catch(() => undefined);
+  process.exit(0);
+}
+
 if (args[0] === "install-runtime") {
   const runtime = args[1];
   if (runtime !== "agent-terminal" && runtime !== "call-flow") {
@@ -1215,6 +1186,12 @@ function registerCliSession(info: SessionInfo): void {
     ...(hostReviewId ? { reviewId: hostReviewId } : {}),
   });
   scheduleAutoUpdateCheck(getCliVersion());
+  // Claude Code's companion plugin, added by itself at most once a day, in a detached child (claude-run-companion.ts).
+  startRunCompanionFromCli({
+    ...runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment),
+    version: getCliVersion(),
+    invocation: updatePrepareInvocation(),
+  });
   // The daily ping (packages/shared/daily-ping.ts): one per tool per UTC day,
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
@@ -1535,6 +1512,7 @@ if (args[0] === "sessions") {
       console.error("  GitHub: https://github.com/owner/repo/pull/123");
       console.error("  GitLab: https://gitlab.com/group/project/-/merge_requests/42");
       console.error("  Bitbucket Cloud: https://bitbucket.org/workspace/repo/pull-requests/7");
+      console.error("  Forgejo / Gitea: https://codeberg.org/owner/repo/pulls/5");
       process.exit(1);
     }
 
@@ -1547,7 +1525,7 @@ if (args[0] === "sessions") {
       ghAccountEnv = noteGhAccountForThisRun(await checkPRAuth(prRef));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      // REST-only platforms (Bitbucket) have no CLI to be missing; their auth
+      // REST-only platforms (Bitbucket, Forgejo) have no CLI to be missing; their auth
       // error already names the env vars and token scopes to set.
       if (cliName && (msg.includes("not found") || msg.includes("ENOENT"))) {
         console.error(`${getPlatformLabel(prRef)} CLI (${cliName}) is not installed.`);
@@ -1589,7 +1567,7 @@ if (args[0] === "sessions") {
         sessionDir = path.join(realpathSync(tmpdir()), `plannotator-pr-${identifier}-${suffix}`);
         const prNumber = getPRNumber(prMetadata);
         localPath = path.join(sessionDir, "pool", `pr-${prNumber}`);
-        // GitHub/GitLab: the PR head ref on origin. Bitbucket: the source
+        // GitHub/GitLab: the PR head ref on origin. Forgejo: refs/pull/N/head on origin. Bitbucket: the source
         // branch, from the fork's URL when the PR comes from one.
         const headFetch = getPRHeadFetchSpec(prMetadata);
         const fetchRefStr = headFetch.ref;
@@ -1849,7 +1827,12 @@ if (args[0] === "sessions") {
 
   // Start review server (even if empty - user can switch diff types in local mode)
   const liveSession = reviewLiveSessionOf(process.env);
+  // Who reads the decision, and whether they are gone (review-agent-watch.ts).
+  // A review the Inbox opened from a live thread answers into that thread:
+  // no agent to lose.
+  const agentWatch = liveSession ? null : cliReviewAgentWatch();
   const server = await startReviewServer({
+    agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
     liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
     rawPatch,
@@ -1913,8 +1896,17 @@ if (args[0] === "sessions") {
     ...(reviewTarget ? { target: reviewTarget } : {}),
   });
 
+  // Once its agent is gone the page says so and keeps every comment; a local
+  // review ends when no tab has had it open for a while, keeping its draft.
+  // A PR review never ends that way: it can still post to GitHub/GitLab.
+  const stopAgentWatch = agentWatch
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    : () => {};
+
   // Wait for user feedback
   const result = await server.waitForDecision();
+  // A decision was taken: it is delivered below, whatever the agent does now.
+  stopAgentWatch();
 
   // Give browser time to receive response and update UI
   await Bun.sleep(1500);
@@ -2927,7 +2919,10 @@ if (args[0] === "sessions") {
   });
   setServerReadyTarget(reviewTarget);
 
+  // The OpenCode plugin reads the decision off this process's stdout.
+  const agentWatch = cliReviewAgentWatch();
   const server = await startReviewServer({
+    agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     rawPatch,
     gitRef,
     error: diffError,
@@ -2982,7 +2977,12 @@ if (args[0] === "sessions") {
     ...(reviewTarget ? { target: reviewTarget } : {}),
   });
 
+  const stopAgentWatch = agentWatch
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    : () => {};
+
   const result = await server.waitForDecision();
+  stopAgentWatch();
   await Bun.sleep(1500);
   server.stop();
 

@@ -293,6 +293,8 @@ test('Hide gathers the tools into one control in the bottom right corner; one pr
   await expect(hide()).toBeFocused();
   await expect(page.locator('[data-step-live]')).toHaveText('Tools shown.');
   // The pointer reveals nothing: not where the toolbar was, not on the corner control.
+  // » is pressed once the toolbar has flown back from the corner (inbox.css --ib-gather-back): a press mid-flight can miss it.
+  await expect.poll(() => bar().evaluate((el) => el.getAnimations().length)).toBe(0);
   await hide().click();
   await expect(dock()).toHaveAttribute('data-bar', 'tucked');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

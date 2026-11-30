@@ -17,28 +17,31 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import type { MentionMenuState } from '@plannotator/ui/hooks/useMentionAutocomplete';
 import { inboxApi, type TaggableModel } from '../api';
 import type { RecipientConnection } from '../deliveryLine';
+import { useKeptState } from '../data/keptState';
+import { pollWhileShown } from '../data/shownPoll';
 
 /** How often an open reply box reads who can be tagged, so a session that started or stopped shows. */
 const TAGGABLE_REFRESH_MS = 10_000;
 
-/** Who the person can tag in this thread, read while `enabled` (the reply box or a comment is open). */
-export function useTaggable(threadId: string, enabled: boolean) {
-  const [model, setModel] = useState<TaggableModel | null>(null);
+/**
+ * Who the person can tag in this thread, read while `enabled` (the reply box or a comment is open), never while the tab
+ * is hidden or the pane `parked` (data/shownPoll.ts). The same answer keeps the held one.
+ */
+export function useTaggable(threadId: string, enabled: boolean, parked = false) {
+  const [model, keepModel] = useKeptState<TaggableModel | null>(null);
   const load = useCallback(async () => {
     try {
       const next = await inboxApi.taggable(threadId);
       // Only a well-formed answer: an older Inbox (or a stub) leaves nobody to tag.
-      setModel(next && Array.isArray(next.sessions) ? next : null);
+      keepModel(next && Array.isArray(next.sessions) ? next : null);
     } catch {
       // An older Inbox, or a failed read: nobody to tag; `@` stays text.
     }
   }, [threadId]);
   useEffect(() => {
-    if (!enabled) return;
-    void load();
-    const timer = setInterval(() => void load(), TAGGABLE_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [load, enabled]);
+    if (!enabled || parked) return;
+    return pollWhileShown(() => void load(), TAGGABLE_REFRESH_MS);
+  }, [load, enabled, parked]);
   return model;
 }
 
@@ -47,27 +50,30 @@ export function useTaggable(threadId: string, enabled: boolean) {
  * sessions route's `recipients`), read every few seconds while any of them
  * still waits: each line's "Queued", "Sending" and its own Send now.
  */
-export function useTagConnections(threadId: string, sessions: readonly string[], enabled: boolean) {
+export function useTagConnections(threadId: string, sessions: readonly string[], enabled: boolean, parked = false) {
   const key = sessions.join(',');
-  const [connections, setConnections] = useState<Record<string, RecipientConnection | null>>({});
+  const [connections, keepConnections] = useKeptState<Record<string, RecipientConnection | null>>({});
   const load = useCallback(async () => {
     if (!key) return;
     try {
       const model = await inboxApi.sessions(threadId, null, key.split(','));
-      setConnections(model.recipients ?? {});
+      keepConnections(model.recipients ?? {});
     } catch {
       // Unknown: the lines read "Queued … as its next turn".
     }
   }, [threadId, key]);
   useEffect(() => {
-    if (!enabled || !key) return;
-    void load();
-    const timer = setInterval(() => void load(), 3_000);
-    return () => clearInterval(timer);
-  }, [load, enabled, key]);
+    // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
+    if (!enabled || !key || parked) return;
+    return pollWhileShown(() => void load(), 3_000);
+  }, [load, enabled, key, parked]);
   return { connections, load };
 }
+import type { ComponentProps } from 'react';
 import { mentionGroups } from '@plannotator/ui/components/MentionPicker';
+import { HostMarkProvider } from '@plannotator/ui/components/inbox-thread/reply/recipients/hostMarks';
+import { INBOX_HOST_MARKS } from '../parts/hostMarks';
+import { TagStack as SharedTagStack } from '@plannotator/ui/components/inbox-thread/reply/recipients/TagStack';
 import { HostMark, Icon } from '../icons';
 import { TAG_READERS_GROUP, TAG_UPDATE_WORDS, tagHeadsUp, tagModeLine, type TagOption } from '../tags';
 import type { TagMode } from '../api';
@@ -197,23 +203,14 @@ export function TagPicker({
 }
 
 /**
- * Several agents on one thread (Lines): their marks overlapping, the first
- * agent first. Decorative: the words beside it (or the row's label) name them.
- * At most four marks; more read as "+N". (A list row draws its agents its
- * own way: `RowAgents` on a wide row, approval "list-rows-mail-icons", and
- * `RowAgentTiles`, one tile per agent, on a three-line or phone row, approval
- * "inbox-list-row-v2".)
+ * Several agents on one thread (Lines), their marks overlapping: ui's (inbox-thread/reply/recipients/TagStack.tsx),
+ * drawn with the agents' faces (icons.tsx `HostMark`).
  */
-export function TagStack({ participants }: { participants: readonly { host: string | null; session: string }[] }) {
-  const shown = participants.slice(0, 4);
-  const more = participants.length - shown.length;
+export function TagStack(props: ComponentProps<typeof SharedTagStack>) {
   return (
-    <span className="ib-tg-stack" aria-hidden="true" data-tag-stack={participants.length}>
-      {shown.map((p) => (
-        <HostMark key={p.session} host={p.host} agent={p.session} />
-      ))}
-      {more > 0 && <span className="ib-tg-plus">+{more}</span>}
-    </span>
+    <HostMarkProvider marks={INBOX_HOST_MARKS}>
+      <SharedTagStack {...props} />
+    </HostMarkProvider>
   );
 }
 

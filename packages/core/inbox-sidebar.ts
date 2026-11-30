@@ -31,6 +31,15 @@ export interface InboxSidebarItemSpec {
   stack?: InboxSidebarStack;
   /** False for Inbox (the way home) and Settings (the way back to everything, this panel included). */
   hideable: boolean;
+  /**
+   * The capability this row is (the owner, 2026-11-30: "If a user toggles reviews off via the customize sidebar, it
+   * should ALSO turn off the capability"). Hiding the row turns the capability off through its Settings switch, and
+   * the row shows whenever the capability is on: a layout never keeps it hidden (`inboxSidebarRead` drops it from
+   * `hidden`, `inboxSidebarSetShown` leaves the layout as it is), so the capability is the one truth. The window's menu
+   * and Customize panel list it while the capability is off, its switch off, and switching it on there turns the
+   * capability on (the owner: "Line stays with its switch off"; packages/inbox/sidebarShow.ts).
+   */
+  capability?: 'code_review';
 }
 
 /** Every item, in the default order: the top stack's, the middle's, then the bottom's. */
@@ -39,22 +48,24 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'search', label: 'Search', place: 'stack', stack: 'top', hideable: true },
   { id: 'new-message', label: 'New message', place: 'stack', stack: 'top', hideable: true },
   { id: 'inbox', label: 'Inbox', place: 'stack', stack: 'top', hideable: false },
+  { id: 'grid', label: 'Grid', place: 'stack', stack: 'top', hideable: true },
   { id: 'plans', label: 'Spaces', place: 'stack', stack: 'top', hideable: true },
   { id: 'board', label: 'Board', place: 'stack', stack: 'top', hideable: true },
   { id: 'scheduled', label: 'Routines', place: 'stack', stack: 'top', hideable: true },
-  { id: 'shape', label: 'Shape', place: 'stack', stack: 'top', hideable: true },
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
-  { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true },
+  { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'drafts', label: 'Drafts', place: 'stack', stack: 'top', hideable: true },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
-  { id: 'copy-prompt', label: 'Copy prompt', place: 'stack', stack: 'bottom', hideable: true },
-  { id: 'feedback', label: 'Feedback', place: 'stack', stack: 'bottom', hideable: true },
+  { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'settings', label: 'Settings', place: 'stack', stack: 'bottom', hideable: false },
-  { id: 'shortcuts', label: 'Keyboard shortcuts', place: 'settings-row', hideable: true },
+  // The "?" menu (the owner's pick, 2026-11-30, option A): What's new, Keyboard shortcuts, the tour, Docs, Feedback and
+  // Common questions in one menu where the keyboard button was. It took the place of two items, Feedback (a row of
+  // the bottom stack) and Keyboard shortcuts (a Settings-row button): see `FOLDED_INTO_HELP`.
+  { id: 'help', label: 'Help', place: 'settings-row', hideable: true },
   { id: 'theme', label: 'Light and dark', place: 'settings-row', hideable: true },
 ] as const satisfies readonly InboxSidebarItemSpec[];
 
@@ -65,7 +76,7 @@ export interface InboxSidebarLayout {
   top: InboxSidebarItem[];
   /** The bottom stack's items, in order (stack items only). */
   bottom: InboxSidebarItem[];
-  /** The hidden items, in registry order (never Inbox or Settings). */
+  /** The hidden items, in registry order (never Inbox, Settings or a capability's row: Reviews). */
   hidden: InboxSidebarItem[];
 }
 
@@ -79,6 +90,10 @@ export const isInboxSidebarItem = (value: unknown): value is InboxSidebarItem =>
 const isStackItem = (id: string): id is InboxSidebarItem => SPECS.get(id)?.place === 'stack';
 export const inboxSidebarHideable = (id: InboxSidebarItem): boolean => SPECS.get(id)?.hideable === true;
 export const inboxSidebarMovable = (id: InboxSidebarItem): boolean => SPECS.get(id)?.place === 'stack';
+/** The capability whose row this is (Reviews: Code review), or null: hiding it turns that off instead of saving it hidden. */
+export const inboxSidebarCapability = (id: InboxSidebarItem): 'code_review' | null => SPECS.get(id)?.capability ?? null;
+/** Whether a layout may keep the item hidden: a hideable item that is not a capability's row. */
+const keptHidden = (id: InboxSidebarItem): boolean => inboxSidebarHideable(id) && inboxSidebarCapability(id) === null;
 
 /** Today's sidebar, unchanged. */
 export const INBOX_SIDEBAR_DEFAULT: InboxSidebarLayout = Object.freeze({
@@ -88,6 +103,23 @@ export const INBOX_SIDEBAR_DEFAULT: InboxSidebarLayout = Object.freeze({
 }) as InboxSidebarLayout;
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+
+/**
+ * The two items Help took the place of (2026-11-30). A layout saved before then that hid both hides Help; one that hid
+ * either alone, or neither, shows it. The other way round, a layout with Help hidden is stored with both names hidden
+ * too (`inboxSidebarForStore`), so an older Inbox reading this config.json (a downgrade, or the same file read by an
+ * older build) hides its Feedback row and keyboard button, as the person chose here. An older Inbox drops the name
+ * `help`, which it does not know, and puts both back in their default places, so nothing breaks either way.
+ */
+export const FOLDED_INTO_HELP = ['feedback', 'shortcuts'] as const;
+const foldedIntoHelp = (name: string) => (FOLDED_INTO_HELP as readonly string[]).includes(name);
+
+/** The layout as config.json keeps it: with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
+export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[] } {
+  const hidden: string[] = [...layout.hidden];
+  if (hidden.includes('help')) hidden.push(...FOLDED_INTO_HELP);
+  return { top: [...layout.top], bottom: [...layout.bottom], hidden };
+}
 
 /**
  * A saved layout, read leniently: a name this build does not know (a newer build's item, a hand edit) is dropped, a
@@ -116,7 +148,10 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
     seen.add(id);
   }
   const named = new Set(strings(raw.hidden));
-  const hidden = IDS.filter((id) => named.has(id) && inboxSidebarHideable(id));
+  if (FOLDED_INTO_HELP.every((name) => named.has(name))) named.add('help');
+  // A capability's row is never kept hidden (`inboxSidebarCapability`). A layout saved before that rule (Reviews hidden
+  // with Code review on) shows the row again and leaves Code review as it was: an upgrade never turns a feature off.
+  const hidden = IDS.filter((id) => named.has(id) && keptHidden(id));
   return { top, bottom, hidden };
 }
 
@@ -124,8 +159,9 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
 const MAX_NAMES = 64;
 
 /**
- * A layout sent to be saved, read strictly: `{ top, bottom, hidden }`, each a list of item names this build knows.
- * Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
+ * A layout sent to be saved, read strictly: `{ top, bottom, hidden }`, each a list of item names this build knows
+ * (Feedback and Keyboard shortcuts too, from a page an older build drew: read as `inboxSidebarRead` reads a saved
+ * layout). Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
  */
 export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -133,7 +169,7 @@ export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (Object.keys(raw).some((key) => key !== 'top' && key !== 'bottom' && key !== 'hidden')) return null;
   for (const key of ['top', 'bottom', 'hidden'] as const) {
     const list = raw[key];
-    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every(isInboxSidebarItem)) return null;
+    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every((name) => isInboxSidebarItem(name) || (typeof name === 'string' && foldedIntoHelp(name)))) return null;
   }
   return inboxSidebarRead(raw);
 }
@@ -146,9 +182,12 @@ export function inboxSidebarSame(a: InboxSidebarLayout, b: InboxSidebarLayout): 
 export const inboxSidebarShown = (layout: InboxSidebarLayout, id: InboxSidebarItem): boolean => !layout.hidden.includes(id);
 export const inboxSidebarStackOf = (layout: InboxSidebarLayout, id: InboxSidebarItem): InboxSidebarStack => (layout.bottom.includes(id) ? 'bottom' : 'top');
 
-/** Shows or hides an item. Inbox and Settings never hide: the layout comes back unchanged. */
+/**
+ * Shows or hides an item. Inbox and Settings never hide, and a capability's row (Reviews) is hidden by turning its
+ * capability off, never in the layout: the layout comes back unchanged.
+ */
 export function inboxSidebarSetShown(layout: InboxSidebarLayout, id: InboxSidebarItem, shown: boolean): InboxSidebarLayout {
-  if (!inboxSidebarHideable(id) || inboxSidebarShown(layout, id) === shown) return layout;
+  if (!keptHidden(id) || inboxSidebarShown(layout, id) === shown) return layout;
   const hidden = new Set(layout.hidden);
   if (shown) hidden.delete(id);
   else hidden.add(id);
@@ -200,7 +239,7 @@ export const INBOX_SIDEBAR_PRESETS: Readonly<Record<InboxSidebarPreset, { label:
   'all-top': { label: 'All at top', layout: { top: [...INBOX_SIDEBAR_DEFAULT.top, ...INBOX_SIDEBAR_DEFAULT.bottom], bottom: [], hidden: [] } },
   minimal: {
     label: 'Minimal',
-    layout: { top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['new-message', 'copy-prompt', 'feedback', 'usage', 'shortcuts'] },
+    layout: { top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['new-message', 'copy-prompt', 'usage', 'help'] },
   },
 };
 export const INBOX_SIDEBAR_PRESET_ORDER: readonly InboxSidebarPreset[] = ['default', 'all-top', 'minimal'];

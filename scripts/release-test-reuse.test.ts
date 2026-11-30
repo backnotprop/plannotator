@@ -8,7 +8,7 @@
  * that is not a passed push to main of this repo, a run on a commit outside
  * the tag's history, a pull_request run, or an API or git failure that does
  * not give the full tests. The rest would make reuse never happen: a real
- * bump (all 10 files and the index) or an unchanged tree not reused, or the
+ * bump (all version files and the index) or an unchanged tree not reused, or the
  * bump file list drifting from scripts/check-release-version.mjs.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';

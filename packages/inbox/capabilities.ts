@@ -5,19 +5,48 @@
  * row in every other one (the phone, another tab) without a reload. Plans as well: on or off from `plannotator plans`,
  * its row comes or goes in every open window, and a window on its page goes back to the Inbox. Thread panes too
  * (`split_view`, Settings → General → Appearance): every window, the one that saved it included, turns them on or off.
+ * Decision mode too (`decision_mode`, named while it is off and by the save that changed it): every window's Decide
+ * row comes or goes at once; the frame carries only `on`, so what the settings read said of the environment stays.
  */
-import type { InboxEventHandlers, SettingsModel } from './api';
+import type { Dispatch, SetStateAction } from 'react';
+import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
+import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 
-type CapabilitySettings = Pick<SettingsModel, 'board' | 'steps' | 'bro' | 'float_drafts' | 'mark_read_warning' | 'code_review' | 'shape' | 'system' | 'chapter_diagrams' | 'scheduled_threads' | 'plans'>;
+type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps' | 'bro' | 'float_drafts' | 'mark_read_warning' | 'code_review' | 'full_inbox' | 'system' | 'chapter_diagrams' | 'scheduled_threads' | 'plans' | 'experimental' | 'canvas'>;
+
+/**
+ * A frame's `experimental` (Decision mode and Grid), which it carries only when one of them was the change: saved in
+ * another window, or a linked computer's flip taken here (one set of capabilities, inbox-capability-set.ts in the
+ * server). Read by name; anything else is none.
+ */
+export function experimentalOfFrame(value: unknown): InboxExperimentalSettings | undefined {
+  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown }) : null;
+  const one = (s: unknown) => {
+    const x = s && typeof s === 'object' ? (s as { on?: unknown; env?: unknown }) : null;
+    return x && typeof x.on === 'boolean' ? { on: x.on, env: typeof x.env === 'boolean' ? x.env : null } : null;
+  };
+  const decisionMode = one(v?.decision_mode);
+  if (!decisionMode) return undefined;
+  const grid = one(v?.grid);
+  return { decision_mode: decisionMode, ...(grid ? { grid } : {}) };
+}
 
 /** True when the frame names any switch (an empty one: the window reads the settings again instead). */
 export function namesCapability(capabilities: InboxCapabilities): boolean {
-  return Boolean(capabilities.board || capabilities.steps || capabilities.bro || capabilities.float_drafts || capabilities.mark_read_warning || capabilities.split_view || capabilities.code_review || capabilities.shape || capabilities.system || capabilities.chapter_diagrams || capabilities.scheduled_threads || capabilities.plans);
+  return Boolean(capabilities.board || capabilities.decision_mode || capabilities.steps || capabilities.bro || capabilities.float_drafts || capabilities.mark_read_warning || capabilities.split_view || capabilities.thread_ticks || capabilities.code_review || capabilities.full_inbox || capabilities.system || capabilities.chapter_diagrams || capabilities.scheduled_threads || capabilities.plans || capabilities.experimental || capabilities.canvas);
 }
 
 export function withCapabilities<S extends CapabilitySettings>(current: S, capabilities: InboxCapabilities): S {
-  const { board, steps, bro, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, code_review: codeReview, shape, system, chapter_diagrams: chapterDiagrams, scheduled_threads: scheduled, plans } = capabilities;
-  return { ...current, ...(board ? { board } : {}), ...(steps ? { steps } : {}), ...(bro ? { bro } : {}), ...(floatDrafts ? { float_drafts: floatDrafts } : {}), ...(markReadWarning ? { mark_read_warning: markReadWarning } : {}), ...(splitView ? { split_view: splitView } : {}), ...(codeReview ? { code_review: codeReview } : {}), ...(shape ? { shape } : {}), ...(system ? { system } : {}), ...(chapterDiagrams ? { chapter_diagrams: chapterDiagrams } : {}), ...(scheduled ? { scheduled_threads: { ...current.scheduled_threads, on: scheduled.on } } : {}), ...(plans ? { plans } : {}) };
+  const { board, decision_mode: decisionMode, steps, bro, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: codeReview, full_inbox: fullInbox, system, chapter_diagrams: chapterDiagrams, scheduled_threads: scheduled, plans, experimental, canvas } = capabilities;
+  return { ...current, ...(board ? { board } : {}), ...(decisionMode ? { decision_mode: { ...current.decision_mode, ...decisionMode } } : {}), ...(steps ? { steps } : {}), ...(bro ? { bro } : {}), ...(floatDrafts ? { float_drafts: floatDrafts } : {}), ...(markReadWarning ? { mark_read_warning: markReadWarning } : {}), ...(splitView ? { split_view: splitView } : {}), ...(threadTicks ? { thread_ticks: threadTicks } : {}), ...(codeReview ? { code_review: codeReview } : {}), ...(fullInbox ? { full_inbox: fullInbox } : {}), ...(system ? { system } : {}), ...(chapterDiagrams ? { chapter_diagrams: chapterDiagrams } : {}), ...(scheduled ? { scheduled_threads: { ...current.scheduled_threads, on: scheduled.on } } : {}), ...(plans ? { plans } : {}), ...(experimental ? { experimental } : {}), ...(canvas ? { canvas } : {}) };
+}
+
+export function capabilityListener(setSettings: Dispatch<SetStateAction<SettingsModel | null>>, refresh: () => Promise<unknown>) {
+  return (capabilities: InboxCapabilities) => {
+    if (capabilities.code_review || capabilities.scheduled_threads) reloadSkillCatalog();
+    if (namesCapability(capabilities)) setSettings((current) => current ? withCapabilities(current, capabilities) : current);
+    else void refresh();
+  };
 }
