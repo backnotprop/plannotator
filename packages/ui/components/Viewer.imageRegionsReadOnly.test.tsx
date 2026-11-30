@@ -49,7 +49,7 @@ afterEach(async () => {
 
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
-async function mount(props: { readOnly?: boolean; imageRegionCreate?: boolean } = {}): Promise<Annotation[]> {
+async function mount(props: { readOnly?: boolean; answerOnly?: boolean; imageRegionCreate?: boolean } = {}): Promise<Annotation[]> {
   const Viewer = viewerModule!.Viewer;
   const added: Annotation[] = [];
   function Host() {
@@ -199,6 +199,11 @@ describe.if(hasDom)('picture comments a reader may see but not make', () => {
 
   test('readOnly: the boxes and the list show and can be picked; no Region tool; a drag makes no comment', async () => {
     const added = await mount({ readOnly: true });
+    await expectSeeOnly(added, 0);
+  });
+
+  test('answerOnly: the same, the boxes and the list without a Region tool', async () => {
+    const added = await mount({ answerOnly: true });
     await expectSeeOnly(added, 0);
   });
 

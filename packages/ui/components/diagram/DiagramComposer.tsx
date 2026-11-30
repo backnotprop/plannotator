@@ -9,7 +9,7 @@ import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
 import { Icon } from '../inbox-thread/icons';
 import { CommentDraftScopeContext } from '../../utils/commentDraftScope';
-import { commentDraftEpoch, diagramCardDrafts } from '../../utils/commentDraftStore';
+import { commentDraftEpoch, diagramCardDrafts, onCommentDraftsReset } from '../../utils/commentDraftStore';
 
 // The comment card (opt-in): the words typed on a part outlive a close, one draft per part of one document (the
 // Viewer's draft scope, the part's id and ends, and the diagram's line), as the text box's draft store keeps them.
@@ -78,7 +78,13 @@ export function DiagramComposer({
   const cardKey = [scope, draft.sourceLine?.[0] ?? '', part.id ?? '', part.from ?? '', part.to ?? '', part.kind ?? '', diagramTargetText(part)].join('\u0000');
   // Words the host put back (a comment kept as the file's draft) win over the card's own draft, and become it: the
   // card then has one store, so a chevron after a reopen keeps them as any other draft.
-  const [openedAt] = useState(commentDraftEpoch);
+  const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
+  // `resetCommentDrafts()` (a host's change of person) while the card is open: the last person's words go from the
+  // screen, and what is typed next is kept as the new session's.
+  useEffect(() => onCommentDraftsReset(() => {
+    setTextState('');
+    setOpenedAt(commentDraftEpoch());
+  }), []);
   const [text, setTextState] = useState(() => initialText ?? (card ? cardDrafts.get(cardKey) ?? '' : ''));
   useEffect(() => {
     if (card && initialText !== undefined && initialText.trim() !== '') cardDrafts.set(cardKey, initialText, openedAt);

@@ -11,7 +11,7 @@
  *   does not read them back from the store, or leaves them there after a Comment or a discard;
  * - a key the host store sees carries the document's words, its address or a part's label.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation } from '../types';
@@ -26,6 +26,8 @@ const { CommentDraftScopeContext } = await import('../utils/commentDraftScope');
 const { configurePlannotatorUI } = await import('../configure');
 const { setCommentDraftStore, commentDraftHostKey } = await import('../utils/commentDraftStore');
 import type { CommentDraftStore, StoredCommentDraft } from '../utils/commentDraftStore';
+const { CommentDraftHostContext } = await import('./CommentDraftHost');
+import type { CommentDraftHost, HostCommentDraft } from './CommentDraftHost';
 
 const PHRASE = 'waits for an event';
 const MARKDOWN = [
@@ -380,5 +382,149 @@ describe.if(hasDom)('a host store for unsent comment words', () => {
     await act(async () => bin.click());
     expect(host.keysOf('delete')).toContain(expected);
     expect(host.entries.size).toBe(0);
+  });
+});
+
+const ANCHOR = { top: 120, bottom: 140, left: 300, right: 420, width: 120 } as DOMRect;
+let boxes = 0;
+
+/** A bare comment box (no Viewer) under `draftKey`, optionally global and inside a host's own draft context. */
+async function openBox(draftKey: string, options: { onSubmit?: (text: string) => void; draftHost?: CommentDraftHost; isGlobal?: boolean } = {}) {
+  const Popover = popoverModule!.CommentPopover;
+  const box = (
+    <Popover key={(boxes += 1)} anchorRect={ANCHOR} contextText={options.isGlobal ? '' : 'the words'} isGlobal={options.isGlobal}
+      draftKey={draftKey} onSubmit={options.onSubmit ?? (() => {})} onClose={() => {}} />
+  );
+  if (!root) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
+  await act(async () => root!.render(options.draftHost
+    ? <CommentDraftHostContext.Provider value={options.draftHost}>{box}</CommentDraftHostContext.Provider>
+    : box));
+  await settle();
+  return popover()!.querySelector('textarea')!;
+}
+
+async function closeBare(): Promise<void> {
+  await act(async () => root!.render(<></>));
+}
+
+describe.if(hasDom)('a host store that throws', () => {
+  test('a store whose set throws (a full storage): the box keeps working, the words survive a close in memory, one warning', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const entries = new Map<string, StoredCommentDraft>();
+      setCommentDraftStore({
+        get: (key) => entries.get(key),
+        set: () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); },
+        delete: (key) => { entries.delete(key); },
+        reset: () => entries.clear(),
+      });
+      const field = await openBox('quota:box');
+      await typeInto(field, 'Say which plans.');
+      await typeInto(field, 'Say which plans, and when.');
+      expect(popover()!.querySelector('textarea')!.value).toBe('Say which plans, and when.');
+      await closeBare();
+      expect((await openBox('quota:box')).value).toBe('Say which plans, and when.');
+      expect(warn.mock.calls.filter(([first]) => String(first).includes('comment draft store'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a store whose get throws: the box opens empty instead of crashing', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      setCommentDraftStore({
+        get: () => { throw new Error('storage is unavailable'); },
+        set: () => {},
+        delete: () => {},
+        reset: () => {},
+      });
+      const field = await openBox('broken-get:box');
+      expect(field.value).toBe('');
+      await typeInto(field, 'Still typing.');
+      expect(popover()!.querySelector('textarea')!.value).toBe('Still typing.');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe.if(hasDom)('resetCommentDrafts without a remount', () => {
+  test('a box open at the reset empties on screen, and what is typed next is kept', async () => {
+    const field = await openBox('open:box');
+    await typeInto(field, 'The last person');
+    await act(async () => popoverModule!.resetCommentDrafts());
+    expect(popover()!.querySelector('textarea')!.value).toBe('');
+    await typeInto(popover()!.querySelector('textarea')!, 'The next person');
+    await closeBare();
+    expect((await openBox('open:box')).value).toBe('The next person');
+  });
+
+  test('a mounted Viewer drops its Draft marks and badges at the reset', async () => {
+    setCommentCardEnabled(true);
+    setVisibleCommentDrafts(true);
+    const container = await mountViewer();
+    await selectPhrase(container);
+    await typeInto(popover()!.querySelector('textarea')!, 'Say which plans.');
+    await closeBox();
+    expect(badges()).toHaveLength(1);
+    expect(draftMarks(container).length).toBeGreaterThan(0);
+
+    await act(async () => popoverModule!.resetCommentDrafts());
+    await settle();
+    expect(badges()).toHaveLength(0);
+    expect(draftMarks(container)).toHaveLength(0);
+    expect(container.querySelectorAll('mark.annotation-highlight')).toHaveLength(0);
+  });
+
+  test('a host-kept global draft: the write due 400 ms after typing never happens once a reset came', async () => {
+    const writes: (HostCommentDraft | null)[] = [];
+    const draftHost: CommentDraftHost = {
+      read: async () => null,
+      write: async (_key, draft) => { writes.push(draft); return 'saved'; },
+    };
+    const field = await openBox('global:reset', { draftHost, isGlobal: true });
+    await typeInto(field, 'The last person');
+    await act(async () => popoverModule!.resetCommentDrafts());
+    await act(async () => { await new Promise((r) => setTimeout(r, 550)); });
+    expect(writes.filter((w) => w?.text === 'The last person')).toHaveLength(0);
+    expect(popover()!.querySelector('textarea')!.value).toBe('');
+
+    // A host that resets and takes the view away at once: the box's last write on unmount is not the old words.
+    await typeInto(popover()!.querySelector('textarea')!, 'Another last person');
+    await act(async () => {
+      popoverModule!.resetCommentDrafts();
+      root!.render(<></>);
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 550)); });
+    expect(writes.filter((w) => w?.text === 'Another last person')).toHaveLength(0);
+  });
+
+  test('a save that fails after the reset does not put the sent words back (restoreCommentDraft)', async () => {
+    const sent: string[] = [];
+    const field = await openBox('restore:box', { onSubmit: (text) => sent.push(text) });
+    await typeInto(field, 'Sent before the reset');
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(sent).toEqual(['Sent before the reset']);
+    await closeBare();
+    await act(async () => popoverModule!.resetCommentDrafts());
+    popoverModule!.restoreCommentDraft('restore:box', 'Sent before the reset');
+    expect((await openBox('restore:box')).value).toBe('');
+
+    // Without a reset in between, a failed save still comes back, as before.
+    const again = popover()!.querySelector('textarea')!;
+    await typeInto(again, 'Sent now');
+    await act(async () => {
+      again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await closeBare();
+    popoverModule!.restoreCommentDraft('restore:box', 'Sent now');
+    expect((await openBox('restore:box')).value).toBe('Sent now');
   });
 });
