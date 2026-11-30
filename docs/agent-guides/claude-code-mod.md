@@ -734,7 +734,11 @@ by the next pass that finds it new enough: a later start, or a connecting run
 (where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and
 `claudeCodeTooOld` in `inbox-agents.ts`; `CLAUDE_CODE_MOD_MIN_VERSION` in
 `packages/core/inbox-types.ts` is the one copy of the floor in code; see
-`/api/inbox/agents` in `server-and-storage.md`. Before 2.1.287 there are
+`/api/inbox/agents` in `server-and-storage.md`. New message uses the same
+floor on its own signal, the `claude` a Start would run: below it, with the
+plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
+and the note says why, whether or not another Claude Code has polled
+(`inbox-launch.md`, "Claude Code too old for the mod: Start held"). Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323
