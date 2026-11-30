@@ -17,7 +17,7 @@ import { perfFirstList, perfStart, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
@@ -69,7 +69,7 @@ import {
 import { listReadRefused, readFirstList } from './firstListRead';
 import { adoptRestartedInbox, inboxReconnected, type RestartHello } from './sessionAdopt';
 import { newRecordBatch, noteOwnRecord, noteRecord } from './openThreadReads';
-import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
+import { patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import { createOwnSaves } from './ownSaves';
 import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
@@ -82,11 +82,12 @@ import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
-import { addOwnThreads, drawnSection, listGroups, markHeldRowArchived, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
+import { addOwnThreads, drawnSection, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
 import {
   captureSettle,
+  closedFocusRow,
   COVERED_LIST_SETTLES,
   listBody,
   playSettle,
@@ -191,6 +192,9 @@ import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
+import { archiveWrites } from './archiveWrites';
+import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
+import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorToast } from './toastError';
@@ -422,7 +426,10 @@ function Inbox() {
     if (latest) setAppBadge(tabCount);
   }, [latest, tabCount]);
   /** The list on screen: held until the person acts (the "N new" notice). */
-  const [shown, setShown] = useState<InboxListSection[] | null>(null);
+  const [shown, setShownState] = useState<InboxListSection[] | null>(null);
+  // Rows archived here stay out of it until the list read after the write lands (archiveLeave.ts).
+  const [leaving] = useState(() => new Set<string>());
+  const setShown = useCallback<Dispatch<SetStateAction<InboxListSection[] | null>>>((next) => setShownState((current) => keepLeft(typeof next === 'function' ? next(current) : next, leaving)), [leaving]);
   const shownRef = useRef(shown);
   shownRef.current = shown;
   /**
@@ -583,7 +590,6 @@ function Inbox() {
   const [lineAgainAt, setLineAgainAt] = useState<number | null>(null);
   /** The list's rows, for "a question waits in the open thread" (`openThreadAsks`) in checks that run on a timer. */
   const oneTimeRows = useRef<readonly InboxListRow[]>([]);
-  const archivingHere = useRef(new Set<string>());
   /** An update dialog or a restart was on screen in this load: no Snooze announcement on it. */
   const updatingThisLoad = useRef(false);
   /** This page snoozed something in this load: the announcement would tell the person what they just did. */
@@ -940,7 +946,7 @@ function Inbox() {
       latestRef.current = next;
       putList(queryClient, next);
       const groups = listGroups(next);
-      const gone = goneRows(shownRef.current, groups, routeRef.current.thread, archivingHere.current);
+      const gone = goneRows(shownRef.current, groups, routeRef.current.thread);
       if (gone.size > 0) armSlide();
       setShown((current) => shownAfter(current, groups, { adopt: false, keep: null, open: heldOpen(), gone }));
     },
@@ -1005,7 +1011,7 @@ function Inbox() {
       const listedIds = new Set(groups.flatMap((group) => group.threads.map((row) => row.thread_id)));
       pruneThreads(queryClient, (id) => listedIds.has(id));
       // Archived or deleted elsewhere: the row leaves at once, with the settle's slide (held.ts `goneRows`).
-      const gone = adopt ? new Set<string>() : goneRows(shownRef.current, groups, routeRef.current.thread, archivingHere.current);
+      const gone = adopt ? new Set<string>() : goneRows(shownRef.current, groups, routeRef.current.thread);
       if (gone.size > 0) armSlide();
       setShown((current) => shownAfter(current, groups, { adopt, keep, open: heldOpen(), gone }));
       if (adopt) {
@@ -1886,17 +1892,17 @@ function Inbox() {
       return;
     }
     closing.current = { threadId: closed, asOf: (latestRef.current ? listGroups(latestRef.current) : []).flatMap((section) => section.threads).find((row) => row.thread_id === closed) ?? null };
-    // A thread opened from search or a link may have no row on screen (Quiet folded, another project): the
-    // Quiet band, else the first row, so focus is never left on the page. Checked now and once the thread's pane
-    // has gone (what had focus in it may outlive this commit by a frame).
+    // After a key: its row, else (archived here) the row now in its slot (settle.ts closedFocusRow); a thread from search
+    // or a link may have none on screen: the Quiet band, else the first row, so focus is never left on the page. Checked
+    // now and once the thread's pane has gone (what had focus in it may outlive this commit by a frame).
     const keepFocus = () => {
       const active = document.activeElement;
       if (!body || lastInput() !== 'keyboard' || (active && active !== document.body && active.isConnected && active.getClientRects().length > 0)) return;
       if (routeRef.current.thread || routeRef.current.page !== 'inbox') return;
       // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
       const shown = (selector: string) => [...body.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length > 0);
-      const target = shown(`[data-thread-id="${CSS.escape(closed)}"]`) ?? shown('[data-section-id="quiet"] button.ib-band') ?? shown('[data-thread-id]');
-      target?.focus({ preventScroll: true });
+      const row = (id: string | null) => (id ? shown(`[data-thread-id="${CSS.escape(id)}"]`) : undefined);
+      (row(closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => !!row(id))) ?? shown('[data-section-id="quiet"] button.ib-band') ?? shown('[data-thread-id]'))?.focus({ preventScroll: true });
     };
     keepFocus();
     requestAnimationFrame(() => requestAnimationFrame(keepFocus));
@@ -1915,6 +1921,8 @@ function Inbox() {
         if (lastInput() === 'keyboard' || !isPhone()) refocusRow.current = closed;
         setShown((current) => (current ? settleThread(current, groups, closed) : current));
       }
+      // The list no longer has it (archived or deleted while it was open): its row leaves (archiveLeave.ts).
+      else if (leftOnBack(shownRef.current, groups, closed)) setShown((current) => leftOnBack(current, groups, closed) ?? current);
       return;
     }
     if (prefersReducedMotion()) settleList('own', false);
@@ -2967,62 +2975,14 @@ function Inbox() {
     return actions;
   };
 
-  /** Archive (the MCP's resolve) or Unarchive, with Undo. */
-  const archive = async (threadId: string, rootId: string, next: boolean) => {
-    const before = rowOf(threadId);
-    const open = routeRef.current.thread;
-    // The list leaves archived threads out (Settings lists them). While the
-    // thread is open its row stays where it is, shown archived; it goes when
-    // the person leaves the thread.
-    // A row archived from its menu does the same, another thread open or none (the list holds still; approval
-    // "inbox-list-view", R7): it goes when the list next settles.
-    // Drawn as pressed, before the write answers (rowActions.ts); a write that fails puts the row back.
-    const drawnRow = next ? shownRowOf(shownRef.current, threadId) : null;
-    let drawing: RowDrawing | null = null;
-    const unpatch = () => drawing?.done();
-    if (next) {
-      const at = new Date().toISOString();
-      drawing = rowWrites.draw(threadId, { patch: archivedRowPatch(before ?? drawnRow, at) });
-      setShown((current) => (current ? markHeldRowArchived(current, threadId, at) : current));
-    }
-    try {
-      await inboxApi.resolve(rootId, next);
-    } catch (cause) {
-      if (next) {
-        drawing?.failed();
-        if (drawnRow) setShown((current) => (current ? replaceHeldRow(current, drawnRow) : current));
-      }
-      showError(cause);
-      return;
-    }
-    if (next) void afterWrite([threadId]).finally(unpatch);
-    else await afterWrite([threadId]);
-    if (next) {
-      // The thread's foot says the next message starts a new thread.
-      // From a row's menu, a thread that is not the open one: the subject says which (as Mark read's toast).
-      const detail = threadId !== open && before ? `“${before.subject ?? '(no subject)'}”` : undefined;
-      const snoozed = before?.snoozed;
-      const priority = (before ?? (threadRow?.thread_id === threadId ? threadRow : null))?.priority;
-      showToast({
-        icon: 'archive',
-        lead: 'Archived',
-        ...(detail ? { detail } : {}),
-        // Archive ended the snooze and the person's Priority: Undo unarchives first, since an archived thread takes neither.
-        onUndo: () =>
-          void archive(threadId, rootId, false)
-            .then(() => restoreSnooze(threadId, snoozed))
-            .then(() => restorePriority(threadId, priority)),
-      });
-    } else {
-      dismissToast();
-      say('Unarchived.');
-    }
-  };
-
   const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
   const { setPriority, restorePriority } = priorityWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered });
-  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, restorePriority, closeThread: () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null })), openThread: (thread) => go({ page: 'inbox', project: null, thread }) }, machines);
+  const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
+  // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
+  const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
+  const { archive } = archiveWrites({ rowOf, threadRow: () => threadRow, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze, restorePriority });
+  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, restorePriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }) }, machines);
 
   /**
    * Pin a thread to the sidebar, or unpin it (approval "inbox-pinned-threads"),
@@ -3171,14 +3131,11 @@ function Inbox() {
   };
 
   /**
-   * The project menu (design record "inbox-project-menu", approved
-   * 2026-10-14): Mark all as read and Archive all on one project, each one
-   * batch on the server, with one Undo for the batch (the toast, `Z`). The
-   * same held-order rules as the single actions: the rows show their new
-   * state in place, a thread open or none, and take their places when the
-   * list next settles (approval "inbox-list-view", R7). A project left with
-   * nothing listed leaves the sidebar (the one the list shows stays until
-   * the person leaves it).
+   * The project menu (design record "inbox-project-menu", approved 2026-10-14): Mark all as read and Archive all on one
+   * project, each one batch on the server, with one Undo for the batch (the toast, `Z`). Read rows show their new state
+   * in place and take their places when the list next settles (approval "inbox-list-view", R7). Archived rows leave
+   * when the server's answer names them (archiveLeave.ts; the ids are the server's), and Undo puts them back where they
+   * were. A project left with nothing listed leaves the sidebar (the one the list shows stays until the person leaves it).
    */
   const projectAction = async (projectId: string, action: ProjectAction) => {
     const name = latestRef.current?.projects.find((p) => p.id === projectId)?.name ?? 'the project';
@@ -3187,6 +3144,7 @@ function Inbox() {
     let undo: () => Promise<unknown>;
     /** The batch stopped partway: Undo still covers what it changed, and the toast says the rest did not change. */
     let incomplete: string | null = null;
+    let drawnBefore: InboxListSection[] | null = null;
     try {
       if (action === 'read') {
         // The rows Mark all as read takes (single Mark read's rule; never a snoozed one): the warning asks first when it
@@ -3198,19 +3156,20 @@ function Inbox() {
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unmarkProjectRead(projectId, answer.batch.read, looked);
       } else {
-        for (const row of before) archivingHere.current.add(row.thread_id);
-        const answer = await inboxApi.archiveProject(projectId, newBatchId()).finally(() => setTimeout(() => before.forEach((row) => archivingHere.current.delete(row.thread_id)), 1000));
+        drawnBefore = shownRef.current;
+        const answer = await inboxApi.archiveProject(projectId, newBatchId());
         taken = [...answer.batch.resolved, ...answer.batch.read];
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unarchiveProject(projectId, answer.batch);
-        const at = new Date().toISOString();
-        setShown((current) => (current ? taken.reduce((sections, id) => markHeldRowArchived(sections, id, at), current) : current));
+        archiveLeaves.leave(taken);
+        archiveLeaves.closeOpen(taken);
       }
     } catch (cause) {
       showToast(errorToast(cause, 'The project did not change.'));
       return;
     }
     await afterWrite(taken);
+    archiveLeaves.done(taken);
     if (taken.length === 0) {
       if (incomplete) showToast({ icon: 'warn', lead: `${name} did not change`, detail: incomplete, wrap: true });
       else say(action === 'read' ? `Nothing in ${name} waits on you.` : `Nothing in ${name} to archive.`);
@@ -3224,12 +3183,14 @@ function Inbox() {
       ...(incomplete ? { icon: 'warn' as const, detail: incomplete, phoneDetail: undefined, speech: `${copy.lead} in ${name}. ${incomplete}`, wrap: true } : {}),
       onUndo: () => {
         void (async () => {
+          archiveLeaves.done(taken);
           try {
             await undo();
           } catch (cause) {
             showToast(errorToast(cause, 'The project did not change.'));
             return;
           }
+          archiveLeaves.back(drawnBefore, taken);
           await afterWrite(taken);
           dismissToast();
           say('Moved back.');
@@ -3246,7 +3207,7 @@ function Inbox() {
     if (!agent.launch) return;
     setAgentDelete({ agent, machine, threads: agentDeleteThreads(agent, inboxAgentsNow(), machines, windowRows) });
   };
-  const { deleteAgent: deleteAgentNow, stopAgent } = agentWrites({ showToast, dismissToast, setShown, afterWrite, restoreSnooze, say, refreshThread, openThreadId: () => thread?.thread_id ?? null });
+  const { deleteAgent: deleteAgentNow, stopAgent } = agentWrites({ showToast, dismissToast, leave: archiveLeaves, afterWrite, restoreSnooze, say, refreshThread, openThreadId: () => thread?.thread_id ?? null });
   const deleteAgent = (archive: boolean) => {
     setAgentDelete(null);
     return deleteAgentNow(agentDelete, archive);
@@ -3638,7 +3599,7 @@ function Inbox() {
     if (combinedHead) writeRoute({ ...route, project: combinedHead }, { replace: true });
   }, [combinedHead]);
   const { recentEmpty, listSortShown, latestSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
-    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
+    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
       across,

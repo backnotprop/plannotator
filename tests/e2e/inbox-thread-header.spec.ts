@@ -225,10 +225,11 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeFocused();
 });
 
-test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a phone sheet has it too', async ({ browser }) => {
+test('Archive is in the ⋯ menu, not the header: it archives (the thread closes, its row leaves) with Undo, and a phone sheet has it too', async ({ browser }) => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.invoices}`);
   const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
+  const listRow = page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`);
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(pane.locator('.ib-phead [data-archive]')).toHaveCount(0);
   await expect(pane.locator('.ib-phead').getByRole('button', { name: 'Archive the thread' })).toHaveCount(0);
@@ -237,8 +238,16 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
   await expect(item).toBeVisible();
   await shot(page, '8-menu-open');
   await item.click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  // The owner, 2026-11-29: the thread closes and its row leaves the list right away.
+  await expect(pane).toHaveCount(0);
+  await expect(listRow).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain('thread=');
+  // Undo: the row comes back; the thread stays closed.
   await page.locator('[data-toast-undo]').click();
+  await expect(listRow).toBeVisible();
+  expect(page.url()).not.toContain('thread=');
+  await page.goto(`${world.url}#thread=${threads.invoices}`);
+  await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-pfoot')).not.toContainText('Archived. The next message from');
   expect(await headerOrder(pane)).toEqual(['artifacts', 'expand', 'more', 'close']);
 
@@ -253,6 +262,14 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
     await phonePane.locator('[data-thread-more]').click();
     await expect(phone.getByRole('menuitem', { name: 'Archive thread' })).toBeVisible();
     await shot(phone, '9-phone-menu-open');
+    // Archive on the phone: back on the list, with no faded row left for it (the narrow-window Back bug).
+    await phone.getByRole('menuitem', { name: 'Archive thread' }).click();
+    await expect(phonePane).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-row="${threads.invoices}"]`)).toHaveCount(0);
+    // Undo puts it back, for the tests after this one.
+    await phone.locator('[data-toast-undo]').click();
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`).first()).toBeVisible();
   } finally {
     await context.close();
   }

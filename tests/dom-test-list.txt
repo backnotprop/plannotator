@@ -24,6 +24,11 @@ packages/ui/components/html-embed/HtmlEmbedBlock.test.tsx
 packages/ui/components/LazyBlockBoundary.test.tsx
 packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
+packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
+packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
+packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
+packages/ui/components/inbox-thread/reply/ReplyBox.dom.test.tsx
+packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
@@ -380,6 +385,7 @@ packages/inbox/commentSubmitKey.test.tsx
 packages/inbox/imeEscape.test.tsx
 packages/inbox/imeDialogCancel.test.tsx
 packages/inbox/commentRowSkills.test.tsx
+packages/inbox/fieldPartsKept.test.tsx
 packages/inbox/skillReferences.test.tsx
 packages/inbox/skillListRoom.test.tsx
 packages/inbox/pickerOpensOnTyping.test.tsx
@@ -955,6 +961,7 @@ packages/inbox/scheduled/rowRunEnds.test.tsx
 packages/inbox/scheduled/runEntersHeld.test.tsx
 packages/inbox/scheduled/scheduledActions.test.tsx
 packages/inbox/scheduled/routineAutosave.test.tsx
+packages/inbox/scheduled/routineClearChoice.test.tsx
 packages/inbox/scheduled/routineTabs.test.tsx
 packages/inbox/createRoutineWindow.test.tsx
 packages/inbox/plans/plansSidebar.test.tsx
@@ -1016,10 +1023,12 @@ packages/inbox/reviewSettings/reviewsSettings.test.tsx
 packages/inbox/guide/usePowerUp.test.tsx
 packages/inbox/guide/useViewedTicks.test.tsx
 packages/inbox/components/reply/replyBoxParity.test.tsx
+packages/inbox/components/reply/replyBoxRecipientFaces.test.tsx
 packages/inbox/components/reply/replyBoxSeams.test.tsx
 packages/inbox/components/reply/replyComposer.test.tsx
 packages/inbox/components/reply/replyComposerWiring.test.tsx
 packages/inbox/components/reply/replyDraftPages.test.tsx
+packages/inbox/components/replyRowTextSize.test.tsx
 packages/inbox/guide/diffFontLoad.test.tsx
 packages/ui/components/diagram/DiagramCanvas.controlsReserve.test.tsx
 packages/inbox/decisionHeldRetry.test.tsx

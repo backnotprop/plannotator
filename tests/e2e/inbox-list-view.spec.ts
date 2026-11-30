@@ -364,17 +364,19 @@ test('grouped: with a read waiting in place, a snooze made elsewhere moves only 
   await expect(waiting).toBeVisible();
 });
 
-test('grouped: an Archive waits in place, faded; after the list settles without it, its Undo brings the row back (review N1)', async () => {
+test('grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)', async () => {
   const { page, threads } = world;
+  // Its own view: the quarantined test above, which chose Grouped, may be left out.
+  await chooseView(page, 'grouped');
   const id = threads.new2;
   const wrap = page.locator(`.ib-listcol .ib-lbody .ib-rw[data-row="${id}"]`);
   await page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).click({ button: 'right', timeout: 10_000 });
   await page.locator('[data-row-action="archive"]').click({ timeout: 10_000 });
-  await expect(wrap).toHaveAttribute('data-archived', '');
-  await expect(wrap).toContainText('Archived');
+  // The row leaves at once (the owner, 2026-11-29): never drawn faded in place.
+  await expect(wrap).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Archived');
-  // The list's title tidies it: the row leaves.
+  // The list's title tidies it: the row stays out.
   await page.locator('[data-list-refresh]').click();
   await expect(wrap).toHaveCount(0);
   await toast.getByRole('button', { name: /Undo/ }).click({ timeout: 5_000 });
