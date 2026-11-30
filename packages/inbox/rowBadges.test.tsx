@@ -31,6 +31,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxRowWait } from '@plannotator/core/inbox-types';
 import { settle, tooltipOf, unhover } from './testing/tooltip';
 import { WIDE_ROW_WAIT_WORDS, badgeDescription, rowMarks, waitCardModel } from './components/RowBadge';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -461,7 +462,7 @@ describe.if(hasDom)('the marks in the list', () => {
       });
       await settle();
       expect(card() === null).toBe(true);
-      expect(document.activeElement).toBe(r);
+      expectFocusOn(r, 'the row');
       // The window's Escape (closing a thread) skips an Escape that is already used.
       expect(seen).toEqual([true]);
       // With the card closed, Escape is the window's again.

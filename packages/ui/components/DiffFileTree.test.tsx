@@ -11,6 +11,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { DiffFileTree, type DiffFileTreeFile, type DiffFileTreeProps } from './DiffFileTree';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -86,7 +87,7 @@ describe.if(hasDom)('DiffFileTree', () => {
     expect(selectedPath()).toBe(ORDER[1]);
     await key('ArrowDown');
     expect(selectedPath()).toBe(ORDER[2]);
-    expect(document.activeElement).toBe(row(ORDER[2]));
+    expectFocusOn(row(ORDER[2]));
     await key('k');
     expect(selectedPath()).toBe(ORDER[1]);
     await key('End');
@@ -115,14 +116,14 @@ describe.if(hasDom)('DiffFileTree', () => {
     await mount(<Harness initial="src/components/Button.tsx" />);
     await act(async () => row('src/components/Button.tsx')!.focus());
     await key('ArrowLeft');
-    expect(document.activeElement).toBe(row('src/components'));
+    expectFocusOn(row('src/components'));
     await key('ArrowLeft');
     expect(row('src/components')!.getAttribute('aria-expanded')).toBe('false');
     expect(row('src/components/deep')).toBeNull();
     await key('ArrowRight');
     expect(row('src/components')!.getAttribute('aria-expanded')).toBe('true');
     await key('ArrowRight');
-    expect(document.activeElement).toBe(row('src/components/deep'));
+    expectFocusOn(row('src/components/deep'));
   });
 
   test('selecting a file inside a collapsed folder opens its folders', async () => {
@@ -131,7 +132,7 @@ describe.if(hasDom)('DiffFileTree', () => {
     await act(async () => tree().querySelector<HTMLElement>('[tabindex="0"]')!.focus());
     await key('Home');
     expect(selectedPath()).toBe('src/components/deep/Widget.tsx');
-    expect(document.activeElement).toBe(row('src/components/deep/Widget.tsx'));
+    expectFocusOn(row('src/components/deep/Widget.tsx'));
   });
 
   test('an equal file list keeps folder state; a different one resets it', async () => {

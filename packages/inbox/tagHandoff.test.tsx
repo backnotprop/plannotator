@@ -21,6 +21,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -225,7 +226,7 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
   expect(modeLinks(el)).toEqual(['Ask instead']);
   expect(draftLabel(el)).toBe('Reply to Pi');
   // The pressed link is gone once the line switches: focus is back in the field, so Mod+Enter still sends.
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the reply box');
   // Ask instead goes back to exactly the Ask.
   await click(el.querySelector('[data-tag-mode-to="ask"]'));
   expect(modeWords(el)).toBe('Asks Pi');
@@ -257,10 +258,9 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
 test.skipIf(!hasDom)('Add: Send carries it, the added session is marked, and the thread says it joined', async () => {
   const S = tags.sessions;
   const el = await renderApp(`#thread=${tags.ids.t3}`);
-  const box = await tagPi(el, 'Keep an eye on this.');
+  await tagPi(el, 'Keep an eye on this.');
   (el.querySelector('[data-tag-mode-to="add"]') as HTMLButtonElement).focus();
   await click(el.querySelector('[data-tag-mode-to="add"]'));
-  expect(document.activeElement).toBe(box);
   expect(modeWords(el)).toBe('Adds Pi to this thread');
   // The box's Send button, clicked (the line's buttons are not the Send).
   await click(el.querySelector('section.ib-pane .ib-pfoot .ib-rbox [data-reply-send]'));

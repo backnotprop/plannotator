@@ -26,6 +26,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
+import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
 
 // --- Exported state types ---
@@ -2982,6 +2983,18 @@ export function useAnnotationHighlighter({
     }
     setCommentDrafts((list) => list.filter((d) => !twins.includes(d)));
   }, [commentPopover]);
+
+  // `resetCommentDrafts()` (a host's change of person): every draft mark and its badge go from the page.
+  useEffect(() => onCommentDraftsReset(() => {
+    if (commentDraftsRef.current.length === 0) return;
+    for (const draft of commentDraftsRef.current) {
+      if (!draft.source?.id) continue;
+      try { highlighterRef.current?.remove(draft.source.id); } catch (error) {
+        warnHighlighterFailure('removal of a draft mark on reset', error);
+      }
+    }
+    setCommentDrafts([]);
+  }), []);
 
   paintShelvedDraftsRef.current = () => {
     const shelf = commentDraftShelfRef.current;

@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { unsentReply } from './unsent';
 import { configStore } from '@plannotator/ui/config';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -256,7 +257,7 @@ test.skipIf(!hasDom)('typed words are saved while typing, and come back in the b
 
   const again = await renderApp(`#thread=${world.waiting}`);
   await until(() => (again.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement | null)?.value === 'Pagefind, but index the changelog too', 'the words back');
-  expect(document.activeElement).not.toBe(again.querySelector('textarea:not([data-question-other])'));
+  expectFocusNotOn(again.querySelector('textarea:not([data-question-other])'), 'the reply box');
 });
 
 test.skipIf(!hasDom)('the reply box is a message, not a comment: "Enter saves a comment" leaves its Enter a new line (#1934)', async () => {
@@ -598,7 +599,7 @@ test.skipIf(!hasDom)('event: drafts, the other window typed while this box has e
   act(() => (el.querySelector('[data-draft-conflict] [data-draft-discard]') as HTMLButtonElement).click());
   await settle();
   expect(box(el)!.value).toBe('Theirs.');
-  expect(document.activeElement).toBe(box(el));
+  expectFocusOn(box(el), 'the reply box');
   expect((await serverDraft(world.waiting))?.body).toBe('Theirs.');
   expect(el.querySelector('[data-draft-conflict]')).toBeNull();
 });

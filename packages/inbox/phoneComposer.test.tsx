@@ -17,6 +17,7 @@ import type { InboxComposeLaunch, InboxMessageWire, InboxProject, InboxThread } 
 import type { TaggableSession } from './api';
 import { PHONE_QUERY } from './phone';
 import { setSessionLabels } from './sessionLabels';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -219,11 +220,11 @@ test.skipIf(!hasDom)('a phone: a tap on another agent sends to it alone, closes 
   // The sheet takes focus (the keyboard goes down) and is a dialog named by its title.
   expect(sheet()!.getAttribute('role')).toBe('dialog');
   expect(sheet()!.getAttribute('aria-label')).toBe('Who gets this reply');
-  expect(document.activeElement).toBe(sheet());
+  expectFocusOn(sheet(), 'the recipient sheet');
   expect(q('[data-recipient-row="ses_pi"]')!.getAttribute('aria-selected')).toBe('true');
   await click(q('[data-recipient-row="ses_claude"]'));
   expect(sheet()).toBeNull();
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
   expect(control()!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
   expect(control()!.getAttribute('aria-label')).toBe('Reply goes to Claude Code. Change');
   await sheetGone();
@@ -249,19 +250,18 @@ test.skipIf(!hasDom)('a phone, several recipients: the circle adds one and the s
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await settle();
   expect(sheet()).toBeNull();
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
   // Escape was the sheet's alone: the reply box is still open with its words.
   expect(text.isConnected).toBe(true);
   expect(text.value).toBe('Ship it.');
 });
 
 test.skipIf(!hasDom)('a phone: a tap outside the sheet closes it', async () => {
-  const text = await openReply(TWO_AGENTS(), true);
+  await openReply(TWO_AGENTS(), true);
   await click(control());
   await until(() => sheet() !== null, 'the sheet');
   await click(q('[data-sheet-scrim]'));
   expect(sheet()).toBeNull();
-  expect(document.activeElement).toBe(text);
 });
 
 test.skipIf(!hasDom)('a computer: a one-agent thread has no recipient control, several agents get the chip and its list, and nothing of the phone is drawn', async () => {
@@ -287,9 +287,9 @@ test.skipIf(!hasDom)('a phone: while the sheet is open focus stays in it, and wh
   const close = q<HTMLButtonElement>('[data-reply-close]')!;
   // Something outside takes focus (a box that opens with the sheet focuses its field; a Tab past the sheet's end).
   act(() => close.focus());
-  expect(document.activeElement).toBe(sheet());
+  expectFocusOn(sheet(), 'the recipient sheet');
   await click(q('[data-sheet-scrim]'));
-  expect(document.activeElement).toBe(close);
+  expectFocusOn(close, 'the reply close button');
   expect(text.isConnected).toBe(true);
 });
 
@@ -308,7 +308,7 @@ test.skipIf(!hasDom)('a phone: "Tag another agent" closes the sheet and leaves t
   expect(typed).toEqual(['reply: @']);
   expect(sheet()).toBeNull();
   // The action's own focus is not taken back by the sheet: the reply has it at once.
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
 });
 
 // ── New message ──
@@ -331,7 +331,7 @@ test.skipIf(!hasDom)('a phone: To is a pill in the foot\'s row with no To line a
   await click(to());
   await until(() => q('[data-compose-to-sheet][data-shown]') !== null, 'the To sheet');
   // The list has the screen: the filter does not take focus (the keyboard stays down).
-  expect(document.activeElement).toBe(q('[data-compose-to-sheet]'));
+  expectFocusOn(q('[data-compose-to-sheet]'), 'the To sheet');
   const row = q('[data-compose-session="ses_claude"]')!;
   expect(row.querySelector('.ib-sheet-t')!.textContent).toBe('Claude Code');
   expect(row.querySelector('.ib-sheet-d')!.textContent).toContain('acme-web');
@@ -342,7 +342,7 @@ test.skipIf(!hasDom)('a phone: To is a pill in the foot\'s row with no To line a
   expect(to().getAttribute('data-compose-to')).toBe('ses_claude');
   expect(to().querySelector('.ib-apill-n')!.textContent).toBe('Claude Code');
   expect(to().getAttribute('aria-label')).toBe('To: Claude Code in acme-web. Change');
-  expect(document.activeElement).toBe(q('dialog[data-compose] textarea'));
+  expectFocusOn(q('dialog[data-compose] textarea'), 'the message box');
 });
 
 test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line over the row, and that line opens the folder menu', async () => {

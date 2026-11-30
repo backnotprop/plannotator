@@ -30,6 +30,8 @@ const { slug, size = 24 } = Astro.props;
 // (`src` is the dark-background one); a mark with one version shows it on both.
 const images: Record<string, { src: string; class?: string; light?: string }> = {
   'claude-code': { src: '/assets/icon-claude.svg' },
+  // The Inbox draws the same Claude mark for a Claude Code routine (cloud-claude, icons.tsx ownMark).
+  'claude-code-routine': { src: '/assets/icon-claude.svg' },
   pi: { src: '/assets/icon-pi.svg' },
   opencode: { src: '/assets/icon-opencode-square-dark.svg', light: '/assets/icon-opencode-square-light.svg' },
   codex: { src: '/assets/icon-codex.png' },

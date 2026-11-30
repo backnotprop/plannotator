@@ -20,6 +20,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { focusScopeWhenLost, pullRepoFetch } from './RailScope';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const reveals: (string | null)[] = [];
@@ -253,10 +254,9 @@ test.skipIf(!hasDom)("a phone's Files sheet: tapping All files keeps focus on th
       el('[data-tree-scope="all"]').click();
     });
     await settle();
-    expect(document.activeElement === document.body).toBe(false);
     expect(document.activeElement?.getAttribute('data-tree-scope')).toBe('all');
     expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true');
-    expect(el('[data-pull-all-files]').contains(document.activeElement)).toBe(true);
+    expectFocusWithin(el('[data-pull-all-files]'), 'the All files list');
   } finally {
     window.matchMedia = savedMatchMedia;
   }
@@ -280,7 +280,7 @@ test.skipIf(!hasDom)('the first switch to All files: focus waits for the All fil
     expect(document.activeElement).toBe(document.body);
     rail.insertAdjacentHTML('beforeend', '<div data-pull-all-files=""><button data-tree-scope="changes">Changes</button><button data-tree-scope="all">All files</button></div>');
     await later(0);
-    expect(document.activeElement).toBe(rail.querySelector('[data-pull-all-files] [data-tree-scope="all"]'));
+    expectFocusOn(rail.querySelector('[data-pull-all-files] [data-tree-scope="all"]'), 'the All files switch');
   } finally {
     rail.remove();
   }
@@ -295,7 +295,7 @@ test.skipIf(!hasDom)('a switch that never lost focus lets go: focus lost later f
     rail.querySelector('[data-old]')!.remove();
     rail.insertAdjacentHTML('afterbegin', '<div data-pull-all-files=""><button data-tree-scope="all">All files</button></div>');
     await later(0);
-    expect(document.activeElement === rail.querySelector('[data-row]')).toBe(true);
+    expectFocusOn(rail.querySelector('[data-row]'), 'the file row');
     await later(50);
     rail.querySelector('[data-row]')!.remove();
     await later(0);
