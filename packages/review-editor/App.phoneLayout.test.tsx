@@ -262,6 +262,9 @@ describe.if(hasDom)("a pull request review opens on its description (#3667)", ()
     await mount();
     await waitFor(descriptionShown, "the PR description on a phone");
     expect(paneTabs()).toEqual(["PR Overview*", "All changes"]);
+    // The file sheet would cover the description: a pull request review does not open it on load.
+    await settle();
+    expect(sheetOpen()).toBe(false);
   });
 
   test("on a phone one tap on All changes shows the diff, and a refresh keeps it", async () => {
