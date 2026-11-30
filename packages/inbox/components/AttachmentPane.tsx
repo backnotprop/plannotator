@@ -2814,7 +2814,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           )}
           {view && hasContents && !phone && (
             <FileContentsRail
-              key={`rail:${docKey}`}
+              key={`rail:${docKey}`} full={full}
               blocks={documentBlocks}
               scrollViewport={scrollViewport}
               // A linked document over the file hides the file's Contents with it.

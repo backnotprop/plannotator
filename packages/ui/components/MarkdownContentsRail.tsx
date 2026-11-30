@@ -229,13 +229,16 @@ export interface CondensedContentsMarker {
  * Contents surface opens to the LEFT as an overlay, away from a docked
  * comments column, so this accessory never changes document width. `left`
  * is the dock's left edge. Given a host's `band` (`ContentsRailFit`), the
- * dock starts where that band does, at the scroll element's edge. */
+ * dock starts where that band does, at the scroll element's edge, or up to
+ * `edgeRoom` px further in where the column leaves the room (never left of
+ * the column's edge). */
 export function resolveContentsRailGeometry(
   viewportRight: number,
   contentRight: number,
   viewportTop: number,
   viewportHeight: number,
   band?: number,
+  edgeRoom = 0,
 ): RailGeometry {
   return {
     left:
@@ -244,7 +247,9 @@ export function resolveContentsRailGeometry(
             Math.floor(viewportRight - VIEWPORT_EDGE_INSET - DOCK_WIDTH),
             Math.floor(contentRight + CONTENT_GAP),
           )
-        : Math.floor(viewportRight - band),
+        : Math.floor(
+            Math.max(viewportRight - band - edgeRoom, Math.min(contentRight, viewportRight - band)),
+          ),
     top: Math.round(viewportTop + viewportHeight / 2),
   };
 }
@@ -469,6 +474,7 @@ export function MarkdownContentsRail({
   fit,
 }: MarkdownContentsRailProps) {
   const band = fit?.band;
+  const edgeRoom = fit?.edgeRoom ?? 0;
   const dockWidth = fit === undefined ? DOCK_WIDTH : contentsRailFitDock(fit);
   const items = useMemo(
     () => buildContentsItems(hostBlocks ?? markdownBlocks(markdown)),
@@ -692,13 +698,14 @@ export function MarkdownContentsRail({
       viewportRect.top,
       viewportRect.height,
       band,
+      edgeRoom,
     );
     setRailGeometry((current) =>
       current.left === geometry.left && current.top === geometry.top ? current : geometry,
     );
     setAvailable(bindings.length >= minHeadings && hasRailSpace);
     refreshActiveSection();
-  }, [band, blockIds, contentSelector, items.length, minHeadings, refreshActiveSection, scrollViewport]);
+  }, [band, blockIds, contentSelector, edgeRoom, items.length, minHeadings, refreshActiveSection, scrollViewport]);
 
   const scheduleMeasure = useCallback(() => {
     if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);

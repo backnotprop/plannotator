@@ -4,7 +4,8 @@
  * (thread/tickEntries.ts; "slim those ... to the shorter ticks ... We should use the same length"): the document's
  * top headings rest at TICK_REST, each level below a pixel shorter (so it still reads as an outline); focus on a
  * tick grows it and its neighbours to the thread rail's grown lengths, toward the text, from one end 18 px into the
- * band, as a thread's ticks do. Open, the panel's lines keep their own, longer lengths, inside the band.
+ * band, as a thread's ticks do. Open, the panel's lines keep their own lengths by level, ending at the same place
+ * and growing toward the text too (the owner: "They should be growing inward to the left").
  *
  * A host that passes no `fit` (Workspaces) draws the rail as before: none of this applies, its ticks are origin/main's.
  *
@@ -87,7 +88,8 @@ const FIT_VARS = new Map(Object.entries(contentsRailFitStyle(INBOX_CONTENTS_RAIL
 
 /** A tick's line as drawn in the dock (px from the dock's left edge, its length): heading `level`, `depth` below the
  * document's top headings, `lens` the focus lens rule it gets (if any), `fit` with the Inbox's fit (else a host
- * without one). The tick starts the line at its own padding; the transform moves it, then scales it from its left end. */
+ * without one). The tick starts the line at its own padding; the transform moves it, then scales it about its
+ * `transform-origin` (its left end without a fit, its right end with one). */
 function drawn(state: 'closed' | 'open', level: number, depth: number, lens?: string, fit = true): { start: number; length: number } {
   const vars = new Map<string, string>();
   const line = fit ? `${FIT} ${LINE}` : LINE;
@@ -103,9 +105,13 @@ function drawn(state: 'closed' | 'open', level: number, depth: number, lens?: st
   if (!parts) throw new Error(`no [translateX()] scaleX() for the ${state} line: ${transform}`);
   const width = evaluate(rule(line, 'width') ?? rule(LINE, 'width') ?? '', vars);
   const padding = evaluate((fit ? rule(`${FIT} .pn-contents-rail-tick`, 'padding-inline-start') : undefined) ?? rule('.pn-contents-rail-tick', 'padding-inline-start') ?? '', vars);
+  const origin = rule(line, 'transform-origin') ?? rule(LINE, 'transform-origin') ?? '';
+  if (!/^(left|right) center$/.test(origin)) throw new Error(`unknown transform-origin ${origin}`);
+  const scale = evaluate(parts[2]!, vars);
+  const shift = parts[1] === undefined ? 0 : evaluate(parts[1], vars);
   return {
-    start: round(padding + (parts[1] === undefined ? 0 : evaluate(parts[1], vars))),
-    length: round(width * evaluate(parts[2]!, vars)),
+    start: round(padding + shift + (origin.startsWith('right') ? width * (1 - scale) : 0)),
+    length: round(width * scale),
   };
 }
 const lineLength = (state: 'closed' | 'open', level: number, depth: number, lens?: string) => drawn(state, level, depth, lens).length;
@@ -152,9 +158,9 @@ test('closed, focus grows the tick and its neighbours to the thread rail\'s grow
   }
 });
 
-test("the open panel's lines keep their own lengths: longer by level, not the closed rail's", () => {
-  expect([1, 2, 3, 4].map((level) => Math.round(lineLength('open', level, level - 1)))).toEqual([12, 10, 9, 7]);
-  expect(lineLength('open', 1, 0, lensSelector(0, true))).toBe(20);
+test("the open panel's lines keep their own lengths: longer by level, not the closed rail's, the longest a grown tick's", () => {
+  expect([1, 2, 3, 4].map((level) => Math.round(lineLength('open', level, level - 1)))).toEqual([10, 8, 7, 5]);
+  expect(lineLength('open', 1, 0, lensSelector(0, true))).toBe(16);
 });
 
 // The owner, 2026-11-30: "it should be a little bit more to the right ... it shouldn't be so close to the content",
@@ -183,10 +189,26 @@ test('closed, a focused tick and its neighbours grow toward the text from that e
   expect(drawn('closed', 1, 0, lensSelector(0, true)).start).toBe(TICK_TEXT_GAP);
 });
 
-test("open, the panel's lines start 2 px into the dock and the longest ends at its edge, inside the band", () => {
+// The owner, on the open rail full screen: "Why are they growing outward to the right? They should be growing inward
+// to the left when hovering."
+test("open, the panel's lines end where the closed ticks do and grow toward the text, the longest 2 px short of it", () => {
   expect(DOCK).toBe(22);
-  for (const level of [1, 2, 3, 4]) expect(drawn('open', level, level - 1).start).toBe(TICK_TEXT_GAP);
-  const longest = drawn('open', 1, 0, lensSelector(0, true));
-  expect(longest.start + longest.length).toBe(DOCK);
-  expect(DOCK).toBeLessThanOrEqual(BAND);
+  for (const lens of [undefined, lensSelector(0, true), lensSelector(1, false), lensSelector(2, true), lensSelector(3, false)]) {
+    for (const level of [1, 2, 3, 4]) {
+      const line = drawn('open', level, level - 1, lens);
+      expect(line.start + line.length).toBe(tickEndIn(TICK_BAND));
+      expect(line.start).toBeGreaterThanOrEqual(TICK_TEXT_GAP);
+    }
+  }
+  expect(drawn('open', 1, 0, lensSelector(0, true)).start).toBe(TICK_TEXT_GAP);
+});
+
+test('closed, the pointer takes the dock from 6 px past the text, so resting just past a line opens nothing', () => {
+  expect(evaluate(FIT_VARS.get('--pn-contents-hit-start') ?? '', new Map())).toBe(6);
+  const hit = of(`${FIT}:not([data-revealed]) ${MARKER}::before`);
+  expect(hit.get('inset-inline')).toBe('var(--pn-contents-hit-start) 0');
+  expect(hit.get('pointer-events')).toBe('auto');
+  expect(of(`${FIT}:not([data-revealed]) ${MARKER}`).get('pointer-events')).toBe('none');
+  // Every resting tick is inside it: it starts 12 px in.
+  expect(drawn('closed', 1, 0).start).toBeGreaterThanOrEqual(6);
 });

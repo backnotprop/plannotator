@@ -240,11 +240,12 @@ for (const full of [false, true]) {
     expect(nav!.closest('.ib-docarea')).not.toBeNull();
     expect(host!.querySelector('.ib-apanel [data-contents], .ib-apanel nav[aria-label="Document contents"]')).toBeNull();
     expect(host!.querySelector('[data-contents-open], [data-contents-show]')).toBeNull();
-    // In the thread rail's 30 px band at the page's edge, full screen too, however far the text is (the Inbox's
-    // `fit`): the nav box is [panel 256][gap 6][dock 22], the dock 8 px clear of the edge.
+    // In the thread rail's 30 px band at the page's edge however far the text is (the Inbox's `fit`): the nav box
+    // is [panel 256][gap 6][dock 22], the dock 8 px clear of the edge. Full screen the band sits 12 px further in
+    // (the owner: "it's too close to the edge").
     expect(nav!.dataset.fit).toBe('');
     expect(nav!.style.getPropertyValue('--pn-contents-dock-width')).toBe('22px');
-    expect(nav!.style.left).toBe(`${1000 - 30 - 6 - 256}px`);
+    expect(nav!.style.left).toBe(`${1000 - 30 - (full ? 12 : 0) - 6 - 256}px`);
     // Every heading of levels 1 to 4, each named by its breadcrumb.
     expect(ticks().map((t) => t.getAttribute('aria-label'))).toEqual([
       'Open document contents at Refund worker',

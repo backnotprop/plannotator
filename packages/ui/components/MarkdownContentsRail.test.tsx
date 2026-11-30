@@ -295,6 +295,15 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     expect(canShowContentsRail(479, 1000, 800, 30)).toBe(false);
   });
 
+  // The Inbox full screen (the owner: "it's too close to the edge"): the band up to `edgeRoom` further in, never
+  // left of the text's edge, and at the edge where the column fills to the band.
+  test("with edge room the band sits that much further in where the column leaves the room", () => {
+    expect(resolveContentsRailGeometry(1440, 1100, 0, 900, 30, 12)).toEqual({ left: 1398, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 970, 0, 900, 30, 12)).toEqual({ left: 970, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 965, 0, 900, 30, 12)).toEqual({ left: 965, top: 450 });
+    expect(resolveContentsRailGeometry(1000, 900, 0, 900, 30, 12)).toEqual({ left: 958, top: 450 });
+  });
+
   test('keeps the dock after content while the fixed panel opens left over it', async () => {
     const fixture = mountRail();
     await settleRail();
@@ -328,7 +337,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     await settleRail();
     const nav = railElement()!;
     expect(nav.hasAttribute('data-fit')).toBe(false);
-    for (const name of ['--pn-contents-tick-end', '--pn-contents-tick-max', '--pn-contents-open-start', '--pn-contents-open-scale']) {
+    for (const name of ['--pn-contents-tick-end', '--pn-contents-tick-max', '--pn-contents-hit-start', '--pn-contents-open-scale']) {
       expect(nav.style.getPropertyValue(name)).toBe('');
     }
     expect(nav.style.getPropertyValue('--pn-contents-dock-width')).toBe('36px');
@@ -337,7 +346,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
 
   // The Inbox's band: the comments column docked at 1440, the column 30px short of the pane's edge.
   test("with a fit it sits in the fit's band: the dock its width less the inset, the variables its ticks read", async () => {
-    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, openStart: 2 };
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6 };
     const fixture = mountRail({ viewportLeft: 275, viewportWidth: 861, contentRight: 1106, props: { fit } });
     await settleRail();
     const nav = railElement()!;
@@ -349,14 +358,24 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     expect(dockLeft + 22).toBe(275 + 861 - 8);
     expect(nav.style.getPropertyValue('--pn-contents-tick-end')).toBe('18px');
     expect(nav.style.getPropertyValue('--pn-contents-tick-max')).toBe('16');
-    expect(nav.style.getPropertyValue('--pn-contents-open-start')).toBe('2px');
-    // The open panel's longest line (26px) scaled to end at the dock's edge: 20px from 2px in.
-    expect(Number(nav.style.getPropertyValue('--pn-contents-open-scale')) * 26).toBeCloseTo(20, 6);
+    expect(nav.style.getPropertyValue('--pn-contents-hit-start')).toBe('6px');
+    // The open panel's longest line (26px) scaled to the longest tick: 16px.
+    expect(Number(nav.style.getPropertyValue('--pn-contents-open-scale')) * 26).toBeCloseTo(16, 6);
+    act(() => fixture.root.unmount());
+  });
+
+  // Full screen in the Inbox: the text far from the edge, the band `edgeRoom` further in from it.
+  test('with a fit and edge room it sits that much further in where the column leaves the room', async () => {
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6, edgeRoom: 12 };
+    const fixture = mountRail({ viewportLeft: 0, viewportWidth: 1440, contentRight: 1100, props: { fit } });
+    await settleRail();
+    const nav = railElement()!;
+    expect(Number.parseFloat(nav.style.left) + 256 + 6).toBe(1440 - 30 - 12);
     act(() => fixture.root.unmount());
   });
 
   test("with a fit it hides where the column leaves less than the band", async () => {
-    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, openStart: 2 };
+    const fit = { band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6 };
     const fixture = mountRail({ viewportLeft: 275, viewportWidth: 861, contentRight: 1112, props: { fit } });
     await settleRail();
     expect(railElement()).toBeNull();
