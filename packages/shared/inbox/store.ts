@@ -256,7 +256,7 @@ import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } fr
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
-import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, pullEventOf, threadNameIndexKey } from "./store-log/history";
+import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 
 /** The local person, the only picker on a local Inbox. */
@@ -939,6 +939,8 @@ export class InboxStore {
    * of the log gives the same answers.
    */
   private readonly namedThreads = new Map<string, string[]>();
+  /** The roots `namedThreads` holds: threads that route by name, so a rename routes by the new name too. */
+  private readonly routedRoots = new Set<string>();
   /**
    * Threads the person started, by the name compose gave them (typed or the
    * suggestion): never routes anything, only keeps a second open thread
@@ -1192,6 +1194,10 @@ export class InboxStore {
         // routes the same. A name the person typed, or compose's suggestion, never routes another
         // session's send into the person's thread (`personNamed`, for de-duplication only).
         if (agentNamesHere(prev, record)) this.indexName(record.project_id, record.thread_name!, record.id);
+        // The person renamed it (renameThread): a thread that routes by name (an agent's) routes by the new name
+        // too, and keeps answering to every name it had (the index only grows), so an agent's later send with an
+        // old name still joins it. A thread that never routed only keeps others from taking the new name.
+        if (personRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: this.routedRoots.has(record.id) || record.author.kind === "agent" }, record.id);
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -1332,6 +1338,7 @@ export class InboxStore {
     const roots = this.namedThreads.get(key);
     if (roots) roots.push(rootId);
     else this.namedThreads.set(key, [rootId]);
+    this.routedRoots.add(rootId);
   }
 
   /**
@@ -2391,18 +2398,23 @@ export class InboxStore {
    * otherwise move from that thread (perhaps another session's work) into
    * this one, which is addressed to someone else.
    */
-  private threadNameTaken(projectId: string, name: string, exceptRoot: string | null): boolean {
-    return this.openThreadsNamed(projectId, name, exceptRoot).length > 0;
+  private threadNameTaken(projectId: string, name: string, exceptRoot: string | null, shownOnly = false): boolean {
+    return this.openThreadsNamed(projectId, name, exceptRoot, shownOnly).length > 0;
   }
 
-  /** The OPEN threads of the project that have this name (`threadNameTaken`'s rule), but `exceptRoot`. */
-  private openThreadsNamed(projectId: string, name: string, exceptRoot: string | null): string[] {
+  /**
+   * The OPEN threads of the project that have this name (`threadNameTaken`'s rule), but `exceptRoot`. A thread the
+   * person renamed still answers to the names it had (agents' sends route by them); `shownOnly` counts only the name
+   * each thread shows now (a name the person gives in compose routes nothing, so only a shown name can clash with it).
+   */
+  private openThreadsNamed(projectId: string, name: string, exceptRoot: string | null, shownOnly = false): string[] {
     const key = inboxThreadNameKey(name);
     // Threads the person started that still carry their compose name (an agent may have replaced a suggestion).
     const personRoots = this.projectGroup(projectId)
       .flatMap((id) => this.personNamed.get(`${id}\0${key}`) ?? [])
       .filter((rootId) => inboxThreadNameKey(this.messages.get(rootId)?.thread_name ?? "") === key);
-    return [...new Set([...this.rootsNamed(projectId, name), ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
+    const routed = this.rootsNamed(projectId, name).filter((rootId) => !shownOnly || inboxThreadNameKey(this.messages.get(rootId)?.thread_name ?? "") === key);
+    return [...new Set([...routed, ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
   }
 
   thread(threadId: string): InboxThread | null {
@@ -4559,6 +4571,28 @@ export class InboxStore {
       record,
     });
     return this.labeled(record);
+  }
+
+  /**
+   * The person's name for a thread (Rename… in its ⋯ menu): the root written again with the new `thread_name` and
+   * `named_by: person`, the way an agent's naming writes it, so the list, the bar, search and an agent's read all say
+   * it. An agent's thread keeps routing by every name it had (`apply` indexes the new one at this line; the old ones
+   * stay), so its later sends with the old name or the new one land here, never in a second thread. The thread-name
+   * rules apply (`checkInboxThreadName`); a name another open thread of the project has or answers to is refused
+   * (`thread_name_taken`), as an agent's naming is. The same name, spelled the same, writes nothing.
+   */
+  renameThread(threadId: string, name: unknown): { thread_id: string; thread_name: string } {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId || root.taken_back_at) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const checked = checkInboxThreadName(name);
+    if (!checked.ok) throw new InboxError("validation_error", `name: ${checked.message}`, { field: "name" });
+    if (root.thread_name === checked.name) return { thread_id: threadId, thread_name: checked.name };
+    if (this.threadNameTaken(root.project_id, checked.name, threadId)) {
+      throw new InboxError("thread_name_taken", `Another open thread in this project is already named "${checked.name}".`, { field: "name" });
+    }
+    const at = this.stamp();
+    this.appendMessage({ ...root, thread_name: checked.name, named_by: { kind: "person", at } }, at);
+    return { thread_id: threadId, thread_name: checked.name };
   }
 
   /**
@@ -7351,6 +7385,7 @@ export class InboxStore {
     this.messageQuestions.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
+    this.routedRoots.clear();
     this.personNamed.clear();
     this.annotations.clear();
     this.unsentAnnotations.clear();
@@ -8158,12 +8193,12 @@ export class InboxStore {
    * given the first free " (2)", " (3)"…; a typed one is refused.
    */
   private freeThreadName(projectId: string, name: string | null, auto: boolean, numbered = false): string | null {
-    if (!name || !this.threadNameTaken(projectId, name, null)) return name;
+    if (!name || !this.threadNameTaken(projectId, name, null, true)) return name;
     if (auto && numbered) return this.numberedThreadName(projectId, name);
     if (auto) return null;
     // The thread that has it rides the refusal (`thread_id`), so compose can offer to send there instead; none when
     // more than one has it (an agent's name and a compose name may both be open): there is no one "that thread".
-    const holders = this.openThreadsNamed(projectId, name, null);
+    const holders = this.openThreadsNamed(projectId, name, null, true);
     throw new InboxError("thread_name_taken", `Another open thread in this project is already named "${name}". Pick another name, or leave it empty.`, {
       field: "thread_name",
       ...(holders.length === 1 ? { thread_id: holders[0] } : {}),
@@ -8176,7 +8211,7 @@ export class InboxStore {
       const suffix = ` (${n})`;
       const base = [...name].slice(0, INBOX_THREAD_NAME_MAX - suffix.length).join("").trimEnd();
       const checked = checkInboxThreadName(`${base}${suffix}`);
-      if (checked.ok && !this.threadNameTaken(projectId, checked.name, null)) return checked.name;
+      if (checked.ok && !this.threadNameTaken(projectId, checked.name, null, true)) return checked.name;
     }
     return null;
   }

@@ -199,7 +199,8 @@ import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_
 import { MarkReadWarning } from './components/MarkReadWarning';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
 import { agentDeleteThreads } from './agents/agentDelete';
-import { threadLink, type RowMenuAction } from './rowMenu';
+import { type RowMenuAction } from './rowMenu';
+import { copyRowLink } from './app/rowCopy';
 import { movePin, sameMachinePins, unpinnedWhere } from './pins';
 import { noteStarred } from './starPop';
 import type { PinnedAction } from './components/PinnedRow';
@@ -3166,15 +3167,9 @@ function Inbox() {
     if (action === 'unarchive') return archivedHost.unarchive(row);
     if (action === 'hide-pulls') return hiddenInList.hideRow(row.thread_id);
     if (action === 'copy-thread') return void copyThreadOf(row);
-    const text = action === 'copy-link' ? threadLink(row.thread_id, settings, window.location.origin) : row.thread_id;
-    void copyTextToClipboard(text).then((ok) =>
-      showToast(
-        ok
-          ? { icon: 'check', lead: action === 'copy-link' ? 'Link copied' : 'Thread ID copied', detail: `“${row.subject ?? '(no subject)'}”` }
-          : { icon: 'warn', lead: "Couldn't copy" },
-        4200,
-      ),
-    );
+    // Rename… (RowMenu.tsx asked for the field): the thread opens, its bar's title a field (thread/ThreadNameField.tsx).
+    if (action === 'rename') return void openRow(row);
+    copyRowLink(row, action, settings, showToast);
   };
 
   /**

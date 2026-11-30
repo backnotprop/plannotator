@@ -364,6 +364,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
+  "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
   // A run starts, stops or opens a terminal now, and a secret's value is never written to the outbox: sent now from a
   // press in a window there, or not at all (inbox-run-routes.ts).

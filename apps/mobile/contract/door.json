@@ -1272,6 +1272,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/name",
+      "method": "POST",
+      "path": "threads/{thread}/name",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadName",
+      "window": "/api/inbox/threads/{thread}/name",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/remove-agent",
       "method": "POST",
       "path": "threads/{thread}/remove-agent",
