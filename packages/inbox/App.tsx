@@ -5679,7 +5679,7 @@ function Inbox() {
             onCheckFailing={() => leave({ page: 'settings', project: null, thread: null, section: 'about' })}
             onRestartSessions={() => leave({ page: 'settings', project: null, thread: null, section: 'agents' })}
             mcpCommand={settings?.mcp_command ?? null}
-            onShortcuts={() => setMapOpen(true)} onTour={settings?.tour ? startTour : undefined} version={latest?.version ?? settings?.version ?? 'dev'}
+            onShortcuts={() => setMapOpen(true)} onTour={settings?.tour && !tourOn ? startTour : undefined} version={latest?.version ?? settings?.version ?? 'dev'}
             onFeedback={setFeedbackOpen /* the Help menu's Feedback or Common questions: the dialog on that tab */}
             onUsage={(row) => {
               setUsageRow(usageRow ? null : row);

@@ -9,8 +9,9 @@
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
  * the Inbox's bottom sheet ("Help" at its head) and leaves out Keyboard shortcuts, as the phone had no keyboard button.
  *
- * The release notes not read yet (the "What's new in X" notice above the row shows: this run updated) put the sidebar
- * toggle's 7 px dot on "?" and on the What's new row; both go when the notice goes. No shortcut opens the menu (the
+ * While the "What's new in X" notice above the row shows (this run updated; it stays for the run, notes opened or not),
+ * the sidebar toggle's 7 px dot is on "?" and on the What's new row; both go when the notice goes. The row's name
+ * never claims the notes are unread: the dot only echoes the notice. No shortcut opens the menu (the
  * owner's rule for the Inbox); `?` still opens the shortcut map, whether or not the menu is shown. The product's menu
  * (`.ib-pm`, Base UI): the arrows, Home/End and type-ahead move in it, Enter or Space picks, Escape and Tab close it
  * and focus goes back to "?".
@@ -42,7 +43,7 @@ export interface HelpMenuProps {
   version: string;
   /** The release What's new opens (this run's update, else the running release); null: no row (a development build, or before the settings read). */
   whatsNew: string | null;
-  /** The notes of the release this run updated to are not read yet: the dot. */
+  /** The "What's new in X" notice shows (this run updated): the dot. */
   unread: boolean;
   onWhatsNew: (version: string) => void;
   /** The shortcut map. Absent (a phone, the tour's sidebar): no row. */
@@ -63,7 +64,13 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
   // from the row at once, that is the row, gone when the menu closes. So on a computer the dialog opens once the menu
   // has finished closing, with focus put on "?" first (the menu, still open, would take it back), and closing the
   // dialog lands there. A phone's sheet closes with the pick (no "?" to come back to): at once, as the Feedback row did.
+  // Opening the menu again drops a pick still waiting (reopened before its close ended): it never opens on a later close.
+  // What's new and Take the tour run at once: what they open keeps the focus it takes once drawn (Base UI puts focus
+  // back on "?" as the menu closes only when it is still in the menu or on the page's body).
   const pending = useRef<(() => void) | null>(null);
+  const opened = (open: boolean) => {
+    if (open) pending.current = null;
+  };
   const fromHelp = (open: () => void) => () => {
     if (phone) open();
     else pending.current = open;
@@ -84,7 +91,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
     </Menu.Trigger>
   );
   return (
-    <Menu.Root modal={phone} onOpenChangeComplete={closed}>
+    <Menu.Root modal={phone} onOpenChange={opened} onOpenChangeComplete={closed}>
       {phone ? button : <Tip content="Help">{button}</Tip>}
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
@@ -102,7 +109,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
               Help
             </div>
             {whatsNew !== null && (
-              <Menu.Item className="ib-pmi" label="What's new" aria-label={`What's new in ${whatsNew}${dot ? ', not read yet' : ''}`} onClick={() => onWhatsNew(whatsNew)} data-help-item="whats-new">
+              <Menu.Item className="ib-pmi" label="What's new" aria-label={`What's new in ${whatsNew}`} onClick={() => onWhatsNew(whatsNew)} data-help-item="whats-new">
                 <Icon name="book" />
                 <span className="ib-pmi-l">What&apos;s new</span>
                 <span className="ib-pmi-n">{whatsNew}</span>

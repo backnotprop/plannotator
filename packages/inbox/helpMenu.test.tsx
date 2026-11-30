@@ -124,6 +124,38 @@ test.skipIf(!hasDom)('a dialog opened from the menu opens with focus on "?", so 
   expect(where).toEqual(['shortcuts: ?', 'feedback message: ?', 'feedback questions: ?']);
 });
 
+test.skipIf(!hasDom)('a pick still waiting when the menu is opened again is dropped: it never opens on a later close', async () => {
+  draw();
+  await openMenu();
+  // Feedback picked, and the menu opened again before its close ended.
+  act(() => one<HTMLElement>('[data-help-menu] [data-help-item="feedback"]')!.click());
+  act(() => one<HTMLButtonElement>('[data-help-button]')!.click());
+  await act(async () => await new Promise((done) => setTimeout(done, 50)));
+  expect(one('[data-help-menu]')).not.toBeNull();
+  // The next close (here the "?" again) opens nothing.
+  await act(async () => one<HTMLButtonElement>('[data-help-button]')!.click());
+  await act(async () => await new Promise((done) => setTimeout(done, 50)));
+  expect(one('[data-help-menu]')).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+test.skipIf(!hasDom)('What\'s new and Take the tour: what they open keeps the focus it takes; the menu never pulls it back to "?"', async () => {
+  const outside = document.createElement('button');
+  document.body.appendChild(outside);
+  // As the page or the tour's card takes focus once it is drawn (an effect, after the click), before the menu has closed.
+  const takeFocus = () => void setTimeout(() => outside.focus(), 0);
+  draw({ onWhatsNew: takeFocus, onTour: takeFocus });
+  for (const item of ['whats-new', 'tour']) {
+    await pick(item);
+    expect(`${item}: ${document.activeElement === outside ? 'page' : document.activeElement?.hasAttribute('data-help-button') ? '?' : (document.activeElement?.tagName ?? 'none')}`).toBe(`${item}: page`);
+    outside.blur();
+  }
+  // What opens takes no focus (the What's new page today: the sidebar stays beside it): focus is back on "?", never lost.
+  draw({ onWhatsNew: () => {} });
+  await pick('whats-new');
+  expect(document.activeElement?.hasAttribute('data-help-button')).toBe(true);
+});
+
 test.skipIf(!hasDom)('no tour on this Inbox, or a development build: those rows are not offered', async () => {
   draw({ onTour: undefined, version: 'dev' });
   await openMenu();
@@ -131,7 +163,7 @@ test.skipIf(!hasDom)('no tour on this Inbox, or a development build: those rows 
   expect(one('[data-help-version]')!.textContent).toBe('Plannotator dev');
 });
 
-test.skipIf(!hasDom)('the dot: on "?" and on What\'s new while the notes of the release this run updated to are unread, as the notice above shows', async () => {
+test.skipIf(!hasDom)('the dot: on "?" and on What\'s new while the "What\'s new in X" notice above shows; the row\'s name stays "What\'s new in X"', async () => {
   draw();
   expect(one('[data-help-dot]')).toBeNull();
   draw({ updated: '0.29.8' });
@@ -141,7 +173,8 @@ test.skipIf(!hasDom)('the dot: on "?" and on What\'s new while the notes of the 
   expect(one('[data-help-button]')!.getAttribute('aria-label')).toBe("Help, what's new in 0.29.8");
   await openMenu();
   expect(one('[data-help-item="whats-new"] .ib-help-rowdot')).not.toBeNull();
-  expect(one('[data-help-item="whats-new"]')!.getAttribute('aria-label')).toBe("What's new in 0.29.8, not read yet");
+  // The row's name never says the notes are unread: the notice (and its dot) stays the whole run, notes opened or not.
+  expect(one('[data-help-item="whats-new"]')!.getAttribute('aria-label')).toBe("What's new in 0.29.8");
   // A newer update known: the notice gives way to the Update button, and the dot goes with it.
   draw({ updated: '0.29.8', update: { state: 'available', version: '0.29.9' } as SidebarProps['update'] });
   expect(one('[data-whats-new-link]')).toBeNull();
