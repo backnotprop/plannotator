@@ -95,6 +95,27 @@ export function fitInHost(
   return { viewport: { x, y: (above - height) / 2, scale }, reserve };
 }
 
+/** Opt-in Fit for a host whose box hugs the drawing: fit its width, not the whole box (`fitWidthInHost`). */
+export interface FitWidth {
+  /** Air at the top and at each side, px. */
+  readonly pad: number;
+  /** Air at the bottom, px: where the host's controls stand. */
+  readonly bottom: number;
+  /** The largest scale Fit may choose. */
+  readonly maxScale: number;
+}
+
+/**
+ * Fit `content` to the width of `host` less `pad` at each side (at most `maxScale`). It is centred across, and down
+ * in the room between `pad` and `bottom`; a drawing taller than that room starts at its top and the rest is a pan away.
+ */
+export function fitWidthInHost(host: ContentSize, content: ContentSize, fit: FitWidth): Viewport {
+  const scale = clampScale(Math.min(fit.maxScale, Math.max(1, host.width - fit.pad * 2) / content.width));
+  const room = host.height - fit.pad - fit.bottom;
+  const height = content.height * scale;
+  return { x: (host.width - content.width * scale) / 2, y: fit.pad + Math.max(0, (room - height) / 2), scale };
+}
+
 export function useDiagramViewport(
   hostRef: RefObject<HTMLElement | null>,
   content: ContentSize | null,
@@ -102,6 +123,8 @@ export function useDiagramViewport(
   fitMaxScale: number = ZOOM_MAX,
   /** Opt-in: keep the drawing clear of this strip at rest by growing the host's box (`fitInHost`). */
   keepClear?: { readonly stripRef: RefObject<HTMLElement | null>; readonly reserve: ControlsReserve },
+  /** Opt-in: Fit fits the host's width (`fitWidthInHost`). Absent: the whole drawing in the box, as before. */
+  fitWidth?: FitWidth,
 ): {
   readonly viewport: Viewport;
   readonly fit: () => void;
@@ -117,6 +140,9 @@ export function useDiagramViewport(
   fitMaxRef.current = fitMaxScale;
   const keepClearRef = useRef(keepClear);
   keepClearRef.current = keepClear;
+  const fitWidthRef = useRef(fitWidth);
+  fitWidthRef.current = fitWidth;
+  const fitWidthKey = fitWidth && `${fitWidth.pad} ${fitWidth.bottom} ${fitWidth.maxScale}`;
   // Whether the person zoomed or panned since the last fit. While true, a
   // new render (the draft preview) or a host resize (the Source pane
   // opening, the window) keeps their view; a fit (the key, the control, a
@@ -134,6 +160,12 @@ export function useDiagramViewport(
     if (rect.width <= 0 || rect.height <= 0) {
       // No layout (a hidden tab, happy-dom): identity until a size arrives.
       setViewport(IDENTITY);
+      return;
+    }
+    const byWidth = fitWidthRef.current;
+    if (byWidth !== undefined) {
+      adjustedRef.current = false;
+      setViewport(fitWidthInHost({ width: rect.width, height: rect.height }, size, byWidth));
       return;
     }
     const keep = keepClearRef.current;
@@ -169,7 +201,7 @@ export function useDiagramViewport(
     });
     observer.observe(host);
     return () => observer.disconnect();
-  }, [fit, hostRef, content, fitMaxScale]);
+  }, [fit, hostRef, content, fitMaxScale, fitWidthKey]);
 
   const zoomBy = useCallback(
     (factor: number, clientX?: number, clientY?: number) => {

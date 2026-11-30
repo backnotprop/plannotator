@@ -85,20 +85,46 @@ export function reviewSvg(drawing: NativeDiagramDrawing, imageUrl: string): SVGS
   return root;
 }
 
-/** A second pin at the same point must still be independently reachable at every zoom. */
+/** What a note about the part must leave visible: a connection's label (its line is long and thin), else the part. */
+export function partFace(part: DiagramPart, view: Viewport): ScreenRect {
+  return screenRect(part.kind === 'link' && part.labelBox ? { ...part, ...part.labelBox } : part, view);
+}
+
+/** A pin is drawn this many pixels wide and tall, centred on its point. */
+export const PIN_SIZE = 25;
+
+/**
+ * Where a part's pin sits on screen: just outside its top-right corner, so it never covers the part's words
+ * (a panel's title starts at the left, a tile's words are centred). It clears the reference badge drawn above a
+ * small part's right end. A connection's pin sits right of its label, or on the middle of its line.
+ */
+export function pinPoint(part: DiagramPart, view: Viewport): { x: number; y: number } {
+  if (part.kind === 'link') {
+    if (part.labelBox) {
+      const label = screenRect({ ...part, ...part.labelBox }, view);
+      return { x: label.left + label.width + PIN_SIZE / 2 + 2, y: label.top + label.height / 2 };
+    }
+    const points = part.points ?? [];
+    const middle = points[Math.floor(points.length / 2)];
+    if (middle) return { x: view.x + middle[0] * view.scale, y: view.y + middle[1] * view.scale };
+  }
+  // At most 2 px of the pin lie over the part: its rounded corner, where nothing is written.
+  const box = screenRect(part, view);
+  return { x: box.left + box.width + PIN_SIZE / 2 - 2, y: box.top - PIN_SIZE / 2 + 2 };
+}
+
+/** One pin per comment at its part's corner; a pin that would touch another steps along until both stay reachable at every zoom. */
 export function placeCommentPins(comments: readonly NativeDiagramComment[], parts: ReadonlyMap<string, DiagramPart>, view: Viewport) {
   const pins: { comment: NativeDiagramComment; index: number; part: DiagramPart; x: number; y: number }[] = [];
   comments.forEach((comment, index) => {
     const part = parts.get(partKey(comment.anchor));
     if (!part) return;
-    const box = screenRect(part, view);
-    const x = box.left + box.width * comment.anchor.x;
-    const y = box.top + box.height * comment.anchor.y;
+    const { x, y } = pinPoint(part, view);
     let left = x;
     let step = 0;
-    while (pins.some(p => Math.abs(p.x - left) < 25 && Math.abs(p.y - y) < 25)) {
+    while (pins.some(p => Math.abs(p.x - left) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1)) {
       step++;
-      left = x + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 27;
+      left = x + Math.ceil(step / 2) * (PIN_SIZE + 2) * (step % 2 ? 1 : -1);
     }
     pins.push({ comment, index, part, x: left, y });
   });

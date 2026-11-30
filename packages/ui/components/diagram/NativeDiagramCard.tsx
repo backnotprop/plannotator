@@ -56,8 +56,10 @@ export function ReferenceDetails({ part, onOpenFile, pin, index, setIndex }: {
 }
 
 /** Keep the card beside its part as the drawing moves. Its header can also be dragged clear of the drawing. */
-export function FloatingCard({ anchor, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
+export function FloatingCard({ anchor, part, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
   anchor: ScreenRect;
+  /** With `pinBounds`: the part the note is about, which the note opens beside and never covers. */
+  part?: ScreenRect;
   heading: string;
   children: ReactNode;
   mode: 'references' | 'write' | 'note';
@@ -114,7 +116,7 @@ export function FloatingCard({ anchor, heading, children, mode, host, pinned, pi
   const x = offset ? anchor.left + offset.x : beside ? (right + width <= roomWidth - gap ? right : left) : anchor.left;
   const y = offset ? anchor.top + offset.y : beside ? anchor.top : below + height <= roomHeight - gap ? below : anchor.top - height - gap;
   const clamp = (value: number, max: number) => Math.max(gap, Math.min(max - gap, value));
-  const note = !offset && pinBounds ? placeNativeNote(anchor, width, height, roomWidth, roomHeight, [...pinBounds, ...geometry.controls]) : null;
+  const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls) : null;
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
     data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
     style={note ?? { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}

@@ -8,10 +8,11 @@ import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { AskDrawer, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type SubmitResult } from './NativeDiagramCard';
 import {
-  anchorOnPart, partKey, placeCommentPins, reviewSvg, screenRect,
+  anchorOnPart, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
   type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference,
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
+import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
 import './nativeDiagramReview.css';
 
 export type { NativeDiagramAnchor, NativeDiagramComment, NativeDiagramFileReference } from './nativeDiagramDrawing';
@@ -44,6 +45,11 @@ export interface NativeDiagramReviewProps {
   onOpenFile?: (ref: NativeDiagramFileReference) => void;
   onOpenLatest?: () => void;
   inline?: boolean;
+  /**
+   * Opt-in: the frame hugs the drawing at its width (`nativeDiagramFrame`). `inline`: up to the host's CSS
+   * max-height; `page`: up to the room left in its scroll area, so its bottom controls show. Absent: the host's height.
+   */
+  frame?: 'inline' | 'page';
   className?: string;
 }
 
@@ -173,6 +179,27 @@ function Loader(props: NativeDiagramReviewProps) {
     };
   }, [props.source]);
 
+  const [height, setHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = host.current;
+    const frame = props.frame;
+    if (!frame || !drawing || !element) return;
+    const content = { width: drawing.diagram.width, height: drawing.diagram.height };
+    const measure = () => {
+      if (!element.clientWidth) return;
+      const next = frameHeight(element.clientWidth, content, frame === 'page' ? pageRoom(element).room : Infinity);
+      setHeight(prev => prev === next ? prev : next);
+    };
+    measure();
+    const view = element.ownerDocument.defaultView;
+    view?.addEventListener('resize', measure);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    const watch = frame === 'page' ? pageRoom(element).watch : null;
+    if (watch) observer?.observe(watch);
+    return () => { observer?.disconnect(); view?.removeEventListener('resize', measure); };
+  }, [drawing, props.frame]);
+
   const parts = useMemo(() => new Map(drawing?.diagram.parts.map(p => [partKey(p), p])), [drawing]);
   const resolution = useMemo(() => new Map((props.comments ?? NO_COMMENTS).map(c => [c.id, parts.has(partKey(c.anchor))])), [parts, props.comments]);
   const reported = useRef<ReadonlyMap<string, boolean> | null>(null);
@@ -185,7 +212,8 @@ function Loader(props: NativeDiagramReviewProps) {
     props.onResolutionChange?.(resolution);
   }, [drawing, error, resolution, props.onResolutionChange]);
 
-  return <section ref={host} className={cn('ndr annotation-exclude', props.inline && 'ndr-inline', props.className)} aria-label={drawing?.title ?? 'Diagram'} aria-describedby={drawing ? descriptionId : undefined}>
+  return <section ref={host} className={cn('ndr annotation-exclude', props.inline && 'ndr-inline', props.className)}
+    style={props.frame && height !== undefined ? { height } : undefined} aria-label={drawing?.title ?? 'Diagram'} aria-describedby={drawing ? descriptionId : undefined}>
     {drawing && <span className="sr-only" id={descriptionId}>{drawing.diagram.description}</span>}
     {drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} /> : error
       ? <div className="ndr-status" role="alert"><strong>Couldn’t draw the diagram</strong><p>{error}</p></div>
@@ -194,7 +222,7 @@ function Loader(props: NativeDiagramReviewProps) {
 }
 
 function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
-  selectedPart, onSelectPart, onAskAI, askDestination = 'side', onOpenFile, onOpenLatest, inline }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
+  selectedPart, onSelectPart, onAskAI, askDestination = 'side', onOpenFile, onOpenLatest, inline, frame }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<DiagramCanvasHandle | null>(null);
@@ -371,7 +399,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       {onAskAI && !asking && <Button data-native-ask="" className="ndr-ask-button" variant="outline" onClick={ask}><MessageCircleQuestion />Ask AI</Button>}
       {card && activePart && anchorRect && !asking && <FloatingCard key={partKey(activePart) + (card.commentId ?? '')}
         pinBounds={selectedPin ? pins.map(p => ({ left: p.x - 16, top: p.y - 16, width: 32, height: 32 })) : undefined}
-        anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
+        part={selectedPin ? partFace(activePart, viewport) : undefined} anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <TextEditor key={card.commentId ?? 'new'} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
           onChange={value => drafts.current.set(commentKey, value)}
@@ -426,6 +454,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     onPointerDownCapture={stopTimers}>
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent
+      fitWidth={frame ? FRAME_FIT : undefined}
       ariaLabel={`Diagram canvas. Drag or use arrow keys to pan. ${inline ? 'Pinch' : 'Scroll'} or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}
       onClickElement={(hit, _, point) => {
         if (!hit) { if (card || asking) close(false); return; }

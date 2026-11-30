@@ -2,10 +2,11 @@ import { placeNativeNote } from './nativeNotePlacement';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { renderDiagram, type DiagramSpec } from '@plannotator/diagrams';
+import { renderDiagram, type DiagramPart, type DiagramSpec } from '@plannotator/diagrams';
 import { NativeDiagramReview, type NativeDiagramReviewProps, type NativeDiagramAnchor, type NativeDiagramAskContext } from './NativeDiagramReview';
 import { NativeDiagramBlock } from './NativeDiagramBlock';
-import { partKey, placeCommentPins } from './nativeDiagramDrawing';
+import { PIN_SIZE, partFace, partKey, placeCommentPins } from './nativeDiagramDrawing';
+import { harbor } from '../../test-setup/harborDiagram';
 import { getRefCardTransport, setRefCardTransport } from '../../utils/refCard';
 
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8, end: 12 } as const;
@@ -30,11 +31,80 @@ test('nearby comments remain reachable at every zoom and orphaned pins never lan
   for (const scale of [.1, 1, 3]) {
     const view = { x: 12, y: -2, scale };
     const pins = placeCommentPins(comments, parts, view);
-    const part = parts.get(partKey(anchor))!;
     expect(pins.map(p => p.comment.id)).toEqual(['first', 'second']);
-    expect(pins[0].x).toBeCloseTo(view.x + (part.x + .25 * part.w) * scale);
-    expect(pins[0].y).toBeCloseTo(view.y + (part.y + .75 * part.h) * scale);
     expect(Math.abs(pins[1].x - pins[0].x)).toBeGreaterThanOrEqual(25);
+  }
+});
+
+const pinBox = (p: { x: number; y: number }) => ({ left: p.x - PIN_SIZE / 2, top: p.y - PIN_SIZE / 2, width: PIN_SIZE, height: PIN_SIZE });
+function overlapArea(a: { left: number; top: number; width: number; height: number }, b: typeof a) {
+  const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+  const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+// Where a part's words can be: a connection's label, else all of the part but its 3 px rim (stroke and rounded corner).
+function wordsOf(part: DiagramPart, view: { x: number; y: number; scale: number }) {
+  const face = partFace(part, view);
+  if (part.kind === 'link') return part.labelBox ? face : { left: 0, top: 0, width: 0, height: 0 };
+  return { left: face.left + 3, top: face.top + 3, width: face.width - 6, height: face.height - 6 };
+}
+
+test('a pin stands at its part’s corner, clear of that part’s words, wherever the comment was clicked', async () => {
+  const drawing = await renderDiagram(spec);
+  const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
+  for (const scale of [.25, .5, 1, 2]) {
+    const view = { x: 20, y: 30, scale };
+    for (const part of drawing.parts) {
+      for (const at of [{ x: .5, y: .5 }, { x: .1, y: .9 }]) {
+        const comment = { id: 'c', text: 'Note', anchor: { kind: part.kind, id: part.id, title: part.title, ...at } };
+        const [pin] = placeCommentPins([comment], parts, view);
+        expect(overlapArea(pinBox(pin), wordsOf(part, view))).toBe(0);
+        // It stays on the part: within one pin's width of it.
+        const face = partFace(part, view);
+        expect(overlapArea(pinBox(pin), { left: face.left - PIN_SIZE, top: face.top - PIN_SIZE, width: face.width + PIN_SIZE * 2, height: face.height + PIN_SIZE * 2 })).toBeGreaterThan(0);
+      }
+    }
+  }
+});
+
+test('the pins of two neighbouring parts, and of one part twice, never overlap', async () => {
+  const drawing = await renderDiagram(harbor);
+  const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
+  const at = (id: string, n: string) => {
+    const part = drawing.parts.find(p => p.id === id)!;
+    return { id: n, text: n, anchor: { kind: part.kind, id: part.id, title: part.title, x: .5, y: .5 } };
+  };
+  const comments = [at('canary', 'a'), at('schedule', 'b'), at('build', 'c'), at('canary', 'd')];
+  for (const scale of [.24, .5, 1]) {
+    const pins = placeCommentPins(comments, parts, { x: 12, y: 12, scale });
+    for (const [i, a] of pins.entries()) for (const b of pins.slice(i + 1)) expect(overlapArea(pinBox(a), pinBox(b))).toBe(0);
+  }
+});
+
+test('a comment’s note opens beside its part, never over it, inside the frame; a phone’s full-width note goes below or above', async () => {
+  const drawing = await renderDiagram(harbor);
+  const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
+  // In a message (686 px), beside an open file (372 px) and on a phone (358 px): a frame under 640 px has full-width notes.
+  for (const [width, cardWidth] of [[686, 316], [372, 356], [358, 342]] as const) {
+    const view = { x: 12, y: 12, scale: (width - 24) / drawing.width };
+    const height = Math.ceil(drawing.height * view.scale) + 72;
+    const controls = [{ left: 16, top: height - 56, width: 128, height: 40 }, { left: width - 104, top: height - 56, width: 88, height: 40 }];
+    for (const id of ['canary', 'schedule', 'gate']) {
+      const part = drawing.parts.find(p => p.id === id)!;
+      const comment = { id, text: id, anchor: { kind: part.kind, id: part.id, title: part.title, x: .5, y: .5 } };
+      const [pin] = placeCommentPins([comment], parts, view);
+      const face = partFace(part, view);
+      const note = placeNativeNote(pinBox(pin), face, cardWidth, 90, width, Math.max(height, 192), [pinBox(pin)], controls);
+      const card = { ...note, width: cardWidth, height: 90 };
+      expect(note.left).toBeGreaterThanOrEqual(8);
+      expect(note.left + cardWidth).toBeLessThanOrEqual(width - 8);
+      expect(note.top).toBeGreaterThanOrEqual(8);
+      expect(note.top + 90).toBeLessThanOrEqual(Math.max(height, 192) - 8);
+      expect(overlapArea(card, face)).toBe(0);
+      expect(overlapArea(card, pinBox(pin))).toBe(0);
+      // A control is either clear of the note or wholly under it (a phone's note sheet at the frame's foot), never cut in half.
+      for (const control of controls) expect([0, control.width * control.height]).toContain(overlapArea(card, control));
+    }
   }
 });
 
@@ -44,7 +114,7 @@ test('a saved note leaves clustered pins, zoom, Ask, and the historical-revision
     const boxes = [...pins, { left: 8, top: height - 54, width: 128, height: 46 },
       { left: width - 95, top: height - 54, width: 87, height: 46 }, { left: 8, top: 8, width: 110, height: 42 }];
     for (const pin of pins) {
-      const note = placeNativeNote(pin, cardWidth, 96, width, height, boxes);
+      const note = placeNativeNote(pin, { left: width / 2 - 60, top: 150, width: 150, height: 15 }, cardWidth, 96, width, height, pins, boxes.slice(pins.length));
       expect(note.left).toBeGreaterThanOrEqual(8);
       expect(note.left + cardWidth).toBeLessThanOrEqual(width - 8);
       expect(note.top + 96).toBeLessThanOrEqual(height - 8);
@@ -364,5 +434,48 @@ describe.if(hasDom)('native diagram review', () => {
     await show({ source: '{' });
     expect(host.querySelector('[role=alert]')?.textContent).toContain('Couldn’t draw the diagram');
     expect(host.querySelector('[data-native-focus]')).toBeNull();
+  });
+
+  test('a file opened beside a thread in a short window ends above the window’s edge, so its zoom strip and Ask AI show', async () => {
+    const tall: DiagramSpec = { title: 'Berth checks', columns: [['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, title: `Check ${id}`, tiles: ['Look', 'Log'] }))] };
+    // The pane below the window's header; the frame starts under the file's own header rows, 628 px wide.
+    const PANE_TOP = 54, FRAME_TOP = 208, WIDTH = 628;
+    // Geometry happy-dom does not lay out, on HTMLElement only for this test (each own property restored after).
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const restore: (() => void)[] = [];
+    function stub(name: string, make: (base: (self: HTMLElement) => unknown) => PropertyDescriptor) {
+      const own = Object.getOwnPropertyDescriptor(proto, name);
+      const inherited = (self: HTMLElement) => own ? (own.get ? own.get.call(self) : own.value) : Reflect.get(Object.getPrototypeOf(proto), name, self);
+      Object.defineProperty(proto, name, { configurable: true, ...make(inherited) });
+      restore.push(() => own ? Object.defineProperty(proto, name, own) : delete proto[name]);
+    }
+    let windowHeight = 700;
+    const box = (top: number, w: number, h: number) => DOMRect.fromRect({ x: 0, y: top, width: w, height: h });
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      if (this.hasAttribute('data-test-pane')) return box(PANE_TOP, 700, windowHeight - PANE_TOP);
+      if (this.classList.contains('ndr')) return box(FRAME_TOP, WIDTH, parseFloat(this.style.height) || 0);
+      return (base(this) as () => DOMRect).call(this);
+    } }));
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.classList.contains('ndr') ? WIDTH : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.hasAttribute('data-test-pane') ? windowHeight - PANE_TOP : base(this); } }));
+    try {
+      for (const drawing of [harbor, tall]) {
+        for (const h of [900, 700]) {
+          windowHeight = h;
+          await render(<div data-test-pane="" style={{ overflowY: 'auto' }}>
+            <NativeDiagramBlock key={`${drawing.title}${h}`} block={{ id: 'file', type: 'code', content: JSON.stringify(drawing), order: 0, startLine: 1, diagramSourceLineOffset: 0 }} annotations={[]} />
+          </div>);
+          const frame = () => host.querySelector<HTMLElement>('.ndr')!;
+          for (let i = 0; i < 50 && !frame().style.height; i++) await act(() => new Promise(r => setTimeout(r, 10)));
+          const frameHeight = parseFloat(frame().style.height);
+          // The strip and Ask AI stand 16 px above the frame's bottom: the whole frame is on screen.
+          expect(FRAME_TOP + frameHeight).toBeLessThanOrEqual(h - 16);
+          expect(frameHeight).toBeGreaterThanOrEqual(192);
+          if (drawing === tall) expect(FRAME_TOP + frameHeight).toBe(h - 16);
+        }
+      }
+    } finally {
+      for (const undo of restore.reverse()) undo();
+    }
   });
 });

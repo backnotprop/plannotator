@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
 import { ExpandedDiagramEdition } from './InlineDiagrams';
 import { diagramFileReader } from './DiagramFileReader';
+import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
   formatInboxVideoTime,
@@ -2857,8 +2858,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             presentation={folded || full ? 'embedded' : undefined}
             // An edit kept when the file closed, back in its card's edit box.
             reopenEdit={panelReopenEdit}
-            // A linked page takes no comments: the hint says where they can be written instead.
-            emptyHint={linkedTop ? `Comment on ${attachment.name}, not on this page` : isImage ? 'Comment below the image' : isVideo ? `Pause at a moment and comment below the ${kind === 'audio' ? 'player' : 'film'}` : isCode ? 'Click a line to comment' : undefined}
+            emptyHint={commentsEmptyHint(kind, attachment.name, !!linkedTop)}
             isOpen
             hideEmptyMessage={earlierCount > 0}
             timelineFooter={

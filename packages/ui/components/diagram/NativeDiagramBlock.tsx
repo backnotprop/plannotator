@@ -114,7 +114,8 @@ export function NativeDiagramBlock({
       <div className="flex justify-end pb-1" data-print-hide="">
         <button type="button" className="px-2 py-1 text-xs rounded text-muted-foreground hover:text-foreground" data-diagram-expand="" onClick={() => setExpanded(true)}>Expand diagram</button>
       </div>
-      <NativeDiagramReview {...viewer} inline={inline} className={inline ? "h-[min(65vh,32rem)] min-h-64" : "h-[calc(100dvh-12rem)] min-h-80"} />
+      {/* The frame hugs the drawing at its width: in a message up to the old height, else up to the room left on screen. */}
+      <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} />
       {expanded && <PopoutDialog open title="Diagram" relatedSurface={onAskAI?.relatedSurface} onClose={closeExpanded}
         className="h-[calc(var(--pn-viewport-height,100dvh)-2rem)] w-[calc(100vw-2rem)] max-w-none"
         dataAttributes={{ 'data-diagram-popout': '', 'data-block-id': block.id }}>

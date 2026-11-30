@@ -25,6 +25,7 @@ import {
   ZOOM_STEP,
   type ContentSize,
   type ControlsReserve,
+  type FitWidth,
   type Viewport,
 } from './useDiagramViewport';
 
@@ -129,6 +130,7 @@ export function DiagramCanvas({
   ariaLabel,
   fitMaxScale,
   controlsReserve,
+  fitWidth,
 }: {
   /** The last good render's sanitized svg root, or null before the first. */
   svgNode: SVGSVGElement | null;
@@ -166,6 +168,8 @@ export function DiagramCanvas({
   /** Opt-in: the host grows its box by `px` so the drawing at rest is clear of the zoom strip (`fitInHost`).
    * Absent: the strip is painted over whatever is under it, as before. */
   controlsReserve?: ControlsReserve;
+  /** Opt-in: Fit fits the host's width (`fitWidthInHost`), for a host whose box hugs the drawing. Absent: as before. */
+  fitWidth?: FitWidth;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -176,6 +180,7 @@ export function DiagramCanvas({
     content,
     fitMaxScale,
     controlsReserve === undefined ? undefined : { stripRef, reserve: controlsReserve },
+    fitWidth,
   );
 
   // Mount the sanitized node once per render and size the wrapper to the
