@@ -350,6 +350,7 @@ packages/inbox/themeToggle.test.tsx
 packages/inbox/sidebarUpdateDot.test.tsx
 packages/inbox/sidebarSections.test.tsx
 packages/inbox/sidebarCustomize.test.tsx
+packages/inbox/sidebarReviewsCapability.test.tsx
 packages/inbox/listGroups.test.tsx
 packages/inbox/listLocalUnchanged.test.tsx
 packages/inbox/listTaggedSection.test.tsx

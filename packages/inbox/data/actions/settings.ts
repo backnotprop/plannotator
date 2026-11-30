@@ -6,6 +6,7 @@ import { scheduledApi } from '../../scheduled/client';
 import { saveFullInbox } from './fullInbox';
 import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
+import { setCodeReviewSwitch } from '../../sidebarShow';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -66,6 +67,8 @@ export function useSettingsSaves(
 
   const toggleCodeReview = (next: boolean) =>
     saveSetting((s) => ({ ...s, code_review: { on: next } }), () => inboxApi.saveCodeReview(next), (s, saved) => ({ ...s, code_review: saved.code_review }), reloadSkillCatalog);
+  // Hiding the Reviews row (the sidebar's menu, Customize sidebar) is this same switch turned off (sidebarShow.ts).
+  setCodeReviewSwitch(toggleCodeReview);
 
   /** Full Inbox (reviewOnly.ts): off is the Inbox for code review only; the answer carries Code review, which stays on. */
   const toggleFullInbox = (next: boolean) =>

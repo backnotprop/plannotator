@@ -8,12 +8,15 @@ import {
   INBOX_SIDEBAR_ITEMS,
   INBOX_SIDEBAR_PRESETS,
   inboxSidebarCanStep,
+  inboxSidebarCapability,
   inboxSidebarCheck,
   inboxSidebarForStore,
+  inboxSidebarHideable,
   inboxSidebarMove,
   inboxSidebarPreset,
   inboxSidebarRead,
   inboxSidebarSetShown,
+  inboxSidebarShown,
   inboxSidebarStep,
   inboxSidebarToStack,
   type InboxSidebarItem,
@@ -204,6 +207,31 @@ describe('showing and hiding', () => {
     const hidden = inboxSidebarSetShown(D, 'board', false);
     expect(hidden.top).toEqual(D.top);
     expect(hidden.bottom).toEqual(D.bottom);
+  });
+});
+
+describe('Reviews is Code review\'s row: the capability is the one truth (the owner, 2026-11-30)', () => {
+  test('it is the only capability row, and Code review\'s', () => {
+    expect(INBOX_SIDEBAR_ITEMS.filter((spec) => inboxSidebarCapability(spec.id) !== null).map((spec) => spec.id)).toEqual(['reviews']);
+    expect(inboxSidebarCapability('reviews')).toBe('code_review');
+  });
+  test('hiding it leaves the layout as it is (the window turns Code review off instead), and it still offers a switch', () => {
+    expect(inboxSidebarSetShown(D, 'reviews', false)).toBe(D);
+    expect(inboxSidebarHideable('reviews')).toBe(true);
+  });
+  test('a layout saved with it hidden (before this rule) shows it, in its place, and keeps the rest hidden', () => {
+    const saved = { top: ['reviews', ...D.top.filter((id) => id !== 'reviews')], bottom: [...D.bottom], hidden: ['usage', 'reviews', 'board'] };
+    const read = inboxSidebarRead(saved)!;
+    expect(read.hidden).toEqual(['board', 'usage']);
+    expect(inboxSidebarShown(read, 'reviews')).toBe(true);
+    expect(read.top[0]).toBe('reviews');
+  });
+  test('a page that sends it hidden is saved without it: no saved layout ever hides it', () => {
+    expect(inboxSidebarCheck({ top: [...D.top], bottom: [...D.bottom], hidden: ['reviews'] })).toEqual(D);
+    expect(inboxSidebarForStore(inboxSidebarCheck({ top: [...D.top], bottom: [...D.bottom], hidden: ['reviews', 'usage'] })!).hidden).toEqual(['usage']);
+  });
+  test('no preset hides it', () => {
+    for (const { layout: preset } of Object.values(INBOX_SIDEBAR_PRESETS)) expect(preset.hidden).not.toContain('reviews');
   });
 });
 
