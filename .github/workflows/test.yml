@@ -521,7 +521,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.claude_code_mod != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -546,6 +546,7 @@ jobs:
           DISABLE_AUTOUPDATER: "1"
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           ENGINE_EXCERPTS: "1"
+          ENGINE_INSTALL_PROBE: "1"
         run: |
           export HOME="$(mktemp -d)"
           export CLAUDE_CONFIG_DIR="$(mktemp -d)"

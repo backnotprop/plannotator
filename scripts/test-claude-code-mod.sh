@@ -107,6 +107,28 @@ claude plugin validate "$probe" > "$stage/validate-probe.raw" 2>&1 || probe_stat
 strip < "$stage/validate-probe.raw" | cut -c1-400
 echo "exit: $probe_status"
 
+install_probe() {
+  echo "== install probe (not asserted) on ${version:-unknown} =="
+  for step in "plugin marketplace add $root" "plugin install plannotator@plannotator --scope user" "plugin install plannotator-run@plannotator --scope user" "plugin list" "plugin marketplace update plannotator" "plugin update plannotator-run@plannotator --scope user"; do
+    echo "--- claude $step"
+    step_status=0
+    # shellcheck disable=SC2086
+    timeout 60 claude $step > "$stage/install-step.raw" 2>&1 < /dev/null || step_status=$?
+    strip < "$stage/install-step.raw" | tail -n 15 | cut -c1-300
+    echo "exit: $step_status"
+  done
+  deps=$(mktemp -d "${TMPDIR:-/tmp}/plannotator-deps-test.XXXXXX")
+  mkdir -p "$deps/.claude-plugin" "$deps/hooks"
+  printf '{ "name": "deps-probe", "version": "0.0.1", "description": "probe", "dependencies": ["plannotator-run"] }\n' > "$deps/.claude-plugin/plugin.json"
+  printf '{ "modules": ["./register.ts"] }\n' > "$deps/hooks/hooks.json"
+  printf "export function register(on: any) {\n  on('session.start', async (\$: any, e: any, next: any) => next(e))\n}\n" > "$deps/hooks/register.ts"
+  echo "--- claude plugin validate (dependencies probe)"
+  deps_status=0
+  claude plugin validate "$deps" > "$stage/validate-deps.raw" 2>&1 || deps_status=$?
+  strip < "$stage/validate-deps.raw" | cut -c1-300
+  echo "exit: $deps_status"
+}
+
 echo "== claude plugin test: plannotator (main), the companion inline =="
 test_status=0
 claude plugin test "$stage" > "$stage/plugin-test.raw" 2>&1 || test_status=$?
@@ -139,5 +161,13 @@ else
     echo "FAIL: on $version the companion's validate failed" >&2
     failed=1
   fi
+fi
+# EXPERIMENT: what installing both plugins does on this engine (not asserted),
+# after the harness run so nothing installed is loaded beside the staged copy.
+# The checkout itself is the marketplace (a local folder), in the job's
+# throwaway HOME and CLAUDE_CONFIG_DIR. Also: does this engine's validate take
+# a plugin.json `dependencies` entry naming the companion?
+if [ "${ENGINE_INSTALL_PROBE:-}" = 1 ]; then
+  install_probe || true
 fi
 exit "$failed"
