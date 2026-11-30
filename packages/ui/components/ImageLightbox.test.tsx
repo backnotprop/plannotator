@@ -207,6 +207,54 @@ describe.if(hasDom)('ImageLightbox: names and the swipe', () => {
     expect(lightboxModule!.lightboxImageName({ src: '/x/image?src=a', alt: 'Option A' })).toBe('image');
   });
 
+  test('a host that serves pictures at content-hashed addresses: the file name as written wins, else the alt text, never the hash', () => {
+    const { lightboxImageName } = lightboxModule!;
+    const HASH = '3f9c0a1b2c3d4e5f60718293a4b5c6d7';
+    // The written file name wins over a hashed loaded segment.
+    expect(lightboxImageName({ src: `/files/shot@${HASH}`, alt: 'Shot', writtenSrc: 'shots/shot.png' })).toBe('shot.png');
+    expect(lightboxImageName({ src: `/files/${HASH}.png`, alt: 'Shot', writtenSrc: 'https://cdn.test/p/a%20b.png?v=2' })).toBe('a b.png');
+    // No written src: a hashed segment falls to the alt text ...
+    expect(lightboxImageName({ src: `/files/shot@${HASH}`, alt: 'Shot' })).toBe('Shot');
+    expect(lightboxImageName({ src: `/files/${HASH}.webp`, alt: 'Shot' })).toBe('Shot');
+    // ... and is still shown when there is no alt text to prefer.
+    expect(lightboxImageName({ src: `/files/${HASH}`, alt: '' })).toBe(HASH);
+    // A data: or blob: written src, or one that names no file, is ignored.
+    expect(lightboxImageName({ src: `/files/shot@${HASH}`, alt: 'Shot', writtenSrc: 'data:image/png;base64,iVBORw0KGgo=' })).toBe('Shot');
+    expect(lightboxImageName({ src: `/files/shot@${HASH}`, alt: 'Shot', writtenSrc: 'blob:http://localhost/1234' })).toBe('Shot');
+    expect(lightboxImageName({ src: '/api/image?path=/abs/a.png', alt: 'A', writtenSrc: 'https://host.test/' })).toBe('a.png');
+    // A host's own name still wins over everything.
+    expect(lightboxImageName({ src: `/files/shot@${HASH}`, alt: 'Shot', writtenSrc: 'shots/shot.png', name: 'B · Quiet' })).toBe('B · Quiet');
+  });
+
+  test('ordinary pictures keep the names they had: a local path, a remote URL, a long run of digits', () => {
+    const { lightboxImageName } = lightboxModule!;
+    expect(lightboxImageName({ src: '/api/image?path=/abs/shots/a.png', alt: 'x' })).toBe('a.png');
+    expect(lightboxImageName({ src: '/api/image?path=/abs/shots/a.png', alt: 'x', writtenSrc: 'shots/a.png' })).toBe('a.png');
+    expect(lightboxImageName({ src: 'https://host.test/p/a.png', alt: 'x' })).toBe('a.png');
+    expect(lightboxImageName({ src: 'https://host.test/p/a.png', alt: 'x', writtenSrc: 'https://host.test/p/a.png' })).toBe('a.png');
+    expect(lightboxImageName({ src: '/api/image?path=/abs/20261130123456789.png', alt: 'x' })).toBe('20261130123456789.png');
+    expect(lightboxImageName({ src: 'data:image/png;base64,iVBORw0KGgo=', alt: '' })).toBe('Image');
+  });
+
+  test('the header and the peek call a hashed picture by its written file name', async () => {
+    const HASH = '3f9c0a1b2c3d4e5f60718293a4b5c6d7';
+    const images = [
+      { src: `/files/one@${HASH}`, alt: 'First', writtenSrc: 'shots/one.png' },
+      { src: `/files/two@${HASH}`, alt: 'Second', writtenSrc: 'shots/two.png' },
+    ];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const { ImageLightbox } = lightboxModule!;
+    await act(async () => {
+      root.render(<ImageLightbox src={images[0]!.src} alt={images[0]!.alt} images={images} onClose={() => {}} />);
+    });
+    cleanups.push(() => root.unmount());
+    expect(host.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toBe('one.png, image 1 of 2');
+    expect(host.querySelector('[data-lightbox-pill]')!.textContent).toContain('one.png');
+    expect(host.textContent).not.toContain(HASH);
+  });
+
   test('`at` opens the place asked for when two pictures share a URL (one picture shown for two choices); absent, the first', async () => {
     const shared = [
       { src: '/api/inbox/attachments/att_strip/image', alt: 'Strip', name: 'A · Strip left' },
