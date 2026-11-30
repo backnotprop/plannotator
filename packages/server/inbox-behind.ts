@@ -1,7 +1,8 @@
 /**
- * Fallen behind (owner-approved 2026-11-30, design M1; piece 1: by a press only). Bun only: the Pi server has no Inbox.
+ * Fallen behind (owner-approved 2026-11-30, design M1; by a press, and by "Nudge on its own": inbox-behind-auto.ts,
+ * which calls `nudge` here as a press does). Bun only: the Pi server has no Inbox.
  *
- *   GET  /api/inbox/behind          → { serverSession, count, rows: InboxBehindRow[] }
+ *   GET  /api/inbox/behind          → { serverSession, count, rows: InboxBehindRow[], auto }
  *     (`machines=1`, the window's: each online linked computer's rows too, each with `machine`; inbox-behind-merged.ts.
  *     A linked machine reaches both routes through its door, and a far row's press goes there through the forward.)
  *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key, resume?: true } → { serverSession, nudged, skipped, count, rows }
@@ -24,7 +25,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { INBOX_ANSWER_IN_THREAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
@@ -37,6 +38,8 @@ export interface InboxBehindAnswer {
   serverSession: string;
   count: number;
   rows: InboxBehindRow[];
+  /** "Nudge on its own" is on (config.json `inboxBehindNudge`; inbox-behind-auto.ts). */
+  auto: boolean;
 }
 
 export interface InboxBehindDeps {
@@ -70,6 +73,8 @@ export interface InboxBehindDeps {
   /** The thread's launch starts this ended session again for what waits on it (a reply, or a nudge note). */
   resumes: (threadId: string, session: string) => boolean;
   serverSession: string;
+  /** "Nudge on its own" is on: the count leaves the system's rows out (`behindCount`). Absent: off. */
+  auto?: () => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   now?: () => number;
@@ -196,10 +201,12 @@ export function createInboxBehind(deps: InboxBehindDeps) {
     });
   };
 
+  const autoOn = () => deps.auto?.() === true;
   const answer = (): InboxBehindAnswer => {
     const t = now();
     const rows = behindList(inputs(t), t);
-    return { serverSession: deps.serverSession, count: behindCount(rows), rows };
+    const auto = autoOn();
+    return { serverSession: deps.serverSession, count: behindCount(rows, auto), rows, auto };
   };
 
   /**
@@ -208,15 +215,18 @@ export function createInboxBehind(deps: InboxBehindDeps) {
    * (which starts it again). Any other press is Nudge or Nudge all: a thread whose session ended since the list was read
    * is skipped, and the answer's rows draw it as ended. One note per thread, each with its own reason.
    */
-  const nudge = (body: Record<string, unknown>): { nudged: string[]; skipped: string[] } => {
+  const nudge = (body: Record<string, unknown>, auto = false): { nudged: string[]; skipped: string[] } => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key || key.length > 128) throw new InboxError("validation_error", "idempotency_key: required, at most 128 characters.", { field: "idempotency_key" });
     const ids = Array.isArray(body.threads) ? body.threads : null;
     if (!ids || ids.length === 0 || ids.length > 500 || !ids.every((id) => isInboxId("msg", id))) throw new InboxError("validation_error", "threads: 1 to 500 thread ids.", { field: "threads" });
-    const press: BehindPress = body.resume === true ? "resume" : "nudge";
+    // `auto` is "Nudge on its own" (inbox-behind-auto.ts), never a field of a request: the same re-check, plus its schedule.
+    const press: BehindPress = auto ? "auto" : body.resume === true ? "resume" : "nudge";
     if (press === "resume" && ids.length !== 1) throw new InboxError("validation_error", "threads: a Resume names exactly one thread.", { field: "threads" });
     const t = now();
-    const byId = new Map(behindList(inputs(t), t).map((v) => [v.id, v]));
+    const all = inputs(t);
+    const byId = new Map(behindList(all, t).map((v) => [v.id, v]));
+    const due = auto ? new Set(all.filter((input) => behindAutoDue(input, t)).map((input) => input.id)) : null;
     // A replayed press answers what it did: the notes it wrote carry its key.
     const done = new Set(store.tidyNotes().filter((n) => isInboxNudgeRun(n.tidy?.id) && n.idempotency_key?.startsWith(`${key}:`)).map((n) => n.thread_id));
     const nudged: string[] = [];
@@ -227,7 +237,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         continue;
       }
       const verdict = byId.get(id);
-      const owner = verdict && behindPressable(verdict.action, press) ? store.threadOwner(id, deps.isSessionLive) : null;
+      const owner = verdict && behindPressable(verdict.action, press) && (!due || due.has(id)) ? store.threadOwner(id, deps.isSessionLive) : null;
       if (!verdict || !owner) {
         skipped.push(id);
         continue;
@@ -236,6 +246,33 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       nudged.push(id);
     }
     return { nudged, skipped };
+  };
+
+  /**
+   * "Nudge on its own" (inbox-behind-auto.ts), through `nudge` as a press goes. `all` (the switch just turned on): what
+   * Nudge all would press now, every row that offers Nudge. Otherwise one tick: each thread the schedule makes due
+   * (`behindAutoDue`), at most one per session ("One note per agent"; the next goes on a later tick). Reads only what
+   * the list reads (no forge call); with nothing due it writes nothing.
+   */
+  const autoNudge = (all: boolean, key: string): { nudged: string[]; skipped: string[] } => {
+    const t = now();
+    const ins = inputs(t);
+    const sessions = new Set<string>();
+    const picked: string[] = [];
+    for (const verdict of behindList(ins, t)) {
+      if (verdict.action !== "nudge") continue;
+      if (all) {
+        picked.push(verdict.id);
+        continue;
+      }
+      const input = ins.find((i) => i.id === verdict.id);
+      const owner = input && behindAutoDue(input, t) ? store.threadOwner(verdict.id, deps.isSessionLive) : null;
+      if (!owner || sessions.has(owner.session)) continue;
+      sessions.add(owner.session);
+      picked.push(verdict.id);
+    }
+    if (picked.length === 0) return { nudged: [], skipped: [] };
+    return nudge({ threads: picked.slice(0, 500), idempotency_key: key }, !all);
   };
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
@@ -249,7 +286,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       const own = answer();
       if (url.searchParams.get("machines") !== "1" || !deps.far) return deps.json(own);
       // The rule ran where each thread lives; the merged list is in the rule's order, counted the same way.
-      return deps.json({ serverSession: own.serverSession, ...mergeBehind(own.rows, await deps.far(), deps.holds ?? (() => false)) });
+      return deps.json({ serverSession: own.serverSession, auto: own.auto, ...mergeBehind(own.rows, await deps.far(), deps.holds ?? (() => false), own.auto) });
     }
     if (req.method !== "POST") return deps.json({ error: "Use POST." }, 405);
     const body = await deps.readBody(req);
@@ -258,5 +295,5 @@ export function createInboxBehind(deps: InboxBehindDeps) {
     return deps.json({ ...answer(), ...result });
   };
 
-  return { route, answer, nudge };
+  return { route, answer, nudge, autoNudge };
 }

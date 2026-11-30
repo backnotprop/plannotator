@@ -1,5 +1,5 @@
 /**
- * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"; piece 1, by a press only): which
+ * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"; by a press, and by "Nudge on its own"): which
  * threads look unfinished and have stopped moving, the one signal to show for each, how long it has been, and what
  * the person can do about it (Nudge its live agent, or Resume a session that ended).
  *
@@ -19,7 +19,8 @@
  * action item, a step marked waiting, a session stopped on a permission prompt), one whose session is working now,
  * one whose open PR's checks are running or not known, one the agent moved in the last 2 hours. "The person wrote
  * last" is no reason by itself. A thread nudged 3 times with no movement since says so ("Nudged 3×"); a person's
- * press can still nudge it. A thread whose session ended offers Resume when the Inbox can bring that session back:
+ * press can still nudge it, "Nudge on its own" never does (`behindAutoDue`). A thread whose session ended offers
+ * Resume when the Inbox can bring that session back (only the person's press; never on its own):
  * the same nudge note, which starts it again.
  *
  * Pure: no runtime APIs, so the server, the window and the tests share it. The server feeds it what the Inbox already
@@ -37,6 +38,13 @@ export const BEHIND_QUIET_MS = BEHIND_DAY;
 export const BEHIND_NUDGES_MAX = 3;
 /** A nudge stays "Nudged" (not pressed again) this long while nothing moves. */
 export const BEHIND_NUDGED_HOLD_MS = BEHIND_IDLE_MS;
+/**
+ * "Nudge on its own" (piece 2; the card: "At most 3 nudges: after 2 hours, 8 hours and a day."): how long after the
+ * nudge before it each next one waits. The first goes as soon as the thread is listed (every listed thread's agent has
+ * been idle 2 hours at least), the second 8 hours after the first, the third a day after the second; then none
+ * ("Nudged 3×", it waits for the person). Movement on the stuck thing starts it over.
+ */
+export const BEHIND_AUTO_GAPS_MS: readonly number[] = [0, 8 * BEHIND_HOUR, BEHIND_DAY];
 
 export interface BehindPullIn {
   /** `#212` (or the key when the number is not known). */
@@ -211,6 +219,23 @@ export function behindNever(t: BehindThreadIn, now: number): boolean {
 
 /** One thread's verdict, or null when it has not fallen behind. */
 export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
+  return judge(t, now)?.verdict ?? null;
+}
+
+/**
+ * Whether "Nudge on its own" sends this thread a nudge now: its row offers Nudge (a live session, not just nudged, not
+ * nudged 3 times; never an ended session) and the schedule's wait since its last nudge is over (`BEHIND_AUTO_GAPS_MS`).
+ * The nudges are the record, so a restart or a computer that slept sends at most the one that is due.
+ */
+export function behindAutoDue(t: BehindThreadIn, now: number): boolean {
+  const judged = judge(t, now);
+  if (!judged || judged.verdict.action !== "nudge") return false;
+  const { after } = judged;
+  if (after.length >= BEHIND_AUTO_GAPS_MS.length) return false;
+  return after.length === 0 || now - after[after.length - 1]! >= BEHIND_AUTO_GAPS_MS[after.length]!;
+}
+
+function judge(t: BehindThreadIn, now: number): { verdict: BehindVerdict; after: number[] } | null {
   if (behindNever(t, now)) return null;
   const found = signalOf(t, now);
   if (!found) return null;
@@ -233,7 +258,7 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
       : after.length >= BEHIND_NUDGES_MAX
         ? "stuck"
         : "nudge";
-  return { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: after.length, reason: behindReason(signal, quietMs) };
+  return { verdict: { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: after.length, reason: behindReason(signal, quietMs) }, after };
 }
 
 /** The rule's order: the live ones by how long they have been quiet (longest first), the ended ones last. */
@@ -249,20 +274,23 @@ export function behindList(threads: readonly BehindThreadIn[], now: number): Beh
 /**
  * What the person can act on (the pill's count, design M1 "It counts what still needs the person"): every listed
  * thread except the ones just nudged and an ended session the Inbox cannot bring back (no button: it stays in the
- * dialog under the others, but never holds the pill up by itself).
+ * dialog under the others, but never holds the pill up by itself). `auto`: "Nudge on its own" is on, so a row that
+ * offers Nudge is the system's to nudge: only a thread nudged 3 times and an ended session to Resume count.
  */
-export function behindCount(list: readonly BehindVerdict[]): number {
-  return list.filter((v) => v.action !== "nudged" && v.action !== "none").length;
+export function behindCount(list: readonly BehindVerdict[], auto = false): number {
+  return list.filter((v) => (auto ? v.action === "stuck" || v.action === "resume" : v.action !== "nudged" && v.action !== "none")).length;
 }
 
-/** Which button was pressed: Nudge (one row) or Nudge all, or one row's Resume. */
-export type BehindPress = "nudge" | "resume";
+/** Which button was pressed: Nudge (one row) or Nudge all, or one row's Resume; `auto`: "Nudge on its own". */
+export type BehindPress = "nudge" | "resume" | "auto";
 
 /**
  * Whether this press may send the thread its note now. A Nudge (or Nudge all) reaches only a live session (a stuck one
  * too: 3× stops only nudging on its own), never an ended one: a note to an ended session starts it again, a paid agent
- * session, and only that row's own Resume may do that.
+ * session, and only that row's own Resume may do that. "Nudge on its own" sends only to a row that offers Nudge: never
+ * a stuck one (3×: it waits for the person) and never an ended one (only the person's Resume restarts a session).
  */
 export function behindPressable(action: BehindAction, press: BehindPress): boolean {
+  if (press === "auto") return action === "nudge";
   return press === "resume" ? action === "resume" : action === "nudge" || action === "stuck";
 }

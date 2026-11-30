@@ -68,8 +68,9 @@ export function farBehindOf(machine: string, name: string, body: unknown): Merge
 /**
  * This Inbox's rows, then each linked computer's, in the rule's order (the live ones by how long they have been
  * quiet, the ended ones last). A far row of a thread this store holds is passed over, and an id is listed once.
+ * `auto`: "Nudge on its own" is on (one switch for every linked computer), counted as `behindCount` does.
  */
-export function mergeBehind(own: readonly BehindVerdict[], far: readonly (readonly MergedBehindRow[])[], holds: (threadId: string) => boolean): { count: number; rows: MergedBehindRow[] } {
+export function mergeBehind(own: readonly BehindVerdict[], far: readonly (readonly MergedBehindRow[])[], holds: (threadId: string) => boolean, auto = false): { count: number; rows: MergedBehindRow[] } {
   const rows: MergedBehindRow[] = [...own];
   const seen = new Set(own.map((r) => r.id));
   for (const list of far) {
@@ -80,7 +81,7 @@ export function mergeBehind(own: readonly BehindVerdict[], far: readonly (readon
     }
   }
   rows.sort(behindOrder);
-  return { count: behindCount(rows), rows };
+  return { count: behindCount(rows, auto), rows };
 }
 
 /** Each online linked computer's rows that take the mark, read now while it answers, else the last it gave. */
