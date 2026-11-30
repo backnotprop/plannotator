@@ -27,6 +27,8 @@ const ROWS: BehindRow[] = [
 ];
 
 let rows: BehindRow[] = [];
+/** Rows that changed on the server after the dialog read them: null, no longer behind; else the row as it is now. */
+let changed: Record<string, BehindRow | null> = {};
 let gets = 0;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 let savedFetch: typeof fetch;
@@ -39,6 +41,7 @@ const answerOf = (): BehindAnswer => ({ count: rows.filter((r) => r.action !== '
 beforeEach(() => {
   if (!hasDom) return;
   rows = ROWS.map((r) => ({ ...r }));
+  changed = {};
   gets = 0;
   posts = [];
   opened = [];
@@ -51,8 +54,10 @@ beforeEach(() => {
       posts.push({ path, body });
       if (!path.includes('/behind/nudge')) return json({});
       const ids = body.threads as string[];
-      rows = rows.map((r) => (ids.includes(r.id) ? { ...r, action: 'nudged' } : r));
-      return json({ ...answerOf(), nudged: ids, skipped: [] });
+      // What changed since the dialog read: the server skips these (gone: no longer behind; or redrawn).
+      const skipped = ids.filter((id) => id in changed);
+      rows = rows.flatMap((r) => (r.id in changed ? (changed[r.id] ? [changed[r.id]!] : []) : ids.includes(r.id) ? [{ ...r, action: 'nudged' as const }] : [r]));
+      return json({ ...answerOf(), nudged: ids.filter((id) => !skipped.includes(id)), skipped });
     }
     if (path.includes('/behind')) gets += 1;
     return json(answerOf());
@@ -140,9 +145,46 @@ test.skipIf(!hasDom)("Resume sends the thread's nudge to the ended session, neve
   await click(q('[data-fb-resume="msg_c"]'));
   expect(posts.map((p) => p.path.includes('/behind/nudge'))).toEqual([true]);
   expect(posts[0]!.body.threads).toEqual(['msg_c']);
+  // It says it is a Resume press: the only press the server lets start an ended session.
+  expect(posts[0]!.body.resume).toBe(true);
   expect(posts.some((p) => p.path.includes('/reply'))).toBe(false);
   expect(q('[data-fb-row="msg_c"] [data-fb-starting]')).not.toBeNull();
   expect(live()).toBe(BEHIND_WORDS.starting);
+});
+
+test.skipIf(!hasDom)('Nudge and Nudge all never say they are a Resume', async () => {
+  await openDialog();
+  await click(q('[data-fb-nudge="msg_a"]'));
+  await click(q('[data-fb-all]'));
+  expect(posts).toHaveLength(2);
+  expect(posts.every((p) => p.body.resume === undefined)).toBe(true);
+});
+
+test.skipIf(!hasDom)('a Nudge the server skipped shows what is true: the ended session redraws as ended, never "Nudged"', async () => {
+  await openDialog();
+  changed = { msg_a: { ...ROWS[0]!, action: 'resume', ended: true } };
+  await click(q('[data-fb-nudge="msg_a"]'));
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).toBeNull();
+  expect(q('[data-fb-row="msg_a"] [data-fb-resume="msg_a"]')).not.toBeNull();
+  expect(q('[data-fb-row="msg_a"]')!.textContent).toContain(BEHIND_WORDS.ended);
+  expect(live()).toBe('');
+});
+
+test.skipIf(!hasDom)('a Nudge on a thread no longer behind: the row leaves, and nothing says Nudged', async () => {
+  await openDialog();
+  changed = { msg_b: null };
+  await click(q('[data-fb-nudge="msg_b"]'));
+  expect(q('[data-fb-row="msg_b"]')).toBeNull();
+  expect(live()).toBe('');
+});
+
+test.skipIf(!hasDom)('Nudge all with a stale list announces only what was sent', async () => {
+  await openDialog();
+  changed = { msg_b: { ...ROWS[1]!, action: 'resume', ended: true } };
+  await click(q('[data-fb-all]'));
+  expect(posts[0]!.body.threads).toEqual(['msg_a', 'msg_b']);
+  expect(live()).toBe(BEHIND_WORDS.sent(1));
+  expect(q('[data-fb-row="msg_b"] [data-fb-resume="msg_b"]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a thread nudged 3 times says so and keeps the Nudge button the person can still reach and press', async () => {

@@ -108,21 +108,31 @@ describe("the offered action", () => {
     const v = behindOf(thread({ ...stuck, session: "ended", resumable: true }), NOW)!;
     expect(v.action).toBe("resume");
     expect(v.ended).toBe(true);
+    // Only its own Resume press reaches it: a Nudge (or Nudge all) never starts an ended session.
+    expect(behindPressable(v.action, "resume")).toBe(true);
+    expect(behindPressable(v.action, "nudge")).toBe(false);
+  });
+  test("a Resume press never reaches a live session's row", () => {
+    const v = behindOf(thread(stuck), NOW)!;
+    expect(v.action).toBe("nudge");
+    expect(behindPressable(v.action, "nudge")).toBe(true);
+    expect(behindPressable(v.action, "resume")).toBe(false);
   });
   test("an ended session it cannot bring back offers nothing, is never nudged, and does not hold the pill up", () => {
     const v = behindOf(thread({ ...stuck, session: "ended", nudges: [] }), NOW)!;
     expect(v.action).toBe("none");
-    expect(behindPressable(v.action)).toBe(false);
+    expect(behindPressable(v.action, "nudge")).toBe(false);
+    expect(behindPressable(v.action, "resume")).toBe(false);
     expect(behindCount([v])).toBe(0);
   });
   test("resumed a moment ago: Nudged, never a second Resume while it starts", () => {
     const v = behindOf(thread({ ...stuck, session: "ended", resumable: true, nudges: [h(0.1)] }), NOW)!;
     expect(v.action).toBe("nudged");
-    expect(behindPressable(v.action)).toBe(false);
+    expect(behindPressable(v.action, "resume")).toBe(false);
   });
   test("nudged 3 times: the person's own press still nudges (the stop is for nudging on its own)", () => {
     const v = behindOf(thread({ ...stuck, nudges: [h(30), h(20), h(5)] }), NOW)!;
-    expect(behindPressable(v.action)).toBe(true);
+    expect(behindPressable(v.action, "nudge")).toBe(true);
     // Pressed a 4th time: Nudged, then Nudged 3× again once the hold is over.
     expect(behindOf(thread({ ...stuck, nudges: [h(30), h(20), h(5), h(0.5)] }), NOW)?.action).toBe("nudged");
   });

@@ -10,12 +10,15 @@ export interface BehindAnswer {
   rows: BehindRow[];
 }
 
+export type BehindPressAnswer = BehindAnswer & { nudged: string[]; skipped: string[] };
+
 /**
- * Fallen behind's routes (owner-approved 2026-11-30, design M1): the list with the pill's count, and Nudge (Resume too:
- * the same note to a session that ended), which the server checks again for each thread (one no longer behind is skipped).
+ * Fallen behind's routes (owner-approved 2026-11-30, design M1): the list with the pill's count, Nudge (one row or
+ * Nudge all), and one row's Resume (the same note to a session that ended, which starts it again). The server checks
+ * each thread again; a Nudge never reaches a session that ended since the list was read (skipped).
  */
 export const behindApi = {
   list: () => apiGet<BehindAnswer>(inboxUrl('/behind')),
-  nudge: (threads: readonly string[], idempotency_key: string) =>
-    apiPost<BehindAnswer & { nudged: string[]; skipped: string[] }>(inboxUrl('/behind/nudge'), { threads: [...threads], idempotency_key }),
+  nudge: (threads: readonly string[], idempotency_key: string) => apiPost<BehindPressAnswer>(inboxUrl('/behind/nudge'), { threads: [...threads], idempotency_key }),
+  resume: (thread: string, idempotency_key: string) => apiPost<BehindPressAnswer>(inboxUrl('/behind/nudge'), { threads: [thread], idempotency_key, resume: true }),
 };

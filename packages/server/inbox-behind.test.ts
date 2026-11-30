@@ -127,6 +127,7 @@ describe("the list", () => {
     expect(answer.rows.map((r) => r.action)).toEqual(["none"]);
     expect(answer.count).toBe(0);
     expect(behind.nudge({ threads: [id(1)], idempotency_key: "k1" })).toEqual({ nudged: [], skipped: [id(1)] });
+    expect(behind.nudge({ threads: [id(1)], idempotency_key: "k2", resume: true })).toEqual({ nudged: [], skipped: [id(1)] });
     expect(notes).toHaveLength(0);
   });
 });
@@ -136,7 +137,7 @@ describe("Resume", () => {
     const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], ended: new Set([`s-${id(1)}`]), resumes: true });
     const verdict = behind.answer().rows[0]!;
     expect(verdict.action).toBe("resume");
-    expect(behind.nudge({ threads: [id(1)], idempotency_key: "r1" })).toEqual({ nudged: [id(1)], skipped: [] });
+    expect(behind.nudge({ threads: [id(1)], idempotency_key: "r1", resume: true })).toEqual({ nudged: [id(1)], skipped: [] });
     expect(notes).toHaveLength(1);
     expect(notes[0]!.to).toEqual({ host: "pi", session: `s-${id(1)}` });
     expect(notes[0]!.tidy?.id.startsWith("ndg_")).toBe(true);
@@ -144,6 +145,37 @@ describe("Resume", () => {
     expect(notes[0]!.body).toBe(behindNudgeText(verdict.reason));
     // While it starts: Nudged, no second Resume.
     expect(behind.answer().rows[0]?.action).toBe("nudged");
+  });
+
+  test("a Nudge press never writes to an ended session (that would start a paid session): it is skipped and its row redraws as ended", async () => {
+    const { behind, notes } = world([row(1)], { pulls: [pull(id(1), "draft")], ended: new Set([`s-${id(1)}`]), resumes: true });
+    const res = await behind.route(new Request("http://127.0.0.1/api/inbox/behind/nudge", { method: "POST", body: JSON.stringify({ threads: [id(1)], idempotency_key: "n1" }) }), new URL("http://127.0.0.1/api/inbox/behind/nudge"));
+    const body = (await res!.json()) as { nudged: string[]; skipped: string[]; rows: { id: string; action: string; ended: boolean }[] };
+    expect(body.nudged).toEqual([]);
+    expect(body.skipped).toEqual([id(1)]);
+    expect(body.rows).toEqual([expect.objectContaining({ id: id(1), action: "resume", ended: true })]);
+    expect(notes).toHaveLength(0);
+  });
+
+  test("Nudge all with a stale list: the threads whose sessions ended since the read are skipped, the live ones nudged", () => {
+    const ended = new Set<string>();
+    const { behind, notes } = world([row(1), row(2), row(3)], { pulls: [pull(id(1), "draft"), pull(id(2), "draft"), pull(id(3), "draft")], ended, resumes: true });
+    // The dialog read three live rows, all Nudge.
+    const read = behind.answer().rows.map((r) => r.id);
+    expect(behind.answer().rows.map((r) => r.action)).toEqual(["nudge", "nudge", "nudge"]);
+    // Then two sessions ended (no store line moves the list), and the person pressed Nudge all on what was drawn.
+    ended.add(`s-${id(1)}`);
+    ended.add(`s-${id(3)}`);
+    expect(behind.nudge({ threads: read, idempotency_key: "all" })).toEqual({ nudged: [id(2)], skipped: [id(1), id(3)] });
+    expect(notes.map((n) => n.to?.session)).toEqual([`s-${id(2)}`]);
+  });
+
+  test("a Resume names exactly one thread, and reaches only a row that offers Resume", () => {
+    const { behind, notes } = world([row(1), row(2)], { pulls: [pull(id(1), "draft"), pull(id(2), "draft")], ended: new Set([`s-${id(1)}`]), resumes: true });
+    expect(() => behind.nudge({ threads: [id(1), id(2)], idempotency_key: "r", resume: true })).toThrow();
+    // A live row is a Nudge, never a Resume.
+    expect(behind.nudge({ threads: [id(2)], idempotency_key: "r2", resume: true })).toEqual({ nudged: [], skipped: [id(2)] });
+    expect(notes).toHaveLength(0);
   });
 });
 

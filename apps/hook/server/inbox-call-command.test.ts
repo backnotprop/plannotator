@@ -16,7 +16,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxMessage, InboxThread, InboxTidyPlan, InboxTidyRun } from "@plannotator/core/inbox-types";
-import { INBOX_TIDY_INSTRUCTION } from "@plannotator/core/inbox-types";
+import { INBOX_TIDY_INSTRUCTION, inboxId } from "@plannotator/core/inbox-types";
+import { behindNudgeText } from "@plannotator/shared/inbox/behind";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
@@ -764,6 +765,21 @@ describe("a Tidy run from one script", () => {
     expect(reply.code).toBe(0);
     expect(reply.stderr).toBe("");
     expect((await runOf(server)).agents).toEqual([expect.objectContaining({ session: "ses_mcp", state: "tidied", updated: 1 })]);
+  });
+
+  test("a nudge that rides a script's result is titled with its thread on stderr, never Tidy", async () => {
+    const box = await world();
+    const { server, client, project } = box;
+    const asked = await tool(client, "send_message", { project_path: project, agent_session: "ses_mcp", agent_host: "cursor", subject: "Ledger export", thread: "Ledger export", body: "Started the export." });
+    const words = behindNudgeText("its checklist is at 3 of 6");
+    server.store.sendTidy({ run: inboxId("ndg"), to: { host: "cursor", session: "ses_mcp" }, threadIds: [asked.thread_id], body: words, idempotency_key: "nudge-1" });
+
+    const got = await cli(box, ["--session", "cursor:ses_mcp", "read_thread", JSON.stringify({ thread_id: asked.thread_id })]);
+    expect(got.code).toBe(0);
+    expect(got.stderr).toMatch(/^Plannotator Inbox: Ledger export \(msg_[0-9A-Za-z]+\)\. /m);
+    expect(got.stderr).not.toContain("Plannotator Inbox: Tidy");
+    expect(got.stderr).toContain(words);
+    expect(JSON.parse(got.stdout).tidy.label).toBe("Ledger export");
   });
 });
 

@@ -2,7 +2,8 @@
  * Fallen behind (owner-approved 2026-11-30, design M1; piece 1: by a press only). Bun only: the Pi server has no Inbox.
  *
  *   GET  /api/inbox/behind          → { serverSession, count, rows: InboxBehindRow[] }
- *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key } → { serverSession, nudged, skipped, count, rows }
+ *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key, resume?: true } → { serverSession, nudged, skipped, count, rows }
+ *     (`resume: true`: one row's Resume press, exactly one thread; without it a press never writes to an ended session)
  *
  * The rule is packages/shared/inbox/behind.ts, fed here from what the Inbox already keeps: the list's rows (snoozes,
  * questions, the launch's run word), every checklist, each thread's PRs with their checks and review, the session that
@@ -21,7 +22,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 
@@ -167,14 +168,18 @@ export function createInboxBehind(deps: InboxBehindDeps) {
   };
 
   /**
-   * Nudge each named thread a press may still reach now (`behindPressable`: Nudge, a "Nudged 3×" thread, Resume); the
-   * rest are skipped. One note per thread, each with its own reason, addressed to the thread's session.
+   * Send each named thread its note when this press may still reach it now (`behindPressable`); the rest are skipped.
+   * `resume: true` is one row's Resume press (exactly one thread), the only press that may write to an ended session
+   * (which starts it again). Any other press is Nudge or Nudge all: a thread whose session ended since the list was read
+   * is skipped, and the answer's rows draw it as ended. One note per thread, each with its own reason.
    */
   const nudge = (body: Record<string, unknown>): { nudged: string[]; skipped: string[] } => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key || key.length > 128) throw new InboxError("validation_error", "idempotency_key: required, at most 128 characters.", { field: "idempotency_key" });
     const ids = Array.isArray(body.threads) ? body.threads : null;
     if (!ids || ids.length === 0 || ids.length > 500 || !ids.every((id) => isInboxId("msg", id))) throw new InboxError("validation_error", "threads: 1 to 500 thread ids.", { field: "threads" });
+    const press: BehindPress = body.resume === true ? "resume" : "nudge";
+    if (press === "resume" && ids.length !== 1) throw new InboxError("validation_error", "threads: a Resume names exactly one thread.", { field: "threads" });
     const t = now();
     const byId = new Map(behindList(inputs(t), t).map((v) => [v.id, v]));
     // A replayed press answers what it did: the notes it wrote carry its key.
@@ -187,7 +192,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         continue;
       }
       const verdict = byId.get(id);
-      const owner = verdict && behindPressable(verdict.action) ? store.threadOwner(id, deps.isSessionLive) : null;
+      const owner = verdict && behindPressable(verdict.action, press) ? store.threadOwner(id, deps.isSessionLive) : null;
       if (!verdict || !owner) {
         skipped.push(id);
         continue;

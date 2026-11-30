@@ -4,7 +4,7 @@ import { Modal } from '../components/Updates';
 import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { StepsPie } from '../steps/StepsMarks';
-import { behindApi, type BehindAnswer, type BehindRow } from './behindApi';
+import { behindApi, type BehindAnswer, type BehindPressAnswer, type BehindRow } from './behindApi';
 import { BEHIND_HOW_NO, BEHIND_HOW_YES, BEHIND_WORDS } from './behindWords';
 
 /** The lead column: the PR's mark and number, or the checklist's pie and n/m. */
@@ -34,6 +34,9 @@ function Signal({ row }: { row: BehindRow }) {
 
 /** Where focus goes when the pill that opened the dialog is gone (Nudge all took the count to 0): the sidebar foot. */
 const sidebarFoot = (): HTMLElement | null => document.querySelector<HTMLElement>('.ib-side .ib-cpill') ?? document.querySelector<HTMLElement>('.ib-side button');
+
+/** The threads a press skipped that its answer no longer lists (not behind now): they leave the dialog. */
+const pressGone = (result: BehindPressAnswer): string[] => result.skipped.filter((id) => !result.rows.some((r) => r.id === id));
 
 let pressSeq = 0;
 const pressKey = (what: string) => `behind-${what}-${Date.now().toString(36)}-${++pressSeq}`;
@@ -76,8 +79,12 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
     try {
       const result = await behindApi.nudge(ids, pressKey(all ? 'all' : 'one'));
       onAnswer(result);
-      if (all) setAllSent(result.nudged.length);
-      say(all ? BEHIND_WORDS.sent(result.nudged.length) : BEHIND_WORDS.nudged);
+      // What the server skipped shows what is true now: a row it still lists redraws from its answer (an ended
+      // session, or nudged meanwhile); one it no longer lists leaves. Only what was sent is announced.
+      const gone = pressGone(result);
+      if (gone.length > 0) setLeft((l) => new Set([...l, ...gone]));
+      if (all && result.nudged.length > 0) setAllSent(result.nudged.length);
+      if (result.nudged.length > 0) say(all ? BEHIND_WORDS.sent(result.nudged.length) : BEHIND_WORDS.nudged);
     } catch {
       setError(BEHIND_WORDS.failed);
     } finally {
@@ -92,8 +99,15 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
     try {
       // The same Inbox note a Nudge sends, to the session that ended: the thread's launch starts that session again
       // for it (never a message in the person's name).
-      const result = await behindApi.nudge([row.id], pressKey('resume'));
-      if (!result.nudged.includes(row.id)) throw new Error('skipped');
+      const result = await behindApi.resume(row.id, pressKey('resume'));
+      if (!result.nudged.includes(row.id)) {
+        // Not started (no longer ended, or no longer behind): the row shows what is true now.
+        onAnswer(result);
+        const gone = pressGone(result);
+        if (gone.length > 0) setLeft((l) => new Set([...l, ...gone]));
+        setStarting((s) => new Set([...s].filter((id) => id !== row.id)));
+        return;
+      }
       onAnswer(result);
       say(BEHIND_WORDS.starting);
       leaving.current.push(setTimeout(() => setLeft((l) => new Set([...l, row.id])), 1200));

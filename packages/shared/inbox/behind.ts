@@ -202,7 +202,14 @@ export function behindCount(list: readonly BehindVerdict[]): number {
   return list.filter((v) => v.action !== "nudged" && v.action !== "none").length;
 }
 
-/** Whether a press may send this thread its nudge now: a live session (a stuck one too: 3× stops only nudging on its own), or an ended one the note starts again. */
-export function behindPressable(action: BehindAction): boolean {
-  return action === "nudge" || action === "stuck" || action === "resume";
+/** Which button was pressed: Nudge (one row) or Nudge all, or one row's Resume. */
+export type BehindPress = "nudge" | "resume";
+
+/**
+ * Whether this press may send the thread its note now. A Nudge (or Nudge all) reaches only a live session (a stuck one
+ * too: 3× stops only nudging on its own), never an ended one: a note to an ended session starts it again, a paid agent
+ * session, and only that row's own Resume may do that.
+ */
+export function behindPressable(action: BehindAction, press: BehindPress): boolean {
+  return press === "resume" ? action === "resume" : action === "nudge" || action === "stuck";
 }
