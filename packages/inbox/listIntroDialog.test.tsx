@@ -15,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { LIST_LOOK_DEFAULT, type ListLook } from './listLook';
 import type { ListIntroGroup } from './components/ListLookIntro';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ListLookIntro, lightScope } = (hasDom ? await import('./components/ListLookIntro') : {}) as typeof import('./components/ListLookIntro');
@@ -233,7 +234,7 @@ describe.skipIf(!hasDom)('Choose how your list looks', () => {
       expect(part.hasAttribute('inert')).toBe(true);
       expect(part.getAttribute('aria-hidden')).toBe('true');
     }
-    expect(document.activeElement).toBe(dialog.querySelector('[role="radiogroup"]'));
+    expectFocusOn(dialog.querySelector('[role="radiogroup"]'), "the looks' group");
   });
 
   test("lightScope (the List view's and voice dialogs' light picture): the person's light palette, else Plannotator's", () => {

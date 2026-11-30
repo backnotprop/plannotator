@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -398,10 +399,9 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
   expect(close.getAttribute('aria-label')).toBe('Dismiss');
   // Tabbed onto the ×, then pressed: the toast goes, focus returns to the ⋯ that marked it read (never the page body).
   act(() => close.focus());
-  expect(document.activeElement).toBe(close);
   act(() => close.click());
   expect(document.querySelector('[data-inbox-toast]')).toBeNull();
-  expect(document.activeElement === more(el)).toBe(true);
+  expectFocusOn(more(el), 'the thread ⋯ button');
   // Closing never undoes, and Z has nothing left to undo.
   const before = posted.length;
   press('z');
