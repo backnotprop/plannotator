@@ -294,6 +294,7 @@
   "inbox-tooltips.spec.ts": 9,
   "inbox-touch-highlight-webkit.spec.ts": 23,
   "inbox-tour.spec.ts": 388,
+  "inbox-triple-click.spec.ts": 4,
   "inbox-undelivered.spec.ts": 84,
   "inbox-update-notice.spec.ts": 60,
   "inbox-updates.spec.ts": 10,
