@@ -864,6 +864,7 @@ packages/system/test/render.test.tsx
 packages/inbox/fileRefs.dom.test.tsx
 packages/inbox/referencedFilePane.dom.test.tsx
 packages/ui/components/CommentPopover.card.test.tsx
+packages/ui/components/CommentPopover.within.dom.test.tsx
 packages/ui/components/Viewer.commentDrafts.test.tsx
 packages/inbox/fullViewCommentDot.test.tsx
 packages/ui/components/diagram/DiagramComposer.card.test.tsx

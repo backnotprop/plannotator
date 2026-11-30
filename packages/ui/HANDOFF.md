@@ -2548,6 +2548,7 @@ For the Plannotator Inbox's one viewer (approval "inbox-image-viewer", 2026-10-1
 
 - **`components/ImagePeek`** (new): the picture list a stepper opens ("A · Peek"). Props `rows: ImagePeekRow[]` (`{ key, label, items: ImagePeekItem[] }`; an item is `{ key, name, thumb?, tile?, count?, attached?, detail? }`), `current`, `onPick(key)`, `onClose(reason: 'key' | 'outside')`, `variant: 'popover' | 'sheet'` (a phone's bottom sheet, three across, with a backdrop), `label`, `id`, `className`. An ARIA `grid` (rows with a `rowheader`, `gridcell` items, `aria-selected` on the open one); focus starts on the open item; ← → along the items, ↑ ↓ between rows, Home / End, Enter / Space pick, Esc / Tab close. A press outside a popover closes it, except on an element marked `data-peek-opener`. `forwardRef` exposes **`ImagePeekHandle.handleKey(event)`** for a modal that intercepts keys before they reach it. Images are only `<img src>`. Also exported: `peekMove` (the key rule, pure).
 - **`ImageLightbox`** gains **`images?: LightboxImage[]`** (`{ src, alt, section? }`): with two or more it is a full-screen stepping view ("2 of 4 · in “Options”", ← → and `]` `[`, the end note, Actual size, the pill and the peek); without it, the single-image overlay (byte for byte until the zoom below). Also exported: `collectDocumentImages(container)` and `lightboxImageName(image)`.
+  - `lightboxImageName` order: `name`; else the file name of `writtenSrc` (the src as written; data:/blob: ignored), so a host that serves pictures at content-hashed addresses shows `shot.png`, not the hash; else the loaded src's `?path=` or last segment, except that a hashed segment (`name@` + 16+ hex, or 16+ hex alone, optional extension) yields to the alt text; else the alt text, else "Image". Pass the whole `LightboxImage`.
 - **`Viewer`** gains **`imageLightboxStepping?: boolean`** (the lightbox steps through every zoomable image of the rendered document; Plannotator's plan review and annotate pass it) and **`onImageClick?: (src, alt) => void`** (the host takes image clicks and no lightbox opens; the Inbox opens a message's captured image in its own viewer). Both absent: unchanged.
 
 ## Zoom in `ImageLightbox` (#2067; published in ui 0.54.0; no prop change, no core change)
@@ -3386,6 +3387,18 @@ Two tabs of one Plannotator review held two connections per event stream, and a 
 - **A suspended leader.** A leader tab the browser freezes keeps its lock and sends nothing. Followers ping it every 5 s over the channel; after 15 s with no answer one follower (a second lock, `ifAvailable`, never `steal`) opens its own stream and relays it until the leader is heard again, then steps down and asks for fresh first frames. A stand-in role granted after a relayer was heard is let go at once. If the stand-in is suspended too (30 s with no answer and the role refused), a tab opens its own stream and relays it to no one until a relayer is heard. Each relayed connection has an id announced before its frames, and a tab takes frames of the connection it follows only, so a woken leader's queued frames are not applied twice. A tab holds at most one connection per URL.
 
 Pinned by `utils/sharedEventSource.test.ts` and the e2e `tests/e2e/annotate-two-tabs-approve.spec.ts`.
+
+## The comment card stays inside a host's column: `commentCard: { bounds }` (next ui release after 0.69.0; additive, opt-in, no core change)
+
+Only for a host that turned the card on (`configurePlannotatorUI({ commentCard })`). A card under or over the words was kept inside the window less 16 px and nothing else; `pane` bounds only the docked card (and a `placement: 'side'` card with `keepAbove`). In a host whose text column sits inset from the window's left edge, words at the column's left put the card at the window's edge, outside the column.
+
+- **New `CommentCardLayout.bounds?: string`**, a CSS selector, beside `pane` and `foot`: `configurePlannotatorUI({ commentCard: { bounds: '.my-column' } })`. The element is found as `pane` is: up from the words' element (`closest`), else under the words' start (`elementFromPoint`), measured on each of the card's own updates (scroll, resize), with no new listener.
+- **What it does:** a card under or over the words stays inside that element's left and right edges, `COMMENT_CARD_WITHIN_INSET` (8 px, exported) in, and inside the window (the two are intersected). It still goes under the words, else over them, at the same height, width and pointer aim. A column narrower than the card (352 px): the window's edges, as before; the card is never squeezed.
+- **Unchanged:** the docked card, a phone's card, a card opened to full, and a card placed beside the words (`placement: 'side'`).
+- **`computeCommentCardGeometry`** takes it as `within?: Pick<DOMRect, 'left' | 'right'> | null`. Absent or null: the same numbers as before.
+- **A host that passes nothing sees no change.** The Plannotator Inbox passes `pane` and `foot`, not `bounds`.
+
+Pinned by `components/CommentPopover.within.test.ts` (the geometry, and today's numbers without it) and `components/CommentPopover.within.dom.test.tsx` (the option reaching the card).
 
 ## `resetCommentDrafts()`: forget every unsent comment (next ui release after 0.69.0; additive, a no-op until a host calls it, no core change)
 

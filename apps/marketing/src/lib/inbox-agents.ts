@@ -1502,10 +1502,49 @@ export const AGENTS: Agent[] = [
     shot: { name: 'first-run', alt: 'The first run screen with the three Plannotator connections and a picker for any other agent' },
   },
   {
+    slug: 'devin-desktop',
+    name: 'Devin Desktop',
+    tier: 'mcp',
+    lede: 'Devin Desktop reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · connected for you',
+    inbox: {
+      tool: mcpTool(
+        '`plannotator inbox` adds the `plannotator-inbox` MCP server to Devin for you. Devin Desktop and Devin CLI share it.',
+        'IB:82; AG (windsurf: devin mcp add -s user); docs.devin.ai/desktop/devin-local/customizations (shares the Devin CLI format and discovery)',
+      ),
+      reply: notWoken('WAKE (windsurf not in it); IB:133 (Not woken)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no Devin plan hook'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Devin Desktop. You can run `plannotator review` in a terminal.', src: 'apps/ has no Devin integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Devin Desktop. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no Devin integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The terminal says `Connected Windsurf / Devin … to the Inbox`. Settings → Agents lists Windsurf / Devin through `MCP server`.'),
+    ],
+    other: [
+      { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
+      { title: 'By hand', steps: [{ do: 'Add this to Devin’s MCP config.', file: '~/.config/devin/mcp_config.json', code: MCP_JSON }] },
+      onWindows,
+    ],
+    check: readCheck('Devin Desktop'),
+    trouble: [
+      { symptom: 'Settings → Agents says `Not found on this computer`', fix: 'The Inbox looks for `devin` on your `PATH`. Add the server by hand.', src: 'AG (windsurf detect: devin on PATH)' },
+      dockPath,
+      neverWoken('Devin Desktop'),
+    ],
+    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
+    examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
+  {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Windsurf and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'VS Code and Devin Desktop and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
       tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (windsurf, claude-app)'),
@@ -1521,12 +1560,12 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Windsurf and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
       { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      { title: 'Windsurf', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
+      { title: 'Devin Desktop', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
       { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },
