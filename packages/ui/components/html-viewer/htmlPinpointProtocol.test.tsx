@@ -378,6 +378,8 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     const { postSelection } = await mountViewer({ mode: 'selection', onAdd: () => {} });
     await postSelection({ ...selectionMessage, pinpoint: true });
     await settle();
+    // A new composer takes focus: so not taking it below is the hidden-then-shown path, not a composer that never does.
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
     await typeComment('Still here');
     await postSelection({ type: 'plannotator-bridge-pin-visibility', visible: false });
     // The person works in the page meanwhile.

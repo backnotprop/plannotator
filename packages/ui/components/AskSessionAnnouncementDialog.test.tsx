@@ -127,8 +127,9 @@ describe('AskSessionAnnouncementDialog', () => {
       ['a[data-ask-session-watch]', ASK_SESSION_WATCH_URL],
       ['a[data-ask-session-learn-more]', ASK_SESSION_DOCS_URL],
     ] as const;
-    // Tab order reaches the links before Got it.
+    // Got it stays the primary: it has focus, and Tab order reaches the links first.
     const gotIt = gotItButton();
+    expectFocusOn(gotIt, 'Got it');
 
     for (const [selector, href] of links) {
       const link = document.querySelector<HTMLAnchorElement>(`${DIALOG} ${selector}`);

@@ -380,6 +380,8 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   await until(() => document.querySelector('[data-compose-action="message"]') !== null, 'the Message action');
   act(() => (document.querySelector('[data-compose-action="message"]') as HTMLElement).click());
   await until(() => dialog()?.querySelector('[data-compose-to="ses_empty_a"]') != null, 'To names the action\'s session');
+  // The palette closing must not take focus back from the message.
+  expectFocusOn(dialog()!.querySelector('textarea'), 'the message');
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
 });

@@ -440,6 +440,7 @@ test.skipIf(!hasDom)('several fields: a ⌘V on a choice, a button or the page g
 
   // Focus on the page itself.
   (document.activeElement as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
   commandV();
   expectFocusOn(rich);
 });

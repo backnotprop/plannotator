@@ -212,6 +212,7 @@ test.skipIf(!hasDom)('with the list filtered to a project, the way back names th
   await act(async () => back(el)!.click());
   await until(() => listRow(el, ids.filed) !== null, 'the project list back');
   expect(window.location.hash).toContain(`project=${ids.project}`);
+  await until(() => document.activeElement === listRow(el, ids.filed), 'focus on the thread row');
 });
 
 test.skipIf(!hasDom)('a typed comment in the open file never stops the way back: one click closes the file, as the file close does', async () => {
