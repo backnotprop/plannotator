@@ -38,7 +38,11 @@ const T3_CLAUDE = { T3CODE_THREAD_ID: THREAD, CLAUDECODE: "1", CLAUDE_CODE_ENTRY
 const INTERACTIVE_CLAUDE = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", AI_AGENT: "claude-code_2-1-317_harness" };
 /** What Codex puts on each of its MCP tool calls. */
 const CODEX_META = { threadId: CODEX_THREAD, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: 1 } };
-/** A PATH with no `t3` (the agent CLI stubs have one): the shim finds no T3 command the Inbox could run here. */
+/**
+ * A PATH with no `t3` (the agent CLI stubs have one). It is the second reason the shim finds no T3 command here: the
+ * first is the test sandbox, which refuses the T3 home under the runner's own HOME (`shimEnv`; not a temp folder in
+ * CI), and with a temp HOME this PATH is what leaves `t3` out.
+ */
 const NO_T3_PATH = ["/usr/bin", "/bin"].join(delimiter);
 
 let stubs: string[] = [];
@@ -150,8 +154,9 @@ describe("the T3 thread as the shim's session", () => {
 
   test.each<{ label: string; clientInfo: { name: string; version: string }; env: Record<string, string>; args: Record<string, unknown>; meta?: Record<string, unknown> }>([
     {
-      // No `t3` the Inbox can run on this computer (no T3 home here, and a PATH without the stubbed `t3`): the saved
-      // sign-in is the way in, so the call is the T3 thread's.
+      // No `t3` the Inbox can run on this computer, so the saved sign-in is the way in and the call is the T3 thread's.
+      // What turns `t3Here` off here is the test sandbox (`agentHomeAllowed` refuses the runner's own HOME, which
+      // `shimEnv` passes, so `t3UsableCommandOf` is null), and, where that HOME is a temp folder, NO_T3_PATH.
       label: "Codex thread on a computer without T3's command",
       clientInfo: { name: "codex-mcp-client", version: "0.160.0" },
       env: { T3CODE_THREAD_ID: THREAD, PATH: NO_T3_PATH },

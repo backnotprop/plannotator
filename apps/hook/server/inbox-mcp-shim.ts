@@ -286,18 +286,20 @@ export function inboxCallHostSession(
   meta: unknown,
   clientName: string | null,
 ): InboxHostSession | null {
-  // In a T3 Code thread (T3 sets T3CODE_THREAD_ID for every agent it runs, ACP ones included), a Qwen session T3
-  // runs over ACP, or a daemon's, is the thread: neither takes Qwen's messages. A Qwen Code terminal session started
-  // in T3's own terminal inherited the id and stays its own session, which the Qwen wake reaches.
+  // In a T3 Code thread (T3 sets T3CODE_THREAD_ID for every agent it runs, ACP ones included, and in every shell of
+  // its terminal), a Qwen session T3 runs over ACP is the thread: its parent hosts several sessions (a shared record)
+  // and takes no Qwen messages. A daemon (`qwen serve`: its calls name their session, its records say `serve`) or a
+  // Qwen Code terminal session (a `<pid>.json` record) started in T3's terminal or by an agent's shell only inherited
+  // the id: T3 did not start it, so it stays its own session and a reply never goes into the thread.
   const inT3 = hostSession?.host === INBOX_T3_HOST;
   const named = qwenSessionOfCall(meta);
-  if (named) return inT3 ? hostSession : qwenHostSession(named);
+  if (named) return qwenHostSession(named);
   const fromEnv = qwen?.envSession ?? null;
   const qwenClient = isQwenMcpClient(clientName);
   const other = hostSession && hostSession.host !== INBOX_QWEN_HOST ? hostSession : null;
   if (!qwen || (!qwenClient && fromEnv === null)) return hostSession;
   const record = qwenSessionOfProcess(qwen.home, qwen.parentPid);
-  if (inT3 && record?.shared) return hostSession;
+  if (inT3 && record?.shared && record.kind !== "serve") return hostSession;
   if (qwenClient || record) {
     const session = record?.sessionId ?? fromEnv;
     return session ? qwenHostSession(session) : other;

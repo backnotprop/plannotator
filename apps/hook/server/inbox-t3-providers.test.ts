@@ -45,9 +45,9 @@ function filled(
 }
 
 /** A record Qwen writes in its registry for a session (cross-session protocol, schema 1). */
-function writeQwenRecord(home: string, pid: number, sessionId: string, name: string): void {
+function writeQwenRecord(home: string, pid: number, sessionId: string, name: string, kind = "tui"): void {
   mkdirSync(join(home, "sessions"), { recursive: true });
-  writeFileSync(join(home, "sessions", name), JSON.stringify({ schemaVersion: 1, pid, sessionId, cwd: "/work", kind: "tui", startedAt: 1 }));
+  writeFileSync(join(home, "sessions", name), JSON.stringify({ schemaVersion: 1, pid, sessionId, cwd: "/work", kind, startedAt: 1 }));
 }
 
 describe("T3 Code provider routing in the Inbox MCP shim", () => {
@@ -78,23 +78,37 @@ describe("T3 Code provider routing in the Inbox MCP shim", () => {
     expect(inboxClaudeCallSession(t3, { host: "claude-code", session: CLAUDE_SESSION, name: "Claude Code" }, "claude-code")).toEqual(t3);
   });
 
-  test("in a T3 thread, a Qwen that T3 runs over ACP, or a daemon's call, is the thread; a Qwen Code terminal session started in T3's terminal stays its own", () => {
+  describe("Qwen Code in a T3 thread (T3's terminal sets the thread id in every shell, so only T3's own ACP run is the thread)", () => {
     const pid = 41337;
     const client = "qwen-cli-mcp-client-plannotator-inbox";
     const qwen = { host: "qwen", session: QWEN_SESSION, name: "Qwen Code" };
     const contextOf = (home: string) => inboxQwenShimContext({ QWEN_HOME: home, QWEN_CODE_SESSION_ID: QWEN_SESSION }, "/nowhere", "/work", pid);
-    const daemon = { "qwen-code/invocation": { version: 1, sessionId: QWEN_SESSION } };
-    // A daemon's call names its session: that session outside T3, the thread inside it (neither takes Qwen's messages).
-    expect(inboxCallHostSession(null, contextOf(scratch()), daemon, client)).toEqual(qwen);
-    expect(inboxCallHostSession(t3, contextOf(scratch()), daemon, client)).toEqual(t3);
-    // The parent hosts several sessions (`<pid>-<8 hex>.json`: ACP, `qwen serve`): the thread.
-    const acp = scratch();
-    writeQwenRecord(acp, pid, QWEN_SESSION, `${pid}-0a1b2c3d.json`);
-    expect(inboxCallHostSession(t3, contextOf(acp), undefined, client)).toEqual(t3);
-    // A terminal session of its own (`<pid>.json`), which inherited the thread's id from T3's terminal: that session,
-    // which the Qwen wake messages; never the T3 thread's agent.
-    const tui = scratch();
-    writeQwenRecord(tui, pid, QWEN_SESSION, `${pid}.json`);
-    expect(inboxCallHostSession(t3, contextOf(tui), undefined, client)).toEqual(qwen);
+
+    test("a Qwen that T3 runs over ACP (its process hosts several sessions) is the thread", () => {
+      for (const kind of ["tui", "headless", "external"]) {
+        const acp = scratch();
+        writeQwenRecord(acp, pid, QWEN_SESSION, `${pid}-0a1b2c3d.json`, kind);
+        expect(inboxCallHostSession(t3, contextOf(acp), undefined, client)).toEqual(t3);
+      }
+    });
+
+    test("a Qwen daemon started in T3's terminal keeps its own session, never the thread", () => {
+      // Its calls name their session.
+      const daemon = { "qwen-code/invocation": { version: 1, sessionId: QWEN_SESSION } };
+      expect(inboxCallHostSession(null, contextOf(scratch()), daemon, client)).toEqual(qwen);
+      expect(inboxCallHostSession(t3, contextOf(scratch()), daemon, client)).toEqual(qwen);
+      // A call without that name: its record says `serve`.
+      const serve = scratch();
+      writeQwenRecord(serve, pid, QWEN_SESSION, `${pid}-0a1b2c3d.json`, "serve");
+      expect(inboxCallHostSession(t3, contextOf(serve), undefined, client)).toEqual(qwen);
+    });
+
+    test("a Qwen Code started by hand in T3's terminal keeps its own session, which the Qwen wake messages", () => {
+      for (const kind of ["tui", "headless"]) {
+        const own = scratch();
+        writeQwenRecord(own, pid, QWEN_SESSION, `${pid}.json`, kind);
+        expect(inboxCallHostSession(t3, contextOf(own), undefined, client)).toEqual(qwen);
+      }
+    });
   });
 });
