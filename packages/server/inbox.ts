@@ -169,7 +169,7 @@ import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
-import { createInboxBehind, tidyWakeSubject } from "./inbox-behind";
+import { createInboxBehind, tidyWakeBody, tidyWakeSubject } from "./inbox-behind";
 import { createInboxListVersions } from "./inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
@@ -5009,7 +5009,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything. A Nudge is about its
     // one thread: titled with it, as a reply's wake is, so the agent knows which and answers there (`tidyWakeSubject`).
     if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: tidyWakeSubject(store, reply), body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
+      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: tidyWakeSubject(store, reply), body: tidyWakeBody(reply, reply.body), url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
     }
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.

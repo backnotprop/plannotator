@@ -20,7 +20,7 @@ import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { openItemsLabel } from "@plannotator/core/inbox-open-questions";
 import { inboxQuestionKeysWithRecommendedMarker, inboxQuestionsToCheck, parseInboxQuestionBlocks, type InboxQuestionToCheck, type PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkSendPrototypes } from "./inbox-prototypes";
-import { tidyWakeSubject } from "./inbox-behind";
+import { tidyWakeBody, tidyWakeSubject } from "./inbox-behind";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
@@ -511,7 +511,7 @@ async function withTidy(context: InboxMcpContext, result: ToolResult, input: Rec
   const body = stepsOff ? inboxTidyBodyStepsOff(note.body) : note.body;
   // The label rides the structured result too: a `plannotator inbox call` script prints it (a nudge is titled with its thread, never "Tidy").
   const label = tidyWakeSubject(context.store, note);
-  const tidy = `\n\n${inboxTidyMcpLine(note.id, label)}\n\n${body}`;
+  const tidy = `\n\n${inboxTidyMcpLine(note.id, label)}\n\n${tidyWakeBody(note, body)}`;
   const content = [...result.content];
   const last = content.length - 1;
   if (last >= 0) content[last] = { ...content[last]!, text: `${content[last]!.text}${tidy}` };

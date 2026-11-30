@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxListRow, InboxMessage, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
 import { behindNudgeText } from "@plannotator/shared/inbox/behind";
-import { createInboxBehind, tidyWakeSubject } from "./inbox-behind";
+import { INBOX_ANSWER_IN_THREAD, inboxWakeText } from "@plannotator/shared/inbox/connection";
+import { createInboxBehind, tidyWakeBody, tidyWakeSubject } from "./inbox-behind";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -219,6 +220,16 @@ describe("the wake's title", () => {
     expect(tidyWakeSubject(store, { thread_id: "other", tidy: { id: "ndg_x", wake: true } })).toBe("Fix the fern-api build");
     expect(tidyWakeSubject(store, { thread_id: "named", tidy: { id: "tdy_x", wake: true } })).toBe("Tidy");
     expect(tidyWakeSubject(store, { thread_id: "named", tidy: { id: "cmb_x", wake: true } })).toBe("Combine");
+  });
+
+  test("a Nudge's wake says how to answer in its thread, right under the line with the note's id; a Tidy's does not, and the stored words stay", () => {
+    const words = behindNudgeText("PR #212 has not moved for 4 days");
+    const wake = (run: string) => inboxWakeText({ id: "msg_note1", subject: "Harbor deploy window", body: tidyWakeBody({ tidy: { id: run, wake: true } }, words), tidy: true }).split("\n");
+    const nudge = wake("ndg_x");
+    expect(nudge[0]).toBe("Plannotator Inbox: Harbor deploy window (msg_note1)");
+    expect(nudge[1]).toBe(`${words} ${INBOX_ANSWER_IN_THREAD}`);
+    expect(wake("tdy_x")[1]).toBe(words);
+    expect(words).not.toContain(INBOX_ANSWER_IN_THREAD);
   });
 });
 

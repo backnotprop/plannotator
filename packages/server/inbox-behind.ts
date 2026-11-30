@@ -25,6 +25,7 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
 import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { INBOX_ANSWER_IN_THREAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -96,6 +97,15 @@ export function tidyWakeSubject(store: { threadShortName(threadId: string): stri
   if (!isInboxNudgeRun(note.tidy?.id)) return "Tidy";
   const title = (store.threadShortName(note.thread_id) ?? store.threadSubject(note.thread_id) ?? "").replace(/\s+/g, " ").trim();
   return title || "a message";
+}
+
+/**
+ * The words a Tidy note's wake carries: a Nudge's end with how to answer in its thread (the Inbox's one sentence for
+ * it, after the title line that carries the note's id). Only the wake: the stored note, which the thread shows the
+ * person, keeps its words. A Tidy's and a Combine's are their body as it is.
+ */
+export function tidyWakeBody(note: Pick<InboxMessage, "tidy">, body: string): string {
+  return isInboxNudgeRun(note.tidy?.id) ? `${body} ${INBOX_ANSWER_IN_THREAD}` : body;
 }
 
 /** `#212` from a PR key (`github.com/o/r#212`; `!12` for a GitLab merge request), else the key. */
