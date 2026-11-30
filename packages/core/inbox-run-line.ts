@@ -155,6 +155,8 @@ export interface InboxRunEvidence {
   t3?: InboxRun["t3"];
   /** A start in Orca (`InboxRun.orca`): on every line it gives. */
   orca?: InboxRun["orca"];
+  /** A start in Herdr (`InboxRun.herdr`): on every line it gives. */
+  herdr?: InboxRun["herdr"];
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
@@ -219,6 +221,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     ...(e.rex ? { rex: e.rex } : {}),
     ...(e.t3 ? { t3: e.t3 } : {}),
     ...(e.orca ? { orca: e.orca } : {}),
+    ...(e.herdr ? { herdr: e.herdr } : {}),
     // A clone that is done: the line after it still names it (E11's "Cloned into …", E10's trust words).
     ...(clone && clone.state === "done" ? { clone: cloneOf() } : {}),
     ...extra,
@@ -255,7 +258,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   // The person's Stop says stopped, even before the agent took its first message (a Rex tab closed by Stop).
   // An Orca chat that never reached the Inbox gets the plain words: its chat holds only the fixed first line, so the
   // cause to check is Plannotator's plugin in that folder (off, or older than the chat's poll field).
-  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
+  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: (e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused) || e.herdr?.started ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
   const byPerson = e.stoppedByPersonAt !== null;
   // Not the person's Stop: the host's own words, when it has some.
   return line("stopped", { stopped_by_person: byPerson, since: iso(e.stoppedByPersonAt), ...(!byPerson && e.stoppedNote ? { cause: e.stoppedNote } : {}) });

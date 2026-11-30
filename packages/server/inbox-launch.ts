@@ -91,8 +91,10 @@ import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstat
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
+import type { InboxHerdr, InboxHerdrOpened } from "./inbox-herdr";
+import { INBOX_HERDR_MAY_RUN, INBOX_HERDR_NOT_HERE_AGAIN, INBOX_HERDR_REFUSED_AGAIN, INBOX_RUN_IN_HERDR_NO_ANSWER, INBOX_RUN_IN_HERDR_NO_TAB, INBOX_RUN_IN_HERDR_OPEN, INBOX_RUN_IN_HERDR_STOP } from "@plannotator/core/inbox-launch-choice";
 import { inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchInHerdr, inboxLaunchInTab, inboxLaunchTabUnstoppable, inboxLaunchInOrca, inboxLaunchInT3, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -322,6 +324,12 @@ export function createInboxLaunch(options: {
    * its pane, and a reply finds out at once when that pane is gone. Absent: no Rex.
    */
   rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared">> & { headless?: boolean };
+  /**
+   * This computer's Herdr Core (inbox-herdr.ts): where a new agent starts when "Start new agents in" says Herdr (a
+   * terminal in the project's Plannotator space), as Rex is. Stop ends that terminal; a reply finds out at once when it
+   * ended. Absent: no Herdr.
+   */
+  herdr?: Pick<InboxHerdr, "open" | "here" | "gone" | "kill">;
   /** Where a live session says it runs (its polls' place hint): Stop of a launch in Rex finds out whether it is still in its own pane. */
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
@@ -897,9 +905,11 @@ export function createInboxLaunch(options: {
     const inRex = inboxLaunchInRex(launch);
     const rexStatus = inRex && root.to ? (options.rexStatus?.(root.to.session) ?? null) : null;
     const rexWaiting = rexStatus?.state === "blocked" ? (rexStatus.kind ?? "other") : null;
+    // In Herdr, as in Rex, the host has no word on it (Herdr runs it), and no pane status is read.
+    const inHerdr = inboxLaunchInHerdr(launch);
     // A host read from before the last answer settled still shows our own prompt: never "waiting on Terminal".
     const settled = state.permissions.settledAfter?.(launch.id) ?? null;
-    const hostState: InboxRunHostState | null = inRex
+    const hostState: InboxRunHostState | null = inHerdr ? null : inRex
       ? rexWaiting
         ? { status: "waiting", state: "running", waitingFor: rexWaiting }
         : null
@@ -947,11 +957,12 @@ export function createInboxLaunch(options: {
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       stoppedByPersonAt: memo.stoppedAt,
-      stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
+      stoppedNote: inRex || inHerdr ? null : (host.stoppedNote?.(launch) ?? null),
       connector: host.connector,
       restartable: !isAppOwned(launch),
-      // In Rex its tab is the way in: no command opens it elsewhere.
-      attachCommand: inRex ? null : host.attach(launch),
+      // In Rex (or Herdr) its tab is the way in: no command opens it elsewhere.
+      attachCommand: inRex || inHerdr ? null : host.attach(launch),
+      ...(launch.herdr ? { herdr: { ...(inHerdr ? { started: true as const } : {}), ...(launch.herdr.unavailable ? { unavailable: true as const } : {}), ...(launch.herdr.missing ? { missing: true as const } : {}), ...(launch.herdr.refused ? { refused: true as const } : {}), ...(inHerdr && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inHerdr && launch.herdr.terminal ? { stops: true as const } : {}) } } : {}),
       ...(launch.t3 ? { t3: { ...(inboxLaunchInT3(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.t3.unavailable ? { unavailable: true as const } : {}), ...(launch.t3.refused ? { refused: true as const } : {}), ...(launch.t3.why ? { why: launch.t3.why } : {}), ...(launch.t3.declined ? { declined: launch.t3.declined } : {}), ...(launch.t3.declined_effort ? { declined_effort: launch.t3.declined_effort } : {}) } } : {}),
       ...(launch.orca ? { orca: { ...(inboxLaunchInOrca(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.orca.unavailable ? { unavailable: true as const } : {}), ...(launch.orca.refused ? { refused: true as const } : {}), ...(launch.orca.missing ? { missing: true as const } : {}) } } : {}),
       ...(launch.rex ? { rex: { line: launch.rex.line ?? null, ...(launch.rex.unavailable ? { unavailable: true as const, ...(launch.rex.why === "server" || launch.rex.why === "shared" ? { why: launch.rex.why } : {}) } : {}), ...(launch.rex.refused ? { refused: true as const } : {}), ...(rexWaiting ? { waiting: rexWaiting } : {}), ...(inRex && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inRex && ownPaneOf(launch) ? { stops: true as const } : {}) } } : {}),
@@ -974,8 +985,8 @@ export function createInboxLaunch(options: {
   const needsHost = (host: LaunchHost, root: InboxMessage): boolean => {
     const launch = root.launch!;
     if (launch.deleted_at || launch.error || !launch.session_ref) return false;
-    // In Rex: the host has no word on it (Rex runs it).
-    if (inboxLaunchInRex(launch)) return false;
+    // In Rex or Herdr: the host has no word on it (the app runs it).
+    if (inboxLaunchInTab(launch)) return false;
     // A permission question waits: the host says whether the person answered it in Terminal meanwhile.
     const permissions = stateOf(host).permissions;
     if (permissions.holds?.(launch.id)) return true;
@@ -1153,6 +1164,30 @@ export function createInboxLaunch(options: {
     return { away: opened.refused ? "refused" : opened.shared ? "shared" : absent };
   };
 
+  /**
+   * Start in Herdr, as `startInRex`: the host's own interactive command (`rexCommand`, the same line a Rex tab runs) in
+   * a new Herdr Core terminal in the project's Plannotator space. Herdr owns that process from then on. `away` when
+   * Herdr Core doesn't answer (`absent`; `missing`: Herdr isn't on this computer) or said no / is too old (`refused`):
+   * the caller starts it in the background. A run sent whose answer never came may be running: started, no terminal.
+   */
+  const startInHerdr = async (
+    root: InboxMessage,
+    host: LaunchHost,
+    launch: InboxLaunchRecord,
+    input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean },
+  ): Promise<{ ok: true; session: string; ref: string; line: string | null; pane: null; terminal: string | null } | ({ ok: false } & LaunchStartFailure) | { away: "absent" | "missing" | "refused" }> => {
+    if (!options.herdr || !host.rexCommand) return { away: "absent" };
+    const made = await host.rexCommand(launch, input);
+    if (!made.ok) return made;
+    const opened = await options.herdr
+      .open({ projectKey: root.project_id ?? launch.folder, folder: launch.folder, command: made.command, pathPrepend: [...loginPath, ...options.installDirs] })
+      .catch((): InboxHerdrOpened => ({ opened: false, sent: true }));
+    log(`Inbox launch ${launch.id}: Herdr ${opened.opened ? `made ${opened.terminal}` : opened.sent ? "was asked, no answer" : opened.refused ? "said no" : opened.missing ? "is not on this computer" : "is not open"}`);
+    if (opened.opened) return { ok: true, session: made.session, ref: made.ref, line: "Herdr", pane: null, terminal: opened.terminal };
+    if (opened.sent) return { ok: true, session: made.session, ref: made.ref, line: null, pane: null, terminal: null };
+    return { away: opened.refused ? "refused" : opened.missing ? "missing" : "absent" };
+  };
+
   /** A launch's Rex record once Rex made its tab: where, and the pane (for Stop). */
   const rexRecord = (line: string, pane: InboxPlace | null): InboxLaunchRecord["rex"] => ({ line, ...(pane ? { session: pane.session, block: pane.block } : {}) });
 
@@ -1240,11 +1275,13 @@ export function createInboxLaunch(options: {
       const login = await readLogin();
       await trustMadeFolder(launch, trustHostOf(launch, host));
       const name = launchNameOf(root);
-      const wantsRex = !!launch.rex && !!host.rexCommand;
+      const wantsHerdr = !!launch.herdr && !!host.rexCommand;
+      const wantsRex = !wantsHerdr && !!launch.rex && !!host.rexCommand;
       // A reply's Resume row: the session it answers, resumed as itself (never a new one).
       const adopted = launch.adopted_session ? { ...launch, session_ref: launch.adopted_session } : null;
       const held = adopted ? await adoptHeld(adopted, host) : null;
-      const asked = wantsRex && !held ? await startInRex(root, host, adopted ?? launch, { name, login, resume: !!adopted }) : null;
+      // Herdr is started as Rex is: `viaRex` below is "started in a tab app" for either.
+      const asked = (wantsRex || wantsHerdr) && !held ? await (wantsHerdr ? startInHerdr : startInRex)(root, host, adopted ?? launch, { name, login, resume: !!adopted }) : null;
       const away = asked && "away" in asked ? asked.away : null;
       const viaRex = asked && !("away" in asked) ? asked : null;
       // Start in T3 Code (`host` is T3 Code's): the T3 wake's own text for the message is the thread's first turn.
@@ -1280,6 +1317,8 @@ export function createInboxLaunch(options: {
       const orcaRecord: InboxLaunchRecord["orca"] = host === orca && appAway ? (appAway === "absent" ? { unavailable: true } : { refused: true, ...(appAway === "missing" ? { missing: true as const } : {}) }) : undefined;
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
+      // Herdr the same way: not open, not on this computer, or it said no; else the terminal it made (none: no answer).
+      const herdr: InboxLaunchRecord["herdr"] = !wantsHerdr ? undefined : away === "refused" ? { refused: true } : away === "missing" ? { missing: true } : away ? { unavailable: true } : viaRex?.ok && "terminal" in viaRex && typeof viaRex.terminal === "string" ? { terminal: viaRex.terminal } : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
       if (store.message(root.id)?.launch?.deleted_at) {
         if (result.ok && viaRex === null) {
@@ -1302,11 +1341,11 @@ export function createInboxLaunch(options: {
         // The start put the message in as the session's first turn: delivered in the same snapshot that moves it,
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
-        store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(herdr ? { herdr } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
         // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
         // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
         if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
-      } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}) });
+      } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(herdr ? { herdr } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}) });
       log(`Inbox launch ${launch.id}: ${result.ok ? `started ${result.ref}` : `did not start (${result.code})`}`);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -1519,7 +1558,8 @@ ${result.text}`);
     // (`adopted_session`) in the background: never while a process still runs it elsewhere, as at its first start
     // (`adoptHeld`). Not in Rex: its own tab's process can't be told from another (the launch keeps only its pane),
     // and Rex's own check (`rexHeld`, before every restart there) already holds it while any process runs it.
-    const inRex = inboxLaunchInRex(launch) && !!host.rexCommand;
+    // Herdr the same way: a new terminal runs it again, as the same session (`inRex` below is "in a tab app").
+    const inRex = inboxLaunchInTab(launch) && !!host.rexCommand;
     // Stopped, deleted or the Inbox closed while that check read the processes: nothing starts.
     const calledOff = () => closed || stopping.has(launch.id) || memo.stoppedAt !== null || deleting.has(launch.id) || !!store.message(root.id)?.launch?.deleted_at;
     void (launch.adopted_session && !inRex ? adoptHeld(launch, host) : Promise.resolve(null))
@@ -1549,7 +1589,17 @@ ${result.text}`);
   const resumeInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null }> => {
     const login = await readLogin();
     const head = root.id === root.thread_id ? root : (store.message(root.thread_id) ?? root);
-    const made = await startInRex(root, host, launch, { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) });
+    const input = { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) };
+    if (inboxLaunchInHerdr(launch)) {
+      // Herdr: a new terminal in the project's space; the record takes it (no answer: the old one is not it any more).
+      const again = await startInHerdr(root, host, launch, input);
+      if ("away" in again) return { exitCode: 1, text: `herdr: ${again.away}`, failure: { code: "failed", text: again.away === "refused" ? INBOX_HERDR_REFUSED_AGAIN : INBOX_HERDR_NOT_HERE_AGAIN } };
+      if (!again.ok) return { exitCode: 1, text: again.text, failure: { code: again.code === "untrusted" ? "untrusted" : "failed", text: again.text } };
+      const current = store.message(root.id);
+      if (current?.launch && current.to && current.launch.session_ref && !current.launch.deleted_at) store.settleLaunch(root.id, { to: current.to, session_ref: current.launch.session_ref, herdr: again.terminal ? { terminal: again.terminal } : {} });
+      return { exitCode: 0, text: `herdr: ${again.terminal ?? "asked"}`, failure: null };
+    }
+    const made = await startInRex(root, host, launch, input);
     if ("away" in made) return { exitCode: 1, text: `rex: ${made.away}`, failure: { code: "failed", text: made.away === "refused" ? INBOX_REX_REFUSED_AGAIN : made.away === "server" ? INBOX_REX_SERVER_AWAY_AGAIN : made.away === "shared" ? INBOX_REX_SHARED_AGAIN : INBOX_REX_NOT_HERE_AGAIN } };
     if (made.ok) {
       // Its new tab is where it runs now (Stop closes that pane). No answer: the old pane is not it any more.
@@ -1574,7 +1624,9 @@ ${result.text}`);
     // Rex says its pane is gone: no need to wait for a connection that may come back since this Inbox started (its
     // process went with the pane; the process list still has the last word).
     const pane = ownPaneOf(launch);
-    const gone = pane && options.rex ? await options.rex.paneGone(pane).catch(() => null) : null;
+    // In Herdr, its own terminal ended (Herdr says finished, or has no such terminal), the same way.
+    const terminal = inboxLaunchInHerdr(launch) ? (launch.herdr?.terminal ?? null) : null;
+    const gone = terminal && options.herdr ? await options.herdr.gone(terminal).catch(() => null) : pane && options.rex ? await options.rex.paneGone(pane).catch(() => null) : null;
     return inboxRexResumeHeld({ session: launch.session ?? launch.session_ref, now: now(), bootAt: gone === true ? Number.NEGATIVE_INFINITY : bootAt, listing: options.processListing, runs: host?.runsSession ? (listing, session) => host.runsSession!(session, listing) : undefined });
   };
   /**
@@ -1651,11 +1703,32 @@ ${result.text}`);
     if (ended.length === 0) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_COULDNT);
     return { exitCode: 0, text: `rex: ended ${ended.join(", ")}` };
   };
-  /** Try again on a Rex launch: refused while its old process may still run (the words say why). */
+  /**
+   * Stop of a launch in Herdr: Herdr ends its own terminal (and what it started). Already ended, or Herdr has no such
+   * terminal: only the agent's own process ends, if one still runs the session (resumed elsewhere), as in Rex. Throws
+   * the words when nothing was stopped; `kept` says the held reply stays (Herdr may have ended it after all).
+   */
+  const stopInHerdr = async (launch: InboxLaunchRecord, host: LaunchHost, terminal: string): Promise<LaunchHostResult> => {
+    const killed = await options.herdr!.kill(terminal).catch(() => "no_answer" as const);
+    if (killed === "closed") return { exitCode: 0, text: `herdr: ended ${terminal}` };
+    if (killed !== "gone") {
+      // Said no, or no answer in time: ended anyway counts as stopped.
+      if ((await options.herdr!.gone(terminal).catch(() => null)) === true) return { exitCode: 0, text: `herdr: ${terminal} ended` };
+      if (killed === "refused") throw new InboxError("launch_in_rex", INBOX_RUN_IN_HERDR_STOP);
+      throw Object.assign(new InboxError("launch_in_rex", INBOX_RUN_IN_HERDR_NO_ANSWER), { kept: true });
+    }
+    const found = await sessionPidsOf(launch, host);
+    if (found === null || found.wrapped) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_COULDNT);
+    if (found.pids.length === 0) return { exitCode: 0, text: `herdr: ${terminal} already gone` };
+    const ended = found.pids.filter((pid) => endProcess(pid));
+    if (ended.length === 0) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_COULDNT);
+    return { exitCode: 0, text: `herdr: ended ${ended.join(", ")}` };
+  };
+  /** Try again on a Rex (or Herdr) launch: refused while its old process may still run (the words say why). */
   const refuseIfRexHeld = async (launch: InboxLaunchRecord) => {
-    if (launch.error || !inboxLaunchInRex(launch)) return;
+    if (launch.error || !inboxLaunchInTab(launch)) return;
     const held = await rexHeld(launch);
-    if (held) throw new InboxError("launch_in_rex", held === "may_run" ? INBOX_REX_MAY_RUN : INBOX_REX_STILL_RUNS);
+    if (held) throw new InboxError("launch_in_rex", held === "may_run" ? (inboxLaunchInHerdr(launch) ? INBOX_HERDR_MAY_RUN : INBOX_REX_MAY_RUN) : INBOX_REX_STILL_RUNS);
   };
   /** The Inbox stopped (`stop`): a Rex check that answers after it starts nothing. */
   let closed = false;
@@ -1690,7 +1763,7 @@ ${result.text}`);
     // A host that owns the process is the exception once that process ended (its line says a reply continues it).
     // One in Rex: Rex owns its process, so only once it connected, or once the person stopped it (Stop closed its
     // tab, and its line says "Your reply starts it again"): it starts again on its own id (`fresh`, `resumeInRex`).
-    if (!root.delivery && (inboxLaunchInRex(launch) ? memoOf(launch).stoppedAt === null : host.processEnded?.(launch.session_ref) !== true)) return;
+    if (!root.delivery && (inboxLaunchInTab(launch) ? memoOf(launch).stoppedAt === null : host.processEnded?.(launch.session_ref) !== true)) return;
     // A Stop or a Delete under way: the session is going, never started again meanwhile (a host's `live` may
     // read null as soon as its stop begins).
     if (stopping.has(launch.id) || deleting.has(launch.id)) return;
@@ -1710,13 +1783,14 @@ ${result.text}`);
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
       // still read live, or its start's grace runs, for up to a minute. A reply waiting on it asks Rex every few
       // seconds, so it starts again at once.
+      // In Herdr the same, its own terminal ended (Herdr says finished).
       const own = inboxLaunchInRex(launch) ? ownPaneOf(launch) : null;
+      const ownTerminal = inboxLaunchInHerdr(launch) ? (launch.herdr?.terminal ?? null) : null;
       const check = memo.paneCheck;
-      if (own && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
+      if (((own && options.rex) || (ownTerminal && options.herdr)) && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
         const polls = live?.polls ?? null;
         memo.paneCheck = { at: now(), pending: true };
-        void options.rex
-          .paneGone(own)
+        void (ownTerminal ? options.herdr!.gone(ownTerminal) : options.rex!.paneGone(own!))
           .catch(() => null)
           .then((gone) => {
             memo.paneCheck = { at: now(), pending: false };
@@ -1735,8 +1809,8 @@ ${result.text}`);
     if (!newest || memo.respawn?.for === newest.id || memo.heldReply === newest.id) return waiting();
     // In Rex: never a second process on the session. Not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's): the reply waits for it, looked at every few
-    // seconds without blocking the server, and its line says why meanwhile.
-    if (inboxLaunchInRex(launch)) {
+    // seconds without blocking the server, and its line says why meanwhile. Herdr the same.
+    if (inboxLaunchInTab(launch)) {
       const check = memo.rexCheck;
       if (check?.pending) return;
       if (!check || now() - check.at >= REX_HELD_RECHECK_MS) {
@@ -1817,6 +1891,10 @@ ${result.text}`);
     const inRex = inboxLaunchInRex(launch);
     const pane = inRex ? ownPaneOf(launch) : null;
     if (inRex && !pane) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_NO_TAB);
+    // In Herdr: Stop ends its own terminal (`stopInHerdr`); with none known (a run whose answer never came), the words say to stop it there.
+    const inHerdr = inboxLaunchInHerdr(launch);
+    const terminal = inHerdr ? (launch.herdr?.terminal ?? null) : null;
+    if (inHerdr && (!terminal || !options.herdr)) throw new InboxError("launch_in_rex", INBOX_RUN_IN_HERDR_NO_TAB);
     const memo = memoOf(launch);
     // What waits now was written before the Stop: it stays for the person's next reply.
     memo.heldReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
@@ -1825,9 +1903,10 @@ ${result.text}`);
     try {
       await settleDeliveries(launch.id);
       if (pane) result = await stopInRex(launch, host, pane);
+      else if (terminal) result = await stopInHerdr(launch, host, terminal);
       else result = await host.stop(launch.session_ref);
     } catch (error) {
-      if (pane && !(error as { kept?: boolean }).kept) memo.heldReply = null;
+      if ((pane || terminal) && !(error as { kept?: boolean }).kept) memo.heldReply = null;
       throw error;
     } finally {
       stopping.delete(launch.id);
@@ -1851,7 +1930,7 @@ ${result.text}`);
    * switch (Claude Code's words, `settingsState`) and the scratch root. Off, those rows are hidden, so nothing else is
    * read (no Claude settings, no login shell).
    */
-  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
+  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }, herdrHere?: { installed: boolean; open: boolean; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
     // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
     ...(options.platform === "win32" ? { unsupported: true } : {}),
     ...(enabled()
@@ -1882,6 +1961,10 @@ ${result.text}`);
           // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
           orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
+          // Herdr, the same way: `herdr_here` installed (or its core answers), `herdr_open` its core answers `hello`
+          // now, `herdr_old` that core is older than INBOX_HERDR_MIN_VERSION. The agents are Rex's (the same command).
+          ...(herdrHere ? { herdr_here: herdrHere.installed, herdr_open: herdrHere.open, ...(herdrHere.old ? { herdr_old: true as const } : {}) } : {}),
+          herdr_agents: options.herdr ? hostList.filter((host) => host.rexCommand).map((host) => host.agent) : [],
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -2050,11 +2133,14 @@ ${result.text}`);
       // Orca's command, and whether Orca answers `orca status`: asked first, so it runs beside the reads below, and
       // waited on at most ORCA_SETTINGS_WAIT_MS (a slower answer reads as the last one), for the same read only.
       const orcaAsked = !door && !ahead && enabled() ? orca.here() : undefined;
+      // Herdr Core's `hello` (bounded by its own short timeout; it starts nothing), beside the others, for the same read only.
+      const herdrAsked = !door && !ahead && enabled() && options.herdr ? options.herdr.here().catch(() => ({ installed: false, open: false })) : undefined;
       const rexHere = !door && !ahead && enabled() ? (await options.rex?.appAttachedNow()) === true : undefined;
       // T3 Code's `t3` and its server, read from files: shown where Rex's row is, for the same reason (a Send from either window starts in T3 Code here).
       const t3Here = !door && !ahead && enabled() ? await t3.here() : undefined;
       const orcaHere = await orcaAsked;
-      return json({ launch: settingsState(rexHere, rexHere === false && options.rex?.shared?.() === true, t3Here, orcaHere) });
+      const herdrHere = await herdrAsked;
+      return json({ launch: settingsState(rexHere, rexHere === false && options.rex?.shared?.() === true, t3Here, orcaHere, herdrHere) });
     }
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await options.readBody(req);
@@ -2093,8 +2179,8 @@ ${result.text}`);
       }
       if ("start_in" in body) {
         // Settings → Agents' "Start new agents in": new starts only; one already started stays where it runs.
-        if (body.start_in !== "inbox" && body.start_in !== "rex" && body.start_in !== "t3" && body.start_in !== "orca") throw new InboxError("validation_error", 'start_in: "inbox", "rex", "t3" or "orca".', { field: "start_in" });
-        saveConfig({ inboxLaunch: { startIn: body.start_in === "inbox" ? undefined : body.start_in } as { startIn?: "rex" | "t3" | "orca" } });
+        if (body.start_in !== "inbox" && body.start_in !== "rex" && body.start_in !== "t3" && body.start_in !== "orca" && body.start_in !== "herdr") throw new InboxError("validation_error", 'start_in: "inbox", "rex", "t3", "orca" or "herdr".', { field: "start_in" });
+        saveConfig({ inboxLaunch: { startIn: body.start_in === "inbox" ? undefined : body.start_in } as { startIn?: "rex" | "t3" | "orca" | "herdr" } });
         if (config().startIn !== body.start_in) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
         return json({ launch: settingsState() });
       }
@@ -2134,6 +2220,7 @@ ${result.text}`);
         if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).
         if (inboxLaunchInRex(launch)) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_OPEN);
+        if (inboxLaunchInHerdr(launch)) throw new InboxError("launch_in_rex", INBOX_RUN_IN_HERDR_OPEN);
         // In T3 Code its thread is the way in.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_OPEN : INBOX_RUN_IN_T3_OPEN);
         const e = await environment();
@@ -2168,7 +2255,8 @@ ${result.text}`);
           } else if (launch.clone?.state === "cloning") removeClonedFolder(launch);
           // Still starting: `run` removes the session it makes once it sees `deleted_at`.
           // One in Rex is Rex's: its tab and session stay (the Inbox forgets it).
-          const inRex = inboxLaunchInRex(launch);
+          // One in Herdr is Herdr's the same way: its terminal stays.
+          const inRex = inboxLaunchInTab(launch);
           if (launch.session_ref && !inRex) {
             await settleDeliveries(launch.id);
             const stop = await host.stop(launch.session_ref);
@@ -2652,6 +2740,8 @@ ${result.text}`);
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.
         ...(config().startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: {} } : {}),
+        // Start new agents in Herdr: the same rule (the agents Rex can run, never a routine's run).
+        ...(config().startIn === "herdr" && host.rexCommand && input.background !== true && !inOrca ? { herdr: {} } : {}),
         // Start new agents in T3 Code: the same, for an agent T3 Code runs (Claude Code, Codex, OpenCode, Pi). Never the
         // saved line's Resume: T3 Code takes no session it did not make, so the agent's own host resumes it.
         ...(config().startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: {} } : {}),
@@ -2930,7 +3020,7 @@ ${result.text}`);
       const launch = threadLaunch(threadId)?.launch;
       const host = launch ? hostOf(launch) : null;
       // In Rex its tab is the way in: no command opens it elsewhere (Claude's is not a background session; Pi's would be a second one).
-      return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
+      return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInTab(launch!) ? host.attach(launch!) : null;
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */
@@ -3001,7 +3091,7 @@ ${result.text}`);
           const launch = root.launch!;
           const session = inboxLaunchedSession(root);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
-          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchTabUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
     },
@@ -3064,7 +3154,7 @@ ${result.text}`);
       for (const root of roots()) {
         const launch = root.launch!;
         const session = inboxLaunchedSession(root);
-        if (!launch.deleted_at && session && launch.session_ref && !inboxLaunchInRex(launch)) out.add(session);
+        if (!launch.deleted_at && session && launch.session_ref && !inboxLaunchInTab(launch)) out.add(session);
       }
       return out;
     },

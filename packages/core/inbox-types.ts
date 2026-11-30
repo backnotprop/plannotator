@@ -1445,6 +1445,42 @@ export interface InboxLaunchRecord {
    * as usual.
    */
   orca?: InboxLaunchOrca;
+  /**
+   * Settings → Agents' "Start new agents in" said Herdr when it was made (fixed at Send): the agent runs in a terminal
+   * of Herdr Core, shown as a tab of the Herdr app in a Plannotator space for its project, and Herdr owns its process.
+   * Empty until the start. `terminal`: Herdr's address for it (`t7`) once Herdr made it (Stop ends it). `unavailable`:
+   * Herdr Core didn't answer at the start; `missing`: Herdr is not on this computer; `refused`: Herdr said no (or is
+   * too old). Any of the three: it started in the background as usual.
+   */
+  herdr?: InboxLaunchHerdr;
+}
+
+/** `InboxLaunchRecord.herdr`. */
+export interface InboxLaunchHerdr {
+  terminal?: string;
+  unavailable?: true;
+  missing?: true;
+  refused?: true;
+}
+
+/** The launch runs in a Herdr terminal (it asked for Herdr and Herdr made it, or may have): Herdr owns it, as Rex does. */
+export function inboxLaunchInHerdr(launch: Pick<InboxLaunchRecord, "herdr" | "session_ref">): boolean {
+  return !!launch.herdr && !launch.herdr.unavailable && !launch.herdr.refused && !launch.herdr.missing && !!launch.session_ref;
+}
+
+/** The launch runs in a tab app the Inbox started it in (Rex or Herdr): its tab is the way in, never Terminal. */
+export function inboxLaunchInTab(launch: Pick<InboxLaunchRecord, "rex" | "herdr" | "session_ref">): boolean {
+  return inboxLaunchInRex(launch) || inboxLaunchInHerdr(launch);
+}
+
+/** A launch in a tab app the Inbox cannot stop: it never learned its pane (Rex) or terminal (Herdr). */
+export function inboxLaunchTabUnstoppable(launch: Pick<InboxLaunchRecord, "rex" | "herdr" | "session_ref">): boolean {
+  return inboxLaunchRexUnstoppable(launch) || (inboxLaunchInHerdr(launch) && !launch.herdr?.terminal);
+}
+
+/** A run line's launch runs in a Herdr terminal (`InboxRun.herdr`, not one that started in the background instead). */
+export function inboxRunInHerdr(run: Pick<InboxRun, "herdr"> | null | undefined): boolean {
+  return !!run?.herdr && !run.herdr.unavailable && !run.herdr.refused && !run.herdr.missing;
 }
 
 /** `InboxLaunchRecord.orca`. */
@@ -1622,6 +1658,12 @@ export interface InboxRun {
    * this computer). Absent: not an Orca start. Additive.
    */
   orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
+  /**
+   * Started in Herdr (`InboxLaunchRecord.herdr`): `{}` while Herdr is asked, `started` once it made the terminal;
+   * `unavailable` / `missing` / `refused`: it started in the background instead. `held`: a reply waits while its old
+   * process may still run (Rex's). `stops`: the Inbox knows its terminal, so Stop ends it. Absent: not a Herdr start. Additive.
+   */
+  herdr?: { started?: true; unavailable?: true; missing?: true; refused?: true; held?: "may_run" | "still_runs"; stops?: true };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
