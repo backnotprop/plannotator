@@ -81,7 +81,9 @@
 .ib-fb-phone [data-ended] .ib-fb-sub { display: none; }
 .ib-fb-phone [data-ended] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-ended-word); white-space: pre; }
 .ib-fb-phone .ib-fb-nudge { opacity: 1; }
+/* Nudge is always shown on a phone, so "Nudged 3×" moves to the second line, after the age. */
 .ib-fb-phone .ib-fb-stuck { display: none; }
+.ib-fb-phone [data-stuck] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-stuck-word); white-space: pre; }
 .ib-fb-phone .ib-fb-r:hover:not(:focus-within) { background: none; }
 .pn-inbox .ib-fb-phone .ib-fb-r .ib-fb-nudge { background: var(--muted); }
 .pn-inbox .ib-fb-phone .ib-btn.ib-sm { height: 34px; font-size: 14px; padding: 0 12px; }

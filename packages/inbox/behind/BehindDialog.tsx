@@ -186,7 +186,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
       <div className="ib-fb-body" role="list">
         {rows.map((row, at) => (
           <div key={row.id} role="listitem" className="ib-fb-r" data-fb-row={row.id} data-ended={row.ended || undefined} data-first-ended={at === firstEnded && at > 0 ? '' : undefined} data-nudged={row.action === 'nudged' || undefined} data-stuck={row.action === 'stuck' || undefined}>
-            <span className="ib-fb-c1" data-age={row.age} data-ended-word={row.ended ? BEHIND_WORDS.ended : undefined}>
+            <span className="ib-fb-c1" data-age={row.age} data-ended-word={row.ended ? BEHIND_WORDS.ended : undefined} data-stuck-word={row.action === 'stuck' ? BEHIND_WORDS.stuck : undefined}>
               <Signal row={row} />
             </span>
             <span className="ib-atiles ib-fb-mk">{row.agent && <span className="ib-atile"><HostMark host={row.agent.host} /></span>}</span>

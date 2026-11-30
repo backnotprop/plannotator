@@ -191,6 +191,9 @@ test.skipIf(!hasDom)('a thread nudged 3 times says so and keeps the Nudge button
   await openDialog();
   const row = q('[data-fb-row="msg_d"]')!;
   expect(row.querySelector('.ib-fb-stuck')!.textContent).toBe(BEHIND_WORDS.stuck);
+  // A phone always shows Nudge, so its second line carries the words (behind.css, from this attribute).
+  expect(row.querySelector('.ib-fb-c1')!.getAttribute('data-stuck-word')).toBe(BEHIND_WORDS.stuck);
+  expect(q('[data-fb-row="msg_a"] .ib-fb-c1')!.hasAttribute('data-stuck-word')).toBe(false);
   await click(row.querySelector('[data-fb-nudge="msg_d"]'));
   expect(posts[0]!.body.threads).toEqual(['msg_d']);
 });
