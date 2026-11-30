@@ -143,7 +143,7 @@ test.beforeAll(async () => {
   rememberInboxOf(dataDir);
   inboxPort = Number(new URL(url).port);
   // Read until it parses and holds this Inbox's port: the file may not exist yet.
-  await expect.poll(mapping, { message: 'published', timeout: Math.max(1, deadline - Date.now()) }).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  await expect.poll(() => { try { return mapping() ?? ''; } catch { return ''; } }, { message: 'published', timeout: Math.max(1, deadline - Date.now()) }).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   // One thread, so the list and not the first-run screen is what shows.
   const project = join(root, 'project');
   mkdirSync(project, { recursive: true });
