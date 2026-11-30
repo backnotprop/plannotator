@@ -134,7 +134,7 @@ import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
-import { inboxTakeBackRefusal, type InboxHolder } from "./take-back";
+import { inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
 import { planSkillReaction } from "./skill-reaction";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
@@ -1158,8 +1158,11 @@ export class InboxStore {
    */
   private repairUnsentAnswers(): void {
     for (const record of this.questions.values()) {
-      if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id)) continue;
-      this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
+      if (record.sent_reply_id === null) continue;
+      const reply = this.messages.get(record.sent_reply_id);
+      // A take-back writes the reply's line first, then its answers unsent: a start between the two reads them unsent.
+      if (reply?.taken_back_at) this.restoreQuestion(inboxUnsentRecord(record));
+      else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
     // Annotations a Send marked before its reply line landed wait again.
     for (const record of this.annotations.values()) {
@@ -7955,7 +7958,7 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) return message;
-    const refusal = inboxTakeBackRefusal(message, { carries: this.carriesRecords(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
+    const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
     if (refusal) throw new InboxError("cannot_take_back", refusal);
     const holder = this.heldBy(message) ?? this.handover.holder(message);
     if (holder) throw new InboxError("agent_has_it", "The agent already has this message.", { ...holder });
@@ -7964,7 +7967,11 @@ export class InboxStore {
     const { launch, ...rest } = message;
     const kept = launch && !inboxSavedResume(launch) ? { launch } : {};
     const taken: InboxMessage = { ...rest, ...kept, taken_back_at: at, deliver_now_at: null, ...(message.tags ? { tags: message.tags.map((t) => ({ ...t, deliver_now_at: null })) } : {}) };
+    // The answers and action item marks it carried are the person's unsent picks again. The reply's line goes first:
+    // a start between the two writes reads them unsent too (repairUnsentAnswers).
+    const carried = [...this.questions.values()].filter((record) => record.sent_reply_id === message.id);
     this.appendMessage(taken, at);
+    for (const record of carried) this.appendQuestion(inboxUnsentRecord(record), at);
     return taken;
   }
 
@@ -7989,8 +7996,8 @@ export class InboxStore {
     return null;
   }
 
-  private carriesRecords(messageId: string): boolean {
-    for (const record of this.questions.values()) if (record.sent_reply_id === messageId) return true;
+  /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */
+  private carriesComments(messageId: string): boolean {
     for (const record of this.annotations.values()) if (record.sent_reply_id === messageId) return true;
     return false;
   }
