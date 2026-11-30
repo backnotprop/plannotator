@@ -121,6 +121,8 @@ function statusOf(row: InboxReviewRow): { status: Words; tone: ReviewRowLine['to
       return { status: [row.started?.ask === 'picture_it' ? 'Making a Picture page…' : 'Curating…'], tone: null };
     case 'feedback_sent': {
       const verdict = row.review?.verdict;
+      // The person's own comments went with no review asked for (`comments`): nothing was answered yet.
+      if (!row.review && row.started?.ask === 'comments') return { status: ['Comments sent'], tone: null };
       if (verdict?.verdict !== 'changes_requested') return { status: ['You answered'], tone: null };
       return { status: [verdict.comments > 0 ? `Changes requested · ${plural(verdict.comments, 'comment')}` : 'Changes requested'], tone: 'warn' };
     }

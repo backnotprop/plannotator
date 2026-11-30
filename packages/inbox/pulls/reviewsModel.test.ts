@@ -301,12 +301,17 @@ test('a walkthrough says Walkthrough, not a branch, from its start (Writing…) 
   expect(reviewRowLine(row({ review: review({ walkthrough: true }) })).lead).toBe('Walkthrough');
 });
 
-test("the person's own comments sent (`comments`): no Curating anywhere, no New review label; the row says the person answered", () => {
+test("the person's own comments sent (`comments`): no Curating anywhere, no New review label; the row says Comments sent", () => {
   // The row as the server gives it (core inboxReviewRows: no review asked for, so With your agents, feedback sent).
   const started = { kind: 'local', changes: 'last', branch: 'tide-tables', base: 'main', ask: 'comments', host: 'claude-code', project_id: 'prj_h', at: '' };
   const sent = row({ reviewed: true, move: 'agents', reason: 'feedback_sent', review: null, stacks: [], started } as unknown as Partial<InboxReviewRow>);
   const view = reviewViewOf(sent, { messages: [{ id: 'm_1' }], subject: null }, { projectName: 'harbor', onWholeThread: () => {}, onOpenStack: () => {} });
-  expect(reviewRowLine(sent).status).toBe('You answered');
+  expect(reviewRowLine(sent).status).toBe('Comments sent');
+  // Every other feedback_sent row keeps "You answered": an answered guided review, and a comments start whose review came back.
+  const reply = { answered: { message_id: 'm_a', at: '2026-11-03T10:00:00.000Z' } };
+  const answered = row({ move: 'agents', reason: 'feedback_sent', review: review(reply), started: { ...started, ask: 'guide' } } as unknown as Partial<InboxReviewRow>);
+  expect(reviewRowLine(answered).status).toBe('You answered');
+  expect(reviewRowLine(row({ move: 'agents', reason: 'feedback_sent', review: review(reply), started } as unknown as Partial<InboxReviewRow>)).status).toBe('You answered');
   expect([view.curating, view.asked]).toEqual([null, null]);
   expect(JSON.stringify([reviewRowLine(sent), view.curating, view.asked, reviewContextLine(sent, 'harbor')])).not.toMatch(/[Cc]urat|Guided review/);
 });
