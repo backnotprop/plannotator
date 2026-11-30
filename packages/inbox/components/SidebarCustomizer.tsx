@@ -2,7 +2,7 @@
  * Customize sidebar (approval "inbox-sidebar-customize", 2026-11-08, take B "the panel"): a small panel beside the
  * sidebar (a bottom sheet on a phone) that lists the sidebar's items in two groups, Top and Bottom, as they stand.
  * Each row: a grip, the item's icon and name, and a switch (a lock for Inbox and Settings, which never hide). The
- * logo heads Top and the keyboard and light/dark buttons sit under Settings: they hide, they do not move. Between
+ * logo heads Top and the Help ("?") and light/dark buttons sit under Settings: they hide, they do not move. Between
  * the groups, the sections that scroll there (Starred, Tags, Agents, Projects): they hide, they do not move.
  *
  * Moving: drag a grip (within a group or across), or press it (a click, Enter, Space) for Move up, Move down and
@@ -372,7 +372,7 @@ function ItemRow({
         </span>
         <ShowSwitch item={item} layout={layout} />
       </div>
-      {item === 'settings' && (['shortcuts', 'theme'] as const).filter(shown).map((sub) => <FixedRow key={sub} item={sub} layout={layout} sub />)}
+      {item === 'settings' && (['help', 'theme'] as const).filter(shown).map((sub) => <FixedRow key={sub} item={sub} layout={layout} sub />)}
     </>
   );
 }

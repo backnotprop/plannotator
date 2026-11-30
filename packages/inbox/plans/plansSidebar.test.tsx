@@ -191,10 +191,10 @@ test.skipIf(!hasDom)('off, Plans is never kept in the cookie; the save sends the
   try {
     resetSidebarLayoutForTests();
     resetPlansForTests(null, false);
-    // A person who never turned Plans on hides Feedback: this browser's cookie names nothing of Plans. What the
+    // A person who never turned Plans on hides Help: this browser's cookie names nothing of Plans. What the
     // server stores is its own rule (packages/server/inbox-sidebar-save.test.ts).
-    await writeSidebarLayout({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['feedback'] });
-    expect(saved.at(-1)!.hidden).toEqual(['feedback']);
+    await writeSidebarLayout({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['help'] });
+    expect(saved.at(-1)!.hidden).toEqual(['help']);
     expect(cookie.get(SIDEBAR_LAYOUT_COOKIE)).not.toContain('plans');
 
     // Plans on: its row is part of the layout saved and of the cookie.
@@ -223,8 +223,8 @@ test.skipIf(!hasDom)('Plans on, its row hidden on the desktop: a window that nev
     const server = { ...INBOX_SIDEBAR_DEFAULT, top: [...INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'plans'), 'plans'], hidden: ['plans'] };
     adoptSavedSidebar(server, 1);
     const now = readSidebarLayout();
-    await writeSidebarLayout({ ...now, hidden: [...now.hidden, 'feedback'] });
-    expect(saved.at(-1)!.hidden).toEqual(['plans', 'feedback']);
+    await writeSidebarLayout({ ...now, hidden: [...now.hidden, 'help'] });
+    expect(saved.at(-1)!.hidden).toEqual(['plans', 'help']);
     expect(saved.at(-1)!.top.at(-1)).toBe('plans');
   } finally {
     resetSidebarLayoutForTests();
