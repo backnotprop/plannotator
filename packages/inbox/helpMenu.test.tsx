@@ -87,6 +87,7 @@ test.skipIf(!hasDom)('the Settings row is Settings, "?" named Help, then light/d
   const row = one('.ib-setrow')!;
   const parts = [...row.querySelectorAll('button')].map((b) => (b.hasAttribute('data-help-button') ? `? (${b.getAttribute('aria-label')})` : b.hasAttribute('data-theme-toggle') ? 'theme' : b.textContent));
   expect(parts).toEqual(['Settings', '? (Help)', 'theme']);
+  // Only that the old row is gone: nothing here sends (the preload points PLANNOTATOR_FEEDBACK_URL at a closed port).
   expect(one('[data-feedback-nav], [data-shortcut-map-button]')).toBeNull();
   expect([...document.querySelectorAll('.ib-side-foot button')].some((b) => b.textContent === 'Feedback')).toBe(false);
 });

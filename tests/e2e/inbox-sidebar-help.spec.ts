@@ -28,7 +28,7 @@ const contexts: BrowserContext[] = [];
 /** An Inbox with a few agent threads, the one-time cards behind the person; `extra` joins its config.json. */
 async function world(browser: Browser, extra: Record<string, unknown> = {}): Promise<Page> {
   const root = inboxScratch('plannotator-inbox-sidebar-help-e2e-');
-  const env = { PATH: process.env.PATH ?? '', ...scratchEnv(root), PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0' };
+  const env = { PATH: process.env.PATH ?? '', ...scratchEnv(root), PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback' };
   const dataDir = env.PLANNOTATOR_DATA_DIR;
   const src = join(root, 'src');
   mkdirSync(src, { recursive: true });
