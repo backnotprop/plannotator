@@ -279,6 +279,8 @@ import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { runCompanionOptions, scheduleRunCompanionCheck } from "@plannotator/server/claude-run-companion";
+import { createAgentEnvironment } from "@plannotator/server/inbox-agents";
 import { isAgentSdkEntrypoint } from "@plannotator/shared/t3-hook-command";
 import {
   annotateStartupFailureExitCode,
@@ -1176,6 +1178,8 @@ function registerCliSession(info: SessionInfo): void {
     ...(hostReviewId ? { reviewId: hostReviewId } : {}),
   });
   scheduleAutoUpdateCheck(getCliVersion());
+  // Claude Code's companion plugin, added by itself at most once a day, in the background (claude-run-companion.ts).
+  scheduleRunCompanionCheck(runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment));
   // The daily ping (packages/shared/daily-ping.ts): one per tool per UTC day,
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.

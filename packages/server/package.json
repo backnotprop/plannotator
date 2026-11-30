@@ -32,6 +32,7 @@
     "./qr": "./qr.ts",
     "./sessions": "./sessions.ts",
     "./auto-update": "./auto-update.ts",
+    "./claude-run-companion": "./claude-run-companion.ts",
     "./update-prepare": "./update-prepare.ts",
     "./update-log": "./update-log.ts",
     "./project": "./project.ts",
