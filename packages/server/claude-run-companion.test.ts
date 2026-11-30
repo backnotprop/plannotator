@@ -17,6 +17,10 @@ import {
 } from "./claude-run-companion";
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 
+/** The fake's home folder: inside a temp folder made here and resolved once, so no key depends on this host's `/home`. */
+const FAKE_HOME = join(realpathSync(mkdtempSync(join(tmpdir(), "run-companion-home-"))), "charlie");
+mkdirSync(FAKE_HOME);
+
 /** A Claude Code that records every call; `plugin list --json` answers from `plugins`, install adds to it. */
 function fakeClaude(input: { version?: string; versionOutput?: string; plugins?: { id: string; scope: string; enabled?: boolean; installedAt?: string }[]; staleMarketplace?: boolean; staleMessage?: string; installFails?: boolean; installError?: string; noClaude?: boolean; slowMs?: number; platform?: AgentEnvironment["platform"]; env?: Record<string, string> } = {}) {
   const calls: { argv: string[]; env: Record<string, string>; cwd?: string }[] = [];
@@ -25,8 +29,8 @@ function fakeClaude(input: { version?: string; versionOutput?: string; plugins?:
   const ok = (stdout = ""): AgentRunResult => ({ exitCode: 0, timedOut: false, stdout, stderr: "" });
   const environment: AgentEnvironment = {
     platform: input.platform ?? "darwin",
-    homeDir: "/home/charlie",
-    env: input.env ?? { PATH: "/fake/bin", CLAUDECODE: "1", HOME: "/home/charlie" },
+    homeDir: FAKE_HOME,
+    env: input.env ?? { PATH: "/fake/bin", CLAUDECODE: "1", HOME: FAKE_HOME },
     which: (command) => (command === "claude" && !input.noClaude ? "/fake/bin/claude" : null),
     run: async (argv, options) => {
       calls.push({ argv: argv.slice(1), env: { ...(options.env ?? {}) }, cwd: options.cwd });
@@ -54,7 +58,7 @@ function fakeClaude(input: { version?: string; versionOutput?: string; plugins?:
 const INSTALLED_AT = "2026-11-01T10:00:00.000Z";
 const MAIN = { id: "plannotator@plannotator", scope: "user", installedAt: INSTALLED_AT };
 /** The fake's Claude Code config folder (no CLAUDE_CONFIG_DIR: ~/.claude), as the marker keys it. */
-const HOME_FOLDER = "/home/charlie/.claude";
+const HOME_FOLDER = join(FAKE_HOME, ".claude");
 const markerOf = (dataDir: string) => JSON.parse(readFileSync(join(dataDir, RUN_COMPANION_MARKER), "utf-8"));
 let dirs: string[] = [];
 function options(claude: ReturnType<typeof fakeClaude>, extra: Partial<RunCompanionOptions> = {}): RunCompanionOptions {
@@ -77,7 +81,7 @@ describe("Plannotator adds the plannotator-run plugin by itself (Claude Code 2.1
     for (const call of claude.calls) expect(call.env.CLAUDECODE).toBeUndefined();
     expect(claude.calls[0]!.env.PATH).toBe("/fake/bin");
     // From the home folder, never the project the hook runs in.
-    for (const call of claude.calls) expect(call.cwd).toBe("/home/charlie");
+    for (const call of claude.calls) expect(call.cwd).toBe(FAKE_HOME);
   });
 
   test("a stale marketplace copy: one marketplace update, then the install", async () => {
@@ -129,10 +133,24 @@ describe("Plannotator adds the plannotator-run plugin by itself (Claude Code 2.1
     expect(claude.commands()).toEqual(["--version", "plugin list --json"]);
   });
 
-  test("the companion already there (any scope): nothing installed", async () => {
-    const claude = fakeClaude({ plugins: [MAIN, { id: "plannotator-run@plannotator", scope: "project" }] });
+  test.each([
+    ["for the user", "user"],
+    ["with no scope printed", undefined],
+  ])("the companion already there %s: nothing installed", async (_name, scope) => {
+    const claude = fakeClaude({ plugins: [MAIN, { id: "plannotator-run@plannotator", ...(scope ? { scope } : {}) } as { id: string; scope: string }] });
     expect(await ensureRunCompanion(options(claude))).toBe("already-installed");
     expect(claude.commands()).toEqual(["--version", "plugin list --json"]);
+  });
+
+  test.each(["project", "local"])("the companion only at %s scope: installed for the user, and this folder is not recorded as seen before that", async (scope) => {
+    const claude = fakeClaude({ plugins: [MAIN, { id: "plannotator-run@plannotator", scope }] });
+    expect(await ensureRunCompanion(options(claude))).toBe("installed");
+    expect(claude.commands()).toEqual(["--version", "plugin list --json", "plugin install plannotator-run@plannotator --scope user"]);
+    // The install failing: an entry for this folder could only come from counting the project/local row as seen.
+    const failing = fakeClaude({ plugins: [MAIN, { id: "plannotator-run@plannotator", scope }], installFails: true });
+    const opts = options(failing);
+    expect(await ensureRunCompanion(opts)).toBe("failed");
+    expect(markerOf(opts.dataDir).companionSeenIn).toBeUndefined();
   });
 
   test("an install that fails is silent and is not tried again the same day; the next day it is", async () => {
@@ -268,7 +286,7 @@ describe("the companion is installed once per Claude Code config folder: a remov
     const a = fakeClaude({ plugins: [MAIN] });
     const optsA = options(a);
     expect(await ensureRunCompanion(optsA)).toBe("installed");
-    const b = fakeClaude({ plugins: [{ ...MAIN, installedAt: "2026-11-20T08:00:00.000Z" }], env: { PATH: "/fake/bin", HOME: "/home/charlie", CLAUDE_CONFIG_DIR: profileB } });
+    const b = fakeClaude({ plugins: [{ ...MAIN, installedAt: "2026-11-20T08:00:00.000Z" }], env: { PATH: "/fake/bin", HOME: FAKE_HOME, CLAUDE_CONFIG_DIR: profileB } });
     expect(await ensureRunCompanion(nextDay({ ...optsA, environment: () => b.environment }, 1))).toBe("installed");
     expect(installs(b)).toBe(1);
     expect(markerOf(optsA.dataDir).companionSeenIn).toEqual({
@@ -281,12 +299,12 @@ describe("the companion is installed once per Claude Code config folder: a remov
     const root = realpathSync(mkdtempSync(join(tmpdir(), "run-companion-link-")));
     mkdirSync(join(root, "real"));
     symlinkSync(join(root, "real"), join(root, "link"));
-    const viaLink = fakeClaude({ plugins: [MAIN], env: { PATH: "/fake/bin", HOME: "/home/charlie", CLAUDE_CONFIG_DIR: join(root, "link") } });
+    const viaLink = fakeClaude({ plugins: [MAIN], env: { PATH: "/fake/bin", HOME: FAKE_HOME, CLAUDE_CONFIG_DIR: join(root, "link") } });
     const opts = options(viaLink);
     expect(await ensureRunCompanion(opts)).toBe("installed");
     expect(Object.keys(markerOf(opts.dataDir).companionSeenIn)).toEqual([join(root, "real")]);
     // Removed, then checked through the real path: the same folder, so it stays removed.
-    const direct = fakeClaude({ plugins: [MAIN], env: { PATH: "/fake/bin", HOME: "/home/charlie", CLAUDE_CONFIG_DIR: join(root, "real") } });
+    const direct = fakeClaude({ plugins: [MAIN], env: { PATH: "/fake/bin", HOME: FAKE_HOME, CLAUDE_CONFIG_DIR: join(root, "real") } });
     expect(await ensureRunCompanion(nextDay({ ...opts, environment: () => direct.environment }, 1))).toBe("left-removed");
   });
 
@@ -372,7 +390,6 @@ describe("what the check runs and logs", () => {
 
   test.each([
     ["with ESC", "\u001b[31mblocked\u001b[0m"],
-    ["whose ESC was already stripped", "[31mblocked[0m"],
     ["of several parameters", "\u001b[1;31mblocked\u001b[22;39m"],
   ])("a failure logs one line of why: the output's last line, colour sequences %s and control characters stripped, 120 characters at most", async (_name, coloured) => {
     const lines: string[] = [];
@@ -384,6 +401,13 @@ describe("what the check runs and logs", () => {
     expect(reason.startsWith("Error: blocked by your organisation's plugin allowlist xxx")).toBe(true);
     expect(reason).toHaveLength(120);
     expect(lines[0]).not.toMatch(/[\u0000-\u001f\u007f]/);
+  });
+
+  test("ordinary text that looks like a colour code without its ESC is kept in the logged reason", async () => {
+    const lines: string[] = [];
+    const claude = fakeClaude({ plugins: [MAIN], installFails: true, installError: "\u001b[31mError:\u001b[0m gave up after [5m] retries" });
+    expect(await ensureRunCompanion(options(claude, { log: (line) => lines.push(line) }))).toBe("failed");
+    expect(lines).toEqual(["plannotator-run: failed: Error: gave up after [5m] retries"]);
   });
 
   test("the marker is written whole: no temp file is left in the data dir", async () => {

@@ -30,7 +30,7 @@
  *   1. `claude --version`: below 2.1.326, or not a Claude Code version, and nothing else runs (Claude Code before
  *      2.1.326 refuses the companion's hook).
  *   2. `claude plugin list --json`: only when `plannotator@plannotator` is installed for the user and enabled, and
- *      `plannotator-run@plannotator` is not (in any scope) does it go on.
+ *      `plannotator-run@plannotator` is not installed for the user (a project or local row does not count) does it go on.
  *   3. `claude plugin install plannotator-run@plannotator --scope user`; when the marketplace copy does not know the
  *      companion yet, `claude plugin marketplace update plannotator` once, then the install again.
  * Never an uninstall, never another scope, never when the main plugin is not installed for the user or the person
@@ -113,7 +113,7 @@ export function claudeTakesCompanion(versionLine: string): boolean {
 /**
  * From `claude plugin list --json`: the main plugin installed for the user and enabled, installed for the user but
  * disabled (each row's `enabled` is `false` after `claude plugin disable`, Claude Code 2.1.287 to 2.1.330), the
- * companion in any scope, and that user row's `installedAt` (the registry's, printed by 2.1.287 to 2.1.330).
+ * companion installed for the user, and that user row's `installedAt` (the registry's, printed by 2.1.287 to 2.1.330).
  */
 export function readPluginList(stdout: string): { main: boolean; mainDisabled: boolean; companion: boolean; mainInstalledAt: string | null } | null {
   let list: unknown;
@@ -124,20 +124,22 @@ export function readPluginList(stdout: string): { main: boolean; mainDisabled: b
   }
   if (!Array.isArray(list)) return null;
   const rows = list.filter((row): row is { id?: unknown; scope?: unknown; enabled?: unknown; installedAt?: unknown } => !!row && typeof row === "object");
-  const mainRows = rows.filter((row) => row.id === CLAUDE_MAIN_PLUGIN_ID && (row.scope === "user" || row.scope === undefined));
+  // User scope (or none printed) only, as the installers read the user record: a project or local row is not the user's.
+  const forUser = (row: { scope?: unknown }) => row.scope === "user" || row.scope === undefined;
+  const mainRows = rows.filter((row) => row.id === CLAUDE_MAIN_PLUGIN_ID && forUser(row));
   const mainRow = mainRows.find((row) => row.enabled !== false);
   const main = !!mainRow;
   return {
     main,
     mainDisabled: !main && mainRows.length > 0,
-    companion: rows.some((row) => row.id === CLAUDE_RUN_COMPANION_ID),
+    companion: rows.some((row) => row.id === CLAUDE_RUN_COMPANION_ID && forUser(row)),
     mainInstalledAt: typeof mainRow?.installedAt === "string" && mainRow.installedAt ? mainRow.installedAt : null,
   };
 }
 
 /**
- * One line of why a command failed, for update.log: its output's last non-empty line, no colour sequences (also the
- * `[31m` left of one whose ESC is gone), no control characters, 120 at most.
+ * One line of why a command failed, for update.log: its output's last non-empty line, no colour sequences (removed
+ * whole, before the control characters, so ordinary text such as `[5m]` stays), no control characters, 120 at most.
  */
 export function failureReason(result: { timedOut: boolean; exitCode: number | null; stdout: string; stderr: string }): string {
   if (result.timedOut) return "timed out";
@@ -148,7 +150,6 @@ export function failureReason(result: { timedOut: boolean; exitCode: number | nu
         l
           .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
           .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
-          .replace(/\[[0-9]+(;[0-9]+)*m/g, "")
           .trim(),
       )
       .filter(Boolean)
