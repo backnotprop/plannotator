@@ -5498,7 +5498,7 @@ function Inbox() {
       {!tourOn && (
         <SidebarCustomizer
           drawn={drawnSidebarItems({ board: Boolean(boardEnabled), plans: plansOn, grid: gridOn, reviews: Boolean(pullsShown), usage: settings?.cswap === true, phone, reviewOnly })}
-          machines={machines.all.length > 0}
+          machines={machines.all.length > 0} reviewOnly={reviewOnly}
           // Opened from Settings on a desktop, where the sidebar is closed: it opens, so the person sees each change.
           onOpen={() => {
             if (!phone && routeRef.current.page === 'settings') setSettingsSidebar(true);
