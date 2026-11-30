@@ -3298,7 +3298,7 @@ export interface InboxAgentRow {
    * `chosen_off`: config.json turns it off by name (not the host's default), so the first-run screen never offers turning it on.
    * `mod_off` (Claude Code): Plannotator's Claude Code mod does not run, so there is no tool whatever inboxTool says: turned off
    * (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod; `reach.state` "off"), or the `claude` on PATH is older than CLAUDE_CODE_MOD_MIN_VERSION,
-   * which refuses the mod's module (`reach.state` "not_connected", `reach.reason` says so). Absent from an older Inbox for the second.
+   * which has no hooks modules (`reach.state` "not_connected", `reach.reason` says so). Absent from an older Inbox for the second.
    */
   tool?: { on: boolean; locked: boolean; chosen_off?: boolean; mod_off?: boolean } | null;
   /** Claude Code, Pi and OpenCode only. `needs_tool`: the tool is off, so there is no reminder. */
@@ -4371,7 +4371,7 @@ export type InboxLaunchNotReady = "missing" | "too_old" | "plugin_off" | "tool_o
  * Additive, on a `too_old` entry of `not_ready` (approval "new-message-holds-old-claude-code", 2026-11-30): the agent's
  * CLI is too old for the plugin that carries its messages, so a session started now would never answer. New message
  * still offers it in To, and holds Start with these facts: `version`, what its `--version` said; `needs`, the version
- * the plugin needs (CLAUDE_CODE_MOD_MIN_VERSION); `plannotator`, the release this Inbox runs. Only Claude Code, with
+ * that makes Start work (the higher of CLAUDE_CODE_MOD_MIN_VERSION and launch's own floor); `plannotator`, the release this Inbox runs. Only Claude Code, with
  * Plannotator's plugin, its mod and its Inbox tool on; an older window says the entry's `too_old` words.
  */
 export interface InboxLaunchHeld {
@@ -4474,16 +4474,19 @@ export function inboxEngineTooOldForSendNow(version: string | null | undefined):
 
 /**
  * The oldest Claude Code that loads Plannotator's mod, and so has the
- * `plannotator_inbox` tool and the reply wake (#3915: the mod hooks
- * `tool.run`, and 2.1.287-2.1.325 refuse the whole module for it; see
- * "Version skew" in docs/agent-guides/claude-code-mod.md). The one copy in
- * code: Settings → Agents and the first-run screen read it.
+ * `plannotator_inbox` tool and the reply wake: the first with hooks modules
+ * (below it there are none). The mod's one `tool.run` hook, which
+ * 2.1.287-2.1.325 refuse a whole module for (#3915), lives in the companion
+ * plugin `plannotator-run`, so the main module loads from here; see "Version
+ * skew" in docs/agent-guides/claude-code-mod.md. Lower than launch's own floor
+ * (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314). The one copy in code: Settings →
+ * Agents and the first-run screen read it.
  */
-export const CLAUDE_CODE_MOD_MIN_VERSION = "2.1.326";
+export const CLAUDE_CODE_MOD_MIN_VERSION = "2.1.287";
 
 /**
  * Whether a Claude Code version (a `claude --version` line such as
- * `2.1.300 (Claude Code)`) is older than CLAUDE_CODE_MOD_MIN_VERSION; false
+ * `2.1.280 (Claude Code)`) is older than CLAUDE_CODE_MOD_MIN_VERSION; false
  * when it is unknown or unreadable, so only a version known to be too old counts.
  * The version must be followed by ` (Claude Code)`, as every Claude Code prints it: another
  * program named `claude` printing a bare `0.4.2` is unknown, not an old Claude Code.

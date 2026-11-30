@@ -49,7 +49,7 @@ const settle = (ms = 20) => act(async () => new Promise((r) => setTimeout(r, ms)
 const dialog = () => document.querySelector<HTMLDialogElement>('dialog[data-dialog="old-claude-code"]');
 
 /** One Inbox's stamp (config.json `inboxReveals.old_claude_code`) and the signal now, shared by every window's claim. */
-function oneInbox(tooOld: string | null = '2.1.300') {
+function oneInbox(tooOld: string | null = '2.1.280') {
   const inbox = { saved: undefined as OldClaudeCodeSaved | undefined, tooOld, claims: 0, keys: [] as string[] };
   const claim = async (key: string) => {
     inbox.claims++;
@@ -61,7 +61,7 @@ function oneInbox(tooOld: string | null = '2.1.300') {
   return { inbox, claim };
 }
 
-const DUE = { version: '2.1.300' };
+const DUE = { version: '2.1.280' };
 /** Another dialog over the page, as `listIntroHeldBack` sees one. */
 function otherDialog() {
   const other = document.createElement('div');
@@ -83,7 +83,7 @@ test.skipIf(!hasDom)('due and ready: it opens once with the version found, this 
   expect(d!.getAttribute('aria-labelledby')).toBe('ib-occ-title');
   expect(document.getElementById('ib-occ-title')!.textContent).toBe('Update Claude Code to use the Inbox');
   expect(document.getElementById('ib-occ-desc')!.textContent).toBe(
-    `Claude Code 2.1.300 is too old for Plannotator 0.29.9, so its sessions can't reach the Inbox. ${CLAUDE_CODE_MOD_MIN_VERSION} or newer works.`,
+    `Claude Code 2.1.280 is too old for Plannotator 0.29.9, so its sessions can't reach the Inbox. ${CLAUDE_CODE_MOD_MIN_VERSION} or newer works.`,
   );
   const close = d!.querySelector<HTMLButtonElement>('[data-old-claude-code-close]')!;
   expect(close.textContent).toBe('Got it');
@@ -149,7 +149,7 @@ test.skipIf(!hasDom)('a dev build names no Plannotator version', async () => {
   const { claim } = oneInbox();
   await mount(<OldClaudeCodeAlert due={DUE} ready heldBack={() => false} plannotatorVersion="dev" claim={claim} />);
   await settle();
-  expect(document.getElementById('ib-occ-desc')!.textContent).toStartWith('Claude Code 2.1.300 is too old for Plannotator, so');
+  expect(document.getElementById('ib-occ-desc')!.textContent).toStartWith('Claude Code 2.1.280 is too old for Plannotator, so');
 });
 
 test.skipIf(!hasDom)('inside the Inbox start grace: nothing claimed; the agents are read once more when it ends, then it opens', async () => {

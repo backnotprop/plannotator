@@ -194,7 +194,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -279,6 +279,8 @@ import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { runClaimedRunCompanion, runCompanionOptions, startRunCompanionFromCli } from "@plannotator/server/claude-run-companion";
+import { createAgentEnvironment } from "@plannotator/server/inbox-agents";
 import { isAgentSdkEntrypoint } from "@plannotator/shared/t3-hook-command";
 import {
   annotateStartupFailureExitCode,
@@ -1111,6 +1113,14 @@ if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
 }
 
+// Internal: the daily check for Claude Code's companion plugin, in the detached
+// child a CLI session started after claiming the day (claude-run-companion.ts).
+// The name is RUN_COMPANION_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "claude-run-companion") {
+  await runClaimedRunCompanion(runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment)).catch(() => undefined);
+  process.exit(0);
+}
+
 if (args[0] === "install-runtime") {
   const runtime = args[1];
   if (runtime !== "agent-terminal" && runtime !== "call-flow") {
@@ -1176,6 +1186,12 @@ function registerCliSession(info: SessionInfo): void {
     ...(hostReviewId ? { reviewId: hostReviewId } : {}),
   });
   scheduleAutoUpdateCheck(getCliVersion());
+  // Claude Code's companion plugin, added by itself at most once a day, in a detached child (claude-run-companion.ts).
+  startRunCompanionFromCli({
+    ...runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment),
+    version: getCliVersion(),
+    invocation: updatePrepareInvocation(),
+  });
   // The daily ping (packages/shared/daily-ping.ts): one per tool per UTC day,
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.

@@ -2619,7 +2619,7 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
     const locked = parseInboxToolEnv(e.env as NodeJS.ProcessEnv) !== undefined;
     // Claude Code's tool comes from the plugin's mod: with the mod off it has none, whatever inboxTool says.
     const modOff = way.host === "claude-code" && !claudeCodeModOn(e);
-    // A Claude Code that refuses the mod's module has none either, and nothing here can turn it on: not connected, and why.
+    // A Claude Code too old to load the mod's module has none either, and nothing here can turn it on: not connected, and why.
     if (tooOld) return { kind: "tool", on: false, state: "not_connected", path: null, locked, reason: claudeCodeTooOldReason(tooOld) };
     // Oh My Pi without Plannotator's extension (or with one too old to have the tool on): not connected yet; turning
     // it on installs it. One the person turned off by name stays off.
@@ -2692,7 +2692,7 @@ const claudeFloorAnswers = new Map<string, { at: number; answer: Promise<string 
 
 /**
  * The version of the `claude` New message would start (`claudeCodeVersionEnvironment`, else `environment`) when it
- * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which refuses the mod's module, so Claude Code has no
+ * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which has no hooks modules, so Claude Code has no
  * Inbox tool and no reply wake; else null: no `claude`, no readable Claude Code version (a timeout, a failure, another
  * program named `claude`), new enough, or a Claude Code session has polled this Inbox since it started
  * (`claudeCodeSeen`: the mod loads in the person's Claude Code, so the one found here is not the whole story).
