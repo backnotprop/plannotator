@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { RUN_EVENT, RUN_MATCHER } from './early-run'
 import { PromptDropped, submitOrThrow } from './host'
 import { COMMANDS, INBOX_COMMAND } from './launch'
 import { PLAN_TOOL } from './plan'
@@ -65,10 +66,30 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // The one glob is `tool.*`, the mod's tool.run hook (early-run.ts: an engine before 2.1.326 refuses a module
-    // naming tool.run), matched on Bash and the mod's own tool; never a classic event.
-    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || (event.endsWith('.*') && event !== 'tool.*'))).toEqual([])
-    expect(hooks.filter((hook) => hook.event === 'tool.*').map((hook) => Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool))).toEqual([true])
+    // No glob at all: the tool.run hook (early-run.ts) is registered by name.
+    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual([])
+  })
+})
+
+// #3915: from Claude Code 2.1.329 the engine raises `tool.run` only for a hook
+// registered by that name (a `tool.*`, `*` or negation hook no longer hears
+// it), so a call the guard held at `tool.call` was never opened. The engine
+// also reads the module's source and refuses it unless on()'s event is a
+// string literal (a constant like RUN_EVENT made 2.1.330 refuse the module).
+describe('tool.run registration', () => {
+  test('one hook, by name, matched on Bash and the mod\'s own tool', () => {
+    const hooks = registrations().filter((hook) => hook.event === 'tool.run')
+
+    expect(hooks).toHaveLength(1)
+    expect(hooks[0].matcher).toEqual(RUN_MATCHER)
+    expect(RUN_EVENT).toBe('tool.run')
+  })
+
+  test('the source names the event as a string literal, as the engine requires', async () => {
+    const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
+
+    expect(source.match(/\bon\(\s*'tool\.run'\s*,\s*RUN_MATCHER\s*,\s*async \(\$/g)).toHaveLength(1)
+    expect(source).not.toMatch(/\bon\(\s*RUN_EVENT\b/)
   })
 })
 

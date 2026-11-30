@@ -22,6 +22,8 @@ Behavior:
 
 Run the command yourself rather than telling the person to run it.
 
+If the person typed `off` or `on` after the command, run `plannotator inbox off` or `plannotator inbox on` instead, tell them the first line it prints and follow the second.
+
 ## Using the Inbox
 
 The Plannotator Inbox is one window on this computer where you leave the person messages, `:::question` blocks they answer with a click, and files. They answer when they can. Nothing blocks: you send, then keep working or end your turn.

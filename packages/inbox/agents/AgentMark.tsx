@@ -24,7 +24,8 @@ export { loadAgentFaceArt } from './faceArtLoad';
  * only its id), so its threads' icons find the face.
  *
  * `picks` (approval "inbox-linked-marks"): `shared` for a linked machine's agent, whose face lives there: the
- * built-in faces and the built-in sets only, never "Your own…" (its picture stays on this computer); `none` for one
+ * built-in faces and every set (where that machine keeps no copy of a fetched set, the face draws as the agent's own
+ * mark there), never "Your own…" (its picture stays on this computer); `none` for one
  * whose machine takes no face from here: the mark alone, and a press on it is the row's.
  */
 export type AgentMarkPicks = 'all' | 'shared' | 'none';

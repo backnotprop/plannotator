@@ -129,6 +129,7 @@ function bulk(): BulkWrites {
     warnSetAside: async () => warnGoesOn,
     restoreSnooze: async () => {},
     restorePriority: async () => {},
+    leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
     closeThread: () => {},
     openThread: () => {},
   });

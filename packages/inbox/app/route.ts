@@ -12,6 +12,7 @@ import { pullFilterOf, type PullFilter } from '../pulls/model';
 import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
 import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
+import { routeIdWithoutLinkTail } from '@plannotator/core';
 
 export interface Route {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
@@ -111,10 +112,7 @@ export interface Route {
   agent?: string | null;
   tag?: string | null;
   thread: string | null;
-  /**
-   * A thread tab (`#thread=<id>&alone`, Settings → Capabilities → Thread tabs): this tab shows the thread only. The only
-   * marker, so a reload keeps the role. Read as set only with a thread; with the capability off it means nothing.
-   */
+  /** A thread tab (`#thread=<id>&alone`, Thread tabs): this tab shows the thread only; read as set only with a thread. */
   alone?: boolean;
   /**
    * An attachment open beside the thread: `file=att_…`, `v=sent` for the version the agent sent, `at=` an annotation to show,
@@ -126,8 +124,9 @@ export interface Route {
   /**
    * A file an agent's message names, beside the thread, read only until a comment attaches it (approval
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
+   * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
@@ -170,11 +169,32 @@ export function readRoute(): Route {
   return routeOf(window.location.hash);
 }
 
+/**
+ * The keys whose value is an id the window looks up: an Inbox or plan id, or a pull request's key. `file` is an
+ * attachment id in a thread but an artifact's path in a plan (`#plans=…&file=<path>`), so a plan's is left alone.
+ */
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'plans', 'doc', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
+
+/**
+ * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
+ * version printed in parentheses, or one pasted from prose (core link-tail.ts). A value that is no such id is kept.
+ */
+function withoutLinkTails(params: URLSearchParams): URLSearchParams {
+  for (const key of ROUTE_ID_KEYS) {
+    if (key === 'file' && params.has('plans')) continue;
+    const value = params.get(key);
+    if (value === null) continue;
+    const id = routeIdWithoutLinkTail(value);
+    if (id !== value) params.set(key, id);
+  }
+  return params;
+}
+
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
   if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
-  const params = new URLSearchParams(hash);
+  const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
@@ -243,7 +263,7 @@ export function routeOf(fullHash: string): Route {
     tag: fromReviews ? null : params.get('tag'),
     thread,
     alone: thread ? params.has('alone') : false,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,

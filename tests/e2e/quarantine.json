@@ -120,7 +120,7 @@
           "why": "It needs the Grouped view, which the left-out test chooses; the test before it leaves List on."
         },
         {
-          "title": "grouped: an Archive waits in place, faded; after the list settles without it, its Undo brings the row back (review N1)",
+          "title": "grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)",
           "why": "It needs the Grouped view too, and follows the snooze test."
         }
       ]

@@ -589,9 +589,13 @@ export function parseFeedbackIndex(contents: string): FeedbackRecord[] {
 export function countChangedFiles(patch: string | null | undefined): number {
   if (!patch) return 0;
   const files = new Set<string>();
-  const re = /^diff --git a\/(.+?) b\/(.+)$/gm;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(patch)) !== null) files.add(match[2]);
+  // Headers are `\n` lines only, as in code-nav's extractChangedFiles: a
+  // lone `\r`, U+2028 or U+2029 inside a changed line never starts one.
+  for (const line of patch.split("\n")) {
+    if (!line.startsWith("diff --git ")) continue;
+    const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(line);
+    if (match && match.index === 0) files.add(match[2]);
+  }
   return files.size;
 }
 

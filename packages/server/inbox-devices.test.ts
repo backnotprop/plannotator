@@ -607,7 +607,9 @@ describe("the device door, on the binary", () => {
     const guide = await door(`messages/${guideMessage}/guide`);
     expect(guide.status).toBe(200);
     const g = (await guide.json()) as Json;
-    expect(Object.keys(g).sort()).toEqual(["guide", "message_id", "snapshot"]);
+    // `code_review`: that Inbox's switch, which a linked machine's window follows for the review.
+    expect(Object.keys(g).sort()).toEqual(["code_review", "guide", "message_id", "snapshot"]);
+    expect(typeof g.code_review).toBe("boolean");
     expect(g.guide.title).toBe("Token refresh");
     const tick = await door(`messages/${guideMessage}/guide/reviewed`, { body: { idempotency_key: keys(), reviewed: [true] } });
     expect(await tick.json()).toEqual({ message_id: guideMessage, reviewed: [true] });
@@ -1056,7 +1058,7 @@ describe("the device door, in process", () => {
         expect(states(t.first)).toEqual(["open", "open"]);
         // Pinned word for word on purpose: the still-open line is the approved agent wording (approval "inbox-words-only-reply").
         expect(people(t.first).map((m) => [m.reply_to, m.body])).toEqual([
-          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.`],
+          [t.second, `${words}\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`],
         ]);
       }
 

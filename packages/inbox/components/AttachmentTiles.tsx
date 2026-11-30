@@ -10,7 +10,7 @@ import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
-import { ReuseButton, useReuse } from '../reuse';
+import { ReuseButton } from '../reuse';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -19,6 +19,7 @@ export function iconOf(attachment: InboxAttachmentState): IconName {
     case 'code':
       return 'code';
     case 'mermaid':
+    case 'plannotator-diagram':
     case 'graphviz':
       return 'diagram';
     case 'image':
@@ -67,6 +68,7 @@ export function sizeLine(attachment: InboxAttachmentState): string {
 
 /** The changed line a tile or caption shows, or null when the file on disk is what was sent. */
 export function changedLine(attachment: InboxAttachmentState, short = false): string | null {
+  if (attachment.kind === 'plannotator-diagram') return null;
   if (attachment.unavailable) {
     if (short) return attachment.unavailable.code === 'attachment_missing' ? 'No longer on disk' : 'Changed type';
     return attachment.unavailable.code === 'attachment_missing' ? 'No longer on disk; the sent version opens' : 'Changed type; the sent version opens';
@@ -242,7 +244,7 @@ export function AttachmentTiles({
   openId?: string | null;
   /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), or in the header's band. */
   placement?: 'foot' | 'header';
-  /** "Open in" on this computer (`apps`): each tile gets a ⋯ menu beside its button. Otherwise none. */
+  /** Where the window is: `apps` (this computer) puts the apps in each tile's ⋯; `tab` (the tailnet, a phone) a new tab and Copy path. */
   openIn?: OpenInSurface;
   /** The tile ⋯'s "Open side by side" / "Open full screen": this file in that view, the remembered choice unchanged. Absent on a phone or a stacked window. */
   onOpenAs?: (attachment: InboxAttachmentState, view: 'full' | 'side') => void;
@@ -254,7 +256,6 @@ export function AttachmentTiles({
 }) {
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
-  const reuse = useReuse();
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');
@@ -330,19 +331,20 @@ export function AttachmentTiles({
             </span>
           );
           // The ⋯ is the tile button's sibling (a button inside a button is invalid), in a wrapper the grid lays out.
-          // A right-click anywhere on the tile opens the ⋯'s list (Download in it), with or without the ⋯ (TileMenu).
+          // It is on every tile, here, through the tailnet and on a phone, and always shown; its list leads with Add to
+          // your reply and Download. A right-click anywhere on the tile opens the same list (TileMenu).
           const withMenu = (tile: React.ReactElement) => (
             <TileMenu
               key={attachment.id}
               attachment={attachment}
               surface={openIn}
+              fileTile
               onOpenAs={onOpenAs && opensInWindow(attachment) ? (view) => onOpenAs(attachment, view) : undefined}
               pin={pinOf?.(attachment)}
               render={(more, status) =>
-                more || reuse ? (
-                  <div className={`ib-att-w${reuse ? ' ib-att-w-reuse' : ''}${more ? ' ib-att-w-more' : ''}`} data-open-in-tile={more ? attachment.id : undefined}>
+                more ? (
+                  <div className="ib-att-w ib-att-w-more" data-open-in-tile={attachment.id}>
                     {tile}
-                    <ReuseButton file={attachment} surface="tile" />
                     {more}
                     {status}
                   </div>

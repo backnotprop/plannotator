@@ -256,6 +256,8 @@ function writeForge(dir: string) {
     'if [ "$1" = api ] && [ "$4" = graphql ]; then',
     '  case "$*" in *"query InboxPullsOthers"*) echo "glab others" >> "$calls"; echo \'{"data":{"currentUser":{"username":"dana"}}}\'; exit 0;; esac',
     '  case "$*" in *reviewRequestedMergeRequests*) echo "glab pulls" >> "$calls"; cat "$dir/glab-pulls.json"; exit 0;; esac',
+    // The read's other lists, a query each: one "glab pulls" line a read.
+    '  case "$*" in *"query InboxPulls "*) cat "$dir/glab-pulls.json"; exit 0;; esac',
     '  echo "glab graphql-other" >> "$calls"; echo \'{"data":null}\'; exit 1',
     'fi',
     'if [ "$1" = api ] && [ "$2" = --hostname ]; then',
@@ -1561,7 +1563,7 @@ test('Review layer by layer: the layer\'s own diff, Next layer, Whole stack from
   await expect(review).toHaveCount(0);
   await expect(page.locator('[data-pulls-stack]')).toBeVisible();
   const verdict = await claude.nextReply(world.threads.stack);
-  expect(String(verdict.body)).toBe('I approved pull request #413 "Jitter on the retry backoff" (https://github.com/northwind/billing-svc/pull/413).');
+  expect(String(verdict.body)).toBe('I approved pull request #413 "Jitter on the retry backoff" at https://github.com/northwind/billing-svc/pull/413 .');
   verdictId = String(verdict.id);
 });
 
@@ -3571,7 +3573,9 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     const box = page.locator('[data-review-box]');
     await expect(box.locator('[data-review-choice="local"]')).toBeChecked();
     await expect(box.locator('[data-review-choice="uncommitted"]')).toBeChecked();
-    // To is filled in, and the summary is that project's.
+    // Local asks first (Folder, Changes, Open the diff or Review with an agent); then To, and the summary is its project's.
+    await expect(box.locator('[data-review-open-diff]')).toBeVisible();
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('1 file');
@@ -3601,6 +3605,8 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     await page.keyboard.press('Escape');
     await expect(box).toBeVisible();
     await box.locator('[data-review-choice="local"]').check({ force: true });
+    // Back on Local it asks first again.
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('+2');
@@ -3665,6 +3671,7 @@ test('New review: Code review turned off with the box open: it closes and says s
   await page.locator('[data-reviews-new]').first().click();
   const box = page.locator('[data-review-box]');
   await expect(box).toBeVisible();
+  await box.locator('[data-review-with-agent]').click();
   await box.locator('[data-compose-text] textarea').fill('Words for later.');
   const sends: string[] = [];
   page.on('request', (request) => {
@@ -4485,16 +4492,20 @@ test('Reviews: what waits on the person is never hidden, every row shows what it
   await expect(page.getByText('Before one.')).toHaveCount(0);
   await page.unroute('**/api/inbox/reviews*');
 
-  // The row goes while the person is in the thread (archived from another window): the link to what was left out went
-  // with it, so the thread shows whole, and stays whole if the row comes back.
+  // The row goes while the person is in the thread (archived from another window): what is open stays open, so the
+  // thread keeps its look, its fold and its context line (app/reviewView.ts), and still when the row comes back.
   const archive = (threadId: string, resolved: boolean) => page.request.post(`${world.url}api/inbox/messages/${threadId}/resolve`, { data: { resolved } });
   await fresh(long.thread_id);
   await expect(page.getByText('Before one.')).toHaveCount(0);
+  const without = page.waitForResponse(async (r) => new URL(r.url()).pathname === '/api/inbox/reviews' && !(await r.text()).includes(long.thread_id), { timeout: 15_000 });
   await archive(long.thread_id, true);
-  await expect(page.getByText('Before one.')).toBeVisible({ timeout: 15_000 });
+  await without;
+  await page.waitForTimeout(800);
+  await expect(page.locator('[data-review-context]')).toBeVisible();
+  await expect(page.getByText('Before one.')).toHaveCount(0);
   await archive(long.thread_id, false);
   await expect(page.locator('[data-review-context]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Before one.')).toBeVisible();
+  await expect(page.getByText('Before one.')).toHaveCount(0);
 
   // A thread handed a PR and archived before its review: the PR's launchpad offers Guided review again, not "on the way".
   const handed = await claude.send({ project_path: world.projects.web, thread: 'handed-off', subject: 'Handed', body: 'On it.' });

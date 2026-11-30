@@ -164,9 +164,9 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   await settle();
   for (const [session, name] of [['ses_claude', 'Claude Code'], ['ses_pi', 'Pi']] as const) {
     const row = el.querySelector(`[data-recipient-row="${session}"]`) as HTMLElement;
-    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
-    // The circle stays the row's end; Remove is between, in the Tab order (name, Remove, circle).
-    expect(parts).toEqual(['name', 'remove', 'circle']);
+    const parts = [...row.children].map((c) => (c.matches('.ib-rpick-name') ? 'name' : c.matches('[data-recipient-more]') ? 'more' : c.matches('[data-recipient-remove]') ? 'remove' : c.matches('[data-recipient-tick]') ? 'circle' : '?'));
+    // The circle stays the row's end; Remove is right before it, in the Tab order (name, its Rename… ⋯, Remove, circle).
+    expect(parts).toEqual(['name', 'more', 'remove', 'circle']);
     const remove = row.querySelector('[data-recipient-remove]') as HTMLButtonElement;
     expect(remove.textContent).toBe('Remove');
     expect(remove.getAttribute('aria-label')).toBe(`Remove ${name} from this thread`);

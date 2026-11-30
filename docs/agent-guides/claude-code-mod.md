@@ -1,8 +1,11 @@
 ### Claude Code mod: non-blocking plan review, annotate, review and last
 
-Where Claude Code runs hooks modules ("Claude Mods": function hooks, CLI only,
-2.1.287+), the plugin's `hooks/hooks.json` also loads `apps/hook/hooks/mod/register.ts`
-(`"modules": ["./mod/register.ts"]`). No Plannotator session then holds a tool
+Where Claude Code runs hooks modules ("Claude Mods": function hooks, CLI only),
+the plugin's `hooks/hooks.json` also loads `apps/hook/hooks/mod/register.ts`.
+**The mod needs Claude Code 2.1.326 or later** (#3915): it hooks `tool.run` by
+name, and Claude Code 2.1.287-2.1.325 refuses the whole module for that; there
+the rest of the plugin runs as without mods (see "Version skew", Claude Code
+part). No Plannotator session then holds a tool
 call open: the mod starts the CLI detached, returns at once, and delivers the
 reviewer's decision later as a plugin turn (`$.prompt.submit`, read by Claude
 as a message from the `plannotator` plugin). The UX spec is an
@@ -129,8 +132,9 @@ person's own explicit on value (`1`, `true`, `on`), and the person's own off
 value stays unmarked (`planSwitchAction`). Binaries 0.28.52 and later honor the
 switch, so no binary change is needed; with an older binary (see "Version
 skew") Orca shows both plan UIs, as before this change. Orca also shows both
-when the switch never reaches the hook: the mod off, a Claude Code without
-hooks modules (before 2.1.287), or a managed-settings `env` that names
+when the switch never reaches the hook: the mod off, a Claude Code that does
+not load the mod (before 2.1.326: no hooks modules before 2.1.287, the mod's
+module refused from 2.1.287 to 2.1.325), or a managed-settings `env` that names
 `PLANNOTATOR_PLAN_REVIEW` (the mod's `env.set` is then refused).
 
 Everything the session starts inherits both variables: a `claude -p` from
@@ -150,6 +154,65 @@ review off.
 Seen in a real Orca 1.4.259 run: Orca's card shows and waits, no Plannotator
 plan server starts, and the debug log says the switch was set and that both
 ExitPlanMode and its permission request were passed on.
+
+**Which Orca chat the session is (#3869).** Orca puts a chat's Claude to sleep
+between turns, so the mod stops polling and the Inbox used to read the session
+as ended. In Orca's own chat session (`panel` with entrypoint `orca`; never VS
+Code's panel, a nested run sorted `headless`, or a terminal) every Inbox poll
+carries `orca_chat` (INBOX_ORCA_CHAT_POLL_FIELD, the contract): Orca's
+`ORCA_AGENT_SESSION_ID`, which Orca 1.4.281 sets in every process of a chat
+(`structured-session-child-env.ts`) and which the chat keeps across `/clear`
+(`inboxOrcaChatFromEnv`; an id outside Orca's own pattern is not sent). The
+same for a chat the Inbox started in Orca and one the person started there.
+While the session no longer polls, the Inbox wakes that chat through Orca
+(`packages/server/inbox-orca-chat-wake.ts`, "Orca: waking a chat Orca put to sleep"
+in `opencode-t3-and-codex.md`). Version skew: an older Inbox ignores the
+field; an older mod never sends it, and the session ends as before. Tests:
+`inbox-orca-chat.test.ts` (the poll, the rule), `register-vscode.test.ts`
+("Orca's chat: every poll names the chat").
+
+**The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with an Orca
+message that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the
+Plannotator Inbox. No reply needed."); Orca shows it as a turn inside its
+banner with a `[Reply: orca orchestration reply …]` line. In Orca's own chat
+session (`panel`, entrypoint `orca`, a chat id) `prompt.submit` knows that turn
+by its exact shape (`isInboxOrcaDoorbell`: the whole prompt, ends trimmed, is
+the banner line `──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`,
+`Subject: Plannotator Inbox`, the body line, at most one Orca reply line and
+the 60-character rule, optionally inside Orca's one-message wrapper; only
+Orca's ids vary. A prompt that quotes these lines among other words, such as a
+pasted transcript, is a plain prompt. Not ours, not `isMeta`, not a slash
+command) and, before the hooks beneath run, takes the oldest reply waiting here
+into that very turn (`InboxLink.takeForDoorbell`): the same gates, poll
+(`waitMs` 0), lease, claim and `alive` as a wake turn. A launched session's
+reminder is not added to the reply: the doorbell is a prompt of its own and
+carries the conversation's first-prompt reminder already, so it goes in once.
+The turn's `prompt.submit` `context` gets one entry, last
+(`inboxOrcaDoorbellContext`):
+`The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.`,
+a blank line, then the reply's usual wake text (`inboxWakeText`). Context, not
+the append Send now uses: the reply is then in the turn's first model request,
+while an appended row is read only at a next request, which a short turn may
+never make. Once the prompt entered, `delivered` is written and acknowledged
+(not awaited by the hook); a prompt the engine drops gives the claim back, and
+the reply goes in as any reply does. Until then no other delivery starts in
+this process. Nothing in hand (the person took the reply back, the Inbox did
+not answer within 2.5 s, `ORCA_DOORBELL_WAIT_MS`, or a delivery is under way
+here): the entry is the note and ` End this turn now.`, and anything that
+still waits goes in at the next idle as today (a take that lands after the
+wait is given back; the Inbox rings again about 31 s after the chat's last
+poll, once it sleeps again, with or without an Inbox window open, by the ring
+rule in `opencode-t3-and-codex.md`). The prompt text itself is never
+changed. Version skew: a released mod never names its chat (`orca_chat` is
+new), so the Inbox never rings it and its session ends as before; a chat the
+Inbox started in Orca never links to it either, and its line reads "Started,
+but not connected to the Inbox. Is Plannotator's plugin on in that folder?".
+No setting: the doorbell applies to every Claude Code session in an Orca chat
+once both the Inbox and the mod have this code. Tests:
+`register-vscode.test.ts` ("Orca's doorbell …": the reply in the doorbell's
+context and delivered once, nothing waiting, a dropped prompt, a take that
+lands too late, a launched chat's reminder once, a quoted doorbell, the same
+text outside an Orca chat); `inbox-orca-chat-wake.test.ts` (the exact shape).
 
 **The Claude desktop app's Code tab (#3239).** The desktop app runs a Code
 tab's Claude Code through the Agent SDK with `CLAUDE_CODE_ENTRYPOINT`
@@ -295,7 +358,7 @@ cases in `apps/hook/tests/register.test.ts`.
 runs only from hooks the mod has anyway, and never changes an answer: no
 wildcard hook and no hook on another tool's permission (the engine refuses a
 second matcherless `tool.*` hook, and the guard test in `register.test.ts`
-allows one `tool.*` hook, the run hook, matched on Bash and the mod's tool). A
+allows no glob; the run hook is `tool.run` by name, matched on Bash and the mod's tool). A
 question: the `tool.call` hook sees an `AskUserQuestion` call (its dialog is
 inside the call) until the call settles, on every engine. A permission: Bash
 only, where the Bash-matched `tool.check` hook reads a verdict of `ask`, until
@@ -428,10 +491,49 @@ is logged. The launch
 directory is created owner-only (`umask 077`, `chmod 700`) before `stdin` is
 written; once a decision is delivered its files are removed (`cleanupArgv`),
 except `feedback.md`, which Claude reads afterwards. A launch whose server
-crashed keeps its directory (its `stderr` explains why). Servers outlive Claude Code on purpose:
-the wrapper ignores SIGHUP and starts the CLI under `nohup` (a closing terminal
-otherwise took the server with it), so closing the terminal does not lose a
-review; verified live, `claude --continue` reattached and delivered it.
+crashed keeps its directory (its `stderr` explains why). Servers outlive the
+terminal on purpose: the wrapper ignores SIGHUP and starts the CLI under
+`nohup` (a closing terminal otherwise took the server with it), so closing the
+terminal does not lose a review; verified live, `claude --continue` reattached
+and delivered it. On Linux, a systemd unit that is stopped kills every process
+in it, and T3 Code stops each thread's scope
+(`app-t3code.slice/…/t3code-claude-<id>.scope`) minutes after a turn. So when
+the wrapper runs in some unit other than a login session (an agent host's
+scope, a user service, a desktop app's or terminal's scope), it starts the CLI
+and its exit waiter in a scope of their own with
+`systemd-run --user --scope`. It reads that from `/proc/self/cgroup`: a
+`0::` or `name=systemd` line ending in `session-*.scope` (SSH, a console, and
+screen or tmux started there), a file that cannot be read, or no systemd-run
+keeps the plain launch exactly as before. The reason: a server in a login
+session survives logout (with the distribution default
+`KillUserProcesses=no`), while a scope in the user manager is stopped with
+it, about 10 s after the user's last session ends, unless lingering is on
+(`loginctl enable-linger`). If systemd-run cannot start the scope, the wrapper
+falls back to the plain launch; `scope-started` in the launch directory stops
+a CLI that already started from being launched a second time. The launch
+directory and the CLI's words reach the scope in `PLANNOTATOR_SCOPE_ARG_<n>`
+variables, never on systemd-run's command line, because systemd-run 254 and
+later expands `$NAME`, `${NAME}` and `$$` there. macOS, Git Bash and
+PowerShell never take this path. Tests: `launch-systemd.test.ts`. They do not
+outlive the session for long: every lease
+write names the Claude Code process (`pid`, asked once per instance through
+the `host-pid` script, `$PPID` / the PowerShell parent; recorded only when two
+runs agree and it is over 1; Git Bash records none), and a code review whose
+lease stamp has not moved for 2 minutes of the CLI's own clock while that pid
+no longer runs tells its page that nobody can take a Send, and once no tab has
+had it open for 2 more minutes ends by itself, keeping its draft and writing no result (exit 3:
+the mod then logs "The review of <subject> ended while no Claude Code session
+was open for it. Your comments are saved as a draft; open a review of the same
+changes to get them back." when the session is resumed). An idle or compacting
+session never loses its review: its process still runs. The launch timer is
+re-armed when it went silent for 10 s (`ensureLaunchTicking`, from every hook
+through `currentMod` and from the 30 s self-heal look). A review open across
+`/clear` or an in-process `/resume` stays with the conversation that asked for
+it: its lease is released but names a process that still runs, so it is not
+ended, and its decision waits for that conversation to be resumed. A decision
+written before an end is delivered on resume as before.
+Tests: `apps/hook/hooks/mod/review-agent-gone.test.ts`. See "When the agent
+that asked for a review is gone" in `code-review.md`.
 
 *Two processes on one session.* `claude --continue` while the first process
 still runs gives two Claude Code processes the same session id, and both
@@ -598,7 +700,56 @@ linked documents, every message in multi-message annotate-last;
 `collectSubmittedAnnotations` in `packages/editor/feedbackDocuments.ts`), so
 `annotationCount` matches the feedback text.
 
-**Version skew.** The plugin installs from the repo's main branch and the
+**Version skew.** Claude Code first: the mod needs **Claude Code 2.1.326 or
+later** (#3915; "Behind Claude Code's guard"). Claude Code 2.1.287-2.1.325 runs
+hooks modules but has no `tool.run`, so it refuses the mod's module ("hooks
+module did not load: ... "tool.run" is not an event"; a debug-log line, or a
+dim transcript line where the plugin folder hot-reloads). What is left there:
+the `/plannotator-*` skills, which the installer puts in the user's skills
+folder, not the plugin, and the CLI. The classic PermissionRequest hook (the
+blocking plan review) is declared in the same hooks.json as the module and is
+expected to keep running, but nothing tests that on those engines: the test
+kit runs no command hook. No `plannotator` tool, no
+`plannotator_inbox` tool, no Inbox reply wake there. Settings → Agents in the
+Inbox says so (Claude Code "Not connected", the version and the floor as the
+reason) only when all of these hold: Plannotator's plugin is enabled and the
+mod on; no Claude Code session has polled this Inbox since it started (live
+or not: a session that slept or ended still counts, since a mod that polled
+proves Claude Code is new enough; the table is in memory, so a fresh start
+forgets); and the `claude` that New message would start (the Inbox's PATH,
+then the last login shell's PATH, then `~/.local/bin` and `~/.claude/local`:
+launch's plain env) answers `--version` with a line `X.Y.Z… (Claude Code)`
+below the floor. Anything else (no `claude`, a timeout, a failure, a line
+without ` (Claude Code)`) keeps "Connected". The `--version` answer is asked
+once per read and kept a minute whatever it was, so a `claude` that hangs
+costs one 5 s wait a minute, not one per read; an updated binary is asked at
+once. It is asked by every read of the agents (`GET /api/inbox/agents`: each
+window load reads it, Settings → Agents again while open), by each start's
+automatic note pass (not with `PLANNOTATOR_INBOX_NOTES=0`), after a connecting
+run, and when code review only is turned off; an e2e spec whose Inbox
+has the plugin enabled therefore needs `PLANNOTATOR_TEST_SANDBOX` and a PATH
+of its own (`tests/e2e/agent-cli-stubs.ts`). The automatic note in `CLAUDE.md` follows the same rule: for a Claude
+Code judged too old it is not written and not marked asked, so it is written
+by the next pass that finds it new enough: a later start, or a connecting run
+(where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and
+`claudeCodeTooOld` in `inbox-agents.ts`; `CLAUDE_CODE_MOD_MIN_VERSION` in
+`packages/core/inbox-types.ts` is the one copy of the floor in code; see
+`/api/inbox/agents` in `server-and-storage.md`. The same signal opens the
+Inbox window's one-time "Update Claude Code to use the Inbox" dialog, once
+ever per computer, but only after the Inbox has run 3 minutes with no Claude
+Code poll (longer than the bridge's 60 s backoff cap, `BRIDGE_RETRY_MS.max`, so
+sessions reconnecting after an update or restart count) ("The \"Update Claude
+Code\" alert" in `inbox-window.md`). New message uses the same
+floor on its own signal, the `claude` a Start would run: below it, with the
+plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
+and the note says why, whether or not another Claude Code has polled
+(`inbox-launch.md`, "Claude Code too old for the mod: Start held"). Before 2.1.287 there are
+no hooks modules ("Inert without mods"). The CI engine harness proves only the
+refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
+Do not add an `engines` range to the manifest: it is honoured only from 2.1.323
+and it breaks the manifest on Claude Code 2.0.15-2.1.75.
+
+The CLI: the plugin installs from the repo's main branch and the
 binary updates separately, so with the mod on by default it routinely runs
 against an older CLI. Verified by running the real mod controller against the
 released 0.27.25 and 0.27.10 binaries as processes:
@@ -923,7 +1074,7 @@ call that is not allowed; serve an allowed call at tool.run`:
   such as a refused or answered tool call for the same file in the same turn.
 
 The mod still answers at `tool.call`, so nothing changes where the guard does
-not refuse: no guard, an engine before 2.1.326, a call that repeats nothing, or
+not refuse: no guard, a call that repeats nothing, or
 `list`/`close`, which start nothing. When the launch fails with the guard's
 refusal (`isEarlyRunRefusal`), `launch()` removes the launch folder, and the
 `tool.call` hook calls `next(e)` instead of answering (`heldUntilAllowed`). The
@@ -946,23 +1097,32 @@ takes over a Bash command by the same rule as `tool.call`. It never answers
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
 
-It is registered as `on('tool.*', RUN_MATCHER, ...)` and acts only when
-`next.event` is `tool.run`, because an engine before 2.1.326 refuses to load a
-module that names `tool.run`. `RUN_MATCHER` is `Bash` and
-`mcp__<server>__plannotator`. The engine picks a module's hooks for an event by
-pattern alone (read from the 2.1.327 binary), so the glob puts the mod in the
-chain of every `tool.*` event (`tool.call`, `tool.check`, `tool.judge`,
-`tool.run`, `tool.describe`, `tool.list`, `tool.register`, and `tool.offer`
-where the engine has it; 2.1.327 does not); the matcher only decides whether
-the hook runs. Where the guard sends one of them past the user
-tier, Claude Code prints "plannotator: its <event> hook was skipped" once per
-session, matcher or not (as for classic hooks, #2243): `tool.check` (printed
-before this change too, from the skip-rm-prompts hook), and `tool.describe` and
-`tool.offer` where the organization has its own tools (managed MCP servers,
-organization plugins). `tool.list` is never reported. No matcher key avoids
-it: in the engine harness (2.1.325 and 2.1.327) a probe whose matcher names
-`tool_use_id`, which `tool.describe` never carries, is reported skipped like the
-mod. Costs on a
+It is registered by name in register.ts, `on('tool.run', RUN_MATCHER, async
+($, e, next) => { ... })`: the event a string literal and the hook a function
+literal, since the engine reads the module's source and refuses anything else
+in `on()` (a constant such as `RUN_EVENT` there made 2.1.330 refuse the
+module), and `$` goes only to functions declared at the top of the file.
+`RUN_MATCHER` is `Bash` and `mcp__<server>__plannotator`. Until #3915 it was
+`on('tool.*', RUN_MATCHER, ...)`, acting only when `next.event` was
+`tool.run` (it served no other tool event); from Claude Code 2.1.329 the engine
+raises `tool.run` for no glob (`tool.*`, `*` and a negation were tried in CI:
+on 2.1.330 none opened a held call, and on 2.1.327 `*` put the mod in other
+events' chains, where the guard reported its hooks skipped), so every
+call passed on reached the plugin tools' "no hook answered this call" and
+nothing opened. It is the one hook on `tool.run`, so a call is opened once on
+every engine. The cost is the floor: an engine before 2.1.326 has no
+`tool.run`, reads a module's source (and every file it imports) before loading
+it, and refuses the whole module that names it ("hooks module did not load:
+... "tool.run" is not an event"), whatever `try` is around the call; a plugin
+has one hooks module, and the manifest's `engines` range is honoured only from
+2.1.323. So the mod needs Claude Code 2.1.326 or later (the owner's decision on
+#3915; "Version skew"). The glob also had a
+cost the name does not: the engine picks a module's hooks for an event by
+pattern, so it put the mod in the chain of every `tool.*` event, and where the
+guard sends `tool.describe` or `tool.offer` past the user tier (an
+organization's own tools) Claude Code printed "plannotator: its tool.describe
+hook was skipped", matcher or not. "its tool.check hook was skipped" can still
+print, from the Bash-matched skip-rm-prompts hook. Costs on a
 guarded machine: the first launch of each open is refused once, and the open
 then goes through the session's permission decision, which is the guard's
 requirement. At `tool.run` the guard excuses an allowed call's own words for
@@ -981,14 +1141,22 @@ has no `plannotator_inbox` tool and no Inbox reply wake. Tests:
 `apps/hook/hooks/mod/early-run.test.ts` (the real hooks with a stand-in guard
 that refuses every start while a call is held, and an engine whose `tool.check`
 never reaches the mod) and the engine harness's "Claude Code's guard from
-2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on 2.1.287, 2.1.325
-and 2.1.327 (test.yml's matrix; `scripts/test-claude-code-mod.sh` writes the
+2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on 2.1.287, 2.1.325,
+2.1.327 and 2.1.330 (test.yml's matrix; `scripts/test-claude-code-mod.sh` writes the
 version under test into `tests/engine-under-test.ts`, so 2.1.326+ must raise
 `tool.run`). From 2.1.326 the kit raises a test's `$.tool.call` through the
 permission check and the plugins' `tool.run` hooks; there a stand-in guard that
 holds each call from `tool.call` to `tool.run` sees the tool and a taken-over
-Bash command each refused once and then opened once, at `tool.run`. On older
-engines the case only checks that the module loads.
+Bash command each refused once and then opened once, at `tool.run`, and a
+second stand-in that refuses every launch while the tool's call is held sees
+`annotate`, `review` and `last` each opened once there. On 2.1.287 and 2.1.325
+the script expects the module refused: the run must fail, the mod's module
+must be refused with `"tool.run" is not an event`, and no module may be refused
+for another reason (a test that never loads the module may pass). The harness cannot show
+the rest of the plugin there (the kit runs no command hook from hooks.json and
+no skill). The bun tests raise `tool.run` only to a hook registered by that
+name, as 2.1.329+ does, and `hooks/mod/register.test.ts` holds the one
+`tool.run` hook to a literal name in the source.
 
 **Plan review.** The `tool.call` hook on the main loop's ExitPlanMode resolves
 the plan (the plan file when it is an absolute `.md` regular file within the
@@ -1292,6 +1460,8 @@ wait, so two clients cannot line up. The Inbox's Ask AI runs the same client
 answer that says a question waits, so a session with no question has none.
 
 **The Plannotator Inbox (`plannotator_inbox` and the reply wake, `inbox.ts`).** Where `PLANNOTATOR_INBOX_TOOL` / `inboxTool` allows it at the first `session.start` (on by default here) and the Inbox is on on this computer (the mark `inbox/turned-on`, read by `inbox-turned-on.ts`; see "Off until the person runs it" in `inbox-foundation.md`), `register.ts` reads the Inbox's tool list once (`discoverInboxTools`: `tools/list` on its `/mcp`; a stopped Inbox is described by the list it last answered with, kept in `$.store` as `inboxTools`; with neither, the list bundled with the mod, `INBOX_DEFAULT_TOOLS` in `inbox-default-tools.ts`, generated from a real Inbox by `bun run scripts/sync-mod-inbox-tools.ts` and pinned to one by `inbox-default-tools.test.ts`) and registers `plannotator_inbox` (`inboxAgentTool`), a SEPARATE tool, never actions on `plannotator`. So once the Inbox is on, Claude Code has the tool even with no Inbox running: the first call starts it. With no `inbox/inbox.json` the link stays silent: no HTTP request and no file (no lease, no claims folder) until a call starts the Inbox, and the wake polls from the next tick after. With the tool, `inbox/inbox.json` present at the first `session.start` (an Inbox has run here) and `inboxReminder` on (default), the conversation's first prompt carries the reminder (`inboxReminderFor`, the line naming the tool's registered full name) as `prompt.submit` `context`, once per conversation (see `inboxReminder` under Config-only settings): the first prompt that is not `isMeta` and not a slash command (`inboxFirstPromptContext`); it counts as reached only once the prompt entered (a dropped prompt does not). A session the Inbox launched (`claude --bg`, approval "inbox-launched-agent-note") starts with the Inbox's wake, a prompt the plugin submits, which never reaches this module's `prompt.submit`; so a wake whose command carries `launched` gets the same reminder appended to its text, after a blank line (`InboxLinkOptions.launchReminder`, `launchReminderFor` in `register.ts`): under the same gate, once per conversation (none when this conversation's first prompt had it, here or by the store's record), and once that turn was taken it counts as the first prompt's, recorded in `inboxReminderSessions`, so a prompt the person types later carries none (`inbox-launched-reminder.test.ts`). `prompt.submit` `context` exists on the mod's floor engine (checked in the 2.1.287 binary: it becomes a `hook_additional_context` row, `hookName: "prompt.submit"`). A **resumed** conversation (`--resume`, `--continue`, an in-process `/resume`, a fork: `$.session.messages()` already holds an assistant row when this process first sees the conversation, at its first `prompt.submit` or main-loop `turn.start` here, `conversationResumed`) gets the session's open Inbox threads on its first prompt here (`readSessionThreads`, bounded by 1.5 s, the Inbox never started; nothing when there is no open thread or no Inbox), and the Inbox is asked once per conversation, not on every prompt. The conversation is classed at that first sight whatever `session.start` has decided yet, so a first prompt that outwaits the gate below (and goes on with no context) still leaves it fresh, and the next prompt carries the reminder. Whether a resumed conversation also needs the reminder is the mod's record in `$.store` (`inboxReminderSessions`, `STORE_INBOX_REMINDER_SESSIONS`: session id to the time its first prompt entered with the reminder, the newest 500 kept), read when that first prompt is submitted: a session id in it gets only its threads; one without it (a conversation from an older mod, whose `prompt.context` block was never in the transcript, or from before the Inbox ran here, or with the reminder off then) gets the reminder too, once, and is recorded. A fork has a new id, so it gets the reminder again (a duplicate line, accepted). An in-process `/resume` back to a session id this process already saw gets its threads again. **Why not `prompt.context` or `classic.SessionStart` (#2243).** Before #2243 the reminder was a `prompt.context` block and the resume list a `classic.SessionStart` hook matched on `source: "resume"`. On Team/Enterprise accounts (and wherever managed settings seat it) Claude Code's built-in `cc-plugin-sec-default` runs in the `prepend` tier and sends events past every user-tier hook: in 2.1.314 `classic.*`, `prompt.context`, `prompt.section`, `prompt.attachment`, `prompt.compose`, `skill.prompt`, `attribution.text`, `session.compact` and `settings.read` (read from the binary). For every hook the engine passes by that way, Claude Code prints `plannotator: its <event> hook was skipped. "cc-plugin-sec-default" runs first and sent the event on past it.` once per session id (each startup and `/clear`), and queues the same line as a hidden note to the model. **A matcher does not prevent it:** the host trims only the plugins above the first one that matches the event, and the guard (outermost, unmatched) matches every one, so a hook of ours whose matcher does not match is still in the chain and still reported (the `{ source: "resume" }` hook printed at every startup). Registration cannot depend on what the machine learned either: `on()` runs only inside `register()`, which runs before `$` exists (an `engine.create` step runs after it, and `$.store` is refused there until the fold), and `on()` after `register()` returned throws. So neither hook is registered anywhere now, and the old learned store key `inboxReminderContextWorks` is no longer read or written (an older mod that finds it still works). **What the guard still makes Claude Code print:** "its classic.PermissionRequest hook was skipped" at the first permission prompt of a session (the hook is matched on ExitPlanMode, which does not stop it; see Plan review) and "its session.compact hook was skipped" at the first compaction, where guarded users also get the plain reminder without the thread list. Subagents: the old `prompt.context` block also reached subagents' first messages (the engine computes one context for both); `prompt.submit` runs only for the main conversation's prompts, so subagents no longer get the reminder, as on guarded machines before. **The engine may raise a conversation's first events before the mod's `session.start` finishes** (seen live on 2.1.310: the first `prompt.context` returned about 230 ms before `plannotator_inbox` was registered), so `session.start` settles a promise with its decision (`reminderGate` / `settleReminderGate`) once the switch, `inbox.json` and the tool's registered name are known, also on its early returns (`-p`, the mod off) and on a throw, before it goes on to the commands and the `plannotator` tool; the first prompt's context waits on it, at most 2.5 s (`REMINDER_GATE_WAIT_MS`, `reminderGateDecided`). (2) After compaction, for everyone: the mod sets `PLANNOTATOR_INBOX_REMINDER` (`INBOX_REMINDER_ENV`) to the text at its first `session.start` (unset when the gate is off; `env.set` is not guarded unless managed `env` names the variable), and `hooks.json` has one `SessionStart` command hook matched on `compact`, `set \' ; printf "%s\n" "$PLANNOTATOR_INBOX_REMINDER" ; : ' ; [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false ; [Console]::Out.Write($env:PLANNOTATOR_INBOX_REMINDER + [char]10) #'` (timeout 5 s). It never starts the `plannotator` binary; the engine trims hook stdout, so an unset variable (mod off, reminder off, `-p`) adds nothing, and a set one adds `SessionStart:compact hook success: <the reminder>` to the conversation after the compaction: the one copy the conversation holds after it (the summary replaced the first prompt's). The command is a sh / PowerShell polyglot, because Claude Code runs a command hook in Git Bash on Windows, else in PowerShell (`-NoProfile`), never cmd. sh runs `set \'` (sets `$1`, silent), then `printf "%s\n" "$X"`, which prints the value byte for byte (a custom text's backslashes, leading `-`, `%`, quotes and `$(...)` included; an expansion's result is never run), then `: '…'`, a no-op whose quoted argument holds the PowerShell half. PowerShell reads `\'` as `\` plus the start of a single-quoted string that ends at the `'` after `:`, so it runs `set` (Set-Variable) with that string as a name, silently, then switches its output to UTF-8 without a BOM and writes `$env:PLANNOTATOR_INBOX_REMINDER` and one newline with `[Console]::Out.Write`, byte for byte with nothing in it run; the closing `#'` is a comment. Both PowerShell 7 (`pwsh`, which Claude Code prefers) and Windows PowerShell 5.1 print it, exit 0 (Windows). Unset, sh prints only a newline, exactly as the earlier `echo "$X"` did, and with the built-in text the bytes are the same as `echo` printed. Proved under sh, bash and dash (and PowerShell when installed) by `inbox-reminder.test.ts`, with a hostile value whose command substitutions would leave marker files. The `plannotator` CLI removes the variable at startup (`scrubModSessionEnv`, `apps/hook/server/mod-session-env.ts`, beside the bridge token and the host result file), so nothing a CLI the mod started spawns inherits it (Claude agent jobs, `claude -p`, included). Before each compaction installs (`session.compact`, not `precompute` or a subagent's), the mod sets the variable again, to the reminder plus a blank line and the session's open Inbox threads (or the reminder alone when there are none or the Inbox did not answer within 1.5 s; never starting it), so the same command hook prints the list (its command unchanged; only `hooks.json`'s description mentions the list), and the variable goes back to the plain reminder at the next main-loop step or turn, keeping thread ids out of Bash children's environment (see "The session's open threads" in `inbox-notifications-and-agents.md`). Gaps: `disableAllHooks` / settings hooks off (no command hooks, so a guarded user has no reminder after compaction); a nested `claude` that Claude itself starts from Bash inherits the variable, and if that run is `-p` (mod inert, nothing set or cleared) and compacts, it prints the parent's line. Tests: `apps/hook/hooks/mod/inbox-reminder.test.ts` (the session record's bound; the hooks.json command run under `/bin/sh` and `/bin/bash`, and PowerShell when `pwsh` is installed) and the engine harness (`apps/hook/tests/register.test.ts`, with an inline `prepend`-tier stand-in for the guard that does `next.to(e, 'append')` on `classic.*`, `prompt.context` and `session.compact` and reports each link of ours the engine bypassed, the trace the transcript notice comes from). The session's `PlannotatorMod` owns an `InboxLink` (one per session id, so `/clear` and an in-process resume follow the new id: the old link is disposed at `session.end` and the next hook makes one for the new id). A call (`tool.call`, answered by the mod) re-reads the registry, checks health against its `serverSession`, starts a stopped Inbox with `plannotator inbox --background` (a one-shot that detaches the Inbox into its own session and waits for it; never a browser tab), and proxies to `/mcp` with `project_path` = `InboxLink.projectFolder()` (the session's start folder, its root, which a shell `cd` never moves; see "A session's project" in `inbox-foundation.md`), or the agent's optional `project_path`, resolved against `$.session.cwd()` by `INBOX_PROJECT_DIR_SCRIPT` and refused before the Inbox is reached when it is not an existing folder and `agent_session` = the host's real session id. The wake: a 1 s `$.clock.every` tick long-polls `/api/inbox/bridge/poll` (20 s) with a 5 to 60 s backoff that never gives up; a reply waits in the mod (unless the person pressed Send now: see "Questions and Send"; the mod then puts it into the running turn with `$.session.append`, unless another plugin's prompt started that turn) until the session has been idle for two ticks (a pending `$.prompt.submit` cannot be withdrawn, so a prompt the person typed, or a `/clear`, queued during a turn goes first), is checked once more with the Inbox (an agent may have read it meanwhile), claimed once across processes (`INBOX_CLAIM_SCRIPT`: mkdir of `claude-code-mod/<session>/inbox/claims/<reply id>`), submitted (`inboxWakeText`), and acknowledged (`delivered`, retried until the Inbox answers). A wake Claude Code drops is not delivered: `$.prompt.submit` does not reject a prompt it refuses, it resolves `{ drop: <reason> }` while it holds plugins' input until someone types (after the person stops the session, Esc or a remote interrupt: "the session was stopped and nobody has sent input since"; seen too after an idle compaction), and `register.ts` turns any `drop` (not `undefined`, `null` or `false`; only a string is kept as the reason) into `PromptDropped` (`submitOrThrow` in `host.ts`). The hold (`heldForInput`) is set first, then the claim is given back, so input that arrives during that release still clears it; the reply stays pending, with no `delivered` and no `reported`, and no delivery is tried until the person's next prompt or a main-loop turn start, so it goes in at the idle after their input. While held, the mod tells the Inbox with `held: true` (`INBOX_HELD_POLL_FIELD`) on every poll and a `state` event when the hold starts or lifts (`held: false`), so the window says "Stopped: goes in when you type in that session" for the waiting reply (approval "inbox-stopped-reply"; see `inbox-window.md`). A review decision, and the classic-plan retry, dropped the same way wait in `submitDecision` (`controller.ts`) for the next prompt or turn start and are tried again; a decision is marked `settled/delivered` only once it went in, so a session that ends while it waits leaves it for a restore to report. A dropped "Ask this session" question ends `failed` with the engine's reason (an empty one gets the server's own fallback, "The session could not answer.", `SESSION_COULD_NOT_ANSWER_TEXT` in `bridge.ts`). A prompt typed into the reply's own turn takes it over as Claude Code folds it in; the mod never aborts it and never delivers the reply again. Two processes on one session: the session's inbox lease (`claude-code-mod/<session>/inbox/watcher.json`, the rules of the review watcher lease: the person's last process wins, 20 s stale) picks the one that polls and delivers, and the claim makes a lease race harmless; a claimant writes `alive` while its turn waits, and a reply whose claimant stopped for 60 s without `delivered` is reported once with a toast (the only toast the connection raises); one marked `delivered` whose acknowledgement was lost is acknowledged by the other process. The Inbox server reads these claim files too (`inboxClaimAbandoned`, `packages/server/inbox-stuck-delivery.ts`): a claim with `reported` and no `delivered`, or, once the session is gone, one whose `alive` is `INBOX_UNDELIVERED_AFTER_MS` old (60 s, in the shared contract), is a stuck reply the person may move to another session. A change to the claim folder's path, its `alive`, `reported` or `delivered` markers, or that cadence changes the Inbox's reading too. Nothing touches the system prompt; the tool list is fixed per process. Version skew: an Inbox without the bridge route (404) just leaves the poll backing off; an action the running Inbox lost answers "update Plannotator"; a `plannotator` without the `inbox` subcommand answers that the binary has no Inbox. An older Inbox ignores `held` (the reply's line reads Sending or Queued as before); an older mod never sends it, and each of its polls clears it.
+
+**Inbox off for one session (`/plannotator-inbox off` / `on`).** The argument on the existing command; no argument or any other word opens the Inbox as before (`inboxOffArgument`, in the shared contract). The texts and the rule live in the contract (`INBOX_OFF_*`, `INBOX_ON_*` in `packages/shared/inbox/connection.ts`, copied into `inbox-contract.ts`). Off belongs to the running process and lives in memory only (the owner's design, 2026-11-28): it survives `/clear`, a compaction and an in-process switch to another session, and ends when the process exits, so `claude --resume` in a new terminal starts on. Nothing is written to disk or `$.store`. In the mod (`register.ts`): `command.run` handles `off` and `on` before the reviews gate, so the desktop app's Code tab (no review commands, the skill holds the name) turns it off too instead of opening the Inbox. `answerInboxOff` sets the process's off state (`inbox-off-state.ts`, on `globalThis`, so a plugin auto reload keeps it, and a still-owed sentence), the session's `InboxLink.setInboxOff`, and `PLANNOTATOR_INBOX_REMINDER` to the off sentence, and answers the notice with the off or on sentence as `context`; `on` clears it for the whole process. While off, `InboxLink` keeps polling with `inbox_off: true`, keeps every reply, message and Send now pending (the `held` gate, but the person typing does not lift it), and `callTool` refuses everything but `read_thread`, `search` and `get_guide_brief` with the one line (`INBOX_OFF_TOOL_TEXT`). A compaction prints the off sentence (the compact hook's variable), and the first prompt of a conversation not yet told carries it (after `/clear`; `inboxOffCarriesAcrossClear`, one function, so the rule can flip), whatever the reminder switch says. A conversation that starts while off is not counted as briefed, so after `on` its next prompt gets the reminder, rules and threads as a fresh one would. Typed while a turn runs, Claude Code may drop the answer's `context` (the `immediate` registration's mid-turn path), so the sentence is also owed: the next prompt carries it, and a held reply the link submits itself carries it first in its own turn (`owedSentence`), so the reply never reaches the agent before it. "Ask this session" keeps working while off: it is the person asking, not the agent sending, so the session bridge never reads the off state. Pi (`apps/pi-extension/inbox.ts`, `index.ts`; one session per process: `on` clears all, and off carries to the next session id in the process) and OpenCode 1 and 2 (`cli-bridge.ts`, `index.ts`, `server.ts`) and the DeepSeek Harness (`apps/dsh-plugin/tool.ts`), which hold many sessions per process, keep it per session id in memory (`packages/shared/inbox/session-off.ts`), read by the shared `InboxWake` and `InboxAgentConnection.callTool`. OpenCode 1 refuses a subagent's send, and gives it the off sentence instead of the reminder, when its parent chain reaches a session turned off (`openCodeRootInboxOff`, `openCode1ReminderLine`). The DeepSeek Harness has no Inbox reminder and its plugin API gives a command no hidden context (a `followup` starts a turn, a `steer` only reaches a running one), so its agent learns off from the refusal. Version skew: an older mod or skill ignores the argument, so `off` there opens the Inbox; an older Inbox ignores the field. Tests: `apps/hook/hooks/mod/inbox-off.test.ts`, `apps/hook/hooks/mod/inbox-off-state.test.ts` (a reload, a new process), `apps/hook/tests/register.test.ts` (compaction, `/clear`, `on` after `/clear`, the reminder switched off, mid-turn `on`, the desktop app), `packages/shared/inbox/agent-link-off.test.ts`, `apps/pi-extension/inbox-off.test.ts`, `apps/opencode-plugin/command-interception.test.ts`, `apps/opencode-plugin/inbox-off.test.ts`. The window's side: "A session with its Inbox turned off" in `inbox-window.md`.
 
 **A `plannotator-inbox` MCP entry beside the tool.** The mod reads no MCP settings and is unchanged by one. The T3 Code setup (`plannotator t3 --help`) adds `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3`, which interactive Claude Code loads too: there, with no `T3CODE_THREAD_ID`, the shim answers with no tools (`inboxT3EntryIdle`), so `/mcp` lists a `plannotator-inbox` server with no tools and the session has only the mod's `plannotator_inbox`. An entry without `--t3` (one a person added by hand) lists the Inbox's tools as before, and its calls send as the session: the tag is not reliably in that server's environment (Claude Code starts it as it starts, beside or before `session.start`), so the shim reads the `CLAUDE_CODE_SESSION_ID` Claude Code gives its MCP servers ("Claude Code's own MCP client" in `inbox-foundation.md`, #3309). See "T3 Code" in `inbox-notifications-and-agents.md`.
 

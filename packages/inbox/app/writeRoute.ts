@@ -9,6 +9,7 @@ import { settingsHash } from '../settingsRoute';
 import { boardFilterHash } from '../board/model';
 import { writeReviewAt } from './reviewAt';
 import { readRoute, type Route } from './route';
+import { wallMarkFor } from './wallReturn';
 import { viewScopeHash } from '../pulls/viewScope';
 
 /** The route's hash, `#thread=…` (empty for the list at rest). */
@@ -74,8 +75,10 @@ export function hashOf(route: Route): string {
     if (route.thread && route.ref && !route.file) {
       params.set('ref', route.ref.path);
       params.set('in', route.ref.messageId);
+      if (route.ref.from) params.set('from', route.ref.from);
       if (route.ref.line) params.set('line', String(route.ref.line));
       if (route.ref.lineEnd) params.set('to', String(route.ref.lineEnd));
+      if (route.ref.skill) params.set('skill', '');
     }
     if (route.thread && route.guide) params.set('guide', route.guide);
     if (route.thread && route.guide) writeReviewAt(params, route.guideAt);
@@ -118,7 +121,7 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
     if (hash !== currentHash() || state !== window.history.state) window.history.replaceState(state, '', next);
   } else {
     // Each entry remembers the one it was opened from, so a phone's way back can be the browser's own Back (closeTo).
-    pushScreen(hash, currentHash(), next, window.history, mark ? withFullMark(null, mark) : undefined);
+    pushScreen(hash, currentHash(), next, window.history, { ...wallMarkFor(route), ...(mark ? withFullMark(null, mark) : {}) });
   }
   // Its own hashchange: a Back still on its way does not land in it (history.ts settleLanding).
   whileWritingRoute(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
