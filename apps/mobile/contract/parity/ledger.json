@@ -24693,6 +24693,118 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxrun-herdr-held-may-run",
+      "title": "enum:InboxRun.herdr.held.may_run",
+      "surface": [
+        "enum:InboxRun.herdr.held.may_run"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxrun-herdr-held-still-runs",
+      "title": "enum:InboxRun.herdr.held.still_runs",
+      "surface": [
+        "enum:InboxRun.herdr.held.still_runs"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdr-missing",
+      "title": "field:InboxLaunchHerdr.missing",
+      "surface": [
+        "field:InboxLaunchHerdr.missing"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdr-refused",
+      "title": "field:InboxLaunchHerdr.refused",
+      "surface": [
+        "field:InboxLaunchHerdr.refused"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdr-terminal",
+      "title": "field:InboxLaunchHerdr.terminal",
+      "surface": [
+        "field:InboxLaunchHerdr.terminal"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchherdr-unavailable",
+      "title": "field:InboxLaunchHerdr.unavailable",
+      "surface": [
+        "field:InboxLaunchHerdr.unavailable"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-herdr",
+      "title": "field:InboxLaunchRecord.herdr",
+      "surface": [
+        "field:InboxLaunchRecord.herdr"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrun-herdr",
+      "title": "field:InboxRun.herdr",
+      "surface": [
+        "field:InboxRun.herdr"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

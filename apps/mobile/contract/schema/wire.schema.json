@@ -3718,6 +3718,28 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchHerdr": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "type": "string"
+        },
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "missing": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchInner": {
       "type": "object",
       "properties": {
@@ -3853,6 +3875,9 @@
         },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
+        },
+        "herdr": {
+          "$ref": "#/$defs/InboxLaunchHerdr"
         }
       },
       "required": [
@@ -7134,6 +7159,40 @@
               "const": true
             },
             "missing": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "additionalProperties": true
+        },
+        "herdr": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "missing": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "held": {
+              "type": "string",
+              "enum": [
+                "may_run",
+                "still_runs"
+              ],
+              "x-open": true
+            },
+            "stops": {
               "type": "boolean",
               "const": true
             }

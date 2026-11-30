@@ -5518,6 +5518,44 @@ public struct InboxLaunchFrom: Codable, Hashable, Sendable {
 }
 
 /// From `packages/core/inbox-types.ts`.
+public struct InboxLaunchHerdr: Codable, Hashable, Sendable {
+  public var terminal: String?
+  public var unavailable: Bool?
+  public var missing: Bool?
+  public var refused: Bool?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["terminal", "unavailable", "missing", "refused"]
+
+  public init(terminal: String? = nil, unavailable: Bool? = nil, missing: Bool? = nil, refused: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.terminal = terminal
+    self.unavailable = unavailable
+    self.missing = missing
+    self.refused = refused
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.terminal = try c.decodeIfPresent(String.self, forKey: WireKey("terminal"))
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.terminal, forKey: WireKey("terminal"))
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+/// From `packages/core/inbox-types.ts`.
 public struct InboxLaunchInner: Codable, Hashable, Sendable {
   public var provider: String
   public var model: String
@@ -5612,12 +5650,13 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
   public var rex: InboxLaunchRex?
   public var t3: InboxLaunchT3?
   public var orca: InboxLaunchOrca?
+  public var herdr: InboxLaunchHerdr?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "inner", "primary_agent", "adopted_session", "error", "deleted_at", "from", "rex", "t3", "orca"]
+  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "inner", "primary_agent", "adopted_session", "error", "deleted_at", "from", "rex", "t3", "orca", "herdr"]
 
-  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, inner: InboxLaunchInner? = nil, primaryAgent: String? = nil, adoptedSession: String? = nil, error: InboxLaunchError? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, t3: InboxLaunchT3? = nil, orca: InboxLaunchOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, inner: InboxLaunchInner? = nil, primaryAgent: String? = nil, adoptedSession: String? = nil, error: InboxLaunchError? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, t3: InboxLaunchT3? = nil, orca: InboxLaunchOrca? = nil, herdr: InboxLaunchHerdr? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.agent = agent
     self.sessionRef = sessionRef
@@ -5643,6 +5682,7 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.rex = rex
     self.t3 = t3
     self.orca = orca
+    self.herdr = herdr
     self.unknownFields = unknownFields
   }
 
@@ -5673,6 +5713,7 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.rex = try c.decodeIfPresent(InboxLaunchRex.self, forKey: WireKey("rex"))
     self.t3 = try c.decodeIfPresent(InboxLaunchT3.self, forKey: WireKey("t3"))
     self.orca = try c.decodeIfPresent(InboxLaunchOrca.self, forKey: WireKey("orca"))
+    self.herdr = try c.decodeIfPresent(InboxLaunchHerdr.self, forKey: WireKey("herdr"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -5703,6 +5744,7 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))
     try c.encodeIfPresent(self.t3, forKey: WireKey("t3"))
     try c.encodeIfPresent(self.orca, forKey: WireKey("orca"))
+    try c.encodeIfPresent(self.herdr, forKey: WireKey("herdr"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -9556,12 +9598,13 @@ public struct InboxRun: Codable, Hashable, Sendable {
   public var rex: InboxRunRex?
   public var t3: InboxRunT3?
   public var orca: InboxRunOrca?
+  public var herdr: InboxRunHerdr?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["state", "launch_id", "agent", "project", "folder", "since", "again", "stopped_by_person", "cause", "untrusted", "turn_error", "no_retry", "home_folder", "trust_covers_home", "trust", "attach_command", "made_folder", "clone", "rex", "t3", "orca"]
+  static let knownKeys: Set<String> = ["state", "launch_id", "agent", "project", "folder", "since", "again", "stopped_by_person", "cause", "untrusted", "turn_error", "no_retry", "home_folder", "trust_covers_home", "trust", "attach_command", "made_folder", "clone", "rex", "t3", "orca", "herdr"]
 
-  public init(state: InboxRunState, launchId: String, agent: InboxLaunchAgent, project: String, folder: String, since: String? = nil, again: Bool, stoppedByPerson: Bool, cause: String? = nil, untrusted: Bool, turnError: Bool? = nil, noRetry: Bool? = nil, homeFolder: Bool? = nil, trustCoversHome: Bool? = nil, trust: InboxRunTrust? = nil, attachCommand: String? = nil, madeFolder: String? = nil, clone: InboxRunClone? = nil, rex: InboxRunRex? = nil, t3: InboxRunT3? = nil, orca: InboxRunOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(state: InboxRunState, launchId: String, agent: InboxLaunchAgent, project: String, folder: String, since: String? = nil, again: Bool, stoppedByPerson: Bool, cause: String? = nil, untrusted: Bool, turnError: Bool? = nil, noRetry: Bool? = nil, homeFolder: Bool? = nil, trustCoversHome: Bool? = nil, trust: InboxRunTrust? = nil, attachCommand: String? = nil, madeFolder: String? = nil, clone: InboxRunClone? = nil, rex: InboxRunRex? = nil, t3: InboxRunT3? = nil, orca: InboxRunOrca? = nil, herdr: InboxRunHerdr? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.state = state
     self.launchId = launchId
     self.agent = agent
@@ -9583,6 +9626,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.rex = rex
     self.t3 = t3
     self.orca = orca
+    self.herdr = herdr
     self.unknownFields = unknownFields
   }
 
@@ -9609,6 +9653,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.rex = try c.decodeIfPresent(InboxRunRex.self, forKey: WireKey("rex"))
     self.t3 = try c.decodeIfPresent(InboxRunT3.self, forKey: WireKey("t3"))
     self.orca = try c.decodeIfPresent(InboxRunOrca.self, forKey: WireKey("orca"))
+    self.herdr = try c.decodeIfPresent(InboxRunHerdr.self, forKey: WireKey("herdr"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -9635,6 +9680,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))
     try c.encodeIfPresent(self.t3, forKey: WireKey("t3"))
     try c.encodeIfPresent(self.orca, forKey: WireKey("orca"))
+    try c.encodeIfPresent(self.herdr, forKey: WireKey("herdr"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -9726,6 +9772,79 @@ public enum InboxRunCloneError: Codable, Hashable, Sendable, RawRepresentable {
     case .failed: return "failed"
     case .network: return "network"
     case .notFound: return "not_found"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+
+public struct InboxRunHerdr: Codable, Hashable, Sendable {
+  public var started: Bool?
+  public var unavailable: Bool?
+  public var missing: Bool?
+  public var refused: Bool?
+  public var held: InboxRunHerdrHeld?
+  public var stops: Bool?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["started", "unavailable", "missing", "refused", "held", "stops"]
+
+  public init(started: Bool? = nil, unavailable: Bool? = nil, missing: Bool? = nil, refused: Bool? = nil, held: InboxRunHerdrHeld? = nil, stops: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.started = started
+    self.unavailable = unavailable
+    self.missing = missing
+    self.refused = refused
+    self.held = held
+    self.stops = stops
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.started = try c.decodeIfPresent(Bool.self, forKey: WireKey("started"))
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.held = try c.decodeIfPresent(InboxRunHerdrHeld.self, forKey: WireKey("held"))
+    self.stops = try c.decodeIfPresent(Bool.self, forKey: WireKey("stops"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.started, forKey: WireKey("started"))
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.held, forKey: WireKey("held"))
+    try c.encodeIfPresent(self.stops, forKey: WireKey("stops"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+public enum InboxRunHerdrHeld: Codable, Hashable, Sendable, RawRepresentable {
+  case mayRun
+  case stillRuns
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxRunHerdrHeld] = [.mayRun, .stillRuns]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "may_run": self = .mayRun
+    case "still_runs": self = .stillRuns
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .mayRun: return "may_run"
+    case .stillRuns: return "still_runs"
     case .unknown(let value): return value
     }
   }

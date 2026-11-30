@@ -21,6 +21,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-door-version.ts',
   'packages/core/inbox-file-missing-words.ts',
   'packages/core/inbox-git-url.ts',
+  'packages/core/inbox-herdr.ts',
   'packages/core/inbox-initiatives.ts',
   'packages/core/inbox-launch-choice.ts',
   'packages/core/inbox-link-through.ts',
