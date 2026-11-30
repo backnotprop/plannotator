@@ -143,7 +143,8 @@ function pinCovers(x: number, y: number, box: ScreenRect | null): boolean {
  */
 function framedSpot(part: DiagramPart, view: Viewport, frame: PinFrame, clear: (x: number, y: number) => boolean) {
   const face = partFace(part, view);
-  const half = PIN_SIZE / 2;
+  // Half a pin, and 2 px more so its shadow is not cut at the frame's edge.
+  const half = PIN_SIZE / 2 + 2;
   const inside = (x: number, y: number) => ({
     x: Math.min(Math.max(x, half), Math.max(half, frame.width - half)),
     y: Math.min(Math.max(y, half), Math.max(half, frame.height - half)),
