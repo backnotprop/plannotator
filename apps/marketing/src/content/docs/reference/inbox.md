@@ -384,7 +384,7 @@ No tool answers, approves or sends anything for you.
 
 ## Cloud agents
 
-An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, or a Hermes Agent or OpenClaw server. It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
+An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, or any agent with a webhook (Cloud agent). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
 
 To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets three short pieces for its settings instead.
 
@@ -392,7 +392,7 @@ To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**
 - **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
 - **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
 
-The steps for each agent are on its page: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/).
+Grok Bot and Muse by Meta have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/).
 
 ## Over your tailnet
 

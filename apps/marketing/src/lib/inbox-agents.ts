@@ -1610,7 +1610,10 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'A thread wakes Grok Bot at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:306' },
-      { text: 'Files you attach in the Inbox don’t reach Grok Bot. A wake says how many there are.', src: 'CL:126; NA:305,311' },
+      {
+        text: 'A wake says how many files you attached. Grok Bot fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; packages/server/inbox-agent-door.ts (fetch_file for every paired agent); apps/hook/server/cli.ts (fetch_file)',
+      },
       { text: 'Your computer must be awake for Grok Bot to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
@@ -1669,7 +1672,10 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'The 10-second check uses hooks in Muse’s runtime, which Meta doesn’t document and can change or remove at any time.', src: 'MU:69' },
       { text: 'Without the hook every check is one of Muse’s runs, about 288 a day.', src: 'MU:91' },
-      { text: 'Files you attach in the Inbox don’t reach Muse.', src: 'NA:311' },
+      {
+        text: 'Muse fetches the files you attached with `plannotator inbox call fetch_file`.',
+        src: 'packages/server/inbox-agent-files.ts; packages/server/inbox-agent-door.ts (fetch_file for every paired agent); apps/hook/server/cli.ts (fetch_file)',
+      },
       { text: 'Muse can’t answer your own questions or approve anything for you.', src: 'MU:133' },
       { text: 'Your computer must be awake for Muse to read. What Muse sends while it sleeps is posted when the computer is back.', src: 'MU:51,130' },
     ],
