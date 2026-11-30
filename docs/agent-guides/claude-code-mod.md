@@ -132,8 +132,9 @@ person's own explicit on value (`1`, `true`, `on`), and the person's own off
 value stays unmarked (`planSwitchAction`). Binaries 0.28.52 and later honor the
 switch, so no binary change is needed; with an older binary (see "Version
 skew") Orca shows both plan UIs, as before this change. Orca also shows both
-when the switch never reaches the hook: the mod off, a Claude Code without
-hooks modules (before 2.1.287), or a managed-settings `env` that names
+when the switch never reaches the hook: the mod off, a Claude Code that does
+not load the mod (before 2.1.326: no hooks modules before 2.1.287, the mod's
+module refused from 2.1.287 to 2.1.325), or a managed-settings `env` that names
 `PLANNOTATOR_PLAN_REVIEW` (the mod's `env.set` is then refused).
 
 Everything the session starts inherits both variables: a `claude -p` from
@@ -709,7 +710,31 @@ folder, not the plugin, and the CLI. The classic PermissionRequest hook (the
 blocking plan review) is declared in the same hooks.json as the module and is
 expected to keep running, but nothing tests that on those engines: the test
 kit runs no command hook. No `plannotator` tool, no
-`plannotator_inbox` tool, no Inbox reply wake there. Before 2.1.287 there are
+`plannotator_inbox` tool, no Inbox reply wake there. Settings → Agents in the
+Inbox says so (Claude Code "Not connected", the version and the floor as the
+reason) only when all of these hold: Plannotator's plugin is enabled and the
+mod on; no Claude Code session has polled this Inbox since it started (live
+or not: a session that slept or ended still counts, since a mod that polled
+proves Claude Code is new enough; the table is in memory, so a fresh start
+forgets); and the `claude` that New message would start (the Inbox's PATH,
+then the last login shell's PATH, then `~/.local/bin` and `~/.claude/local`:
+launch's plain env) answers `--version` with a line `X.Y.Z… (Claude Code)`
+below the floor. Anything else (no `claude`, a timeout, a failure, a line
+without ` (Claude Code)`) keeps "Connected". The `--version` answer is asked
+once per read and kept a minute whatever it was, so a `claude` that hangs
+costs one 5 s wait a minute, not one per read; an updated binary is asked at
+once. It is asked by every read of the agents (`GET /api/inbox/agents`: each
+window load reads it, Settings → Agents again while open), by each start's
+automatic note pass (not with `PLANNOTATOR_INBOX_NOTES=0`), after a connecting
+run, and when code review only is turned off; an e2e spec whose Inbox
+has the plugin enabled therefore needs `PLANNOTATOR_TEST_SANDBOX` and a PATH
+of its own (`tests/e2e/agent-cli-stubs.ts`). The automatic note in `CLAUDE.md` follows the same rule: for a Claude
+Code judged too old it is not written and not marked asked, so it is written
+by the next pass that finds it new enough: a later start, or a connecting run
+(where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and
+`claudeCodeTooOld` in `inbox-agents.ts`; `CLAUDE_CODE_MOD_MIN_VERSION` in
+`packages/core/inbox-types.ts` is the one copy of the floor in code; see
+`/api/inbox/agents` in `server-and-storage.md`. Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323

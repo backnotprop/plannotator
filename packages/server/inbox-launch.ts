@@ -2394,6 +2394,8 @@ ${result.text}`);
     },
     /** The last login shell's PATH folders (empty until it was read, and on Windows): the installer's extra PATH on Update now. */
     loginPath: (): string[] => [...loginPath],
+    /** The plain env launch finds and asks its agents in (the Inbox's PATH, the last login PATH, the install folders): Settings → Agents asks Claude Code's version there. */
+    environment,
     /** The home folder the folder opener reads `~/…` from. */
     home: options.homeDir,
     /**
