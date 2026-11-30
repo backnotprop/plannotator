@@ -64,7 +64,7 @@ async function serverSections(): Promise<Map<string, string>> {
   return new Map(model.sections.flatMap((s) => s.threads.map((r) => [r.thread_id, s.id] as const)));
 }
 
-const TESTS = 22;
+const TESTS = 23;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -378,19 +378,22 @@ test.skipIf(!hasDom)('a row Mark unread brought back keeps Move back in its menu
   expect(thread.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
 });
 
-test.skipIf(!hasDom)('Archive shows the row archived in place, faded, with the Archived toast; it leaves at the tidy, and Undo then brings it back', async () => {
+test.skipIf(!hasDom)('Archive takes the row out of the list at once, with the Archived toast; a tidy keeps it out, and Undo then brings it back', async () => {
   await renderApp();
   await openMenu(ids.waiting);
   await choose('archive');
+  // The row leaves at once (the owner, 2026-11-29): no faded row waiting for the list to settle.
+  await until(() => !rowButton(ids.waiting), 'the row to leave');
   await until(() => !!toast(), 'the toast');
   expect(posted.some((p) => p.path === `/api/inbox/messages/${ids.waiting}/resolve` && p.body.resolved === true)).toBe(true);
   expect(toast()!.textContent).toContain('Archived');
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, faded, reading Archived.
-  await until(() => rowWrap(ids.waiting)?.hasAttribute('data-archived') === true, 'the row archived in place');
-  expect(rowWrap(ids.waiting)!.textContent).toContain('Archived');
-  // The tidy (the list's title refreshes it): the row leaves.
+  expect(document.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
+  // The tidy (the list's title refreshes it) does not bring it back.
   await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
-  await until(() => !rowButton(ids.waiting), 'the row to leave');
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 100));
+  });
+  expect(rowButton(ids.waiting)).toBeNull();
   // Undo after the tidy (#2716 review N1): the row comes back at its place, not as "N new".
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
@@ -517,20 +520,25 @@ test.skipIf(!hasDom)('focus was elsewhere: Escape, Copy and Tab each put it on t
   await until(() => document.activeElement === rowButton(ids.waiting), 'focus on the row after Tab');
 });
 
-test.skipIf(!hasDom)('Archive with no thread open: the row stays in its slot, archived, and no row moves; at the tidy it leaves and the next row takes its slot', async () => {
+test.skipIf(!hasDom)('Archive with no thread open: only that row leaves, at once; every other row keeps its order; Undo puts it back in its slot and opens nothing', async () => {
   await renderApp();
   await focusElsewhere();
   const listed = () => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
   const order = listed();
   await openMenu(ids.waiting);
   await choose('archive');
-  // The list holds still (approval "inbox-list-view", R7): the same rows in the same order, this one archived.
-  await until(() => rowWrap(ids.waiting)?.hasAttribute('data-archived') === true, 'the row archived in place');
-  expect(listed()).toEqual(order);
-  expect(document.activeElement).not.toBe(document.body);
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
+  // The row leaves at once (the owner, 2026-11-29), and nothing else moves: the list is the old one minus that row.
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   expect(listed()).toEqual(order.filter((id) => id !== ids.waiting));
+  expect(document.activeElement).not.toBe(document.body);
+  await until(() => !!toast()?.querySelector('[data-toast-undo]'), 'the Undo');
+  await act(async () => {
+    toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
+  });
+  await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the thread unarchived');
+  await until(() => !!rowButton(ids.waiting), 'the row back');
+  expect(listed()).toEqual(order);
+  expect(window.location.hash).not.toContain('thread=');
 });
 
 test.skipIf(!hasDom)('the context-menu key: the keyup `contextmenu` (Chromium on Windows) is cancelled while the menu is open; rows name Shift+F10', async () => {
@@ -565,7 +573,7 @@ test.skipIf(!hasDom)('the context-menu key: the keyup `contextmenu` (Chromium on
   expect(later.defaultPrevented).toBe(false);
 });
 
-test.skipIf(!hasDom)('with a thread open: Archive from another row keeps it in place shown archived, the toast names it, and Undo brings it back in place', async () => {
+test.skipIf(!hasDom)('with a thread open: Archive from another row takes only that row away at once, the open thread stays open, the toast names it, and Undo brings it back in place', async () => {
   await renderApp(`#thread=${ids.stopped}`);
   await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
   const placed = () => [...document.querySelectorAll('.ib-listcol [data-row]')].map((el) => el.getAttribute('data-row'));
@@ -573,20 +581,52 @@ test.skipIf(!hasDom)('with a thread open: Archive from another row keeps it in p
   const subject = rowButton(ids.waiting)!.querySelector('.ib-title')!.textContent!;
   await openMenu(ids.waiting);
   await choose('archive');
+  await until(() => !rowButton(ids.waiting), 'the row to leave');
+  expect(placed()).toEqual(before.filter((id) => id !== ids.waiting));
   await until(() => toast()?.textContent?.includes('Archived') === true, 'the toast');
   expect(toast()!.textContent).toContain(`“${subject}”`);
   expect(posted.some((p) => p.path === `/api/inbox/messages/${ids.waiting}/resolve` && p.body.resolved === true)).toBe(true);
-  // The list holds still while the thread is open: the row stays where it was, shown archived.
-  await until(() => rowButton(ids.waiting)?.querySelector('.ib-c .ib-cs')?.textContent === 'Archived', 'the row shown archived');
-  expect(placed()).toEqual(before);
+  // Another thread was archived: the open one stays open.
   expect(window.location.hash).toContain(`thread=${ids.stopped}`);
+  expect(document.querySelector('section.ib-pane [data-thread-more]')).not.toBeNull();
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
   });
   await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the thread unarchived');
-  await until(() => rowButton(ids.waiting)?.querySelector('.ib-c .ib-cs')?.textContent !== 'Archived', 'the row no longer shown archived');
+  await until(() => !!rowButton(ids.waiting), 'the row back');
   expect(placed()).toEqual(before);
+  expect(window.location.hash).toContain(`thread=${ids.stopped}`);
 });
+
+test.skipIf(!hasDom)("Archive from the open thread's ⋯ menu: its row leaves at once and the thread closes; Undo brings the row back in its slot and opens nothing", async () => {
+  await renderApp(`#thread=${ids.waiting}`);
+  await until(() => !!document.querySelector('section.ib-pane [data-thread-more]'), 'the header ⋯');
+  await until(() => !!rowButton(ids.waiting), 'the open row');
+  const before = placedRowsNow();
+  await act(async () => {
+    document.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click();
+  });
+  await until(() => !!document.querySelector('[data-thread-menu] [data-thread-archive-item]'), 'Archive in the ⋯ menu');
+  await act(async () => {
+    document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-archive-item]')!.click();
+  });
+  await until(() => !rowButton(ids.waiting), 'the row to leave');
+  // The thread closes, as its ✕ closes it: no thread in the address, no pane, and no faded row left behind.
+  await until(() => !window.location.hash.includes('thread='), 'the thread closed');
+  await until(() => !document.querySelector('section.ib-pane [data-thread-more]'), 'the pane gone');
+  expect(document.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
+  expect(placedRowsNow()).toEqual(before.filter((id) => id !== ids.waiting));
+  await until(() => !!toast()?.querySelector('[data-toast-undo]'), 'the Undo');
+  await act(async () => {
+    toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
+  });
+  await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the thread unarchived');
+  await until(() => !!rowButton(ids.waiting), 'the row back');
+  expect(placedRowsNow()).toEqual(before);
+  expect(window.location.hash).not.toContain('thread=');
+});
+
+const placedRowsNow = () => [...document.querySelectorAll('.ib-listcol [data-row]')].map((el) => el.getAttribute('data-row'));
 
 /**
  * A mouse click, as openStaysPut.test.tsx makes one: a pointer down (the window's last input becomes a
@@ -608,10 +648,11 @@ test.skipIf(!hasDom)('with a thread open, Archive from the menu then a mouse clo
   const next = order[order.indexOf(ids.waiting) + 1]!;
   await openMenu(ids.waiting);
   await choose('archive');
-  await until(() => rowButton(ids.waiting)?.querySelector('.ib-c .ib-cs')?.textContent === 'Archived', 'the row shown archived');
-  // A mouse close moves nothing (App's rule); the list settles and the archived row leaves.
+  // The archived row leaves at once; the open thread (another one) stays open.
+  await until(() => !rowButton(ids.waiting), 'the archived row to leave');
+  // A mouse close moves nothing (App's rule): the list settles, and focus is not put in the archived row's old slot.
   mouseClick(document.querySelector<HTMLElement>('section.ib-pane [aria-label="Close the thread"]')!);
-  await until(() => !rowButton(ids.waiting), 'the archived row to leave once the thread closed');
+  await until(() => !window.location.hash.includes('thread='), 'the thread closed');
   await act(async () => {
     await new Promise((r) => setTimeout(r, 300));
   });

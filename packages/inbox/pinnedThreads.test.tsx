@@ -458,9 +458,8 @@ test.skipIf(!hasDom)('an archived thread stays pinned, shown archived, and opens
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="archive"]')!.click();
   });
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, archived and faded, until the
-  // list next settles.
-  await until(() => document.querySelector(`.ib-lbody [data-row="${ids.same}"]`)?.hasAttribute('data-archived') === true, 'the row archived in place');
+  // The list's row leaves at once (the owner, 2026-11-29); the pin stays, shown archived.
+  await until(() => !document.querySelector(`.ib-lbody [data-row="${ids.same}"]`), 'the list row to leave');
   await until(() => pinnedRow(ids.same)?.getAttribute('data-state') === 'archived', 'the pinned row shown archived');
   expect(pinnedRow(ids.same)!.getAttribute('aria-label')).toMatch(/Archived$/);
   expect(pinnedRow(ids.same)!.classList.contains('ib-calm')).toBe(true);
