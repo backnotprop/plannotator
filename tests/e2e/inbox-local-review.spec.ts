@@ -133,9 +133,14 @@ test('a row opens the review page; kept comments come back; one whose code chang
       return `${patch.length}:${(hash >>> 0).toString(36)}`;
     }, harborId);
     await keep(page, [comment('c1', 2, 'Half a metre of clearance is a guess.', { anchorSnapshot: stamp }), comment('c2', 2, 'Was this rounded?', { anchorSnapshot: '1:x', anchorText: 'const low = 0.5;' })]);
+    // Every write the page sends, except the window's own presence report (POST /api/inbox/window, notify.ts
+    // reportWindow): it goes on each event-stream hello and each window focus, so it can land here by timing, and it
+    // is not the review's (inbox-tour.spec.ts leaves it out the same way).
     const writes: string[] = [];
     page.on('request', (request) => {
-      if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname);
+      if (request.method() === 'GET' || request.method() === 'HEAD') return;
+      const pathname = new URL(request.url()).pathname;
+      if (pathname !== '/api/inbox/window') writes.push(pathname);
     });
     await page.locator('[data-reviews-fold="local"]').click();
     await page.locator(`[data-local-row="${harborId}:"]`).click();
@@ -147,7 +152,7 @@ test('a row opens the review page; kept comments come back; one whose code chang
     await expect(review.getByText('Written on older code')).toHaveCount(1);
     await page.screenshot({ path: join(proofDir, '01-review-page.png') });
     // Marked on open: the store is told once, nothing else is written.
-    expect(writes.every((path) => path === '/api/inbox/reviews/local/comments')).toBe(true);
+    expect(writes.filter((pathname) => pathname !== '/api/inbox/reviews/local/comments')).toEqual([]);
     const kept = await page.evaluate(async (project) => (await (await fetch(`/api/inbox/reviews/local/comments?project=${project}&changes=uncommitted`)).json()) as { comments: { id: string; outdated?: boolean }[] }, harborId);
     expect(kept.comments.map((c) => [c.id, !!c.outdated])).toEqual([['c1', false], ['c2', true]]);
 
