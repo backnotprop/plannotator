@@ -1,11 +1,13 @@
 /**
  * Take back says the agent never got the reply. A reply that sent answers can be taken back, so no agent may learn
  * those answers as sent while it still can: the thread's read that shows "sent: <answer>" (with the reply itself
- * outside its window) marks the reply read, as a read of the reply does, and so does a linked computer's read; an
- * agent's decision export reads an answer that can still be taken back as the take-back would leave it (a draft).
- * Failures to catch: a windowed or far read that shows a sent answer and leaves Take back offered; an agent's export
- * that lists it decided; the person's export changed; the answer missing from the agent's export after delivery; a
- * plain reply (no answers) marked read by a read that did not show it. On real stores in temp dirs, in process (no
+ * outside its window) marks the reply read, as a read of the reply does; an agent's decision export reads an answer
+ * that can still be taken back as the take-back would leave it (a draft). A linked computer's read and any agent search
+ * write nothing on either computer (main's guarantee), so they leave Take back offered.
+ * Failures to catch: a windowed read that shows a sent answer and leaves Take back offered; a far read or a search that
+ * writes a store line or a read mark; an agent's export that lists it decided; the person's export changed; the answer
+ * missing from the agent's export after delivery; a plain reply (no answers) marked read by a read that did not show
+ * it. On real stores in temp dirs, in process (no
  * Inbox): the MCP tool's handler, the far read's door answer, the export route, the agent door and the commands' fetch
  * against a stand-in on 127.0.0.1.
  */
@@ -96,35 +98,36 @@ describe("a read that shows a sent answer ends its reply's take-back", () => {
     expect(store.takeBackable(reply.id)).toBe(true);
   });
 
-  test("a linked computer's read of the thread marks the reply read (no session); a plain reply too when it shows it, not when it does not", async () => {
+  test("a linked computer's read writes nothing on the owner, though it shows a sent answer or the reply itself: Take back stays offered", async () => {
     const door = (store: InboxStore, search: string) => agentReadDoorAnswer({ store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/agent-read${search}`));
+    /** The far read, then: nothing written on the owner (no store line, no read mark), and the reply still the person's. */
+    const readsNothing = async (setup: ReturnType<typeof answered>, search: string) => {
+      const cursor = setup.store.cursor();
+      const res = await door(setup.store, search);
+      expect(res.status).toBe(200);
+      expect(setup.store.cursor()).toBe(cursor);
+      expect(setup.store.message(setup.reply.id)?.read_by_agent).toBeUndefined();
+      expect(setup.store.takeBackable(setup.reply.id)).toBe(true);
+      return (await res.json()) as { result?: { thread: { messages: { id: string }[] } }; full?: { messages: { id: string }[] } };
+    };
+    // The reply outside the window, its sent answer shown on the question.
     const held = answered();
-    const answer = (await (await door(held.store, `?thread_id=${held.asked.thread_id}&before=${held.reply.id}`)).json()) as { result: { thread: { messages: { id: string }[] } } };
-    expect(answer.result.thread.messages.map((m) => m.id)).toEqual([held.asked.id]);
-    expect(held.store.takeBackable(held.reply.id)).toBe(false);
-    expect(held.store.message(held.reply.id)?.read_by_agent?.session).toBeNull();
-
+    const answer = await readsNothing(held, `?thread_id=${held.asked.thread_id}&before=${held.reply.id}`);
+    expect(answer.result!.thread.messages.map((m) => m.id)).toEqual([held.asked.id]);
     const full = answered();
-    await door(full.store, `?thread_id=${full.asked.thread_id}&format=full`);
-    expect(full.store.takeBackable(full.reply.id)).toBe(false);
-
-    // A plain reply the far read shows in full, windowed or whole, is the agent's, as after a local read.
+    expect((await readsNothing(full, `?thread_id=${full.asked.thread_id}&format=full`)).full!.messages.map((m) => m.id)).toContain(full.reply.id);
+    // A plain reply shown in full, windowed or whole.
     const plain = answered({ body: "The ledger export is ready." });
-    const shown = (await (await door(plain.store, `?thread_id=${plain.asked.thread_id}`)).json()) as { result: { thread: { messages: { id: string; body?: string }[] } } };
-    expect(shown.result.thread.messages.map((m) => m.id)).toContain(plain.reply.id);
-    expect(plain.store.takeBackable(plain.reply.id)).toBe(false);
-    expect(plain.store.message(plain.reply.id)?.read_by_agent?.session).toBeNull();
+    expect((await readsNothing(plain, `?thread_id=${plain.asked.thread_id}`)).result!.thread.messages.map((m) => m.id)).toContain(plain.reply.id);
     const whole = answered({ body: "The ledger export is ready." });
-    await door(whole.store, `?thread_id=${whole.asked.thread_id}&format=full`);
+    await readsNothing(whole, `?thread_id=${whole.asked.thread_id}&format=full`);
+    // The same reply's local read does mark it: the far read's silence is the far read's, not the reply's.
+    await whole.tools().read_thread!.handler({ thread_id: whole.asked.thread_id, agent_session: "ses_a" }, {});
     expect(whole.store.takeBackable(whole.reply.id)).toBe(false);
-    // Outside the window, it is not shown: still the person's to take back.
-    const before = answered({ body: "The ledger export is ready." });
-    await door(before.store, `?thread_id=${before.asked.thread_id}&before=${before.reply.id}`);
-    expect(before.store.takeBackable(before.reply.id)).toBe(true);
   });
 });
 
-describe("an agent's search returns the person's replies, and each it returns is then the agent's", () => {
+describe("an agent's search returns the person's replies and writes nothing: Take back stays offered", () => {
   /** An agent's search through the tool: the message ids it returned. */
   const agentSearch = async (setup: ReturnType<typeof answered>, query: string, limit?: number) => {
     const index = new InboxSearchIndex(setup.store);
@@ -148,38 +151,29 @@ describe("an agent's search returns the person's replies, and each it returns is
     }
   };
 
-  test("a reply no agent ever got: the person's search finds it and marks nothing; an agent's finds it, and Take back is then refused", async () => {
+  test("a reply no agent ever got: the person's search and an agent's both find it, neither writes, and Take back still takes it back", async () => {
     const held = answered({ body: "The ledger export is ready." });
+    const cursor = held.store.cursor();
     expect(await personSearch(held, "Friday")).toEqual([held.reply.id]);
-    expect(held.store.takeBackable(held.reply.id)).toBe(true);
-    expect(held.store.message(held.reply.id)?.read_by_agent).toBeUndefined();
-
     expect(await agentSearch(held, "Friday")).toEqual([held.reply.id]);
-    expect(held.store.message(held.reply.id)?.read_by_agent?.session).toBeNull();
-    expect(takeBackRefusal(held.store, held.reply.id)).toBe("agent_has_it");
+    expect(held.store.cursor()).toBe(cursor);
+    expect(held.store.message(held.reply.id)?.read_by_agent).toBeUndefined();
+    expect(takeBackRefusal(held.store, held.reply.id)).toBeNull();
   });
 
-  test("a match past the limit is not returned and not marked", async () => {
-    const setup = answered({ body: "The ledger export is ready." });
-    const more = [1, 2, 3].map((n) => setup.store.sendReply(setup.asked.id, { idempotency_key: `more${n}`, words: `Friday works, take ${n}.` }).reply.id);
-    const returned = await agentSearch(setup, "Friday", 1);
-    expect(returned).toHaveLength(1);
-    for (const id of [setup.reply.id, ...more]) expect(setup.store.takeBackable(id)).toBe(!returned.includes(id));
-  });
-
-  test("an action items' report and its note: the person finds it; an agent that finds it has it", async () => {
+  test("an action items' report and its note: the person finds it; an agent's search finds it and leaves it the person's", async () => {
     const asked = answered({ body: `${QUESTION}\n\n:::action\nApprove the deploy on Vercel\n:::` });
     const item = asked.store.questionsOf(asked.asked.id).find((q) => q.kind === "action")!;
     asked.store.markAction(asked.asked.id, item.key, { outcome: "done", note: "Promoted the zephyr build." });
     const [report] = asked.store.settleActions(0);
     expect(await personSearch(asked, "zephyr")).toEqual([report!.id]);
-    expect(asked.store.takeBackable(report!.id)).toBe(true);
     expect(await agentSearch(asked, "zephyr")).toEqual([report!.id]);
-    expect(takeBackRefusal(asked.store, report!.id)).toBe("agent_has_it");
+    expect(asked.store.takeBackable(report!.id)).toBe(true);
   });
 
-  test("a linked computer's search marks the person's replies it returns there (no session)", async () => {
+  test("a linked computer's search writes nothing on the owner, and the reply it returned can still be taken back", async () => {
     const held = answered({ body: "The ledger export is ready." });
+    const cursor = held.store.cursor();
     const index = new InboxSearchIndex(held.store);
     try {
       await index.ensureBuilt();
@@ -188,8 +182,9 @@ describe("an agent's search returns the person's replies, and each it returns is
     } finally {
       index.dispose();
     }
-    expect(held.store.message(held.reply.id)?.read_by_agent?.session).toBeNull();
-    expect(held.store.takeBackable(held.reply.id)).toBe(false);
+    expect(held.store.cursor()).toBe(cursor);
+    expect(held.store.message(held.reply.id)?.read_by_agent).toBeUndefined();
+    expect(held.store.takeBackable(held.reply.id)).toBe(true);
   });
 });
 

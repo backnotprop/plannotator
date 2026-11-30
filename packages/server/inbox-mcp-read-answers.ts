@@ -2,8 +2,8 @@
  * The replies whose sent answers a read showed. A question's "sent: <answer>" (or an action item's sent mark) tells the
  * reader what that reply carried, even when the reply itself is outside the window (`before`, `expand`, `message_id`),
  * so the read records it read (`InboxStore.recordAgentRead`, as for a reply it shows): Take back then says the agent has
- * it, and its "never got it" stays true. A reply the reader was shown that sent answers counts too (a linked
- * computer's read, which marks only these).
+ * it, and its "never got it" stays true. A reply the reader was shown that sent answers counts too. A linked
+ * computer's read (inbox-far-read.ts) marks nothing: it writes nothing on either computer.
  */
 
 import type { InboxStore } from "@plannotator/shared/inbox/store";

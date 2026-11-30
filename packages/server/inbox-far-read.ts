@@ -7,7 +7,7 @@
  * inbox-devices.ts, mark `agent-read`):
  *  - `GET agent-read?thread_id=&message_id=&limit=&expand=&before=&after=&format=&shown_as=`: read_thread's read of
  *    one of its threads, as data (`windowedThread`, its PRs and steps lines), for a reader with no session here: it
- *    settles nothing (a guest's read) and marks read only the replies whose sent answers it shows. Where the person wrote each message is worded from the
+ *    marks nothing read and settles nothing (a guest's read). Where the person wrote each message is worded from the
  *    reader's side (`shown_as`: the reader's name for B; inbox-sent-from-reader.ts). Each message's files are listed
  *    as a cloud agent's are, with the command that saves a copy (`inboxAgentFilesOf`).
  *  - `GET agent-file?message_id=&file=`: one of those files' bytes (`openInboxAgentFile`: a file read_thread lists, not
@@ -27,7 +27,6 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxAttachmentId, isInboxId } from "@plannotator/core/inbox-types";
 import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type AgentFile } from "./inbox-agent-files";
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
-import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { threadStepsText } from "./inbox-mcp-steps";
@@ -138,9 +137,9 @@ const refusal = (error: unknown): Response => {
 };
 
 /**
- * `GET agent-read` on B: read_thread's read of one of its threads, as data. Nothing is settled, and only one thing is
- * marked: each of the person's replies it shows, and each whose sent answers it shows, is read by an agent (no
- * session), as a local read marks them, so Take back no longer says the agent never got it (inbox-mcp-read-answers.ts).
+ * `GET agent-read` on B: read_thread's read of one of its threads, as data. Reads only: nothing is marked or settled.
+ * Not even `read_by_agent` on a reply it shows: a far read writes nothing on either computer, so a reply the person
+ * can still take back stays theirs to take back (Take back's "never got it" is about the agent the reply is for).
  * `reader`: the name a message forwarded by the reading computer records here, from its door token
  * (`inboxMachineRecordName`); with the query's `shown_as`, each message's "sent from" line is worded from the reader's
  * side (inbox-sent-from-reader.ts).
@@ -156,13 +155,11 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
       if (!records) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       // Each record's view and place as their lines, as a local full read gives them, the place from the reader's side.
       const full = { ...records, messages: records.messages.map((m) => inboxFullReadLines(inboxMessageForReader(m, farReader))) };
-      store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], null);
       // With the store's cursor as it was read: a Combine's archive there is skipped after an Unarchive since (inbox-combine-guard.ts).
       return Response.json({ thread_id: threadId, full, cursor: store.cursor() } satisfies FarReadAnswer, { headers: { "Cache-Control": "no-store" } });
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
-    const { result, order, shown } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader }, "");
-    store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], null);
+    const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(host, threadId, null);
     const answer: FarReadAnswer = {

@@ -13,7 +13,7 @@ import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_REMOTE_UNKNOWN, farProjectMatches, farScopeFromQuery, type FarProjectAsk, type FarRemote, type FarSearchAnswer, type FarSearchRow, type FarThreadsAnswer } from "./inbox-machine-agent-find";
 import { agentThreadRow, listScopedRows } from "./inbox-mcp";
-import { personRowsOf, rowOf } from "./inbox-mcp-search";
+import { rowOf } from "./inbox-mcp-search";
 
 /** How long a far ask waits for this index's first build: under the asker's own bound (5 s), and never past its `wait_ms`. */
 const FAR_SEARCH_BUILD_WAIT_MS = 3_000;
@@ -98,10 +98,7 @@ export async function agentSearchDoorAnswer(host: AgentFindHost, url: URL): Prom
     });
   }
   ranked.sort((a, b) => b.score - a.score);
-  const shown = ranked.slice(0, limit);
-  const results: FarSearchRow[] = shown.map(({ row, score }) => ({ ...rowOf(row, true), project: row.project.name, score }));
-  // The person's replies whose words it returns are read by an agent (no session), as the far read marks them.
-  host.store.recordAgentRead(personRowsOf(shown.map(({ row }) => row)), null);
+  const results: FarSearchRow[] = ranked.slice(0, limit).map(({ row, score }) => ({ ...rowOf(row, true), project: row.project.name, score }));
   return answer({ total, results } satisfies FarSearchAnswer);
 }
 
