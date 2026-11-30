@@ -1718,7 +1718,7 @@ export const AGENTS: Agent[] = [
         see: 'Your agent installs `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
       },
       {
-        do: 'If your agent has a webhook, in Settings → Cloud agents press Add wake address and paste its address and key. Any address that takes a POST with a Bearer key and a JSON body.',
+        do: 'If your agent has a webhook, in Settings → Cloud agents press Done, then Add wake address, and paste its address and key. Any address that takes a POST with a Bearer key and a JSON body.',
         see: 'Send a test answers `A run started.`',
       },
     ],
@@ -1734,9 +1734,12 @@ export const AGENTS: Agent[] = [
       {
         title: 'Poke (wake only)',
         steps: [
-          { do: 'In Poke’s Kitchen under API Keys press Add API Key and copy the key.' },
+          { do: 'In Poke’s Kitchen under API Keys press Add API Key and copy the key. The address below takes only these V2 keys, not an older `pk_` key.' },
           { do: 'In Settings → Cloud agents press Pair a cloud agent, pick Other and name it Poke. Poke can’t run `plannotator`, so there is no message to send it.' },
-          { do: 'Press Add wake address. Paste `https://poke.com/api/v1/inbound/api-message` and the key.', see: 'Send a test answers `A run started.`' },
+          { do: 'Press Done, then Add wake address. Paste `https://poke.com/api/v1/inbound/api-message` and the key. Send a test answers `A run started.`' },
+          {
+            do: 'To check, write to it from New message in the Inbox. Under your message the thread reads `Woke … · run started`, and the work shows up in Poke. Settings keeps reading `Waiting for Poke to connect…`: Poke never connects, and its wake still works.',
+          },
         ],
       },
       {
@@ -1744,7 +1747,10 @@ export const AGENTS: Agent[] = [
         steps: [
           { do: 'In Town open the routine, then Advanced settings → Webhook. Turn on Enable webhook and copy the URL and the secret.' },
           { do: 'In Settings → Cloud agents press Pair a cloud agent, pick Other and name it Town. Town can’t run `plannotator`, so there is no message to send it.' },
-          { do: 'Press Add wake address. Paste the URL and the secret.', see: 'Send a test answers `A run started.`' },
+          { do: 'Press Done, then Add wake address. Paste the URL and the secret. Send a test answers `A run started.`' },
+          {
+            do: 'To check, write to it from New message in the Inbox. Under your message the thread reads `Woke … · run started`, and the work shows up in Town. Settings keeps reading `Waiting for Town to connect…`: Town never connects, and its wake still works.',
+          },
         ],
       },
     ],
@@ -1776,7 +1782,7 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'A thread wakes it at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:370' },
-      { text: 'Files you attach in the Inbox don’t reach it. A wake says how many there are.', src: 'CL:126; NA:369' },
+      { text: 'A wake says how many files you attached. Your agent fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; NA:369,375 (fetch_file through the door)' },
       { text: 'Your computer must be awake for it to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
       {
         text: 'Poke and Town can be woken but can’t answer in the Inbox: they can’t run `plannotator`, and they reach other tools only as remote MCP servers, which the Inbox doesn’t offer.',
