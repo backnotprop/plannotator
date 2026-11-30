@@ -129,6 +129,7 @@ packages/inbox/decisionCardContract.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
 packages/inbox/threadFolding.test.tsx
+packages/inbox/threadTickRail.test.tsx
 packages/inbox/threadNameMeta.test.tsx
 packages/inbox/components/stalePageNotice.test.tsx
 packages/inbox/components/FieldVoice.test.tsx
@@ -642,6 +643,7 @@ packages/editor/hooks/useAnnotationJump.test.tsx
 packages/ui/components/TableOfContents.linkedDoc.test.tsx
 packages/ui/components/MarkdownContentsRail.test.tsx
 packages/ui/components/MarkdownContentsRail.marks.test.tsx
+packages/ui/components/MarkdownContentsRail.hover.test.tsx
 packages/ui/components/DeferredMarkdownContentsRail.test.ts
 packages/ui/components/CommentPopover.overlayGutter.test.tsx
 packages/ui/components/ComposerTokenTextarea.perKey.test.tsx

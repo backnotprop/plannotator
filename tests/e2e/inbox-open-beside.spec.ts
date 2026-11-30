@@ -161,9 +161,9 @@ const sidebar = (page: Page) => page.locator('.pn-inbox .ib-sb');
 
 /**
  * A window where the list and two panes fit only with the docked sidebar folded, with a wide margin both ways
- * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1212 px): 1330 less the
- * 232 px sidebar is 1098, about 100 px short; 1330 is about 120 px more. (1440 folds too, but by 4 px, and only with
- * the Soft panes' 8 px gutters.)
+ * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1196 px): 1330 less the
+ * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px gutters 1440 does
+ * not fold: 1208 px beside the sidebar is 12 px more than the two panes need.)
  */
 const FOLDS_FOR_TWO = 1330;
 
