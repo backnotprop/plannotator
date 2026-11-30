@@ -253,6 +253,13 @@ export interface ViewerProps {
    * its box. Absent or false: the lightbox is unchanged.
    */
   imageRegionComments?: boolean;
+  /** With `imageRegionComments`: false turns off making picture comments
+   *  alone (no Move | Region switch, a drag on the picture draws nothing);
+   *  the boxes and the drawer's list still show and can be picked, and the
+   *  rest of the page (marks on words, the selection toolbar, Copy, the
+   *  header) is unchanged. It never turns creating on under `readOnly` or
+   *  `answerOnly`. Absent or true: as before (`!readOnly && !answerOnly`). */
+  imageRegionCreate?: boolean;
   /** Delete and edit from the lightbox's drawer of region comments (with
    *  `imageRegionComments`). Absent: the drawer's cards are read-only. */
   onDeleteAnnotation?: (id: string) => void | boolean | Promise<void | boolean>;
@@ -956,6 +963,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onImageClick: hostImageClick,
   imageLightboxStepping = false,
   imageRegionComments = false,
+  imageRegionCreate = true,
   onDeleteAnnotation,
   onEditAnnotation,
   codePathBaseDir,
@@ -1896,7 +1904,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     if (!imageRegionComments) return undefined;
     return {
       annotations,
-      canCreate: !authoringOff,
+      canCreate: !authoringOff && imageRegionCreate,
       onAdd: (annotation) => {
         regionCreatedHere.current.add(annotation.id);
         onAddAnnotation(annotation);
@@ -1907,7 +1915,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       onAskAI: authoringOff ? undefined : onAskAI,
       mentionSource,
     };
-  }, [annotations, authoringOff, imageRegionComments, lightbox?.focusId, mentionSource, onAddAnnotation, onAskAI, onDeleteAnnotation, onEditAnnotation]);
+  }, [annotations, authoringOff, imageRegionComments, imageRegionCreate, lightbox?.focusId, mentionSource, onAddAnnotation, onAskAI, onDeleteAnnotation, onEditAnnotation]);
 
   const closeLightbox = () => {
     // Closing the viewer lets go of the region comment selected while it was

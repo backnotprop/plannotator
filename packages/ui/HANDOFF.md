@@ -3415,19 +3415,22 @@ configurePlannotatorUI({ commentDraftStore: store }); // null removes it
 
 Pinned by `components/commentDrafts.reset.test.tsx` (words, a picture box and a diagram part: `set` under the key, nothing in memory, `get` on reopening, `delete` on Comment, Save and the bin; `reset` from `resetCommentDrafts()`).
 
-## Picture comments for a reader who may only look: `imageRegionComments` with `readOnly` (next ui release after 0.69.0; no API change, a test pins it)
+## `Viewer` `imageRegionCreate`: picture comments a reader may see but not make (next ui release after 0.69.0; additive, opt-in, no core change)
 
-A host whose reader may look at picture comments but not make them does not need to withhold `imageRegionComments`. Pass it with `readOnly` (or `answerOnly`, with or without `textComments`): the `Viewer` hands the large-picture view `LightboxRegionComments.canCreate: false`, the same switch an `ImageLightbox` host sets itself.
+`readOnly` and `answerOnly` already hand the large-picture view `LightboxRegionComments.canCreate: false`, but they take more off the page than a host whose readers comment on words but not on pictures can give up: `readOnly` turns the highlighter off (`selectionCommentsOn` false, so no marks on commented words and no selection toolbar), and `answerOnly` also drops the document actions (Copy, Global comment) and the annotation header. `imageRegionCreate` turns off making picture comments alone. It is a `Viewer` prop next to `imageRegionComments`, as the lightbox's own switch is a field (`canCreate`) on its `regions`.
 
 ```tsx
-<Viewer imageRegionComments readOnly … />
-// one level down:
-<ImageLightbox regions={{ annotations, canCreate: false, onAdd }} … />
+imageRegionCreate?: boolean // default true
+
+<Viewer imageRegionComments imageRegionCreate={false} … />
+// the Viewer passes: canCreate: !readOnly && !answerOnly && imageRegionCreate
 ```
 
-- **What shows:** every comment box on the picture, the count button and the list of comments; a card in the list picks its box, and a box picks its card. Cards have no Delete or Edit (the `Viewer` passes no `onDelete` / `onEdit` / `onAskAI` when authoring is off).
+- **What shows:** every comment box on the picture, the count button and the list of comments; a card in the list picks its box, and a box picks its card. Edit and Delete on a card follow `onEditAnnotation` / `onDeleteAnnotation` as before (a host that wants them off withholds them; under `readOnly` or `answerOnly` they are off).
 - **What does not:** the Move | Region switch (`RegionToolStrip` draws only the count without `canDraw`), so a drag on the picture moves it and never draws a box; Enter on the stage draws nothing; the empty list says "No comments on this image".
 - **Keyboard:** nothing Tab reaches is disabled or makes a comment.
-- **Default:** without `readOnly` or `answerOnly` the Region tool is there, as before.
+- **The rest of the page is untouched:** marks on commented words, the selection toolbar and comment box, Copy, the header.
+- **It only turns creating off:** `true` never turns it on under `readOnly` or `answerOnly`, which keep doing what they did.
+- **Default:** absent or true, exactly as before.
 
-Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx`.
+Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
