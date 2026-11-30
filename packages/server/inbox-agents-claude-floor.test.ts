@@ -110,7 +110,8 @@ test("claude is asked only where the plugin would give the tool: never with the 
 
 test("the claude asked is the one in the version environment (launch's), not the Inbox's own PATH", async () => {
   pluginOn();
-  // The Inbox's PATH holds an old copy left behind; the folder launch adds holds the person's current Claude Code.
+  // The check asks the claude found in the environment it is handed, not the Inbox's own PATH. (In real use launch's
+  // environment lists the Inbox's PATH first, so an old copy there still wins; a session seen since start covers that.)
   claudeAnswers("2.1.300 (Claude Code)");
   const current = join(fake.root, "local-bin");
   claudeAnswers(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)`, current);
