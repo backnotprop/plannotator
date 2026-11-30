@@ -1,13 +1,24 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureRunCompanion, resetRunCompanionScheduleForTest, RUN_COMPANION_MARKER, RUN_COMPANION_EVERY_MS, scheduleRunCompanionCheck, type RunCompanionOptions } from "./claude-run-companion";
+import {
+  ensureRunCompanion,
+  forgetRunCompanion,
+  resetRunCompanionFromCliForTest,
+  RUN_COMPANION_CLAIM,
+  RUN_COMPANION_COMMAND,
+  RUN_COMPANION_EVERY_MS,
+  RUN_COMPANION_MARKER,
+  startRunCompanionFromCli,
+  type RunCompanionFromCliOptions,
+  type RunCompanionOptions,
+} from "./claude-run-companion";
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 
 /** A Claude Code that records every call; `plugin list --json` answers from `plugins`, install adds to it. */
 function fakeClaude(input: { version?: string; plugins?: { id: string; scope: string }[]; staleMarketplace?: boolean; installFails?: boolean; noClaude?: boolean; slowMs?: number } = {}) {
-  const calls: { argv: string[]; env: Record<string, string> }[] = [];
+  const calls: { argv: string[]; env: Record<string, string>; cwd?: string }[] = [];
   const plugins = [...(input.plugins ?? [])];
   let stale = input.staleMarketplace ?? false;
   const ok = (stdout = ""): AgentRunResult => ({ exitCode: 0, timedOut: false, stdout, stderr: "" });
@@ -17,7 +28,7 @@ function fakeClaude(input: { version?: string; plugins?: { id: string; scope: st
     env: { PATH: "/fake/bin", CLAUDECODE: "1", HOME: "/home/charlie" },
     which: (command) => (command === "claude" && !input.noClaude ? "/fake/bin/claude" : null),
     run: async (argv, options) => {
-      calls.push({ argv: argv.slice(1), env: { ...(options.env ?? {}) } });
+      calls.push({ argv: argv.slice(1), env: { ...(options.env ?? {}) }, cwd: options.cwd });
       if (input.slowMs) await new Promise((resolve) => setTimeout(resolve, input.slowMs));
       const args = argv.slice(1).join(" ");
       if (args === "--version") return ok(`${input.version ?? "2.1.330"} (Claude Code)\n`);
@@ -35,7 +46,7 @@ function fakeClaude(input: { version?: string; plugins?: { id: string; scope: st
       return { exitCode: 2, timedOut: false, stdout: "", stderr: `unexpected ${args}` };
     },
   };
-  return { environment, calls, commands: () => calls.map((call) => call.argv.join(" ")) };
+  return { environment, calls, plugins, commands: () => calls.map((call) => call.argv.join(" ")) };
 }
 
 const MAIN = { id: "plannotator@plannotator", scope: "user" };
@@ -49,7 +60,7 @@ function options(claude: ReturnType<typeof fakeClaude>, extra: Partial<RunCompan
 
 afterEach(() => {
   dirs = [];
-  resetRunCompanionScheduleForTest();
+  resetRunCompanionFromCliForTest();
 });
 
 describe("Plannotator adds the plannotator-run plugin by itself (Claude Code 2.1.326+, main plugin installed for the user)", () => {
@@ -59,6 +70,8 @@ describe("Plannotator adds the plannotator-run plugin by itself (Claude Code 2.1
     expect(claude.commands()).toEqual(["--version", "plugin list --json", "plugin install plannotator-run@plannotator --scope user"]);
     for (const call of claude.calls) expect(call.env.CLAUDECODE).toBeUndefined();
     expect(claude.calls[0]!.env.PATH).toBe("/fake/bin");
+    // From the home folder, never the project the hook runs in.
+    for (const call of claude.calls) expect(call.cwd).toBe("/home/charlie");
   });
 
   test("a stale marketplace copy: one marketplace update, then the install", async () => {
@@ -140,21 +153,190 @@ describe("Plannotator adds the plannotator-run plugin by itself (Claude Code 2.1
     expect(existsSync(join(opts.dataDir, RUN_COMPANION_MARKER))).toBe(false);
   });
 
-  test("the hook is never held: the schedule returns at once and runs later", async () => {
-    const claude = fakeClaude({ plugins: [MAIN], slowMs: 50 });
+  test("two processes starting together: the day is claimed once", async () => {
+    const claude = fakeClaude({ plugins: [MAIN] });
     const opts = options(claude);
-    const started = performance.now();
-    scheduleRunCompanionCheck(opts);
-    expect(performance.now() - started).toBeLessThan(20);
-    expect(claude.calls).toEqual([]);
-    for (let spin = 0; spin < 40 && claude.calls.length < 3; spin += 1) await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(claude.commands()).toEqual(["--version", "plugin list --json", "plugin install plannotator-run@plannotator --scope user"]);
+    const outcomes = await Promise.all([ensureRunCompanion(opts), ensureRunCompanion(opts)]);
+    expect(outcomes.sort()).toEqual(["checked-recently", "installed"]);
+    expect(claude.commands().filter((command) => command.startsWith("plugin install"))).toHaveLength(1);
   });
 
-  test("the schedule itself is off under the sandbox: nothing is queued", async () => {
+  test("a claim another process holds right now: nothing runs; one left by a process that died: taken over", async () => {
     const claude = fakeClaude({ plugins: [MAIN] });
-    scheduleRunCompanionCheck(options(claude, { env: { PLANNOTATOR_TEST_SANDBOX: "1" } }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const opts = options(claude);
+    const claim = join(opts.dataDir, RUN_COMPANION_CLAIM);
+    writeFileSync(claim, "");
+    expect(await ensureRunCompanion(opts)).toBe("checked-recently");
     expect(claude.calls).toEqual([]);
+    const old = (Date.now() - 5 * 60_000) / 1000;
+    utimesSync(claim, old, old);
+    expect(await ensureRunCompanion(opts)).toBe("installed");
+    expect(existsSync(claim)).toBe(false);
   });
+});
+
+describe("a person's own removal of plannotator-run is respected", () => {
+  const nextDay = (opts: RunCompanionOptions, days: number) => ({ ...opts, now: () => 1_000_000_000 + days * RUN_COMPANION_EVERY_MS });
+  const removeCompanion = (claude: ReturnType<typeof fakeClaude>) => {
+    const at = claude.plugins.findIndex((plugin) => plugin.id === "plannotator-run@plannotator");
+    if (at >= 0) claude.plugins.splice(at, 1);
+  };
+
+  test.each([
+    ["installed by the check", [MAIN]],
+    ["found already there (the installer added it)", [MAIN, { id: "plannotator-run@plannotator", scope: "user" }]],
+  ])("%s, then removed: never installed again", async (_name, plugins) => {
+    const claude = fakeClaude({ plugins });
+    const opts = options(claude);
+    expect(await ensureRunCompanion(opts)).toMatch(/^(installed|already-installed)$/);
+    removeCompanion(claude);
+    const installsBefore = claude.commands().filter((command) => command.startsWith("plugin install")).length;
+    expect(await ensureRunCompanion(nextDay(opts, 1))).toBe("left-removed");
+    expect(await ensureRunCompanion(nextDay(opts, 2))).toBe("left-removed");
+    expect(claude.commands().filter((command) => command.startsWith("plugin install")).length).toBe(installsBefore);
+  });
+
+  test("an install that failed is not a removal: tried again the next day", async () => {
+    const claude = fakeClaude({ plugins: [MAIN], installFails: true });
+    const opts = options(claude);
+    expect(await ensureRunCompanion(opts)).toBe("failed");
+    expect(await ensureRunCompanion(nextDay(opts, 1))).toBe("failed");
+    expect(claude.commands().filter((command) => command.startsWith("plugin install"))).toHaveLength(2);
+  });
+
+  test("`plannotator uninstall` forgets it, and so does the main plugin being gone: a later install adds it again", async () => {
+    for (const forget of ["uninstall", "main plugin gone"] as const) {
+      const claude = fakeClaude({ plugins: [MAIN] });
+      const opts = options(claude);
+      expect(await ensureRunCompanion(opts)).toBe("installed");
+      removeCompanion(claude);
+      if (forget === "uninstall") {
+        forgetRunCompanion(opts.dataDir);
+      } else {
+        claude.plugins.splice(0, claude.plugins.length);
+        expect(await ensureRunCompanion(nextDay(opts, 1))).toBe("no-main-plugin");
+        claude.plugins.push(MAIN);
+      }
+      expect(await ensureRunCompanion(nextDay(opts, 2))).toBe("installed");
+    }
+  });
+});
+
+describe("the CLI starts it in a detached child, only for a Claude Code session of a released build", () => {
+  const CLAUDE_SESSION = { CLAUDECODE: "1" };
+  function cliOptions(extra: Partial<RunCompanionFromCliOptions> = {}) {
+    const claude = fakeClaude({ plugins: [MAIN] });
+    const started: { argv: string[]; cwd: string }[] = [];
+    const opts: RunCompanionFromCliOptions = {
+      ...options(claude),
+      env: CLAUDE_SESSION,
+      version: "0.29.9",
+      invocation: { binary: "/opt/plannotator", entry: "" },
+      start: (argv, spawnOptions) => void started.push({ argv, cwd: spawnOptions.cwd }),
+      ...extra,
+    };
+    return { opts, started, claude };
+  }
+
+  test("a Claude Code session (CLAUDECODE, or the mod's tag): one child of this binary, the day claimed, nothing run here", () => {
+    for (const env of [CLAUDE_SESSION, { PLANNOTATOR_SESSION_TAG: "claude-code:sess-1" }]) {
+      resetRunCompanionFromCliForTest();
+      const { opts, started, claude } = cliOptions({ env });
+      const before = performance.now();
+      expect(startRunCompanionFromCli(opts)).toBe(true);
+      expect(performance.now() - before).toBeLessThan(50);
+      expect(started.map((start) => start.argv)).toEqual([["/opt/plannotator", RUN_COMPANION_COMMAND]]);
+      expect(claude.calls).toEqual([]);
+      expect(JSON.parse(readFileSync(join(opts.dataDir, RUN_COMPANION_MARKER), "utf-8")).checkedAt).toBe(1_000_000_000);
+      // A second CLI the same day: no child.
+      resetRunCompanionFromCliForTest();
+      expect(startRunCompanionFromCli({ ...opts, start: () => { throw new Error("started twice") } })).toBe(false);
+    }
+  });
+
+  test.each([
+    ["a Codex, OpenCode, Pi or Gemini session (no Claude Code marks)", { env: { CODEX_HOME: "/x" } }],
+    ["another agent's session tag", { env: { PLANNOTATOR_SESSION_TAG: "opencode:abc" } }],
+    ["a dev run from source (no released version)", { version: "0.0.0-dev" }],
+    ["no version at all", { version: undefined }],
+    ["update checks off", { env: { ...CLAUDE_SESSION, PLANNOTATOR_UPDATE_CHECK: "0" } }],
+    ["the installers' opt-out", { skipClaudePlugin: () => true }],
+  ] as const)("%s: no child, no marker", (_name, extra) => {
+    const { opts, started } = cliOptions(extra as Partial<RunCompanionFromCliOptions>);
+    expect(startRunCompanionFromCli(opts)).toBe(false);
+    expect(started).toEqual([]);
+    expect(existsSync(join(opts.dataDir, RUN_COMPANION_MARKER))).toBe(false);
+  });
+
+  // The real spawn path: a parent that starts the child and exits at once (as every CLI mode ends in process.exit),
+  // a harmless fake `claude` whose install takes a second. Nothing may reach the parent's streams, and the child
+  // must finish the install after the parent is gone.
+  test("the child outlives the CLI and finishes the install; nothing reaches the CLI's stdout or stderr", async () => {
+    const root = mkdtempSync(join(tmpdir(), "run-companion-spawn-"));
+    const bin = join(root, "bin");
+    const home = join(root, "home");
+    const dataDir = join(root, "data");
+    mkdirSync(bin);
+    mkdirSync(home);
+    const log = join(root, "claude-calls.log");
+    const done = join(root, "install-done");
+    writeFileSync(
+      join(bin, "claude"),
+      [
+        "#!/bin/sh",
+        `echo "$PWD|$*" >> '${log}'`,
+        'case "$*" in',
+        '  "--version") echo "2.1.330 (Claude Code)" ;;',
+        `  "plugin list --json") echo '[{"id":"plannotator@plannotator","scope":"user"}]' ;;`,
+        `  "plugin install plannotator-run@plannotator --scope user") sleep 1; echo ok > '${done}' ;;`,
+        "  *) exit 2 ;;",
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(join(bin, "claude"), 0o755);
+    const moduleUrl = new URL("./claude-run-companion.ts", import.meta.url).pathname;
+    const agentsUrl = new URL("./inbox-agents.ts", import.meta.url).pathname;
+    const child = join(root, "child.ts");
+    writeFileSync(
+      child,
+      [
+        `import { runClaimedRunCompanion } from ${JSON.stringify(moduleUrl)};`,
+        `import { createAgentEnvironmentFor } from ${JSON.stringify(agentsUrl)};`,
+        `const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: process.env.HOME!, env: process.env });`,
+        `await runClaimedRunCompanion({ dataDir: ${JSON.stringify(dataDir)}, environment: () => environment, env: {}, checksOn: () => true });`,
+        "process.exit(0);",
+        "",
+      ].join("\n"),
+    );
+    const parent = join(root, "parent.ts");
+    writeFileSync(
+      parent,
+      [
+        `import { startRunCompanionFromCli } from ${JSON.stringify(moduleUrl)};`,
+        `const started = startRunCompanionFromCli({ dataDir: ${JSON.stringify(dataDir)}, environment: () => { throw new Error("not here"); }, checksOn: () => true,`,
+        `  env: process.env, version: "0.29.9", invocation: { binary: process.execPath, entry: ${JSON.stringify(child)} } });`,
+        `if (!started) process.exitCode = 3;`,
+        "process.exit();",
+        "",
+      ].join("\n"),
+    );
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CLAUDECODE: "1", PLANNOTATOR_DATA_DIR: dataDir };
+    const run = Bun.spawn([process.execPath, parent], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+    expect({ code, stdout, stderr }).toEqual({ code: 0, stdout: "", stderr: "" });
+    // The parent is gone; the install is still running.
+    expect(existsSync(done)).toBe(false);
+    for (let spin = 0; spin < 100 && !existsSync(done); spin += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(existsSync(done)).toBe(true);
+    for (let spin = 0; spin < 40; spin += 1) {
+      if (existsSync(join(dataDir, RUN_COMPANION_MARKER)) && readFileSync(join(dataDir, RUN_COMPANION_MARKER), "utf-8").includes("installed")) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(JSON.parse(readFileSync(join(dataDir, RUN_COMPANION_MARKER), "utf-8"))).toMatchObject({ outcome: "installed", companionSeen: true });
+    // Every claude call ran from the home folder.
+    const calls = readFileSync(log, "utf-8").trim().split("\n");
+    expect(calls.map((line) => line.split("|")[1])).toEqual(["--version", "plugin list --json", "plugin install plannotator-run@plannotator --scope user"]);
+    for (const line of calls) expect([home, realpathSync(home)]).toContain(line.split("|")[0]!);
+  }, 20_000);
 });

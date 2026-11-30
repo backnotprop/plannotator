@@ -47,7 +47,7 @@ import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
 import { HERMES_PLUGIN_REMOVE } from "@plannotator/core/inbox-hermes";
 import { planInboxNoteRemoval } from "./inbox-agent-notes";
-import { CLAUDE_RUN_COMPANION_ID } from "./claude-run-companion";
+import { CLAUDE_RUN_COMPANION_ID, forgetRunCompanion } from "./claude-run-companion";
 import { INBOX_AGENT_LABELS, type InboxAgentId } from "@plannotator/core/inbox-types";
 import {
   applyEdits,
@@ -1319,6 +1319,9 @@ function removeInstallerData(
   // still make it. Every uninstall removes it, purge or not. config.json keys
   // that command wrote (`usageCounts`) stay with the config and are ignored.
   removePath(join(state.dataDir, "usage-counts"), request, state);
+  // The daily check's memory that it saw Claude Code's companion plugin (claude-run-companion.ts): a later install
+  // adds it again. Silent: a field in a marker, not a file the person put there.
+  if (!request.dryRun) forgetRunCompanion(state.dataDir);
   // The installers keep the Qwen Code extension's source here (Qwen reads it
   // only to install or update); the extension itself goes with `qwen
   // extensions uninstall` above.
