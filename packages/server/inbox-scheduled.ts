@@ -36,6 +36,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
+import { inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
 
 export const INBOX_SCHEDULED_OFF_TEXT =
   "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.";
@@ -85,6 +86,8 @@ export function createInboxScheduled(deps: {
     return record;
   };
   const save = (record: InboxScheduledThread, patch: Partial<InboxScheduledThread>): InboxScheduledThread => store.putScheduledThread({ ...record, ...patch, updated_at: iso() });
+  /** Whether the routine is still what the person approved (`approved_sha256`): what a cloud agent may run. */
+  const asApproved = (record: InboxScheduledThread) => record.approved_sha256 !== undefined && record.approved_sha256 === inboxScheduledContentSha(record);
   /** Its thread, while it is there: one that is gone counts as none, and the next line starts a new one. */
   const threadOf = (record: InboxScheduledThread): string | null => (record.thread_id && store.message(record.thread_id) ? record.thread_id : null);
 
@@ -157,7 +160,7 @@ export function createInboxScheduled(deps: {
     return null;
   };
 
-  const rowOf = ({ create_key: _key, ...record }: InboxScheduledThread): InboxScheduledRow => {
+  const rowOf = ({ create_key: _key, approved_sha256: _approved, ...record }: InboxScheduledThread): InboxScheduledRow => {
     const last = lastDividerOf(record);
     const lastRun = last ? summaryOf(last) : null;
     const running = lastRun?.outcome === "running";
@@ -371,8 +374,10 @@ export function createInboxScheduled(deps: {
       };
       const record = live();
       let attachments: InboxAttachment[] = [];
+      const filesRead = inboxScheduledFilesRead(record, asApproved(record), () => store.scheduledChangeLines(record.id));
+      if (!filesRead) log(`Inbox scheduled ${id}: its files were left out (a cloud agent named them, and the person has not turned it on since)`);
       try {
-        attachments = record.attachments.length > 0 ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root) : [];
+        attachments = record.attachments.length > 0 && filesRead ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root) : [];
       } catch (error) {
         log(`Inbox scheduled ${id}: an attachment was left out (${error instanceof InboxError ? error.code : "error"})`);
       }
@@ -509,9 +514,10 @@ export function createInboxScheduled(deps: {
       const fields = await fieldsOf(input, true);
       const schedule = scheduleOf(input.schedule);
       checked?.();
-      const on = (by.kind === "person" && input.enabled === true) || (by.kind === "agent" && asked);
+      // A cloud agent's, even one the person asked for, is off until the person turns it on.
+      const on = (by.kind === "person" && input.enabled === true) || (by.kind === "agent" && asked && !by.cloud);
       const at = iso();
-      const record = store.putScheduledThread({
+      const made: InboxScheduledThread = {
         id: inboxId("sch"),
         name: fields.name!,
         enabled: on,
@@ -531,7 +537,9 @@ export function createInboxScheduled(deps: {
         handled_through: on ? at : null,
         created_at: at,
         updated_at: at,
-      });
+      };
+      // The person's own, made on: what they approved.
+      const record = store.putScheduledThread(on && by.kind === "person" ? { ...made, approved_sha256: inboxScheduledContentSha(made) } : made);
       const told = await tell(by, record, on ? `Made the routine ${linkOf(record)}. It is on, as you asked with /create-routine.` : `Made the routine ${linkOf(record)}. It is off until you turn it on.`, { op: "create" });
       return { record: found(record.id), told };
     },
@@ -547,7 +555,10 @@ export function createInboxScheduled(deps: {
       if (changed.length === 0) return { record: before, changed: false, told: null };
       // An agent that changes where it works or which agent runs it hands the switch back to the person; a cloud agent's change of anything does.
       const moved = by.kind === "agent" && (changed.includes("folder") || changed.includes("agent") || by.cloud === true);
-      const patch: Partial<InboxScheduledThread> = { ...fields, ...(moved ? { enabled: false, approved_at: null } : {}) };
+      const patch: Partial<InboxScheduledThread> = { ...fields, ...(moved ? { enabled: false, approved_at: null, approved_sha256: undefined } : {}) };
+      // The person's change of a routine that was as they approved it is approved too; anyone else's leaves the stamp
+      // behind, so a cloud agent no longer runs it until the person turns it on again.
+      if (by.kind === "person" && asApproved(before)) patch.approved_sha256 = inboxScheduledContentSha({ ...before, ...patch });
       // A new schedule counts from now: nothing it would have run before is caught up.
       if (changed.includes("schedule") && before.enabled) patch.handled_through = iso();
       if (changed.includes("schedule")) patch.done_at = undefined;
@@ -566,9 +577,11 @@ export function createInboxScheduled(deps: {
       if (on && by.kind === "agent" && !before.approved_at) {
         throw new InboxError("routine_not_approved", `The person turns ${before.name} on the first time, in the Inbox. Nothing was changed.`);
       }
+      // A cloud agent turns one off, never on.
+      if (on && by.kind === "agent" && by.cloud) throw new InboxError("routine_not_approved", `${before.name} is off until the person turns it on in Routines in the Inbox. Nothing was changed.`);
       if (before.enabled === on) return { record: before, changed: false, told: null };
       const at = iso();
-      const record = save(before, on ? { enabled: true, handled_through: at, ...(by.kind === "person" ? { approved_at: at } : {}) } : { enabled: false });
+      const record = save(before, on ? { enabled: true, handled_through: at, ...(by.kind === "person" ? { approved_at: at, approved_sha256: inboxScheduledContentSha(before) } : {}) } : { enabled: false });
       const told = await tell(by, record, `Turned the routine ${linkOf(record)} ${on ? "on" : "off"}.`, { op: on ? "on" : "off" });
       return { record, changed: true, told };
     },
@@ -578,6 +591,8 @@ export function createInboxScheduled(deps: {
       const record = found(id);
       if (by.kind === "agent" && !record.approved_at) throw new InboxError("routine_not_approved", `The person turns ${record.name} on the first time, in the Inbox. Nothing was run.`);
       if (by.kind === "agent" && by.cloud && !record.enabled) throw new InboxError("routine_not_approved", `${record.name} is off until the person turns it on in Routines in the Inbox. Nothing was run.`);
+      // A cloud agent runs only what the person approved, as they approved it.
+      if (by.kind === "agent" && by.cloud && !asApproved(record)) throw new InboxError("routine_not_approved", `${record.name} changed since the person turned it on: it runs for you once they turn it on again in Routines in the Inbox. Nothing was run.`);
       if (runningOf(record)) throw new InboxError("routine_running", `${record.name} is running now.`);
       if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
       const message = await startRun(id, { due_at: iso(), late: false, missed_before: 0, by: by.kind });

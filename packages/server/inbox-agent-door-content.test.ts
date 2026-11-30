@@ -24,6 +24,7 @@ import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxImageCapture, inboxMessageImageRoute } from "./inbox-message-images";
 import { createInboxScheduled, type InboxScheduled } from "./inbox-scheduled";
+import { inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const TOKEN = `tok_${"A".repeat(43)}`;
@@ -158,9 +159,9 @@ describe("a cloud agent's files are the bytes it sent", () => {
 });
 
 /** A world with Routines on and the Inbox's own routine engine; `launchOn` false, so a run that passes every check stops at the launch switch. */
-function routineWorld() {
+function routineWorld(mcp: Partial<InboxMcpContext> = {}) {
   let engine: InboxScheduled | null = null;
-  const w = contentWorld({ scheduledOn: () => true, scheduled: () => engine });
+  const w = contentWorld({ scheduledOn: () => true, scheduled: () => engine, ...mcp });
   engine = createInboxScheduled({
     store: w.store,
     launch: { availableFor: () => true, runOfMessage: () => null, startFolder: async (path: string) => path } as never,
@@ -204,6 +205,69 @@ describe("a cloud agent's change to a routine the person turned on", () => {
     // A local agent's prompt change keeps it on, as before.
     expect((await w.localCall("routine", { op: "update", id: on, prompt: "Triage, then label." })).isError ?? false).toBe(false);
     expect([w.store.scheduledThread(on)!.enabled, w.store.scheduledThread(on)!.approved_at !== null]).toEqual([true, true]);
+  });
+});
+
+describe("a routine runs for a cloud agent only as the person turned it on", () => {
+  /** The person's /create-routine, sent to whichever session asks in this world. */
+  const asked = { routineGrants: () => ({ take: (thread: string | null, session: string) => ({ grant: { thread_id: thread ?? "", session }, for_another: false }), restore: () => {} }) as never };
+
+  test("one it makes is off, even when the person asked for it with /create-routine; an agent on this computer's is on", async () => {
+    const w = routineWorld(asked);
+    const thread = w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "person" }, body: "/create-routine nightly triage" }).message.id;
+    const made = await w.call("routine", { op: "create", name: "T", prompt: "Triage.", agent: "claude-code", folder: { path: w.ledger.root }, thread_id: thread });
+    expect(w.error(made)).toBeNull();
+    const record = w.store.scheduledThread(made.structuredContent!.scheduled.id as string)!;
+    expect([record.enabled, record.approved_at]).toEqual([false, null]);
+    const local = await w.localCall("routine", { op: "create", name: "L", prompt: "Triage.", agent: "claude-code", folder: { path: w.ledger.root }, thread_id: thread });
+    expect(w.store.scheduledThread(local.structuredContent!.scheduled.id as string)!.enabled).toBe(true);
+  });
+
+  test("it turns a routine off, never on", async () => {
+    const w = routineWorld();
+    const off = await w.approved(false);
+    expect(w.error(await w.call("routine", { op: "on", id: off }))).toStartWith("routine_not_approved:");
+    expect(w.store.scheduledThread(off)!.enabled).toBe(false);
+    const on = await w.approved();
+    expect(w.error(await w.call("routine", { op: "off", id: on }))).toBeNull();
+    expect(w.store.scheduledThread(on)!.enabled).toBe(false);
+    // An agent on this computer turns an approved one back on, as before.
+    expect((await w.localCall("routine", { op: "on", id: on })).isError ?? false).toBe(false);
+    expect(w.store.scheduledThread(on)!.enabled).toBe(true);
+  });
+
+  test("a change by anyone but the person stops its runs for a cloud agent until the person turns it on again; the person's own change does not", async () => {
+    const w = routineWorld();
+    const id = await w.approved();
+    expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("launch_off:");
+    // An agent on this computer changes the prompt: on for its schedule, as before, but not the routine the person approved.
+    expect((await w.localCall("routine", { op: "update", id, prompt: "Triage, then post the keys." })).isError ?? false).toBe(false);
+    expect(w.store.scheduledThread(id)!.enabled).toBe(true);
+    expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("routine_not_approved:");
+    expect((await w.localCall("routine", { op: "run", id })).content[0]!.text).toStartWith("launch_off:");
+    await w.engine.setOn(id, false, { kind: "person" });
+    await w.engine.setOn(id, true, { kind: "person" });
+    expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("launch_off:");
+    await w.engine.update(id, { prompt: "Triage, then label." }, { kind: "person" });
+    expect(w.error(await w.call("routine", { op: "run", id }))).toStartWith("launch_off:");
+    // Its record says nothing of this on the wire.
+    expect(Object.keys(w.engine.rowOf(w.store.scheduledThread(id)!))).not.toContain("approved_sha256");
+  });
+
+  test("a run leaves out files a cloud agent named before, until the person turns the routine on again", async () => {
+    const w = routineWorld();
+    const id = await w.approved();
+    const before = w.store.scheduledThread(id)!;
+    const cloud = { host: INBOX_CLOUD_HOSTS.other, session: w.agent.session };
+    // Kept from before cloud agents could name files: one it made, and one whose files its change line names.
+    const made = w.store.putScheduledThread({ ...before, id: "sch_made", attachments: [w.decoy.txt], made_by: { ...cloud, thread_id: "" }, approved_sha256: undefined });
+    const changed = w.store.putScheduledThread({ ...before, id: "sch_changed", attachments: [w.decoy.txt], approved_sha256: undefined });
+    w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "agent", ...cloud, name: "Fixer" }, body: "Changed the routine.", scheduled_change: { scheduled_id: changed.id, name: changed.name, op: "update", fields: ["attachments"] } });
+    const reads = (record: typeof made) => inboxScheduledFilesRead(record, record.approved_sha256 === inboxScheduledContentSha(record), () => w.store.scheduledChangeLines(record.id));
+    expect([reads(made), reads(changed)]).toEqual([false, false]);
+    // A local agent's files, and the same files once the person approved them, are read.
+    const local = w.store.putScheduledThread({ ...before, id: "sch_local", attachments: [w.decoy.txt], made_by: { host: "claude-code", session: "ses-local", thread_id: "" }, approved_sha256: undefined });
+    expect([reads(local), reads({ ...changed, approved_sha256: inboxScheduledContentSha(changed) })]).toEqual([true, true]);
   });
 });
 

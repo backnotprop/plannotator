@@ -47,6 +47,12 @@ export interface InboxScheduledThread {
   /** The agent session that made it, and the thread it asked from. */
   made_by?: { host: string; session: string; thread_id: string };
   /**
+   * What the person approved: the SHA-256 of its prompt, files, folder, agent, model, effort and schedule when they last
+   * turned it on (or changed it while it was as they approved it). A cloud agent runs it only while it still matches.
+   * Never on the wire.
+   */
+  approved_sha256?: string;
+  /**
    * Where the clock counts from (ISO): set when it is turned on or its schedule changes. A run or skip line the clock
    * writes counts too (its `due_at`), so this record is not written again at every due time.
    */
