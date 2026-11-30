@@ -86,6 +86,7 @@ packages/ui/components/Viewer.askAISelectionLine.test.tsx
 packages/ui/components/Viewer.codeDocumentRepeatedLine.test.tsx
 packages/ui/components/Viewer.textComments.test.tsx
 packages/ui/components/ImageLightbox.test.tsx
+packages/ui/components/ImageLightbox.single.test.tsx
 packages/ui/components/ImageZoomStage.wheelHint.test.tsx
 packages/ui/components/ImageZoomStage.clear.test.tsx
 packages/ui/components/Viewer.imageRegions.test.tsx
