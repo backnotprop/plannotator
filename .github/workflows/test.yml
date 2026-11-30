@@ -525,7 +525,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude-code: ['2.1.287', '2.1.325', '2.1.327', '2.1.330']
+        # EXPERIMENT (two plugins): 2.1.326-2.1.328 (both hooks may hear tool.run) and 2.1.329 (the first whose
+        # tool.* glob no longer does) added.
+        claude-code: ['2.1.287', '2.1.325', '2.1.326', '2.1.327', '2.1.328', '2.1.329', '2.1.330']
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -543,6 +545,7 @@ jobs:
         env:
           DISABLE_AUTOUPDATER: "1"
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          ENGINE_EXCERPTS: "1"
         run: |
           export HOME="$(mktemp -d)"
           export CLAUDE_CONFIG_DIR="$(mktemp -d)"

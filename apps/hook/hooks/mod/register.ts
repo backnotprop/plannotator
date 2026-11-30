@@ -1198,6 +1198,10 @@ function toolArgsOf(e: Record<string, unknown>): Record<string, unknown> {
 async function answerModTool($: Engine, e: any): Promise<{ result: string } | { deny: string }> {
   const instance = await currentMod($)
   if (!instance) return { deny: 'Plannotator is not available in this session; run the plannotator CLI instead.' }
+  return answerModToolWith(instance, e)
+}
+
+async function answerModToolWith(instance: PlannotatorMod, e: any): Promise<{ result: string } | { deny: string }> {
   // `last` reads the main session's transcript, so from a subagent it
   // would annotate a message the subagent never wrote.
   if (e.agentId && e.action === 'last') {
@@ -1218,7 +1222,89 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
   return true
 }
 
+/**
+ * EXPERIMENT (two plugins). The key the companion plugin `plannotator-run`
+ * (apps/hook-run) reads on `globalThis` to reach this module's live state.
+ * Its one hook is `tool.run` by name, which Claude Code before 2.1.326
+ * refuses; there only that small plugin is refused and this module loads.
+ */
+export const RUN_BRIDGE_KEY = Symbol.for('plannotator.mod.runBridge')
+
+/**
+ * What the companion's `tool.run` hook calls: the call opened as this module's
+ * own run hook would, with the session's instance, or `undefined` to pass it on
+ * (the mod off, no instance for that session, or not a call the mod serves).
+ */
+async function openForCompanion(e: any, sessionId: string): Promise<object | undefined> {
+  const instance = allowed && mod && !mod.isDisposed && String(mod.session.sessionId) === sessionId ? mod : null
+  if (!instance) return undefined
+  if (typeof e.tool_use_id === 'string' && e.tool_use_id) instance.onToolRan(e.tool_use_id)
+  return openAtRunOnce(e, async () => {
+    if (toolName && e.tool === toolName) return answerAtRun(await answerModToolWith(instance, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const input = shellTakeOver(e.command, !!e.agentId)
+      if (!input) return undefined
+      return answerAtRun(await answerShellCall(instance, input))
+    }
+    return undefined
+  })
+}
+
+/**
+ * EXPERIMENT: what this module's own `tool.*` hook opens at `tool.run`
+ * (2.1.326-2.1.328), through the same once-only gate as the companion.
+ */
+async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined> {
+  return openAtRunOnce(e, async () => {
+    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
+    if (allowed?.reviews && e.tool === SHELL_TOOL) {
+      const input = shellTakeOver(e.command, !!e.agentId)
+      if (!input) return undefined
+      const instance = await currentMod($)
+      if (!instance) return undefined
+      return answerAtRun(await answerShellCall(instance, input))
+    }
+    return undefined
+  })
+}
+
+/**
+ * Calls already taken at `tool.run`, by `tool_use_id` (or by the event object
+ * when it has none): the first taker's answer. Where both this module's
+ * `tool.*` hook and the companion's `tool.run` hook hear one call
+ * (2.1.326-2.1.328), the second finds it taken and returns the first's answer
+ * without launching anything: opened once by construction, whatever the order.
+ * The check and the mark happen with no await between them (one thread).
+ */
+const takenAtRun = new Map<string, { at: number; answer: Promise<object | undefined> }>()
+const takenAtRunByEvent = new WeakMap<object, Promise<object | undefined>>()
+const TAKEN_AT_RUN_KEEP_MS = 10 * 60_000
+
+function openAtRunOnce(e: any, open: () => Promise<object | undefined>): Promise<object | undefined> {
+  const id = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
+  if (!id) {
+    const known = e && typeof e === 'object' ? takenAtRunByEvent.get(e) : undefined
+    if (known) return known
+    const answer = open()
+    if (e && typeof e === 'object') takenAtRunByEvent.set(e, answer)
+    return answer
+  }
+  const now = Date.now()
+  const known = takenAtRun.get(id)
+  if (known && now - known.at < TAKEN_AT_RUN_KEEP_MS) return known.answer
+  const answer = open()
+  takenAtRun.set(id, { at: now, answer })
+  if (takenAtRun.size > 500) for (const [key, entry] of takenAtRun) if (now - entry.at >= TAKEN_AT_RUN_KEEP_MS || takenAtRun.size > 500) takenAtRun.delete(key)
+  return answer
+}
+
+/** Puts the bridge on `globalThis`; the newest load (a reload) wins. */
+function installRunBridge(): void {
+  ;(globalThis as Record<symbol, unknown>)[RUN_BRIDGE_KEY] = { v: 1, open: openForCompanion }
+}
+
 export function register(on: On) {
+  installRunBridge()
   on('session.start', async ($: Engine, e: any, next: Next) => {
     const result = await next(e)
     if (allowed) return result
@@ -1463,29 +1549,18 @@ export function register(on: On) {
   // our words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
   // tool.run.
   //
-  // Registered by name, the only way that hears `tool.run` on every engine
-  // that has it: from 2.1.329 the engine no longer raises it for `tool.*`,
-  // `*` or a negation (#3915). The one hook on the event, so a call is opened
-  // here once. An engine before 2.1.326 has no `tool.run` and refuses this
-  // whole module for naming it. The `/plannotator-*` skills are installed
-  // outside the plugin and stay; the plugin's classic ExitPlanMode hook should
-  // stay too (same hooks.json; not tested on those engines). So the mod needs
-  // Claude Code 2.1.326 or later (claude-code-mod.md, "Version skew").
-  // A string and a function literal: the engine reads the source and takes
-  // nothing else in on(); `$` goes only to functions declared at the top of
-  // this file.
-  on('tool.run', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
+  // EXPERIMENT (two plugins): registered through `tool.*` as in v0.29.8, so
+  // an engine before 2.1.326 (no `tool.run` event) loads this module. It hears
+  // `tool.run` on 2.1.326-2.1.328; from 2.1.329 no glob does (#3915), and the
+  // companion plugin `plannotator-run` (apps/hook-run), whose one hook is
+  // `tool.run` by name, reaches the same opening through RUN_BRIDGE_KEY. Where
+  // both hear a call, the first to answer ends the chain, so it opens once.
+  on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
+    if (next?.event !== RUN_EVENT) return next(e)
     // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
     if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
-    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-    if (allowed?.reviews && e.tool === SHELL_TOOL) {
-      const input = shellTakeOver(e.command, !!e.agentId)
-      if (!input) return next(e)
-      const instance = await currentMod($)
-      if (!instance) return next(e)
-      return answerAtRun(await answerShellCall(instance, input))
-    }
-    return next(e)
+    const answer = await openFromOwnRunHook($, e)
+    return answer === undefined ? next(e) : answer
   })
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends

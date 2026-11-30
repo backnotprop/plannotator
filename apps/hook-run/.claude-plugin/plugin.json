@@ -1,0 +1,9 @@
+{
+  "name": "plannotator-run",
+  "description": "EXPERIMENT: the Plannotator mod's tool.run hook, in a plugin of its own so the main plugin loads on Claude Code before 2.1.326.",
+  "version": "0.29.8",
+  "author": {
+    "name": "backnotprop"
+  },
+  "repository": "https://github.com/backnotprop/plannotator"
+}

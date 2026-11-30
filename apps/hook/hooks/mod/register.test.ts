@@ -66,8 +66,8 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // No glob at all: the tool.run hook (early-run.ts) is registered by name.
-    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || event.endsWith('*'))).toEqual([])
+    // EXPERIMENT (two plugins): one glob, the run hook's `tool.*` on RUN_MATCHER (as in v0.29.8); none on classic.*.
+    expect(hooks.filter((hook) => hook.event === '*' || hook.event.startsWith('!') || hook.event.endsWith('*'))).toEqual([{ event: 'tool.*', matcher: RUN_MATCHER }])
   })
 })
 
@@ -77,19 +77,13 @@ describe('classic.PermissionRequest registration', () => {
 // also reads the module's source and refuses it unless on()'s event is a
 // string literal (a constant like RUN_EVENT made 2.1.330 refuse the module).
 describe('tool.run registration', () => {
-  test('one hook, by name, matched on Bash and the mod\'s own tool', () => {
-    const hooks = registrations().filter((hook) => hook.event === 'tool.run')
-
-    expect(hooks).toHaveLength(1)
-    expect(hooks[0].matcher).toEqual(RUN_MATCHER)
+  // EXPERIMENT (two plugins): the mod names no tool.run, so Claude Code 2.1.287-2.1.325 load it; the companion
+  // plugin (apps/hook-run) holds the one by-name hook, as a string literal.
+  test('the mod: no tool.run hook; the companion: one, by name', async () => {
+    expect(registrations().filter((hook) => hook.event === 'tool.run')).toHaveLength(0)
     expect(RUN_EVENT).toBe('tool.run')
-  })
-
-  test('the source names the event as a string literal, as the engine requires', async () => {
-    const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
-
-    expect(source.match(/\bon\(\s*'tool\.run'\s*,\s*RUN_MATCHER\s*,\s*async \(\$/g)).toHaveLength(1)
-    expect(source).not.toMatch(/\bon\(\s*RUN_EVENT\b/)
+    const source = await Bun.file(new URL('../../../hook-run/hooks/register.ts', import.meta.url)).text()
+    expect(source.match(/\bon\(\s*'tool\.run'\s*,/g)).toHaveLength(1)
   })
 })
 

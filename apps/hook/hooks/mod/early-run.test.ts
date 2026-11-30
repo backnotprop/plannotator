@@ -20,9 +20,21 @@
  * (scripts/test-claude-code-mod.sh) holds that, as nothing here can.
  */
 import { describe, expect, test } from 'bun:test'
-import { HELD_AT_RUN_TEXT, isServedAtRun } from './early-run'
+import { HELD_AT_RUN_TEXT, isServedAtRun, RUN_MATCHER } from './early-run'
+import { register as registerCompanion } from '../../../hook-run/hooks/register'
 
 type Hook = ($: unknown, e: unknown, next: unknown) => unknown
+
+/** EXPERIMENT: the companion plugin's hooks (apps/hook-run), as an engine registers them. */
+function companionHooks() {
+  const held = new Map<string, Hook>()
+  const matchers = new Map<string, unknown>()
+  registerCompanion(((event: string, ...args: unknown[]) => {
+    held.set(event, args.at(-1) as Hook)
+    if (args.length > 1) matchers.set(event, args[0])
+  }) as any)
+  return { hook: (event: string) => held.get(event), events: [...held.keys()], matchers }
+}
 
 /** The guard's words, as `$.process.run` rejects with them for this plugin. */
 const REFUSAL = 'plannotator: $.process.run: this repeats a Bash call that is not allowed; serve an allowed call at tool.run'
@@ -52,7 +64,9 @@ async function freshHooks(name: string) {
  * what is beneath: for the mod's own tool, the plugin tools' "no hook answered this call" (#3915).
  */
 function atRun(hook: (event: string) => Hook | undefined): Hook {
-  return hook('tool.run') ?? ((_$, e, next) => (next as (e: unknown) => unknown)(e))
+  // EXPERIMENT: the mod hooks `tool.*`, which 2.1.329+ never raises for tool.run; the companion's by-name hook is
+  // what hears it there, and opens through the mod's bridge.
+  return hook('tool.run') ?? companionHooks().hook('tool.run') ?? ((_$, e, next) => (next as (e: unknown) => unknown)(e))
 }
 
 async function settle() {
@@ -261,13 +275,58 @@ describe('where no guard refuses: as before', () => {
   })
 })
 
-describe('registration', () => {
-  test('tool.run is hooked by its name (2.1.329+ raises it for no `tool.*` hook), matched on Bash and the mod\'s tool alone', async () => {
-    const { events, matchers } = await freshHooks('registration')
+// EXPERIMENT (two plugins). On 2.1.326-2.1.328 both the mod's `tool.*` hook and the companion's `tool.run` hook can
+// hear one call. A review opened twice is the failure that must never happen: whichever hears it first takes it,
+// and the other, in either order and even when both are handed the call, launches nothing and answers the same.
+describe('two hearers at tool.run open a call once', () => {
+  const runNext = (reached: unknown[]) => Object.assign(async (e: unknown) => {
+    reached.push(e)
+    return { deny: 'no hook answered this call' }
+  }, { event: 'tool.run' })
 
-    expect(events).toContain('tool.run')
-    // No glob: it would put the mod in every tool.* event's chain, which a guard reports skipped.
-    expect(events.filter((event) => event.endsWith('*'))).toEqual([])
+  for (const order of ['mod first', 'companion first'] as const) {
+    for (const [name, call] of [['the tool', TOOL_CALL], ['a taken-over Bash command', BASH_CALL]] as const) {
+      test(`${name}, ${order}: one launch, the same answer from both`, async () => {
+        const setup = await started(`twice-${order}-${name}`, true)
+        const modRun = setup.hook('tool.*')
+        const companionRun = companionHooks().hook('tool.run')!
+        const reached: unknown[] = []
+        const first = order === 'mod first' ? modRun : companionRun
+        const second = order === 'mod first' ? companionRun : modRun
+
+        const [a, b] = await Promise.all([first(setup.world.$, call, runNext(reached)), second(setup.world.$, call, runNext(reached))])
+        const again = await second(setup.world.$, call, runNext(reached))
+
+        expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+        expect(b).toEqual(a)
+        expect(again).toEqual(a)
+        expect(reached).toEqual([])
+        expect(JSON.stringify(a)).toContain('Opened notes.md in Plannotator')
+      })
+    }
+  }
+
+  test('a different call (another tool_use_id) still opens', async () => {
+    const setup = await started('twice-different', true)
+    const companionRun = companionHooks().hook('tool.run')!
+    await setup.hook('tool.*')(setup.world.$, TOOL_CALL, runNext([]))
+    await companionRun(setup.world.$, { ...TOOL_CALL, tool_use_id: 'toolu_other', target: 'other.md' }, runNext([]))
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate'], ['plannotator', 'annotate', 'other.md', '--gate']])
+  })
+})
+
+describe('registration', () => {
+  test('EXPERIMENT: the mod names no tool.run (old engines load it) and hooks tool.* on RUN_MATCHER; the companion hooks tool.run by name on the same tools', async () => {
+    const { events, matchers: modMatchers } = await freshHooks('registration')
+    expect(events).not.toContain('tool.run')
+    expect(events.filter((event) => event.endsWith('*'))).toEqual(['tool.*'])
+    expect(modMatchers.get('tool.*')).toEqual(RUN_MATCHER)
+    const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
+    expect(source).not.toMatch(/['"]tool\.run['"]\s*,/)
+
+    const companion = companionHooks()
+    expect(companion.events).toEqual(['tool.run'])
+    const matchers = companion.matchers
     // Matched like the engine matches: a name, or a pattern, in the `tool` list.
     const list = (matchers.get('tool.run') as { tool: (string | RegExp)[] }).tool
     const hears = (name: string) => list.some((entry) => (typeof entry === 'string' ? entry === name : entry.test(name)))
