@@ -170,6 +170,7 @@ packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
 packages/inbox/leakedSubject.test.tsx
 packages/inbox/connectPromptRow.test.tsx
+packages/inbox/agentsPagePill.test.tsx
 packages/inbox/boardPage.test.tsx
 packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
