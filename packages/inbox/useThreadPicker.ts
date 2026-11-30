@@ -56,8 +56,8 @@ export function useThreadPicker(options: {
   fieldRef: React.RefObject<HTMLTextAreaElement | null>;
   /** The thread the reply answers; absent: the field takes no thread mentions and nothing here runs. */
   replyThread: string | undefined;
-  /** Put the mention in place of `[from, to)` (the typed `[[query`). */
-  replace: (ref: MentionRef, from: number, to: number) => void;
+  /** Put the mention in place of `[from, to)`, which must still hold `typed` (the `[[query` the picks were made for). */
+  replace: (ref: MentionRef, from: number, to: number, typed: string) => void;
   /** The mentions standing in the words (the reply's own, `useReplyMentions`): the trigger's rules and the picks read them. */
   mentions: readonly InboxReplyMention[];
 }) {
@@ -146,7 +146,7 @@ export function useThreadPicker(options: {
       if (picked.thread.archived) noteMentionRefs([ref]);
       setActiveId(null);
       setDismissedStart(trigger.start);
-      replace(ref, trigger.start, trigger.start + 2 + trigger.query.length);
+      replace(ref, trigger.start, trigger.start + 2 + trigger.query.length, `[[${trigger.query}`);
       readCaret();
     },
     [picks, readCaret, replace, rows.byId, trigger],

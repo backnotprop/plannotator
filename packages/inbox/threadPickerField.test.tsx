@@ -286,6 +286,33 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
   });
 
+  test('a pick made for words that have changed since (not yet through React) writes nothing', async () => {
+    draw();
+    await type('Same as [[rate');
+    key('ArrowDown');
+    // The field moves on before React hears it: `[[rate` became `[[rent`.
+    act(() => void Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Same as [[rent'));
+    key('Enter');
+    // Nothing written over the newer words (React may write its own words back afterwards; no title, no chip).
+    expect(field().value).not.toContain('Rate limit');
+    expect(words).not.toContain('Rate limit');
+    expect(tokens()).toEqual([]);
+  });
+
+  test("in a floating draft the list is drawn inside the draft's own layer, which a phone raises over the page", async () => {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    const layer = document.createElement('div');
+    layer.className = 'ib-rf-layer ib-rf-over';
+    host.appendChild(layer);
+    root = createRoot(layer);
+    act(() => root!.render(<Box floating />));
+    await type('Same as [[rate');
+    expect(list()).not.toBeNull();
+    expect(list()!.closest('.ib-rf-layer')).toBe(layer);
+  });
+
   test('Escape closes the list and keeps the words; it opens on no digit, no space and never inside a word', async () => {
     draw();
     await type('see [[rate');

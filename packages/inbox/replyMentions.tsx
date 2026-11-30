@@ -249,13 +249,13 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
    * the same edit, so one ⌘Z takes the pick back to the typed `[[query`.
    */
   const putIn = useCallback(
-    (refs: readonly MentionRef[], where: number | null, over?: { from: number; to: number }) => {
+    (refs: readonly MentionRef[], where: number | null, over?: { from: number; to: number; typed: string }) => {
       const field = fieldRef.current;
       if (!field || field.readOnly || field.disabled) return false;
       const now = field.value;
       // The `[[query` is read from the words the picker saw; when the field has moved on since (dictation, an edit not
       // yet through React), it is no longer at `[from, to)`, and nothing is written.
-      if (over && !now.slice(over.from, over.to).startsWith('[[')) return false;
+      if (over && now.slice(over.from, over.to) !== over.typed) return false;
       const there = new Set(mentionsFor(threadId, now).map((m) => m.thread_id));
       const seen = new Set<string>();
       const fresh = refs.filter((ref) => ref.id !== threadId && !there.has(ref.id) && !seen.has(ref.id) && seen.add(ref.id));
@@ -294,9 +294,9 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
 
   /** The `[[` picker's pick (useThreadPicker.ts): the mention typed over the `[[query` (`[from, to)`), in one edit. */
   const replaceWithMention = useCallback(
-    (ref: MentionRef, from: number, to: number) => {
+    (ref: MentionRef, from: number, to: number, typed: string) => {
       if (off) return;
-      putIn([ref], from, { from, to });
+      putIn([ref], from, { from, to, typed });
     },
     [fieldRef, off, putIn],
   );

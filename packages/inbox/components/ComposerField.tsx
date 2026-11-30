@@ -429,7 +429,9 @@ export function InboxComposerField({
  * edge (only the last row's bottom showed) and hidden behind the header.
  */
 export function skillMenuHost(field: HTMLElement): HTMLElement {
-  return field.closest<HTMLElement>('dialog[open]') ?? field.closest<HTMLElement>('.pn-inbox') ?? field.ownerDocument.body;
+  // A floating draft's field: its own layer, which a phone raises over the page while the draft is open
+  // (floaters.css `.ib-rf-over`, z 85), so a list drawn at the root (z 60) would open behind it.
+  return field.closest<HTMLElement>('dialog[open]') ?? field.closest<HTMLElement>('.ib-rf-layer') ?? field.closest<HTMLElement>('.pn-inbox') ?? field.ownerDocument.body;
 }
 
 /** The space the list keeps from the field above it (inbox.css once set it with a margin: 8 px, 10 on a phone); the menu's own gap is 6. */

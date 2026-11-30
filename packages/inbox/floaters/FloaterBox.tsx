@@ -14,7 +14,7 @@
  * hands over to the thread ("Open to send"), whose Send knows how to carry them.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { InboxDraftFile, InboxMessageWire, InboxReplyDraftRow, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxDraftFile, InboxMessageWire, InboxReplyDraftRow, InboxReplyMention, InboxThread } from '@plannotator/core/inbox-types';
 import type { ReplyDraftFileRef } from '@plannotator/core/inbox-reply-draft';
 import { ChatFrame, type ChatWindowStore } from '@plannotator/ui/components/chat';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
@@ -30,7 +30,7 @@ import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { landInReplyDraft, replySendStarts, useReplyDraft, type ReplyBoxTook } from '../replyDraft';
 import { lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
 import { tookOverReply, wordsMessage } from '../sendTargets';
-import { replyWordsWithMentions, useFloatingReplyWords } from '../threadMentions';
+import { mentionsFor, replyWordsWithMentions, useFloatingReplyWords } from '../threadMentions';
 import { inboxThreadShortcuts } from '../shortcuts';
 import { useShortcutAria } from '../shortcuts/hint';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -74,7 +74,7 @@ export interface FloaterBoxProps {
   /** `held`: the words of a reply held for a linked machine that is away ("Waiting for …"), else null. */
   onSent: (agent: string, held: string | null) => void;
   /** Discarded; the words and files, for Undo. */
-  onDiscarded: (words: string, files: readonly ReplyDraftFileRef[]) => void;
+  onDiscarded: (words: string, files: readonly ReplyDraftFileRef[], mentions: readonly InboxReplyMention[]) => void;
   /** Sent or discarded in another window. */
   onGone: () => void;
 }
@@ -291,13 +291,16 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       const skills = await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter);
       const feedback = withSkillsBlock('', skills);
       const uploads = files.draftFiles().map((file) => file.upload_id);
-      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words are a new reply.
-      const content = `${words}\u0000${uploads.join(',')}`;
+      // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
+      // Written from the words as they stand (a mention's place counts from their start), then trimmed.
+      const sent = replyWordsWithMentions(threadId, textRef.current).trim();
+      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words, or a mention of
+      // another thread under the same title, are a new reply.
+      const content = `${sent}\u0000${uploads.join(',')}`;
       if (sendKey.current?.content !== content) sendKey.current = { key: crypto.randomUUID(), content };
       const answer = await inboxApi.reply(target.id, {
         idempotency_key: sendKey.current.key,
-        // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
-        words: replyWordsWithMentions(threadId, words),
+        words: sent,
         questions: [],
         ...(feedback ? { feedback } : {}),
         ...(uploads.length > 0 ? { uploads } : {}),
@@ -327,11 +330,13 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
     if (sending || discarded.current) return;
     const words = textRef.current;
     const kept: ReplyDraftFileRef[] = files.draftFiles(words).map((file) => (file.pasted ? { upload_id: file.upload_id, pasted: file.pasted } : { upload_id: file.upload_id }));
+    // Read before the discard clears them: Undo brings the thread mentions back with the words.
+    const mentions = mentionsFor(threadId, words);
     discarded.current = true;
     draft.discard();
     // Uploads still in flight stop here; none is handed to the draft as the window goes.
     files.reset();
-    onDiscarded(words, kept);
+    onDiscarded(words, kept, mentions);
   };
 
   const drop = useFileDrop((list) => files.add(list));
