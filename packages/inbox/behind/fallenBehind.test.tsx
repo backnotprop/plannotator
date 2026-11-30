@@ -40,6 +40,7 @@ let opened: string[] = [];
 /** "Nudge on its own" on the stand-in server, and whether its save sticks. */
 let auto = false;
 let autoSaves = true;
+let autoLost = false;
 const answerOf = (): BehindAnswer => ({
   count: rows.filter((r) => (auto ? r.action === 'stuck' || r.action === 'resume' : r.action !== 'nudged' && r.action !== 'none')).length,
   rows,
@@ -51,6 +52,7 @@ beforeEach(() => {
   rows = ROWS.map((r) => ({ ...r }));
   auto = false;
   autoSaves = true;
+  autoLost = false;
   changed = {};
   gets = 0;
   posts = [];
@@ -63,7 +65,9 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ path, body });
       if (path.endsWith('/settings') && 'behind_nudge' in body) {
-        if (!autoSaves) return new Response(JSON.stringify({ error: 'config.json could not be saved', code: 'config_not_saved' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        // `autoLost`: saved, but the answer never came back (the window cannot tell what happened).
+        if (autoLost) auto = (body.behind_nudge as { on: boolean }).on;
+        if (!autoSaves || autoLost) return new Response(JSON.stringify({ error: 'config.json could not be saved', code: 'config_not_saved' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
         const on = (body.behind_nudge as { on: boolean }).on;
         // Turned on, the server nudges this computer's threads that offer Nudge as it saves (Nudge all's pass).
         if (on && !auto) rows = rows.map((r) => (r.action === 'nudge' && !r.machine ? { ...r, action: 'nudged' as const } : r));
@@ -77,6 +81,7 @@ beforeEach(() => {
       rows = rows.flatMap((r) => (r.id in changed ? (changed[r.id] ? [changed[r.id]!] : []) : ids.includes(r.id) ? [{ ...r, action: 'nudged' as const }] : [r]));
       return json({ ...answerOf(), nudged: ids.filter((id) => !skipped.includes(id)), skipped });
     }
+    if (path.endsWith('/settings')) return json({ behind_nudge: { on: auto } });
     if (path.includes('/behind')) gets += 1;
     return json(answerOf());
   }) as typeof fetch;
@@ -392,12 +397,47 @@ test.skipIf(!hasDom)("flipping it on presses a linked computer's rows as Nudge a
 test.skipIf(!hasDom)('a save that fails puts the switch back, with no new words and nothing nudged', async () => {
   autoSaves = false;
   await openDialog();
+  act(() => autoSwitch()!.focus());
   await click(autoSwitch());
   expect(autoSwitch()!.getAttribute('aria-checked')).toBe('false');
+  expect(document.activeElement).toBe(autoSwitch());
   expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).toBeNull();
   expect(q('[data-dialog="fallen-behind"] [role="alert"]')).toBeNull();
   expect(q('[data-fb-all]')).not.toBeNull();
   expect(live()).toBe('');
+});
+
+test.skipIf(!hasDom)('a save whose answer is lost shows what is saved, and the focus stays on the switch', async () => {
+  autoLost = true;
+  await openDialog();
+  act(() => autoSwitch()!.focus());
+  await click(autoSwitch());
+  // The server did save it: the switch reads it again and shows it on, not back off.
+  expect(autoSwitch()!.getAttribute('aria-checked')).toBe('true');
+  expect(document.activeElement).toBe(autoSwitch());
+});
+
+test.skipIf(!hasDom)('Settings → Capabilities: the row shows the saved switch, reads it again as it shows, and sets the same setting', async () => {
+  const { BehindSettingsRow, behindAutoOfSettings } = await import('./BehindSettingsRow');
+  expect(behindAutoOfSettings({ behind_nudge: { on: true } })).toBe(true);
+  expect(behindAutoOfSettings({ board: { on: true } })).toBeNull();
+  // The window read it off; the dialog (or a linked computer) turned it on since.
+  auto = true;
+  act(() => root!.render(<BehindSettingsRow saved={false} />));
+  await settle();
+  const sw = () => q('[data-settings-behind-nudge] [role="switch"]');
+  expect(sw()!.getAttribute('aria-checked')).toBe('true');
+  expect(q('[data-settings-behind-nudge] .ib-l')!.textContent).toBe(BEHIND_WORDS.autoLabel);
+  await click(sw());
+  expect(posts.map((p) => p.body)).toEqual([{ behind_nudge: { on: false } }]);
+  expect(auto).toBe(false);
+  expect(sw()!.getAttribute('aria-checked')).toBe('false');
+  // A save that fails: back to what is saved, wordless, focus kept.
+  autoSaves = false;
+  act(() => sw()!.focus());
+  await click(sw());
+  expect(sw()!.getAttribute('aria-checked')).toBe('false');
+  expect(document.activeElement).toBe(sw());
 });
 
 test.skipIf(!hasDom)('opened with it on: only what still needs the person, the switch on, and no Nudge all', async () => {

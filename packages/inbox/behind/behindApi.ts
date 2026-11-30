@@ -105,4 +105,9 @@ export const behindApi = {
     if (saved?.behind_nudge?.on !== on) throw new Error('not saved');
     return on;
   },
+  /** What is saved now (the settings read's `behind_nudge`), or null when it cannot be read. */
+  readAuto: async (): Promise<boolean | null> => {
+    const read = await apiGet<{ behind_nudge?: { on?: unknown } }>(inboxUrl('/settings')).catch(() => null);
+    return typeof read?.behind_nudge?.on === 'boolean' ? read.behind_nudge.on : null;
+  },
 };

@@ -44,6 +44,7 @@ import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { openSystemSetup } from '../system/opener';
 import { systemStateWords } from '../system/projects';
 import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
+import { BehindSettingsRow, behindAutoOfSettings } from '../behind/BehindSettingsRow';
 import { usePhone } from '../phone';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -558,6 +559,7 @@ function CapabilitiesSection({
   onToggleDecisionMode,
   scheduled,
   onToggleScheduled,
+  behindAuto,
   codeReview,
   onToggleCodeReview,
   system,
@@ -585,6 +587,7 @@ function CapabilitiesSection({
   /** Routines, null where the Inbox has no switch for them. */
   scheduled: { on: boolean; login?: 'added' | 'unavailable' } | null;
   onToggleScheduled?: (next: boolean) => void;
+  behindAuto: boolean | null; // Fallen behind's "Nudge on its own" (BehindSettingsRow.tsx), null on an Inbox without it.
   /** Code review in the Inbox (approval "inbox-code-review-direction"), null on an Inbox without it. */
   codeReview: { on: boolean } | null;
   onToggleCodeReview?: (next: boolean) => void;
@@ -628,7 +631,7 @@ function CapabilitiesSection({
   const gridRow = experimental?.grid && onToggleExperimental;
   return (
     <>
-      {(fullInboxRow || boardRow || stepsRow || decisionRow || scheduledRow || codeReviewRow) && (
+      {(fullInboxRow || boardRow || stepsRow || decisionRow || scheduledRow || (behindAuto !== null && !reviewOnly) || codeReviewRow) && (
         <section className="ib-sgroup" data-settings-capabilities="" aria-label="Capabilities">
           <div className="ib-card">
             {fullInboxRow}
@@ -681,6 +684,7 @@ function CapabilitiesSection({
               </div>
             )}
             {scheduledRow && <ScheduledSettingsRow value={scheduled} onToggle={onToggleScheduled} />}
+            {behindAuto !== null && !reviewOnly && <BehindSettingsRow saved={behindAuto} />}
             {codeReviewRow && (
               <div className="ib-prow" data-settings-code-review="">
                 <span className="ib-txt">
@@ -1333,6 +1337,7 @@ export function SettingsPage(props: SettingsPageProps) {
               onToggleDecisionMode={props.onToggleDecisionMode}
               scheduled={scheduled}
               onToggleScheduled={props.onToggleScheduled}
+              behindAuto={behindAutoOfSettings(settings)}
               codeReview={codeReview}
               onToggleCodeReview={props.onToggleCodeReview}
               system={system}

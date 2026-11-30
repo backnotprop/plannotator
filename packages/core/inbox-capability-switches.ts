@@ -48,8 +48,8 @@ export const INBOX_CAPABILITY_SWITCH_KEYS: readonly string[] = INBOX_CAPABILITY_
  * capabilities"): every switch a person sees in Settings → Capabilities, Experimental included (`grid` is the settings'
  * `experimental` one; `decision_mode` is its own setting, on by default). A flip on any linked computer applies on all of them, the newer flip
  * winning. System is not among them while its row is hidden (`INBOX_SYSTEM_SWITCH_SHOWN`). Also Fallen behind's "Nudge
- * on its own" (`behind_nudge`), drawn only in that dialog: not a Capabilities row nor an agent's switch, but one set, so
- * every linked computer nudges its own threads. A new switch is one line here and one in the server's host
+ * on its own" (`behind_nudge`), in that dialog and as a Settings → Capabilities row: never an agent's switch, but one
+ * set, so every linked computer nudges its own threads. A new switch is one line here and one in the server's host
  * (packages/server/inbox-capability-set.ts).
  */
 export const INBOX_CAPABILITY_SET_KEYS = [

@@ -92,10 +92,13 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
     try {
       await behindApi.setAuto(next);
     } catch {
-      // Not saved: the switch goes back.
-      setAuto(!next);
-      setSaving(false);
-      return;
+      // No answer: what is saved is read again (as it was when that read fails too). Saved after all, it goes on as
+      // a save does; not saved, the switch goes back, wordless, the focus staying on it (only its state changes).
+      if ((await behindApi.readAuto()) !== next) {
+        setAuto(!next);
+        setSaving(false);
+        return;
+      }
     }
     if (next) say(BEHIND_WORDS.autoLine);
     // Turned on, this computer nudged its own threads as it saved. A linked computer's rows are pressed here as Nudge
