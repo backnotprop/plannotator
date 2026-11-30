@@ -360,6 +360,7 @@ import { sidebarTipClaim, sidebarTipDue, type SidebarTipState } from "@plannotat
 import { bandTipClaim, bandTipDue, bandTipUsed, type BandTipState } from "@plannotator/shared/inbox/band-tip";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
 import { ticksTipClaim, ticksTipDue, ticksTipOnHide, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
+import { inboxesTipClaim, inboxesTipDue, inboxesTipUsed, type InboxesTipState } from "@plannotator/shared/inbox/inboxes-tip";
 import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
 import { routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
@@ -4122,7 +4123,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
       // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip, the message rail tip), the launch
       // dialog and the "Update Claude Code" alert: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt, reveals?.inboxes_tip?.usedAt ? undefined : reveals?.inboxes_tip?.shownAt, reveals?.old_claude_code?.shownAt,...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };
@@ -4358,6 +4359,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return loadConfig().inboxReveals?.ticks_tip?.shownAt === at;
   };
   /**
+   * The New Inbox tip (packages/shared/inbox/inboxes-tip.ts): at the sidebar's header, a day or more after first use,
+   * once, and never once a second Inbox was ever made. Outside the line's order; it keeps the gap both ways.
+   */
+  const inboxesTipState = (): InboxesTipState => ({
+    hadAnother: store.inboxes.hadAnother(),
+    firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null,
+    tenure: snoozeIntroRelease,
+    saved: loadConfig().inboxReveals?.inboxes_tip,
+  });
+  const claimInboxesTip = (key: string | null, used: boolean): boolean => {
+    const at = new Date().toISOString();
+    // The card opened first: stamped, never shown.
+    if (used) {
+      const save = inboxesTipUsed(inboxesTipState(), at);
+      if (save) saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, inboxes_tip: save } });
+      return false;
+    }
+    const claim = inboxesTipClaim(inboxesTipState(), key, at);
+    if (!claim.save) return claim.show;
+    if (!tipFree()) return false;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, inboxes_tip: claim.save } });
+    return loadConfig().inboxReveals?.inboxes_tip?.shownAt === at;
+  };
+  /**
    * What a settings read reports of the line (`reveal`), from one read of its state (one walk of the threads for heavy
    * use): the dialog this page may arm, the `ahead` offers it may also arm at their moment, and the agent note's `setup`.
    */
@@ -4397,6 +4422,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       search_tip: searchTipDue(searchTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The message rail tip (outside the line): the page may claim it beside the first thread that draws a rail.
       ticks_tip: ticksTipDue(ticksTipState(), now.toISOString()) && revealLineFree("setup", state, now),
+      // The New Inbox tip (outside the line): the page may claim it at the sidebar's header, one Inbox shown.
+      inboxes_tip: inboxesTipDue(inboxesTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The launch dialog (launch-switch.ts): due on this computer, so the page claims it now (`/api/inbox/launch-switch`).
       launch: launchQueue.due(),
     };
@@ -8252,8 +8279,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || id === "inboxes_tip" || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, inboxes_tip, old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -8261,8 +8288,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The page's own key for this claim (a retry after a lost answer sends it again): optional, as an older page sends none.
         const key = body.key;
         if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(key))) throw new InboxError("validation_error", "key: 8 to 64 letters, digits, - or _.", { field: "key" });
-        // `used`: the Group tip only, a band's menu opened (it retires the tip, never shows it).
-        if (body.used !== undefined && (body.used !== true || id !== "band_tip")) throw new InboxError("validation_error", "used: true, with id band_tip only.", { field: "used" });
+        // `used`: the Group tip (a band's menu opened) and the New Inbox tip (the Inboxes card opened): it retires the
+        // tip, never shows it.
+        if (body.used !== undefined && (body.used !== true || (id !== "band_tip" && id !== "inboxes_tip"))) throw new InboxError("validation_error", "used: true, with id band_tip or inboxes_tip only.", { field: "used" });
         const load = revealLoadId(req.headers.get("x-plannotator-load"));
         // Not now on an offer already shown: the line waits three days. Nothing is claimed.
         if (body.answer === "not_now") {
@@ -8301,6 +8329,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               key ?? null,
             ));
           return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+        }
+        // The New Inbox tip: outside the line, its own stamp only (packages/shared/inbox/inboxes-tip.ts).
+        if (id === "inboxes_tip") {
+          return json({ show: claimInboxesTip(key ?? null, body.used === true), reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The message rail tip: outside the line, its own stamp only (packages/shared/inbox/ticks-tip.ts).
         if (id === "ticks_tip") {
