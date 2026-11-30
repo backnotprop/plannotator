@@ -35,6 +35,8 @@
 @source "../../packages/inbox/plans/**/*.tsx";
 /* Grid: the page of every agent's work (packages/inbox/grid/). */
 @source "../../packages/inbox/grid/**/*.tsx";
+/* Fallen behind: the sidebar pill and its dialog (packages/inbox/behind/). */
+@source "../../packages/inbox/behind/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
 @source "../../packages/inbox/reviewSettings/**/*.tsx";
 /* The shared page frame a plan is drawn in (packages/ui/components/frame: its .tsx and its .ts class recipes, not its
@@ -55,6 +57,8 @@
 @import "../../packages/review-editor/pierreTree.css";
 @import "../../packages/review-editor/semantic-colors.css";
 @import "../../packages/inbox/inbox.css";
+/* Fallen behind: the sidebar pill and its dialog (packages/inbox/behind/). */
+@import "../../packages/inbox/behind/behind.css";
 /* A question's prototypes: the options' tray, its Try prototype tab, and the full window (components/PrototypeWindow.tsx). */
 @import "../../packages/inbox/prototype-window.css";
 /* System: the drawing's own sheet (sys- classes, packages/system), drawn in Reviews' System pane. */

@@ -45,6 +45,9 @@ import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { PlansNav } from '../plans/PlansNav';
 import { useStickyHeadings } from './stickyHeadings';
+import { BehindPill } from '../behind/BehindPill';
+import { useBehind } from '../behind/useBehind';
+import { writeRoute } from '../app/writeRoute';
 
 export interface SidebarProps {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
@@ -274,6 +277,8 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
+  // Fallen behind: read again with every list read (the projects come new with each), never in the tour's sidebar.
+  const behind = useBehind(props.connectPrompt !== false && props.reviewOnly !== true, props.projects);
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.
@@ -445,6 +450,7 @@ export function Sidebar(props: SidebarProps) {
     drafts: Boolean(props.onDrafts),
     artifacts: Boolean(props.onArtifacts),
     copyPrompt: props.connectPrompt !== false,
+    fallenBehind: (behind.answer?.rows.length ?? 0) > 0,
     agents: agentsDrawn,
     tags: props.tags?.shown === true,
     phone,
@@ -612,6 +618,8 @@ export function Sidebar(props: SidebarProps) {
           <span className="ib-n">{formatCount(props.draftsCount ?? 0)}</span>
         </button>
         );
+      case 'fallen-behind':
+        return <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => pick(() => writeRoute({ page: 'inbox', project: null, thread }))()} />;
       case 'copy-prompt':
         return <CopyConnectPrompt mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
@@ -675,7 +683,9 @@ export function Sidebar(props: SidebarProps) {
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the
   // Connect agent pill when it leads it, as before.
-  const noticesAfter = bottom[0] === 'copy-prompt' ? 1 : 0;
+  // Fallen behind's pill sits above it there, so the notices go under both.
+  const leads = bottom[0] === 'fallen-behind' ? 1 : 0;
+  const noticesAfter = bottom[leads] === 'copy-prompt' ? leads + 1 : leads;
   return (
     <aside ref={asideRef} className="ib-side" aria-label="Inbox navigation" onContextMenu={menu.onContextMenu} onTouchStart={menu.onTouchStart}>
       {phone ? (

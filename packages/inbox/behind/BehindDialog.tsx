@@ -1,0 +1,197 @@
+import { useId, useMemo, useRef, useState } from 'react';
+import { behindNudgeText } from '../../shared/inbox/behind';
+import { inboxApi } from '../api';
+import { RefMarkIcon } from '../board/RefMark';
+import { Modal } from '../components/Updates';
+import { HostMark, Icon } from '../icons';
+import { usePhone } from '../phone';
+import { StepsPie } from '../steps/StepsMarks';
+import { behindApi, type BehindAnswer, type BehindRow } from './behindApi';
+import { BEHIND_HOW_NO, BEHIND_HOW_YES, BEHIND_WORDS } from './behindWords';
+
+/** The lead column: the PR's mark and number, or the checklist's pie and n/m. */
+function Signal({ row }: { row: BehindRow }) {
+  const s = row.signal;
+  if (s.kind === 'pr' || (s.kind === 'done' && s.label)) {
+    const state = s.kind === 'pr' ? s.state : 'merged';
+    return (
+      <span className="ib-fb-sig">
+        <span className="ib-prc" data-state={state}>
+          <RefMarkIcon kind="pr" state={state} size={15} />
+        </span>
+        <span className="ib-fb-num">{s.label}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="ib-fb-sig">
+      <StepsPie done={s.done} total={s.total} size={14} />
+      <span className="ib-fb-num">
+        {s.done}/{s.total}
+      </span>
+    </span>
+  );
+}
+
+let pressSeq = 0;
+const pressKey = (what: string) => `behind-${what}-${Date.now().toString(36)}-${++pressSeq}`;
+
+/**
+ * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"; piece 1: the switch is not built): one
+ * sheet of aligned rows (signal, agent, thread, age, action). Nudge shows on a row's hover or focus (always on a
+ * phone); a session that ended sits last, on two lines, with "Resume <agent>" always shown. "Nudge all N" in the foot.
+ * A row's name opens its thread and closes the dialog.
+ */
+export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answer: BehindAnswer; onAnswer: (next: BehindAnswer) => void; onClose: () => void; onOpenThread: (thread: string) => void }) {
+  const titleId = useId();
+  const phone = usePhone();
+  const [how, setHow] = useState(false);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [starting, setStarting] = useState<ReadonlySet<string>>(new Set());
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const [allSent, setAllSent] = useState<number | null>(null);
+  const [said, setSaid] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const shown = useRef(answer.rows);
+  // Rows stay where they were while the dialog is open; a Resume that started leaves.
+  const rows = useMemo(() => {
+    const now = new Map(answer.rows.map((r) => [r.id, r]));
+    const kept = shown.current.map((r) => now.get(r.id) ?? r);
+    const added = answer.rows.filter((r) => !shown.current.some((k) => k.id === r.id));
+    shown.current = [...kept, ...added];
+    return shown.current.filter((r) => !left.has(r.id));
+  }, [answer, left]);
+  const nudgeable = rows.filter((r) => r.action === 'nudge' && !busy.has(r.id));
+  const say = (words: string) => setSaid((last) => (last === words ? `${words} ` : words));
+
+  const nudge = async (ids: readonly string[], all: boolean) => {
+    if (ids.length === 0) return;
+    setError(null);
+    setBusy((b) => new Set([...b, ...ids]));
+    try {
+      const result = await behindApi.nudge(ids, pressKey(all ? 'all' : 'one'));
+      onAnswer(result);
+      if (all) setAllSent(result.nudged.length);
+      say(all ? BEHIND_WORDS.sent(result.nudged.length) : BEHIND_WORDS.nudged);
+    } catch {
+      setError(BEHIND_WORDS.failed);
+    } finally {
+      setBusy((b) => new Set([...b].filter((id) => !ids.includes(id))));
+    }
+  };
+
+  const resume = async (row: BehindRow) => {
+    if (!row.reply_to || starting.has(row.id)) return;
+    setError(null);
+    setStarting((s) => new Set([...s, row.id]));
+    try {
+      // What the thread's own reply does for a session that ended and comes back on a reply: it starts that session
+      // again, and the session gets these words.
+      await inboxApi.reply(row.reply_to, { idempotency_key: pressKey('resume'), words: behindNudgeText(row.reason), questions: [] });
+      setTimeout(() => setLeft((l) => new Set([...l, row.id])), 1200);
+    } catch {
+      setStarting((s) => new Set([...s].filter((id) => id !== row.id)));
+      setError(BEHIND_WORDS.failed);
+    }
+  };
+
+  const action = (row: BehindRow) => {
+    if (row.ended) {
+      if (starting.has(row.id))
+        return (
+          <span className="ib-fb-done" data-fb-starting="">
+            <span className="ib-spin" aria-hidden="true" />
+            {BEHIND_WORDS.starting}
+          </span>
+        );
+      if (row.action !== 'resume' || !row.agent) return null;
+      return (
+        <button type="button" className="ib-btn ib-sm ib-fb-resume" onClick={() => void resume(row)} data-fb-resume={row.id}>
+          <Icon name="restart" size={14} />
+          {BEHIND_WORDS.resume(row.agent.name)}
+        </button>
+      );
+    }
+    if (row.action === 'nudged')
+      return (
+        <span className="ib-fb-done" data-fb-nudged="">
+          <Icon name="check" size={13} />
+          {BEHIND_WORDS.nudged}
+        </span>
+      );
+    if (row.action === 'stuck') return <span className="ib-fb-stuck">{BEHIND_WORDS.stuck}</span>;
+    return (
+      <button type="button" className="ib-btn ib-sm ib-fb-nudge" disabled={busy.has(row.id)} onClick={() => void nudge([row.id], false)} data-fb-nudge={row.id} aria-label={`${BEHIND_WORDS.nudge} ${row.name}`}>
+        {BEHIND_WORDS.nudge}
+      </button>
+    );
+  };
+
+  const firstEnded = rows.findIndex((r) => r.ended);
+  return (
+    <Modal labelledBy={titleId} onClose={onClose} testId="fallen-behind" ownKeys initialFocus=".ib-fb-name" className={`ib-fb-dlg${phone ? ' ib-fb-phone' : ''}`}>
+      <div className="ib-fb-head">
+        <h2 id={titleId}>{BEHIND_WORDS.title}</h2>
+        <span className="ib-fb-sp" />
+        <button type="button" className="ib-fb-how" aria-expanded={how} onClick={() => setHow((v) => !v)}>
+          {BEHIND_WORDS.how}
+        </button>
+        <button type="button" className="ib-iconbtn" aria-label="Close" onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      {how && (
+        <div className="ib-fb-crit" data-fb-how="">
+          <div>
+            <b>{BEHIND_WORDS.howYes}</b>
+            <ul>{BEHIND_HOW_YES.map((line) => <li key={line}>{line}</li>)}</ul>
+          </div>
+          <div>
+            <b>{BEHIND_WORDS.howNo}</b>
+            <ul>{BEHIND_HOW_NO.map((line) => <li key={line}>{line}</li>)}</ul>
+          </div>
+        </div>
+      )}
+      <div className="ib-fb-body" role="list">
+        {rows.map((row, at) => (
+          <div key={row.id} role="listitem" className="ib-fb-r" data-fb-row={row.id} data-ended={row.ended || undefined} data-first-ended={at === firstEnded && at > 0 ? '' : undefined} data-nudged={row.action === 'nudged' || undefined} data-stuck={row.action === 'stuck' || undefined}>
+            <span className="ib-fb-c1" data-age={row.age} data-ended-word={row.ended ? BEHIND_WORDS.ended : undefined}>
+              <Signal row={row} />
+            </span>
+            <span className="ib-atiles ib-fb-mk">{row.agent && <span className="ib-atile"><HostMark host={row.agent.host} /></span>}</span>
+            <span className="ib-fb-nm">
+              <button type="button" className="ib-fb-name" onClick={() => onOpenThread(row.id)} title={row.name}>
+                {row.name}
+              </button>
+              {row.ended && <span className="ib-fb-sub">{BEHIND_WORDS.ended}</span>}
+            </span>
+            <span className="ib-fb-age">{row.age}</span>
+            <span className="ib-fb-act">{action(row)}</span>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p className="ib-error" role="alert">
+          {error}
+        </p>
+      )}
+      {(nudgeable.length > 0 || allSent !== null) && (
+        <div className="ib-fb-foot">
+          {allSent !== null && nudgeable.length === 0 ? (
+            <button type="button" className="ib-btn ib-fb-sent" disabled>
+              <Icon name="check" size={15} />
+              {BEHIND_WORDS.sent(allSent)}
+            </button>
+          ) : (
+            <button type="button" className="ib-btn ib-pri ib-fb-all" onClick={() => void nudge(nudgeable.map((r) => r.id), true)} data-fb-all="">
+              {BEHIND_WORDS.all(nudgeable.length)}
+            </button>
+          )}
+        </div>
+      )}
+      <span className="ib-sr" aria-live="polite" data-fb-live="">
+        {said}
+      </span>
+    </Modal>
+  );
+}
