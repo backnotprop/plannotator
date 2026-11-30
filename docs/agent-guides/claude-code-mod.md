@@ -728,11 +728,55 @@ later**, the first with hooks modules. What each range gets:
 
 The two plugins have no `dependencies` link: on 2.1.287 a `plugin update` that
 adds a dependency does not install it and marks the main plugin "failed to
-load". The installers add the companion on Claude Code 2.1.326 or later
-(`claude plugin install plannotator-run@plannotator --scope user`, or `plugin
-update` when it is there) and leave it alone below that or when the version is
-unknown; it is never uninstalled. Settings → Agents in the
-Inbox says so (Claude Code "Not connected", the version and the floor as the
+load".
+
+**The companion is installed silently** (owner: no friction, no extra step for
+users): no README, site page, `--help`, installer line or Inbox text names it,
+and every user-facing floor says 2.1.287, as 0.29.8 did. Three points add it,
+each only on Claude Code 2.1.326 or later and only next to a user-scope
+`plannotator@plannotator`, and each prints nothing about it:
+1. The installers (`install.sh` `update_claude_plugin_if_installed`,
+   `install.ps1`, `install.cmd`): after the main plugin's update, `claude
+   --version` (its own 20 s limit) then `claude plugin install
+   plannotator-run@plannotator --scope user`, or `plugin update` when it is
+   there; below 2.1.326 or an unknown version nothing (`environment.md`,
+   `PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE`).
+2. The Inbox's Update, which runs the same installer.
+3. The daily self-install (`packages/server/claude-run-companion.ts`), from the
+   CLI on each session it registers and from the Inbox's Claude Code version
+   read: at most once a day per data dir (the marker is written before anything
+   runs, so a failure is tried the next day, never in a loop), never awaited, one
+   `update.log` line. It runs `--version`, `plugin list --json`, then the
+   install (one `plugin marketplace update plannotator` and a second install
+   when the marketplace copy does not know the companion yet). It is off with
+   update checks off, under a test, and with the installers' Claude Code plugin
+   opt-outs. Seen run locally on 2.1.329 and 2.1.330 (macOS arm64; a
+   marketplace from a worktree): installed, `plugin list` showed both enabled,
+   and a second run ran nothing; on 2.1.287 and 2.1.325 only `--version` ran.
+A plugin installed while a session runs loads at Claude Code's next start.
+`plannotator uninstall` removes it with the main plugin (`uninstall.ts`, an
+optional user-scope step: a failure is a warning, older installs never had it);
+the installers have no uninstall of their own. Nothing else ever uninstalls it.
+
+Who can still be without it, and sees exactly what 0.29.8 shows (on 2.1.329+
+behind the guard, the tool's "no hook answered", a Bash takeover running as
+written): a project- or local-scope-only install; an organisation plugin
+allowlist that refuses `plannotator-run`; OpenPackage installs and `claude
+--plugin-dir` (no marketplace record); the installers' Claude Code plugin
+opt-outs, or a `--version` pin together with update checks off; no `claude`
+found; and, until it restarts, the session already running when it was added.
+
+**Reload safety (`run-live.ts`).** A reload (`/reload-plugins`, the mod's
+auto reload after an update) replaces the module and keeps `$.store`; whether
+the engine runs `engine.create` again is not known (the test kit cannot drive a
+reload). So each module load writes a fresh token for its session at
+`session.start`, and a replaced module's `$.plannotatorRun.open` finds another
+load's token and opens nothing (the companion passes the call on); a call
+opened at `tool.run` is noted by `tool_use_id` so a later load never opens it
+again. The action `{ e, sessionId }` is a contract between the two plugins,
+which update separately: keep it compatible both ways.
+
+**Below the mod's floor (2.1.287).** Settings → Agents in the Inbox says so (Claude Code "Not connected", the version and the floor as the
 reason) only when all of these hold: Plannotator's plugin is enabled and the
 mod on; no Claude Code session has polled this Inbox since it started (live
 or not: a session that slept or ended still counts, since a mod that polled
