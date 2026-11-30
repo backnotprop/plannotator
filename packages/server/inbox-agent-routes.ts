@@ -14,8 +14,8 @@ import { ok, type ToolResult } from "./inbox-mcp-result";
 const FIELDS = ["method", "path", "body"];
 const ID = "[A-Za-z0-9_-]{1,80}";
 
-/** Each route the commands use: its method and its path, as the command sends it. */
-const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
+/** Each route the commands use: its method and its path, as the command sends it (each declared in inbox-agent-door-content.test.ts). */
+export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/settings$/ },
   { method: "POST", path: /^\/api\/inbox\/settings$/ },
   { method: "GET", path: /^\/api\/inbox\/projects$/ },

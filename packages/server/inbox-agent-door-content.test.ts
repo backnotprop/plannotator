@@ -12,7 +12,9 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { createInboxAgentDoor } from "./inbox-agent-door";
+import { ROUTES } from "./inbox-agent-routes";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxImageCapture, inboxMessageImageRoute } from "./inbox-message-images";
@@ -78,10 +80,16 @@ export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: R
     const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: { agent_session: "ses-local", agent_host: "claude-code", ...args } } }) }));
     return mcpAnswerOfResponse(response.status, await response.text())!.result as Result;
   };
+  /** The tools the door serves a cloud agent (its context: the local one with `noLocalReads`), with their schemas. */
+  const tools = async () => {
+    const handler = createMcpHandler(() => createInboxMcpServer({ ...local, noLocalReads: true }), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
+    const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) }));
+    return (mcpAnswerOfResponse(response.status, await response.text())!.result as { tools: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[] }).tools;
+  };
   const error = (result: Result) => (result.isError ? result.content[0]!.text : null);
   /** Whether the decoy's bytes are anywhere the Inbox keeps a file. */
   const decoyKept = () => existsSync(inboxBlobPath(store.dir, sha(decoyBytes))) || existsSync(inboxBlobPath(store.dir, sha(Buffer.from("decoy-text\n"))));
-  return { root, store, ledger, agent, place, decoy, decoyBytes, resolved, call, localCall, error, decoyKept };
+  return { root, store, ledger, agent, place, decoy, decoyBytes, resolved, call, localCall, tools, error, decoyKept };
 }
 
 describe("a cloud agent's files are the bytes it sent", () => {
@@ -283,6 +291,62 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
     for (const on of [true, false]) expect(w.error(await w.call("route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on } }))).toStartWith("validation_error: method, path:");
     expect(w.error(await w.call("route", { method: "GET", path: "/api/inbox/capability" }))).toBeNull();
     expect(seen).toEqual(["GET /api/inbox/capability"]);
+  });
+});
+
+/**
+ * Every action the agent door answers a cloud agent, with what it may reach on this computer for one: files outside
+ * the Inbox's own copies (`paths`), a local address (`localhost`), and a program it starts (`exec`), and the fields
+ * that name a place. A new action, a new place-like field or a new carried route fails below until it is declared here
+ * and its reach is guarded like the rest of this file.
+ */
+const DOOR_ACTIONS: Record<string, { paths: boolean; localhost: boolean; exec: boolean; places: string[] }> = {
+  whoami: { paths: false, localhost: false, exec: false, places: [] },
+  fetch_file: { paths: false, localhost: false, exec: false, places: ["file"] }, // the Inbox's own copies only
+  upload_piece: { paths: false, localhost: false, exec: false, places: [] },
+  upload_finish: { paths: false, localhost: false, exec: false, places: [] },
+  route: { paths: false, localhost: false, exec: false, places: ["path"] }, // the routes below, in this process
+  send_message: { paths: false, localhost: false, exec: true, places: ["attachments", "project_path"] }, // exec: a branch report's git read of an existing project
+  submit_guide: { paths: true, localhost: false, exec: false, places: ["project_path"] }, // paths: a walkthrough, inside its project, no hidden folder
+  routine: { paths: false, localhost: false, exec: true, places: ["attachments", "folder", "project_path"] }, // exec: run, only one that is on
+  read_thread: { paths: false, localhost: false, exec: false, places: ["project_path"] },
+  resolve_message: { paths: false, localhost: false, exec: false, places: [] },
+  snooze_thread: { paths: false, localhost: false, exec: false, places: [] },
+  thread_pulls: { paths: false, localhost: false, exec: false, places: ["project_path"] },
+  get_guide_brief: { paths: false, localhost: false, exec: false, places: [] },
+  search: { paths: false, localhost: false, exec: false, places: ["project_path"] },
+  help: { paths: false, localhost: false, exec: false, places: [] },
+  card: { paths: false, localhost: false, exec: false, places: ["project_path"] },
+  steps: { paths: false, localhost: false, exec: false, places: [] },
+};
+/** The window routes the door carries (inbox-agent-routes.ts ROUTES), each a read or a change that reaches no file, address or program. */
+const DOOR_ROUTES = [
+  "GET ^\\/api\\/inbox\\/settings$",
+  "POST ^\\/api\\/inbox\\/settings$",
+  "GET ^\\/api\\/inbox\\/projects$",
+  "GET ^\\/api\\/inbox\\/tidy\\?surface=list$",
+  "POST ^/api/inbox/projects/[A-Za-z0-9_-]{1,80}/combine$",
+  "POST ^\\/api\\/inbox\\/icon-animate$",
+  "GET ^/api/inbox/threads/[A-Za-z0-9_-]{1,80}/decisions\\?[A-Za-z0-9_=&%.+/-]*$",
+  "POST ^/api/inbox/threads/[A-Za-z0-9_-]{1,80}/decisions/post$",
+  "GET ^\\/api\\/inbox\\/capability$",
+  "POST ^\\/api\\/inbox\\/canvas\\/agent$",
+];
+const PLACE = /path|folder|file|attach|dir|cwd|root|url|cmd|command/i;
+
+describe("every action and route the agent door carries is declared", () => {
+  test("the door's actions, each tool's place-like fields and the carried routes are the declared ones", async () => {
+    const w = contentWorld({ scheduledOn: () => true, scheduled: () => null, stepsOn: () => true, boardOn: () => true, codeReviewOn: () => true, branches: { on: () => true } as never });
+    const listed = (await w.call("no_such_action", {})).content[0]!.text.replace(/^.*Actions: /, "").replace(/\.$/, "").split(", ");
+    const tools = (await w.tools()).map((tool) => [tool.name, Object.keys(tool.inputSchema?.properties ?? {}).filter((field) => PLACE.test(field)).sort()] as const);
+    const extras = ["fetch_file", "upload_piece", "upload_finish", "route"];
+    for (const action of extras) expect([action, (await w.call(action, {})).content[0]!.text.startsWith("tool_not_allowed:")]).toEqual([action, false]);
+    // Every action it answers is declared (one declared and not served here, such as help, is fine).
+    expect([...listed, ...extras].filter((name) => !(name in DOOR_ACTIONS))).toEqual([]);
+    expect(listed).toContain(INBOX_CARD_ACTION_ON ? "card" : "routine");
+    for (const [name, places] of tools) expect([name, places]).toEqual([name, DOOR_ACTIONS[name]!.places.filter((field) => field !== "file" && field !== "path").sort()]);
+    const plain = (text: string) => text.replace(/\\\//g, "/");
+    expect(ROUTES.map((route) => plain(`${route.method} ${route.path.source}`))).toEqual(DOOR_ROUTES.map(plain));
   });
 });
 
