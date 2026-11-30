@@ -446,18 +446,18 @@ test.skipIf(!hasDom)('two rows that differ only after the shared name: what tell
     await openList(el);
     const parts = [...el.querySelectorAll('[data-recipient-row] .ib-rpick-l')].map((l) => [l.querySelector('.ib-rpick-h')?.textContent, l.querySelector('.ib-rpick-sfx')?.textContent, l.textContent, l.getAttribute('title')]);
     expect(parts).toEqual([
-      ['Harbor rollback notes', ' (Claude Code)', 'Harbor rollback notes (Claude Code)', 'Harbor rollback notes (Claude Code)'],
-      ['Harbor rollback notes', ' (Claude Code 2)', 'Harbor rollback notes (Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
     ]);
   });
 });
 
 test('splitNameSuffix: a name splits before its last bracket only; one with no bracket at its end stays whole', async () => {
   const { splitNameSuffix } = await import('./components/RecipientRowName');
-  expect(splitNameSuffix('Review (Claude Code 2)')).toEqual(['Review', ' (Claude Code 2)']);
-  expect(splitNameSuffix('Fix (login) redirect')).toEqual(['Fix (login) redirect', '']);
-  expect(splitNameSuffix('Claude Code')).toEqual(['Claude Code', '']);
-  expect(splitNameSuffix('(Claude Code)')).toEqual(['(Claude Code)', '']);
+  expect(splitNameSuffix('Review (Claude Code 2)')).toEqual(['Review', ' ', '(Claude Code 2)']);
+  expect(splitNameSuffix('Fix (login) redirect')).toEqual(['Fix (login) redirect', '', '']);
+  expect(splitNameSuffix('Claude Code')).toEqual(['Claude Code', '', '']);
+  expect(splitNameSuffix('(Claude Code)')).toEqual(['(Claude Code)', '', '']);
 });
 
 test.skipIf(!hasDom)('rows are named by the thread context of the name ladder: a session\'s own name, else its agent\'s (numbered), never the thread its agent got first', async () => {
