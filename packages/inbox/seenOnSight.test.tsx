@@ -31,6 +31,7 @@ import {
   requiredLines,
   samplePoints,
   unseenArrivals,
+  useSeenOnSight,
 } from './seenOnSight';
 
 const hasDom = typeof document !== 'undefined';
@@ -357,6 +358,26 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     rerender({ thread: thread(A2), onSeen: (through) => seen.push(through), file: null, phone: true });
     await wait(SEEN_DWELL_MS + 150);
     expect(seen).toEqual([6]);
+  });
+
+  // The failure this guards: a cover skipped the pane-scope read, so the thread
+  // pane's hooks changed order each time a file opened over it or closed.
+  test('a cover coming and going keeps the hooks in the same order', () => {
+    const errors: string[] = [];
+    stub(console, 'error', { writable: true, value: (...args: unknown[]) => errors.push(args.map(String).join(' ')) });
+    function UnderCover({ covered }: { covered: boolean }) {
+      useSeenOnSight({ bodyRef: { current: null }, candidates: [], covered, pill: false, onSeen: () => {} });
+      return null;
+    }
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    act(() => {
+      root = createRoot(host!);
+      root.render(<UnderCover covered />);
+    });
+    act(() => root!.render(<UnderCover covered={false} />));
+    act(() => root!.render(<UnderCover covered />));
+    expect(errors.filter((e) => e.includes('order of Hooks'))).toEqual([]);
   });
 
   test('a cover from the window (a dialog, a guided review) holds it the same way', async () => {
