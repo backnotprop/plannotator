@@ -188,7 +188,7 @@ import { AboutBlock, FailedDialog, GeneralUpdateRow, RestartDialog, UpdateDialog
 import { unsentReply } from './unsent';
 import { STALE_HEALTH_MS, useStalePage } from './stalePage';
 import { StalePageNotice } from './components/StalePageNotice';
-import { ReconnectingLine } from './components/ReconnectingLine';
+import { ReconnectingLine, useReconnectLineShown } from './components/ReconnectingLine';
 import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
 import { focusFirst, landFocusAfterTour } from './focusLanding';
@@ -3384,7 +3384,7 @@ function Inbox() {
 
   // The stale page notice's Reload and the "Reconnecting…" line's (app/usePageReload.ts): saves first, then reloads.
   const pageReload = usePageReload(showToast);
-  const reconnectLine = streamDead ? <ReconnectingLine busy={pageReload.reloading} onReload={() => void pageReload.reload()} /> : null;
+  const reconnectLine = useReconnectLineShown(streamDead) ? <ReconnectingLine busy={pageReload.reloading} onReload={() => void pageReload.reload()} /> : null;
 
   /** Restart onto the binary on disk, after saying what an unsent reply would lose. */
   const requestRestart = () => {

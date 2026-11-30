@@ -168,8 +168,8 @@ export function registerReloadFlush(flush: ReloadFlush): () => void {
 /**
  * Every part's save at once, and the action notes': true when all of it is saved and no reply words are left unsaved
  * anywhere on the page (a conflict, too long or refused in a thread not open: `unsentReply`, which a phone's Safari
- * would otherwise lose without its "Leave page?"), and no comment words in a file, which live in the page's memory only
- * (fileCommentsUnsaved.ts). False past `timeoutMs`.
+ * would otherwise lose without its "Leave page?"), and no comment work in a file (words, an edit, a drawing, files),
+ * which lives in the page's memory only (fileCommentsUnsaved.ts). False past `timeoutMs`.
  */
 export async function flushBeforeReload(timeoutMs = RELOAD_FLUSH_MS): Promise<boolean> {
   const all = Promise.all([
