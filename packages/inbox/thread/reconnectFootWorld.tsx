@@ -183,9 +183,7 @@ function Window({ phone, stacked, dead }: { phone: boolean; stacked: boolean; de
   const line = dead ? <ReconnectingLine busy={reload.reloading} onReload={() => void reload.reload()} /> : null;
   return (
     <QueryClientProvider client={queries}>
-      <div className="pn-inbox">
-        <ThreadSlot paneId="main" threadId={THREAD} active held={{ serverSession: 's', cursor: 0, thread: thread() }} host={hostFor(phone, stacked, line)} />
-      </div>
+      <ThreadSlot paneId="main" threadId={THREAD} active held={{ serverSession: 's', cursor: 0, thread: thread() }} host={hostFor(phone, stacked, line)} />
     </QueryClientProvider>
   );
 }
@@ -193,6 +191,8 @@ function Window({ phone, stacked, dead }: { phone: boolean; stacked: boolean; de
 export function draw(props: { phone: boolean; stacked: boolean; dead: boolean }): HTMLElement {
   if (!host) {
     host = document.createElement('div');
+    // The window's root (App.tsx draws it), set on the host as the other DOM tests do, not drawn by this test world.
+    host.className = 'pn-inbox';
     document.body.appendChild(host);
     root = createRoot(host);
   }
