@@ -4099,7 +4099,8 @@ function claudePluginRegistry(
 // companion plugin plannotator-run is left alone) and is logged only as
 // "CLAUDECODE was set" if that leaks; FAKE_CLAUDE_VERSION_FAIL=1 makes it exit
 // 1 and FAKE_CLAUDE_VERSION_HANG=1 makes it never return. The companion's
-// commands are steps run-install / run-plugin.
+// commands are steps run-install / run-plugin; FAKE_CLAUDE_HANG_STEP=<step>
+// makes that one step never return.
 const FAKE_CLAUDE = `#!/bin/bash
 if [ "$1" = "--version" ]; then
   if [ -n "$CLAUDECODE" ]; then echo "CLAUDECODE was set" >> "$FAKE_CLAUDE_LOG"; fi
@@ -4117,6 +4118,7 @@ step=""
 [ "$1 $2" = "plugin update" ] && step="plugin"
 [ "$1 $2" = "plugin install" ] && step="install"
 case "$3" in plannotator-run@*) step="run-$step" ;; esac
+if [ -n "$FAKE_CLAUDE_HANG_STEP" ] && [ "$FAKE_CLAUDE_HANG_STEP" = "$step" ]; then exec sleep 30; fi
 if [ -n "$FAKE_CLAUDE_FAIL" ] && [ "$FAKE_CLAUDE_FAIL" = "$step" ]; then
   echo "Updating marketplace..."
   echo "\${FAKE_CLAUDE_FAIL_MESSAGE:-Error: failed to reach github.com}" >&2
@@ -4567,6 +4569,25 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(code).toBe(0);
       expect(Date.now() - started).toBeLessThan(20_000);
       expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+      expect(out).not.toContain("plannotator-run");
+      expect(out).not.toContain("timed out");
+    }, 60_000);
+
+    test("a hanging companion install is stopped at its own short limit: nothing printed, the install succeeds", () => {
+      const s = setupClaudePluginSandbox({});
+      const started = Date.now();
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...s.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+        FAKE_CLAUDE_HANG_STEP: "run-install",
+        // The main plugin's commands keep a long limit; only the companion's is short.
+        PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+        PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT: "1",
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, "plugin install plannotator-run@plannotator --scope user"]);
       expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
       expect(out).not.toContain("plannotator-run");
       expect(out).not.toContain("timed out");
@@ -5556,6 +5577,25 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
         expectState(runner, r, "current");
         expect(Date.now() - started).toBeLessThan(25_000);
         expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+        expect(r.out).not.toContain("plannotator-run");
+        expect(r.out).not.toContain("timed out");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: a hanging companion install is stopped at its own short limit - nothing printed`, () => {
+        const s = setupClaudePluginSandbox({});
+        const started = Date.now();
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          env: {
+            FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+            FAKE_CLAUDE_HANG_STEP: "run-install",
+            // The main plugin's commands keep a long limit; only the companion's is short.
+            PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT: "600",
+            PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT: "1",
+          },
+        });
+        expectState(runner, r, "current");
+        expect(Date.now() - started).toBeLessThan(25_000);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, "plugin install plannotator-run@plannotator --scope user"]);
         expect(r.out).not.toContain("plannotator-run");
         expect(r.out).not.toContain("timed out");
       }, PWSH_SCANNER_TIMEOUT_MS);

@@ -1966,7 +1966,12 @@ update_claude_plugin_if_installed() {
     # and it never changes the result. `--version` gets its own short limit
     # (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for the
     # tests): a check that takes seconds must not hold an install for 11 min.
+    # The companion's own install or update gets 60 s (the marketplace was
+    # just fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too): on a
+    # time-out nothing is printed and the install goes on.
     if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ]; then
+        _cp_run_secs="${PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT:-60}"
+        case "$_cp_run_secs" in ''|*[!0-9]*|0) _cp_run_secs=60 ;; esac
         _cp_ver_secs="${PLANNOTATOR_CLAUDE_VERSION_TIMEOUT:-20}"
         case "$_cp_ver_secs" in ''|*[!0-9]*|0) _cp_ver_secs=20 ;; esac
         _cp_cc=""
@@ -1980,7 +1985,7 @@ update_claude_plugin_if_installed() {
         }'; then
             _cp_run_verb="install"
             [ -z "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ] || _cp_run_verb="update"
-            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin "$_cp_run_verb" "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+            run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin "$_cp_run_verb" "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
         fi
     fi
     rm -rf "$_cp_tmp" 2>/dev/null || true

@@ -1218,9 +1218,14 @@ function Update-ClaudePluginIfInstalled {
     if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput) -and $script:claudeOutput -match '([0-9]+)\.([0-9]+)\.([0-9]+)') {
         try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
     }
+    # The companion's own install or update: 60 s (the marketplace was just
+    # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
+    # prints nothing and the install goes on.
+    $runPluginSeconds = 60
+    if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
     if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
         $verb = if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) { "update" } else { "install" }
-        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $seconds
+        $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", $verb, $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
     }
 }
 try { Update-ClaudePluginIfInstalled } catch { }
