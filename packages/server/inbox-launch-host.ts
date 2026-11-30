@@ -20,7 +20,7 @@
 
 import { join } from "node:path";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
-import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
+import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import type { resolveInboxLaunch } from "@plannotator/shared/config";
@@ -33,8 +33,10 @@ import type { LaunchEnv } from "./inbox-launch-env";
 /**
  * Whether To may offer the agent: `missing` when its CLI is not there at all (the run line's screen 15). `code`: why,
  * for a linked machine's window to say it with this machine's name (remote launch); absent from a host that has none.
+ * `held` (with `too_old`): too old for the plugin that carries its messages, so New message offers it and holds Start
+ * (`InboxLaunchHeld`, which the engine completes with this Inbox's release).
  */
-export type LaunchAvailability = { ok: true; version: string } | { ok: false; missing: boolean; reason: string; code?: InboxLaunchNotReady };
+export type LaunchAvailability = { ok: true; version: string } | { ok: false; missing: boolean; reason: string; code?: InboxLaunchNotReady; held?: Omit<InboxLaunchHeld, "plannotator"> };
 
 /** What one host call did, for the launch's start.log: its exit code and what it printed. */
 export interface LaunchHostResult {

@@ -74,6 +74,7 @@ packages/ui/components/DiagramBlock.askAI.test.tsx
 packages/ui/components/DiagramBlock.engine.test.tsx
 packages/ui/components/DiagramBlock.restoreReportLoop.test.tsx
 packages/ui/components/DiagramBlock.restoreReportFresh.test.tsx
+packages/ui/components/DiagramBlock.selectScroll.test.tsx
 packages/ui/utils/pele-labels.test.ts
 packages/ui/utils/pele-render.test.ts
 packages/ui/utils/pele-hostile.test.ts
@@ -221,6 +222,7 @@ packages/inbox/decisionData.test.tsx
 packages/inbox/settingsStorageActivity.test.tsx
 packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
+packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx

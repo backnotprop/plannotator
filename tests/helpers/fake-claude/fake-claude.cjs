@@ -237,7 +237,7 @@ function main() {
     record({});
     // Default: Plannotator's mod floor (CLAUDE_CODE_MOD_MIN_VERSION, packages/core/inbox-types.ts), at or above
     // launch's own (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314), so no spec meets "Claude Code too old for the mod" (Settings →
-    // Agents, the "Update Claude Code" dialog) unless it asks for an older version.
+    // Agents, the "Update Claude Code" dialog, New message holding Start) unless it asks for an older version.
     process.stdout.write(`${cfg.version || "2.1.326"} (Claude Code)\n`);
     return;
   }

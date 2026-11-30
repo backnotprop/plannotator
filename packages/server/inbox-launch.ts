@@ -308,6 +308,8 @@ export function createInboxLaunch(options: {
   orcaSessionsOf?: (chat: string) => readonly string[];
   /** This computer's name as linked machines know it: a launch another machine sends is refused in words that name it. */
   machineName?: () => string | null;
+  /** The release this Inbox runs: New message's held start names it (`InboxLaunchHeld.plannotator`). Absent: "dev". */
+  version?: string;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
   folderPlaces?: FolderPlaces;
   /** How long a read of a folder outside home may take (`FOLDER_READ_TIMEOUT_MS`; tests shorten it). */
@@ -2803,7 +2805,9 @@ ${result.text}`);
         const last = stateOf(host).lastAvailable;
         if (!last || last.ok) return [];
         const code = last.code ?? "unknown";
-        return [{ agent: host.agent, name: host.name, code, ...(code === "signed_out" && options.startedOverSsh ? { over_ssh: true as const } : {}) }];
+        // Too old for the plugin that carries its messages: New message offers it and holds Start, with these facts.
+        const held = last.held ? { held: { ...last.held, plannotator: options.version ?? "dev" } } : {};
+        return [{ agent: host.agent, name: host.name, code, ...(code === "signed_out" && options.startedOverSsh ? { over_ssh: true as const } : {}), ...held }];
       });
       return {
         agents: offered.flat(),

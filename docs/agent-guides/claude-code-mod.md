@@ -739,8 +739,11 @@ Inbox window's one-time "Update Claude Code to use the Inbox" dialog, once
 ever per computer, but only after the Inbox has run 3 minutes with no Claude
 Code poll (longer than the bridge's 60 s backoff cap, `BRIDGE_RETRY_MS.max`, so
 sessions reconnecting after an update or restart count) ("The \"Update Claude
-Code\" alert" in `inbox-window.md`).
-Before 2.1.287 there are
+Code\" alert" in `inbox-window.md`). New message uses the same
+floor on its own signal, the `claude` a Start would run: below it, with the
+plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
+and the note says why, whether or not another Claude Code has polled
+(`inbox-launch.md`, "Claude Code too old for the mod: Start held"). Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323
