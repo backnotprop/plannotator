@@ -24,6 +24,7 @@ import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
+import { withoutInboxReplyQuoteLead } from "@plannotator/core/inbox-reply-quote";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
@@ -33,6 +34,14 @@ import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { syncSection } from "./inbox-perf";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+
+/**
+ * The part of a message whose pictures may be read: a person's reply without the lead its quote writes (the words it
+ * quotes are another message's, shown as that message's, never read again as the person's own); else the whole body.
+ */
+export function inboxMessagePictureBody(message: Pick<InboxMessage, "author" | "body">): string {
+  return message.author.kind === "person" ? withoutInboxReplyQuoteLead(message.body) : message.body;
+}
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;
 
@@ -74,7 +83,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   if (fromContent) return inboxImageResponse(req, fromContent, inboxImageWidth(url));
 
   const input = {
-    body: message.body,
+    body: inboxMessagePictureBody(message),
     root: project.root,
     base: message.base_path ?? null,
     path: url.searchParams.get("path"),
@@ -132,7 +141,7 @@ async function messagePictureFromContent(inboxDirPath: string, message: InboxMes
  * Every other reader of a message's pictures (the decision export) goes through here.
  */
 export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string): Promise<InboxMessageImageResult> {
-  return (await messagePictureFromContent(inboxDirPath, message, src)) ?? readInboxMessageImageAsync({ body: message.body, root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
+  return (await messagePictureFromContent(inboxDirPath, message, src)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
 }
 
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
@@ -333,7 +342,14 @@ export function createInboxImageCapture(
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
     const version = store.threadVersion(threadId);
     // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
-    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder)).filter(({ message }) => !isInboxCloudAuthor(message.author));
+    // A person's reply: only the pictures of its own words (`inboxMessagePictureBody`), never those of the words it quotes.
+    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder))
+      .filter(({ message }) => !isInboxCloudAuthor(message.author))
+      .map(({ message, refs }) => {
+        const own = new Set(inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(message)));
+        return { message, refs: refs.filter((ref) => own.has(ref)) };
+      })
+      .filter(({ refs }) => refs.length > 0);
     const start = clock();
     const last = triedAt.get(threadId);
     const changed = last !== undefined && last !== version;
@@ -366,7 +382,7 @@ export function createInboxImageCapture(
           const latest = store.message(message.id);
           if (!latest || stopped) break;
           const captured = await capture(store.dir, {
-            body: latest.body,
+            body: inboxMessagePictureBody(latest),
             root: project.root,
             base: latest.base_path ?? null,
             anywhere: latest.author.kind === "agent",
@@ -389,7 +405,7 @@ export function createInboxImageCapture(
             break;
           }
           if (store.threadVersion(threadId) !== ours) raced = true;
-          syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageShownFileRefsInOrder(latest.body)));
+          syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(latest))));
           ours = store.threadVersion(threadId);
           await captured.commit();
           budget.bytes += captured.bytes;

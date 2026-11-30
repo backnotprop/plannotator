@@ -137,6 +137,34 @@ describe("a cloud agent's files are the bytes it sent", () => {
     expect(w.decoyKept()).toBe(false);
   });
 
+  test("the person's reply quoting its message shows only the person's own pictures, whole or with words selected", async () => {
+    const w = contentWorld();
+    const quotedBytes = Buffer.concat([PNG, Buffer.from("quoted-picture")]);
+    writeFileSync(join(w.ledger.root, "src", "shot.png"), quotedBytes);
+    writeFileSync(join(w.ledger.root, "src", "mine.png"), Buffer.concat([PNG, Buffer.from("own-picture")]));
+    const sent = await w.call("send_message", { project: "ledger", body: "The screen is `![s](src/shot.png)` in the project." });
+    expect(w.error(sent)).toBeNull();
+    const id = sent.structuredContent!.message_id as string;
+    const whole = w.store.sendReply(id, { words: "Thanks. ![mine](src/mine.png)", idempotency_key: "r1", quote: { of: id } }).reply!;
+    const selected = w.store.sendReply(id, { words: "This one?", idempotency_key: "r2", quote: { of: id, words: "![s](src/shot.png)" } }).reply!;
+    // The quote carries the picture's markup as the agent sees the message; the person's words follow it.
+    for (const reply of [whole, selected]) expect(reply.body).toContain("> ");
+    expect(whole.body).toContain("![s](src/shot.png)");
+    expect(selected.body).toContain("![s](src/shot.png)");
+    const capture = createInboxImageCapture(w.store);
+    capture.schedule(w.store.message(id)!.thread_id);
+    await capture.idle();
+    capture.stop();
+    expect((w.store.message(whole.id)!.inline_images ?? []).map((image) => image.ref)).toEqual(["src/mine.png"]);
+    expect((w.store.message(selected.id)!.inline_images ?? []).map((image) => image.ref)).toEqual([]);
+    const shown = async (messageId: string, path: string) => {
+      const url = new URL(`http://127.0.0.1/api/inbox/messages/${messageId}/image?path=${encodeURIComponent(path)}`);
+      return (await inboxMessageImageRoute(new Request(url), url, w.store))!.status;
+    };
+    expect([await shown(whole.id, "src/shot.png"), await shown(selected.id, "src/shot.png"), await shown(whole.id, "src/mine.png")]).toEqual([403, 403, 200]);
+    expect(existsSync(inboxBlobPath(w.store.dir, sha(quotedBytes)))).toBe(false);
+  });
+
   test("a routine's files, paths each run reads, are refused", async () => {
     const calls: unknown[] = [];
     const scheduled = { list: () => [], create: async (input: unknown) => void calls.push(input), update: async (...args: unknown[]) => void calls.push(args) };
