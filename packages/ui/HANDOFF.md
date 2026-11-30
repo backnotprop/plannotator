@@ -2450,6 +2450,8 @@ New module `utils/askSessionSetupHint` (`askSessionSetupHint(origin, providers)`
 
 New optional `refRepo?: { display: string; host?: string } | null` on `Viewer`: the repository bare `#123` / `@user` refs link into (#1840), without the repo badge `repoInfo` also draws. It wins over `repoInfo` for links only; `null` and absent both fall back to `repoInfo`, so links follow `repoInfo?.display` / `repoInfo?.host` exactly as before, so Plannotator's plan and review apps are unchanged. The Inbox passes it per message (a badge on every message would be noise).
 
+**`users` (next ui release after 0.69.0; additive, no core change).** `refRepo` also takes `users?: boolean`. `users: false` leaves every `@name` in that Viewer unlinked, for a host app where `@name` means a person, not a forge account: it draws exactly as it does with no repository known (the same `<span>`, no link), while bare `#123`, GitLab `!45` and `owner/repo#7` still link into the repository. It covers every block that draws inline text (paragraphs, headings, lists, quotes, tables, callouts, question cards); e-mail addresses and `@` inside code are unaffected. Absent or `true` links `@name` to the host's user page, as before, and `repoInfo` alone (no `refRepo`) is unchanged. The Viewer provides it to `InlineMarkdown` through `RefUserLinksContext` (default `true`).
+
 ---
 
 ## Block quotes render their content (ui 0.53.0; parser output change, no API change)
