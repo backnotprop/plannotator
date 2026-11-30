@@ -321,7 +321,7 @@ describe("the CLI starts it in a detached child, only for a Claude Code session 
         "",
       ].join("\n"),
     );
-    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CLAUDECODE: "1", PLANNOTATOR_DATA_DIR: dataDir };
+    const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CLAUDECODE: "1", PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9" };
     const run = Bun.spawn([process.execPath, parent], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
     expect({ code, stdout, stderr }).toEqual({ code: 0, stdout: "", stderr: "" });
