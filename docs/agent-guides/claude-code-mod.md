@@ -788,6 +788,11 @@ A plugin installed while a session runs loads at Claude Code's next start.
 `plannotator uninstall` removes it with the main plugin (`uninstall.ts`, an
 optional user-scope step: a failure is a warning, older installs never had it);
 the installers have no uninstall of their own. Nothing else ever uninstalls it.
+The `plannotator-run` entry in `.claude-plugin/marketplace.json` must stay while
+installs exist (removed or renamed, installed users get "Plugin plannotator-run
+not found in marketplace plannotator" and a failing update;
+`tests/claude-code-plugins.test.ts` guards it); `plannotator uninstall` is how
+it is retired.
 
 Who can still be without it, and sees exactly what 0.29.8 shows (on 2.1.329+
 behind the guard, the tool's "no hook answered", a Bash takeover running as
