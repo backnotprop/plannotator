@@ -11,10 +11,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
-import { archiveLeave, keepLeft, leftOnBack, rowsBack } from './archiveLeave';
+import { archiveLeave, keepLeft, leftOnBack, noticeLatest, rowsBack } from './archiveLeave';
 import { archiveWrites } from './archiveWrites';
 import { bulkWrites, type BulkHost } from './bulkWrites';
-import { settleOwn } from './held';
+import { heldNotice, settleOwn, showLandsIn } from './held';
 
 const row = (id: string, section: InboxListRow['section'], minute: number) =>
   ({ thread_id: id, subject: `Subject ${id}`, section, last_at: `2026-11-29T10:${String(minute).padStart(2, '0')}:00Z`, last_author: 'person', sent: null, unseen: 0, resolved_at: null, project: { id: 'prj_harbor', name: 'harbor' } }) as unknown as InboxListRow;
@@ -125,6 +125,66 @@ describe('Back where the thread covers the list (a phone, a narrow window)', () 
   });
 });
 
+describe('"N new · Show" while the rows leave (app/useListView.ts reads the latest list through `noticeLatest`)', () => {
+  // Rows whose last word is an agent's, never opened in this tab: a thread the list on screen lacks reads as news.
+  const agents = (): InboxListSection[] => list().map((s) => ({ ...s, threads: s.threads.map((r) => ({ ...r, last_author: 'agent', questions: { open: 0, picked: 0 } }) as InboxListRow) }));
+  const bar = (shown: readonly InboxListSection[] | null, latest: InboxListSection[], leaving: ReadonlySet<string>) => {
+    const read = noticeLatest(latest, leaving);
+    return { count: heldNotice(shown!, read, new Set()).count, lands: showLandsIn(shown!, read) };
+  };
+
+  // The failure this guards: until the list read after the write, the latest list still had the archived thread, so
+  // "1 new · Show" flashed in and, with the list at its top, pushed every other row down by the bar and back.
+  test('a Waiting row archived from its menu, never opened here, the list at its top: no bar, no other row moves', () => {
+    const s = screen(agents());
+    s.leave.leave(['w2']);
+    // The latest list has not caught up: read as it is, that would be one new thread.
+    expect(heldNotice(s.ref.current!, agents(), new Set()).count).toBe(1);
+    expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0, lands: [] });
+    expect(order(s.ref.current)).toEqual(['waiting:w1,w3', 'quiet:q1']);
+    // The read lands without it: still no bar once the rows are no longer leaving.
+    s.leave.done(['w2']);
+    const caughtUp = agents().map((sec) => ({ ...sec, threads: sec.threads.filter((r) => r.thread_id !== 'w2') }));
+    expect(bar(s.ref.current, caughtUp, s.leaving)).toEqual({ count: 0, lands: [] });
+  });
+
+  test('Archive all on a band: no "N new" while the writes are on their way', async () => {
+    const s = screen(agents());
+    const host = {
+      rowOf: (id: string) => agents().flatMap((sec) => sec.threads).find((r) => r.thread_id === id),
+      rowWrites: { draw: () => ({ failed: () => {}, done: () => {} }) },
+      setShown: s.setShown,
+      shownRef: s.ref,
+      latestRef: { current: null },
+      routeRef: s.routeRef,
+      listCovered: () => false,
+      armSlide: () => {},
+      afterWrite: async () => {},
+      showToast: () => {},
+      dismissToast: () => {},
+      say: () => {},
+      warnSetAside: async () => true,
+      restoreSnooze: async () => {},
+      restorePriority: async () => {},
+      leave: s.leave,
+      closeThread: () => {},
+      openThread: () => {},
+    } as unknown as BulkHost;
+    const lands: (() => void)[] = [];
+    await withResolve(
+      () => new Promise<void>((done) => lands.push(done)),
+      async () => {
+        const going = bulkWrites(host).archiveAll(agents()[0]!.threads);
+        await flush();
+        expect(order(s.ref.current)).toEqual(['waiting:', 'quiet:q1']);
+        expect(bar(s.ref.current, agents(), s.leaving)).toEqual({ count: 0, lands: [] });
+        for (const land of lands) land();
+        await going;
+      },
+    );
+  });
+});
+
 /** The single action as the window runs it (archiveWrites.ts), over the list above, with the Inbox's resolve stubbed. */
 async function withResolve<T>(answer: (id: string, on: boolean) => Promise<unknown>, run: () => Promise<T>): Promise<T> {
   const real = inboxApi.resolve;
@@ -141,6 +201,8 @@ function single(route: { thread?: string | null }) {
   const toasts: { lead: string; detail?: string; onUndo?: () => void }[] = [];
   const errors: unknown[] = [];
   const written: string[][] = [];
+  /** The list on screen as each list read after a write starts (`afterWrite`). */
+  const atRead: string[][] = [];
   const said: string[] = [];
   const { archive } = archiveWrites({
     rowOf: (id) => list().flatMap((sec) => sec.threads).find((r) => r.thread_id === id),
@@ -149,7 +211,10 @@ function single(route: { thread?: string | null }) {
     routeRef: s.routeRef,
     rowWrites: { draw: () => ({ failed: () => {}, done: () => {}, settled: Promise.resolve() }) } as never,
     leave: s.leave,
-    afterWrite: async (ids = []) => void written.push([...ids]),
+    afterWrite: async (ids = []) => {
+      written.push([...ids]);
+      atRead.push(order(s.ref.current));
+    },
     showError: (cause) => void errors.push(cause),
     showToast: (toast) => void toasts.push(toast),
     dismissToast: () => {},
@@ -157,7 +222,7 @@ function single(route: { thread?: string | null }) {
     restoreSnooze: async () => {},
     restorePriority: async () => {},
   });
-  return { s, archive, toasts, errors, written, said };
+  return { s, archive, toasts, errors, written, atRead, said };
 }
 
 describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and swipe, Shift+E)', () => {
@@ -184,6 +249,9 @@ describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and s
         await flush();
         expect(calls).toEqual(['archive w2', 'unarchive w2']);
         expect(order(w.s.ref.current)).toEqual(order(list()));
+        // One move: the row was back in its slot before the Unarchive's list read, which would otherwise draw it at
+        // its sorted place first (w2 is older than w3) and only then move it.
+        expect(w.atRead.at(-1)).toEqual(order(list()));
         // Nothing reopened: the route still names no thread.
         expect(w.s.routeRef.current.thread).toBeNull();
         expect(w.said).toEqual(['Unarchived.']);
@@ -217,6 +285,7 @@ describe('Archive on the picks (and a band’s Archive all, a drop on the Archiv
   test('the picked rows leave at once; a refused one comes back at its place; the open one closes; Undo puts the rest back', async () => {
     const s = screen(list(), { thread: 'w3' });
     const toasts: { onUndo?: () => void }[] = [];
+    const atRead: string[][] = [];
     const host = {
       rowOf: () => undefined,
       rowWrites: { draw: () => ({ failed: () => {}, done: () => {} }) },
@@ -226,7 +295,7 @@ describe('Archive on the picks (and a band’s Archive all, a drop on the Archiv
       routeRef: s.routeRef,
       listCovered: () => false,
       armSlide: () => {},
-      afterWrite: async () => {},
+      afterWrite: async () => void atRead.push(order(s.ref.current)),
       showToast: (toast: { onUndo?: () => void }) => void toasts.push(toast),
       dismissToast: () => {},
       say: () => {},
@@ -252,6 +321,8 @@ describe('Archive on the picks (and a band’s Archive all, a drop on the Archiv
         toasts[0]!.onUndo!();
         await flush();
         expect(order(s.ref.current)).toEqual(order(list()));
+        // One move: every row was back in its slot before the Undo's list read.
+        expect(atRead.at(-1)).toEqual(order(list()));
       },
     );
   });

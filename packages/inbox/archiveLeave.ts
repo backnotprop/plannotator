@@ -2,11 +2,14 @@
  * A thread the person archives in this window leaves the list on screen at once (the owner, 2026-11-29: "It leaves
  * right away, with Undo — and if it was the open thread, that thread closes"; it reversed approval "inbox-list-view",
  * R7, for Archive). Every way to archive goes through here: the single action (archiveWrites.ts: the thread's own
- * menu and foot, a row's menu, a swipe, Shift+E), the picks and a band's Archive all (bulkWrites.ts), the project
- * menu's Archive all (App.tsx `projectAction`) and deleting an agent with its threads (agentWrites.ts).
+ * menu and foot, a row's menu, a swipe, Shift+E), the picks and a band's Archive all (bulkWrites.ts), all at once; the
+ * project menu's Archive all (App.tsx `projectAction`) and deleting an agent with its threads (agentWrites.ts) once the
+ * server's answer names the threads.
  *
- * Only the archived rows leave, with the settle's slide: every other row keeps its place, and nothing that waits
- * behind "N new · Show" comes in. Undo puts each row back between the same neighbours it had. Until the list read
+ * Only the archived rows leave, with the settle's slide: no other row moves for them, nothing that waits behind
+ * "N new · Show" comes in, and the rows leaving are not read as news (`noticeLatest`). Archiving the open thread closes
+ * it, and on a wide window that close settles the list a beat later as any close does. Undo puts each row back between
+ * the same neighbours it had, before the list read that follows (one move). Until the list read
  * after the write lands, a list the window still holds may list the thread; the rows `leaving` are kept out of the
  * list on screen whatever sets it (App.tsx wraps `setShown` with `keepLeft`), so a settle in that gap never brings
  * the row back for a moment.
@@ -18,6 +21,15 @@ import { adoptKeepingOpen, drawnSection, withoutRows } from './held';
 /** The list on screen without the rows still leaving. */
 export function keepLeft(sections: InboxListSection[] | null, leaving: ReadonlySet<string>): InboxListSection[] | null {
   return sections && leaving.size > 0 ? withoutRows(sections, leaving) : sections;
+}
+
+/**
+ * The latest list as "N new · Show" reads it (app/useListView.ts): without the rows still leaving. Until the list read
+ * after the write lands, the latest list still has an archived thread the screen no longer draws; read as news, it
+ * would flash "1 new" (and, at the list's top, push every row down by the bar for a moment).
+ */
+export function noticeLatest(latest: InboxListSection[], leaving: ReadonlySet<string> | undefined): InboxListSection[] {
+  return leaving && leaving.size > 0 ? withoutRows(latest, leaving) : latest;
 }
 
 /**

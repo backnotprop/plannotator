@@ -24,6 +24,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxApi } from './api';
 import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
@@ -89,7 +90,7 @@ async function agentSends(body: string, reply_to?: string): Promise<string> {
   return (JSON.parse(await readLine()) as { sent: string }).sent;
 }
 
-const TESTS = 22;
+const TESTS = 23;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -431,6 +432,29 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   await until(() => el.querySelector('section.ib-pane') === null, 'Back');
   expect(sectionOfRow(el, second!)).toBe('new');
   expect(document.activeElement?.closest('[data-thread-id]') ?? null).toBeNull();
+});
+
+// The failure this guards (App.tsx, Back over a covered list, archiveLeave.ts `leftOnBack`): a thread archived while
+// it covered the list (from another tab, or by its agent) left its row behind after Back, since Back only settled a
+// thread the latest list still had, and an open thread's row never leaves on a record.
+test.skipIf(!hasDom)('a phone: the open thread archived elsewhere; Back shows the list without its row, nothing else moved', async () => {
+  media.phone = true;
+  const el = await renderApp(`#project=${world.project}`);
+  const first = world.news[0]!;
+  const before = order(el);
+  await openRow(el, first);
+  // Another tab archives it (the same Inbox), and this window reads the list again.
+  await inboxApi.resolve(first, true);
+  act(() => pokeStream!());
+  await until(async () => (await serverSection(first)) === undefined, 'the archive on the server');
+  await wait(200);
+  // The open thread's row stays while it is open.
+  expect(rowOf(el, first)).not.toBeNull();
+  closeThread();
+  await until(() => el.querySelector('section.ib-pane') === null, 'Back');
+  await until(() => rowOf(el, first) === null, 'its row to leave on Back');
+  expect(order(el)).toEqual(before.filter((id) => id !== first));
+  expect(el.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('after a mouse close the window hands no row focus, and E marks nothing the person did not choose', async () => {

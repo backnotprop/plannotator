@@ -88,6 +88,7 @@ import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
 import {
   captureSettle,
+  closedFocusRow,
   COVERED_LIST_SETTLES,
   listBody,
   playSettle,
@@ -1898,17 +1899,17 @@ function Inbox() {
       return;
     }
     closing.current = { threadId: closed, asOf: (latestRef.current ? listGroups(latestRef.current) : []).flatMap((section) => section.threads).find((row) => row.thread_id === closed) ?? null };
-    // A thread opened from search or a link may have no row on screen (Quiet folded, another project): the
-    // Quiet band, else the first row, so focus is never left on the page. Checked now and once the thread's pane
-    // has gone (what had focus in it may outlive this commit by a frame).
+    // After a key: its row, else (archived here) the row now in its slot (settle.ts closedFocusRow); a thread from search
+    // or a link may have none on screen: the Quiet band, else the first row, so focus is never left on the page. Checked
+    // now and once the thread's pane has gone (what had focus in it may outlive this commit by a frame).
     const keepFocus = () => {
       const active = document.activeElement;
       if (!body || lastInput() !== 'keyboard' || (active && active !== document.body && active.isConnected && active.getClientRects().length > 0)) return;
       if (routeRef.current.thread || routeRef.current.page !== 'inbox') return;
       // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
       const shown = (selector: string) => [...body.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length > 0);
-      const target = shown(`[data-thread-id="${CSS.escape(closed)}"]`) ?? shown('[data-section-id="quiet"] button.ib-band') ?? shown('[data-thread-id]');
-      target?.focus({ preventScroll: true });
+      const row = (id: string | null) => (id ? shown(`[data-thread-id="${CSS.escape(id)}"]`) : undefined);
+      (row(closedFocusRow(closed, openSlot.current?.thread === closed ? openSlot.current.order : null, (id) => !!row(id))) ?? shown('[data-section-id="quiet"] button.ib-band') ?? shown('[data-thread-id]'))?.focus({ preventScroll: true });
     };
     keepFocus();
     requestAnimationFrame(() => requestAnimationFrame(keepFocus));
@@ -3137,15 +3138,11 @@ function Inbox() {
   };
 
   /**
-   * The project menu (design record "inbox-project-menu", approved
-   * 2026-10-14): Mark all as read and Archive all on one project, each one
-   * batch on the server, with one Undo for the batch (the toast, `Z`). The
-   * same held-order rules as the single actions: read rows show their new
-   * state in place and take their places when the list next settles (approval
-   * "inbox-list-view", R7); archived rows leave at once (archiveLeave.ts), and
-   * Undo puts them back where they were. A project left with
-   * nothing listed leaves the sidebar (the one the list shows stays until
-   * the person leaves it).
+   * The project menu (design record "inbox-project-menu", approved 2026-10-14): Mark all as read and Archive all on one
+   * project, each one batch on the server, with one Undo for the batch (the toast, `Z`). Read rows show their new state
+   * in place and take their places when the list next settles (approval "inbox-list-view", R7). Archived rows leave
+   * when the server's answer names them (archiveLeave.ts; the ids are the server's), and Undo puts them back where they
+   * were. A project left with nothing listed leaves the sidebar (the one the list shows stays until the person leaves it).
    */
   const projectAction = async (projectId: string, action: ProjectAction) => {
     const name = latestRef.current?.projects.find((p) => p.id === projectId)?.name ?? 'the project';
@@ -3200,8 +3197,8 @@ function Inbox() {
             showToast(errorToast(cause, 'The project did not change.'));
             return;
           }
-          await afterWrite(taken);
           archiveLeaves.back(drawnBefore, taken);
+          await afterWrite(taken);
           dismissToast();
           say('Moved back.');
         })();
@@ -3609,7 +3606,7 @@ function Inbox() {
     if (combinedHead) writeRoute({ ...route, project: combinedHead }, { replace: true });
   }, [combinedHead]);
   const { recentEmpty, listSortShown, latestSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
-    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
+    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
       across,

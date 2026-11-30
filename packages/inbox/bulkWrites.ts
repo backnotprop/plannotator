@@ -225,7 +225,10 @@ export function bulkWrites(host: BulkHost) {
         outcomes,
         async ({ row }) => {
           host.leave.done([row.thread_id]);
-          if (cameBack(row)) return inboxApi.markRead(row.thread_id, false);
+          // Each row back where it was drawn once its write lands, before the list read (which then only brings its
+          // state up to date in place): one move, never its sorted place first.
+          const placeBack = () => host.leave.back(drawnBefore, [row.thread_id]);
+          if (cameBack(row)) return inboxApi.markRead(row.thread_id, false).then(placeBack);
           let held: InboxHeldError | null = null;
           for (const write of [() => inboxApi.resolve(row.thread_id, false), () => host.restoreSnooze(row.thread_id, row.snoozed), () => host.restorePriority(row.thread_id, row.priority)]) {
             try {
@@ -236,9 +239,8 @@ export function bulkWrites(host: BulkHost) {
             }
           }
           if (held) throw held;
+          placeBack();
         },
-        // Each row back where it was drawn.
-        (written) => host.leave.back(drawnBefore, written),
       ),
       undefined,
       all,

@@ -29,7 +29,8 @@ interface ArchiveHost {
  */
 export function archiveWrites(host: ArchiveHost) {
   const { rowOf, threadRow, shownRef, routeRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
-  const archive = async (threadId: string, rootId: string, next: boolean): Promise<boolean> => {
+  /** `placeBack`: an Unarchive that is an Undo puts the row back where it was once the write lands, before the list read (one move). */
+  const archive = async (threadId: string, rootId: string, next: boolean, placeBack?: () => void): Promise<boolean> => {
     const before = rowOf(threadId);
     const open = routeRef.current.thread;
     // Drawn as pressed before the write answers (rowActions.ts: a Pinned row reads Archived at once); the list's row leaves now.
@@ -47,6 +48,8 @@ export function archiveWrites(host: ArchiveHost) {
       return false;
     }
     if (!next) {
+      // Placed first, the list read finds the row on screen and only brings its state up to date in place.
+      placeBack?.();
       await afterWrite([threadId]);
       dismissToast();
       say('Unarchived.');
@@ -69,10 +72,9 @@ export function archiveWrites(host: ArchiveHost) {
       // neither, then puts the row back where it was. The thread it closed stays closed.
       onUndo: () => {
         leave.done([threadId]);
-        void archive(threadId, rootId, false).then(async (undone) => {
+        void archive(threadId, rootId, false, () => leave.back(drawnBefore, [threadId])).then(async () => {
           await host.restoreSnooze(threadId, snoozed);
           await host.restorePriority(threadId, priority);
-          if (undone) leave.back(drawnBefore, [threadId]);
         });
       },
     });

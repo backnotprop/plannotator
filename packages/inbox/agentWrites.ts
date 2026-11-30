@@ -36,7 +36,7 @@ export function agentWrites({ showToast, dismissToast, leave, afterWrite, restor
       return;
     }
     const archived = done.archived;
-    // Its archived threads leave the list at once, the open one closing (archiveLeave.ts).
+    // Its archived threads (the server's answer names them) leave the list now, the open one closing (archiveLeave.ts).
     const drawnBefore = archived.length > 0 ? leave.leave(archived) : null;
     leave.closeOpen(archived);
     await afterWrite(archived);
@@ -59,9 +59,10 @@ export function agentWrites({ showToast, dismissToast, leave, afterWrite, restor
                   showToast(errorToast(cause, 'That did not work; try again.'));
                   return;
                 }
+                // Back where they were before the list read (which then brings their state up to date in place): one move.
+                leave.back(drawnBefore, archived);
                 for (const [id, snooze] of snoozes) await restoreSnooze(id, snooze);
                 await afterWrite(archived);
-                leave.back(drawnBefore, archived);
                 dismissToast();
                 say('Moved back.');
               })();

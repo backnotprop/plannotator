@@ -250,7 +250,8 @@ export function hasRows(sections: readonly InboxListSection[] | null): boolean {
 
 /** The list on screen without these rows; nothing else moves. */
 export function withoutRows(shown: readonly InboxListSection[], ids: ReadonlySet<string>): InboxListSection[] {
-  if (ids.size === 0) return shown as InboxListSection[];
+  // Nothing to take out: the same list, so a no-op set stays one (no new render).
+  if (ids.size === 0 || !shown.some((section) => section.threads.some((row) => ids.has(row.thread_id)))) return shown as InboxListSection[];
   return shown.map((section) => (section.threads.some((row) => ids.has(row.thread_id)) ? { ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)) } : section));
 }
 

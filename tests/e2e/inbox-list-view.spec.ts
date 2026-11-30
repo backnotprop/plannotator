@@ -366,6 +366,8 @@ test('grouped: with a read waiting in place, a snooze made elsewhere moves only 
 
 test('grouped: an Archive takes the row away at once; after the list settles too, its Undo brings the row back (review N1)', async () => {
   const { page, threads } = world;
+  // Its own view: the quarantined test above, which chose Grouped, may be left out.
+  await chooseView(page, 'grouped');
   const id = threads.new2;
   const wrap = page.locator(`.ib-listcol .ib-lbody .ib-rw[data-row="${id}"]`);
   await page.locator(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`).click({ button: 'right', timeout: 10_000 });
