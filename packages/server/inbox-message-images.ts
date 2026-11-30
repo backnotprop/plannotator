@@ -24,10 +24,10 @@ import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
-import { withoutInboxReplyQuoteLead } from "@plannotator/core/inbox-reply-quote";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
+import { inboxPersonTypedText } from "@plannotator/shared/inbox/person-pictures";
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
@@ -36,11 +36,11 @@ import { syncSection } from "./inbox-perf";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 /**
- * The part of a message whose pictures may be read: a person's reply without the lead its quote writes (the words it
- * quotes are another message's, shown as that message's, never read again as the person's own); else the whole body.
+ * The part of a message whose pictures may be read: of a person's message, only what they typed
+ * (`inboxPersonTypedText`: never words the Inbox wrote in their name, which quote other authors); else the whole body.
  */
-export function inboxMessagePictureBody(message: Pick<InboxMessage, "author" | "body">): string {
-  return message.author.kind === "person" ? withoutInboxReplyQuoteLead(message.body) : message.body;
+export function inboxMessagePictureBody(message: InboxMessage): string {
+  return message.author.kind === "person" ? inboxPersonTypedText(message) : message.body;
 }
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;
@@ -342,7 +342,7 @@ export function createInboxImageCapture(
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
     const version = store.threadVersion(threadId);
     // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
-    // A person's reply: only the pictures of its own words (`inboxMessagePictureBody`), never those of the words it quotes.
+    // A person's message: only the pictures of what they typed (`inboxMessagePictureBody`).
     const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder))
       .filter(({ message }) => !isInboxCloudAuthor(message.author))
       .map(({ message, refs }) => {

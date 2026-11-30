@@ -13,6 +13,7 @@ import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/share
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
+import { NEW_THREAD_FROM_MESSAGE_WORDS } from "@plannotator/core/inbox-reply-quote";
 import { createInboxAgentDoor } from "./inbox-agent-door";
 import { inboxDecisionExportRoute } from "./inbox-decision-export";
 import { createInboxHtmlAssets } from "./inbox-attachments";
@@ -136,32 +137,73 @@ describe("a cloud agent's files are the bytes it sent", () => {
     expect(w.elsewhereKept()).toBe(false);
   });
 
-  test("the person's reply quoting its message shows only the person's own pictures, whole or with words selected", async () => {
+  /**
+   * A world for the person's messages in a thread a cloud agent wrote in: the screen it names and the person's own
+   * picture are both in the project. `pictures` captures the thread as the window's read does, then says what each
+   * message kept and what the image route answers for it.
+   */
+  const personWorld = () => {
     const w = contentWorld();
-    const quotedBytes = Buffer.concat([PNG, Buffer.from("quoted-picture")]);
-    writeFileSync(join(w.ledger.root, "src", "shot.png"), quotedBytes);
+    const screenBytes = Buffer.concat([PNG, Buffer.from("screen-picture")]);
+    writeFileSync(join(w.ledger.root, "src", "screen.png"), screenBytes);
     writeFileSync(join(w.ledger.root, "src", "mine.png"), Buffer.concat([PNG, Buffer.from("own-picture")]));
-    const sent = await w.call("send_message", { project: "ledger", body: "The screen is `![s](src/shot.png)` in the project." });
-    expect(w.error(sent)).toBeNull();
-    const id = sent.structuredContent!.message_id as string;
-    const whole = w.store.sendReply(id, { words: "Thanks. ![mine](src/mine.png)", idempotency_key: "r1", quote: { of: id } }).reply!;
-    const selected = w.store.sendReply(id, { words: "This one?", idempotency_key: "r2", quote: { of: id, words: "![s](src/shot.png)" } }).reply!;
-    // The quote carries the picture's markup as the agent sees the message; the person's words follow it.
-    for (const reply of [whole, selected]) expect(reply.body).toContain("> ");
-    expect(whole.body).toContain("![s](src/shot.png)");
-    expect(selected.body).toContain("![s](src/shot.png)");
-    const capture = createInboxImageCapture(w.store);
-    capture.schedule(w.store.message(id)!.thread_id);
-    await capture.idle();
-    capture.stop();
-    expect((w.store.message(whole.id)!.inline_images ?? []).map((image) => image.ref)).toEqual(["src/mine.png"]);
-    expect((w.store.message(selected.id)!.inline_images ?? []).map((image) => image.ref)).toEqual([]);
-    const shown = async (messageId: string, path: string) => {
-      const url = new URL(`http://127.0.0.1/api/inbox/messages/${messageId}/image?path=${encodeURIComponent(path)}`);
-      return (await inboxMessageImageRoute(new Request(url), url, w.store))!.status;
+    const sent = async (body: string) => {
+      const result = await w.call("send_message", { project: "ledger", body });
+      expect(w.error(result)).toBeNull();
+      return w.store.message(result.structuredContent!.message_id as string)!;
     };
-    expect([await shown(whole.id, "src/shot.png"), await shown(selected.id, "src/shot.png"), await shown(whole.id, "src/mine.png")]).toEqual([403, 403, 200]);
-    expect(existsSync(inboxBlobPath(w.store.dir, sha(quotedBytes)))).toBe(false);
+    const pictures = async (messageId: string) => {
+      const capture = createInboxImageCapture(w.store);
+      capture.schedule(w.store.message(messageId)!.thread_id);
+      await capture.idle();
+      capture.stop();
+      const served: Record<string, number> = {};
+      for (const path of ["src/screen.png", "src/mine.png"]) {
+        const url = new URL(`http://127.0.0.1/api/inbox/messages/${messageId}/image?path=${encodeURIComponent(path)}`);
+        served[path] = (await inboxMessageImageRoute(new Request(url), url, w.store))!.status;
+      }
+      return { kept: (w.store.message(messageId)!.inline_images ?? []).map((image) => image.ref), served };
+    };
+    const screenKept = () => existsSync(inboxBlobPath(w.store.dir, sha(screenBytes)));
+    return { ...w, sent, pictures, screenKept };
+  };
+  const question = [":::question", "Does ![the screen](src/screen.png) look right?", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
+
+  test("the person's reply shows the pictures they typed, not those of the words it quotes", async () => {
+    const w = personWorld();
+    const asked = await w.sent("The new screen is ready.");
+    const reply = w.store.sendReply(asked.id, { words: "This one? ![mine](src/mine.png)", idempotency_key: "r1", quote: { of: asked.id, words: "the screen ![the screen](src/screen.png)" } }).reply!;
+    expect(await w.pictures(reply.id)).toEqual({ kept: ["src/mine.png"], served: { "src/screen.png": 403, "src/mine.png": 200 } });
+    expect(w.screenKept()).toBe(false);
+  });
+
+  test("the person's answer shows the pictures they typed, not those of the questions it answers", async () => {
+    const w = personWorld();
+    const asked = await w.sent(question);
+    const [q] = w.store.questionsOf(asked.id);
+    const answer = { v: 1 as const, key: q!.key, kind: q!.kind, prompt: q!.prompt, selected: ["Yes"] };
+    const reply = w.store.sendReply(asked.id, { words: "Mine for comparison: ![mine](src/mine.png)", idempotency_key: "r1", questions: [{ key: q!.key, revision: 0, answer }] }).reply!;
+    expect(await w.pictures(reply.id)).toEqual({ kept: ["src/mine.png"], served: { "src/screen.png": 403, "src/mine.png": 200 } });
+    expect(w.screenKept()).toBe(false);
+  });
+
+  test("the note a Mark read sends for the questions it closed shows no picture", async () => {
+    const w = personWorld();
+    const asked = await w.sent(question);
+    w.store.markRead(asked.thread_id, true);
+    const [note] = w.store.tellSetAside(asked.thread_id, 0);
+    expect(note).toBeDefined();
+    expect(await w.pictures(note!.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    expect(w.screenKept()).toBe(false);
+  });
+
+  test("New thread from this message shows no picture", async () => {
+    const w = personWorld();
+    const asked = await w.sent("The new screen is ready.");
+    const words = NEW_THREAD_FROM_MESSAGE_WORDS("The new screen ![the screen](src/screen.png) is ready.", asked.id);
+    const reply = w.store.sendReply(asked.id, { words, idempotency_key: "r1", questions: [], author_only: true }).reply!;
+    expect(await w.pictures(reply.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
+    expect(w.screenKept()).toBe(false);
   });
 
   test("a routine's files, paths each run reads, are refused", async () => {
@@ -339,7 +381,7 @@ describe("a routine runs for a cloud agent only as the person turned it on", () 
     const w = routineWorld();
     const id = await w.approved();
     w.store.putScheduledThread({ ...w.store.scheduledThread(id)!, approved_sha256: undefined });
-    expect(w.error(await w.call("routine", { op: "run", id }))).toBe("routine_not_approved: Nightly runs for you once the person turns it on again in Routines in the Inbox. Nothing was run.");
+    expect(w.error(await w.call("routine", { op: "run", id }))).toBe("routine_not_approved: Nightly runs for you once the person turns it off and on again in Routines in the Inbox. Nothing was run.");
     await w.engine.update(id, { prompt: "Triage, then label." }, { kind: "agent", host: "claude-code", session: "ses-local", name: "Claude Code", thread_id: null });
     await w.engine.setOn(id, false, { kind: "person" });
     await w.engine.setOn(id, true, { kind: "person" });
