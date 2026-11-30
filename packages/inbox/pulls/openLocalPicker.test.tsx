@@ -6,7 +6,8 @@
  *    instead of the branch in it (on no branch: by its name, its commit quiet), "same as main" not dimmed or not
  *    openable, or a search that doesn't narrow (and bold) what it finds;
  *  - picking a row not opening that work (`#reviews&local=…`), or opening it without keeping it: what you open stays in
- *    the list, read again with each list read (`keep=`), and a row with nothing beyond main stays only while open;
+ *    the list, read again with each list read (`keep=`), and a row with nothing beyond main is gone from the list once
+ *    closed;
  *  - "Another folder…" not opening New message's folder opener, or the folder it starts in not opening as a review.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -229,7 +230,8 @@ test.skipIf(!hasDom)('what you open stays in the list: kept, read again with the
   expect(spike.querySelector('[data-local-project]')?.textContent).toBe('4e1c9a2');
   await render(null);
   expect(rowsKeys()).toContain('prj_harbor::/work/harbor-trees/bob-spike');
-  // A branch with nothing beyond main: first while it is open, gone once closed, though still kept.
+  // A branch with nothing beyond main: its review page in the list's place while it is open, gone from the list once
+  // closed, though still kept.
   await act(async () => plus()!.click());
   await settle();
   key(filter(), 'Enter');
@@ -239,9 +241,9 @@ test.skipIf(!hasDom)('what you open stays in the list: kept, read again with the
   await settle();
   expect(readRoute().local).toEqual({ project: 'prj_harbor', branch: 'release/2.4' });
   await render(readRoute().local!);
-  expect(rowsKeys()[0]).toBe('prj_harbor:release/2.4');
   // A branch opens the review page (LocalReview.tsx), which says it is the same as main.
   expect(document.querySelector('[data-local-page="branch"]')).not.toBeNull();
+  expect(rowsKeys()).toEqual([]);
   await render(null);
   expect(rowsKeys()).not.toContain('prj_harbor:release/2.4');
   expect(JSON.parse(window.localStorage.getItem(LOCAL_KEPT_KEY)!).map((item: { key: string }) => item.key)).toEqual(['prj_harbor:release/2.4', 'prj_harbor::/work/harbor-trees/bob-spike']);

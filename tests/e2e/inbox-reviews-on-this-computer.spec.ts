@@ -1,7 +1,7 @@
 /**
  * Reviews' "On this computer" (approval "inbox-reviews-compact-list", part 2), in a real browser against the compiled
  * binary: this computer's work in no pull request sits in a folded group at the foot of the Reviews list, for every
- * project, and a click opens its diff beside the list with no agent involved.
+ * project, and a click opens its diff in the review page (in the list's place, as a PR's) with no agent involved.
  *
  * What regresses if these fail:
  *  1. The group missing at the foot of the list, open at first, or its count wrong (01).
@@ -282,7 +282,7 @@ test.describe('desktop at 1440', () => {
     for (let i = 0; i < 3; i++) expect((await rows.nth(i).boundingBox())!.height).toBeLessThan(46);
   });
 
-  test("a branch row opens that branch's whole diff beside the list; nothing is sent, the folder is untouched", async () => {
+  test("a branch row opens that branch's whole diff in the review page; nothing is sent, the folder is untouched", async () => {
     const { page } = world;
     const writes: string[] = [];
     const watch = (request: { method: () => string; url: () => string }) => {
@@ -291,7 +291,7 @@ test.describe('desktop at 1440', () => {
     page.on('request', watch);
     const status = world.git(['status', '--porcelain']);
     await row(page, `${world.plannotatorId}:${BRANCH}`).click();
-    // The review page a PR's Open the diff opens (LocalReview.tsx), beside the list; reading it writes nothing.
+    // The review page a PR's Open the diff opens (LocalReview.tsx), in the list's place; reading it writes nothing.
     const pane = page.locator('[data-local-page="branch"]');
     await expect(pane.locator('[data-guide-file-shell="src/comments.ts"]')).toBeVisible({ timeout: 30_000 });
     await expect(changedRow(pane, 'src/comments.ts', 'export const words = "kept";')).toBeVisible();
@@ -301,7 +301,8 @@ test.describe('desktop at 1440', () => {
     await expect(pane.locator('[data-local-facts]')).toContainText('1 commit not on main');
     // The branch's work only: the folder's own changes are not in it.
     await expect(pane.locator('[data-guide-file-shell="NOTES.md"]')).toHaveCount(0);
-    await expect(row(page, `${world.plannotatorId}:${BRANCH}`)).toHaveAttribute('aria-current', 'true');
+    // In the list's place, as a PR's review page is.
+    await expect(group(page).locator('[data-local-row]')).toHaveCount(0);
     // Readable in the page's body, beside its file rail.
     await readableDiff(pane.locator('.ib-gbody'), 'src/comments.ts', 'export const words = "kept";', 300);
     page.off('request', watch);
@@ -390,8 +391,11 @@ test.describe('phone at 390', () => {
       await expect(pane.locator('[data-guide-file-shell="src/comments.ts"]')).toBeVisible({ timeout: 30_000 });
       await expect(changedRow(pane, 'src/comments.ts', 'export const words = "kept";')).toBeVisible();
       await shot(page, '06-phone-branch-diff');
-      // The review page on a phone is one bar (the name, Comments, Send to an agent): its row's screen-reader name
-      // keeps the commits not on main.
+      // A phone's row and its page's one bar have no room for the commits beside a readable name: the page's first
+      // line says them, above the first file.
+      await expect(pane.locator('[data-local-facts] [data-local-ahead]')).toHaveText('1 commit not on main');
+      await expect(pane.locator('.ib-vhead [data-local-facts]')).toHaveCount(0);
+      await shot(page, '11-phone-commit-count');
       // In the list's place: the pane is the screen's width.
       expect((await pane.boundingBox())!.width).toBeGreaterThan(380);
       await readableDiff(pane.locator('.ib-gbody'), 'src/comments.ts', 'export const words = "kept";', 300);
@@ -440,10 +444,14 @@ test.describe('phone at 390', () => {
             const r = el.getBoundingClientRect();
             return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
           };
+          const facts = [...root.querySelectorAll('[data-local-facts] > *')].map((el) => el.getBoundingClientRect().right);
           const own = root.getBoundingClientRect();
-          return { bar: box('.ib-vhead'), back: box('[data-local-close]'), name: box('[data-local-title]'), review: box('[data-local-send]'), pane: { right: own.right } };
+          return { bar: box('.ib-vhead'), back: box('[data-local-close]'), name: box('[data-local-title]'), review: box('[data-local-send]'), pane: { right: own.right }, facts };
         });
-        const { bar, back, name: title2, review, pane: paneBox } = boxes;
+        const { bar, back, name: title2, review, pane: paneBox, facts } = boxes;
+        // The facts on the page's first line (the long project's name first) stay inside the pane.
+        await expect(pane.locator('[data-local-facts]')).toContainText(name);
+        for (const right of facts) expect(right).toBeLessThanOrEqual(paneBox!.right + 0.5);
         // The name has room to be read (one line, cut with "…", more than a few letters wide), and nothing overlaps.
         expect(title2!.width, `${width}`).toBeGreaterThan(100);
         expect(title2!.height).toBeLessThan(44);

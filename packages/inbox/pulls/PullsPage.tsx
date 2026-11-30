@@ -383,8 +383,8 @@ export function PullsPage(given: PullsPageProps) {
         onOpenStack={(key) => props.onOpenStack(key)}
       />
     ) : null;
-  // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, beside the
-  // list where the plain diff opened, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
+  // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, in the
+  // list's place as that one is, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
   // read-only pane: New review has no folder to send it to.
   const localPane = localOpen && !localOpen.folder ? (
     <LocalReview
@@ -414,7 +414,8 @@ export function PullsPage(given: PullsPageProps) {
       </ShipsContext.Provider>
     );
   }
-  if (phone && localPane) return localPane;
+  // The review page takes the list's place, as a PR's Open the diff does (App's PullReview); a folder's plain diff stays beside it.
+  if (localPane && (phone || !localOpen?.folder)) return localPane;
   if (phone && drawing) return drawing;
   return (
     <>

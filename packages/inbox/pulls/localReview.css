@@ -8,6 +8,10 @@
 /* A phone: two short lines, 44 px tall, so the bar stays one bar and the work's name keeps its room. */
 .pn-inbox .ib-local-review .ib-vhead .ib-btn.ib-sm.ib-lr-send2 { height: 44px; padding: 0 10px; line-height: 1.15; font-size: var(--ib-fs-12-5, 12.5px); text-align: center; white-space: normal; }
 
+/* A phone: the same facts as the page's first line, above the first file, scrolling with it (no second bar). */
+.ib-local-review .ib-lr-facts { margin: 0; padding: 10px 16px 4px; }
+.ib-local-review .ib-lr-facts > .ib-lr-fact { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
 /* New review's line for the comments the review page sent along: "Your review: 2 comments". */
 .ib-cp-rvmine { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-cp-rvmine > svg { color: var(--muted-foreground); }

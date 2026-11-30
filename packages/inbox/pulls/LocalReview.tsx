@@ -143,6 +143,19 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   );
   const label = diff ? inboxLocalWorkLabel(diff) : work.branch ?? (work.changes === 'last' ? 'Last commit' : 'Uncommitted changes');
   const size = files.length > 0 ? { add: files.reduce((n, f) => n + f.additions, 0), del: files.reduce((n, f) => n + f.deletions, 0) } : null;
+  // The work's facts: its project, a branch's commits not on the default branch (the list's words), its size. Beside
+  // the name in the bar; a phone's bar has no room, so they are the page's first line, scrolling with the diff.
+  const facts = (
+    <>
+      {projectName && <span className="ib-lr-fact">{projectName}</span>}
+      {diff?.kind === 'branch' && typeof diff.ahead === 'number' && diff.ahead > 0 && <span className="ib-lr-fact" data-local-ahead="">{`${plural(diff.ahead, 'commit')} not on ${diff.base}`}</span>}
+      {size && (
+        <span className="ib-lr-fact">
+          {plural(files.length, 'file')} <span className="ib-add">+{formatCount(size.add)}</span> <span className="ib-del">−{formatCount(size.del)}</span>
+        </span>
+      )}
+    </>
+  );
   const send = (opener: HTMLElement) =>
     onSend?.(
       {
@@ -170,19 +183,12 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
             <Icon name="back" size={15} />
           </button>
         </Tip>
-        <span className="ib-fn ib-prr-fn ib-lr-title" data-local-facts="">
+        <span className="ib-fn ib-prr-fn ib-lr-title" data-local-facts={phone ? undefined : ''}>
           <Icon name={work.changes === 'branch' ? 'gitBranch' : 'laptop'} size={15} />
           <bdi title={label} data-local-title="">
             {label}
           </bdi>
-          {!phone && projectName && <span className="ib-lr-fact">{projectName}</span>}
-          {/* A branch: its commits not on the default branch, in the list's words. */}
-          {!phone && diff?.kind === 'branch' && typeof diff.ahead === 'number' && diff.ahead > 0 && <span className="ib-lr-fact">{`${plural(diff.ahead, 'commit')} not on ${diff.base}`}</span>}
-          {!phone && size && (
-            <span className="ib-lr-fact">
-              {plural(files.length, 'file')} <span className="ib-add">+{formatCount(size.add)}</span> <span className="ib-del">−{formatCount(size.del)}</span>
-            </span>
-          )}
+          {!phone && facts}
         </span>
         <span className="ib-sp" />
         {!phone && snapshot && <DiffControls files={files.length} collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextCollapseAll)} />}
@@ -206,6 +212,11 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
           </PanePart>
         </nav>
         <div className="ib-gbody">
+          {phone && diff && (
+            <p className="ib-pr-meta ib-lr-facts" data-local-facts="">
+              {facts}
+            </p>
+          )}
           {error ? (
             <div className="ib-error ib-gerror" role="alert" data-local-error="">
               {error}
