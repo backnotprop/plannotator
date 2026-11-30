@@ -213,6 +213,8 @@
 
 **`PLANNOTATOR_TEST_REX_HEADLESS`** (test sandboxes only): `1` makes a sandboxed Inbox treat its Rex (`PLANNOTATOR_TEST_REX_SOCKET`) as a server with no app on its computer, whatever system the test runs on. Outside a sandbox the system decides (every one but macOS).
 
+**`PLANNOTATOR_TEST_HERDR_SOCKET`** (test sandboxes only): the Herdr Core socket a sandboxed Inbox (`PLANNOTATOR_TEST_SANDBOX` set) talks to, a stand-in core's (`tests/helpers/fake-herdr.ts`); while it is set, Herdr counts as installed. Ignored outside a sandbox. Under a sandbox without it, and under `bun test` always, the Inbox reaches no Herdr at all: never the person's socket (Herdr's own `HC_SOCKET` included) and never their install folders (`packages/server/inbox-herdr.ts` `createInboxHerdrFor`). Outside a sandbox the Inbox finds Herdr Core's socket by Herdr's own rules (`HC_SOCKET`, `HC_SESSION`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`).
+
 **`PLANNOTATOR_TEST_REX_SOCKET`** (test sandboxes only): the Rex socket a sandboxed Inbox (`PLANNOTATOR_TEST_SANDBOX` set) talks to, a fake Rex's (`tests/helpers/fake-rex.ts`). Ignored outside a sandbox. Under a sandbox without it, and under `bun test` always, the Inbox reaches no Rex at all (a test names its own through `startInboxServer`'s `rex` option). See "Where an agent lives: Rex" in `inbox-notifications-and-agents.md`.
 
 **Devcontainer/SSH usage:**
