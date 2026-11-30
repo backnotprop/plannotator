@@ -42,6 +42,8 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
   recipientRemove: (name: string) => `Remove ${name} from this thread`,
   recipientAlso: (name: string) => `Also send to ${name}`,
   recipientTagAnother: 'Tag another agent',
+  // tags.ts agentName
+  recipientUnknownAgent: 'An agent',
   // tags.ts namesList
   listJoin: ', ',
   listJoinLast: ' and ',
