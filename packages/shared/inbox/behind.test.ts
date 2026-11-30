@@ -99,8 +99,58 @@ describe("what counts as fallen behind", () => {
   });
 });
 
+// The owner, 2026-11-30: listed is what the agent owes (an unmerged PR, checklist steps not done, done but never
+// closed); never a thread only because the person has not read or answered it, nor one paused on the person. Each row
+// is a line of the PR's table. The agent's newest message, 30 hours old, unless the row says the person read it.
+describe("what the agent owes, not what the person has not read", () => {
+  const unread = { unreadAgentLast: true, movedAt: h(30), agentMovedAt: h(30) } satisfies Partial<BehindThreadIn>;
+  const open = (over: Partial<BehindThreadIn["pulls"][number]> = {}) => draft({ state: "open", label: "#57", ...over });
+  const cases: { name: string; t: BehindThreadIn; listed: string | null }[] = [
+    { name: "unread agent message; checklist at 2 of 7", t: thread({ ...unread, steps: { done: 2, total: 7 } }), listed: "steps" },
+    { name: "unread agent message; open PR with failing checks", t: thread({ ...unread, pulls: [open({ checks: "failing" })] }), listed: "failing" },
+    { name: "unread agent message; open PR with a conflict", t: thread({ ...unread, pulls: [open({ conflict: true })] }), listed: "conflict" },
+    { name: "unread agent message; open PR green and unmerged, no push for a day", t: thread({ ...unread, pulls: [open({ checks: "passing" })] }), listed: "green" },
+    { name: "unread agent message; draft PR with no checks, no push for a day", t: thread({ ...unread, pulls: [draft()] }), listed: "quiet" },
+    { name: "unread agent message; every PR merged and every step done, a day on", t: thread({ ...unread, steps: { done: 4, total: 4 }, pulls: [draft({ state: "merged" })] }), listed: null },
+    { name: "unread agent message; a finished checklist and no PR, a day on", t: thread({ ...unread, steps: { done: 5, total: 5 } }), listed: null },
+    { name: "unread agent message; no PR and no checklist", t: thread({ ...unread }), listed: null },
+    { name: "unread agent message asks the person (an open question or action item); green PR", t: thread({ ...unread, waitsOnPerson: true, pulls: [open({ checks: "passing" })] }), listed: null },
+    { name: "unread agent message; checklist at 2 of 7 with a step waiting on the person", t: thread({ ...unread, waitsOnPerson: true, steps: { done: 2, total: 7 } }), listed: null },
+    { name: "the person read the agent's last message; every PR merged and every step done, a day on", t: thread({ ...unread, unreadAgentLast: false, steps: { done: 4, total: 4 }, pulls: [draft({ state: "merged" })] }), listed: "done" },
+    { name: "the person wrote last; every PR merged and every step done, a day on", t: thread({ ...unread, unreadAgentLast: false, agentMovedAt: h(40), steps: { done: 4, total: 4 }, pulls: [draft({ state: "merged" })] }), listed: "done" },
+  ];
+  for (const c of cases) {
+    test(c.name, () => {
+      const s = behindOf(c.t, NOW)?.signal;
+      expect(s ? (s.kind === "pr" ? s.why : s.kind) : null).toBe(c.listed);
+    });
+  }
+});
+
+// "Nudged 3×" is reachable: nudges count from when the stuck thing last moved, not from each reply of the agent's.
+describe("nudges count from when the stuck thing last moved", () => {
+  // Nudged at 30, 20 and 5 hours; the agent answered each, last 4 hours ago, and moved nothing.
+  const answered = { nudges: [h(30), h(20), h(5)], movedAt: h(4), agentMovedAt: h(4) } satisfies Partial<BehindThreadIn>;
+  const open = (over: Partial<BehindThreadIn["pulls"][number]> = {}) => draft({ state: "open", label: "#57", ...over });
+  const cases: { name: string; t: BehindThreadIn; action: string; nudged: number }[] = [
+    { name: "no push for 4 days", t: thread({ ...answered, pulls: [draft({ pushedAt: h(96) })] }), action: "stuck", nudged: 3 },
+    { name: "green and unmerged, no push for 4 days", t: thread({ ...answered, pulls: [open({ checks: "passing", pushedAt: h(96) })] }), action: "stuck", nudged: 3 },
+    { name: "failing checks, last push 2 days ago", t: thread({ ...answered, pulls: [open({ checks: "failing", pushedAt: h(48) })] }), action: "stuck", nudged: 3 },
+    { name: "changes requested 2 days ago, no push since", t: thread({ ...answered, pulls: [open({ changesRequestedAt: h(48), pushedAt: h(60) })] }), action: "stuck", nudged: 3 },
+    { name: "a checklist at 2 of 7 last changed 2 days ago", t: thread({ ...answered, steps: { done: 2, total: 7, at: h(48) } }), action: "stuck", nudged: 3 },
+    { name: "failing checks, but pushed 10 hours ago: only the nudge since counts", t: thread({ ...answered, pulls: [open({ checks: "failing", pushedAt: h(10) })] }), action: "nudge", nudged: 1 },
+    { name: "a checklist that changed 10 hours ago: only the nudge since counts", t: thread({ ...answered, steps: { done: 2, total: 7, at: h(10) } }), action: "nudge", nudged: 1 },
+  ];
+  for (const c of cases) {
+    test(c.name, () => {
+      const v = behindOf(c.t, NOW);
+      expect([v?.action, v?.nudged]).toEqual([c.action, c.nudged]);
+    });
+  }
+});
+
 describe("never listed", () => {
-  const behind = { pulls: [draft()], steps: { done: 2, total: 7 }, movedAt: h(96), agentMovedAt: h(96) } satisfies Partial<BehindThreadIn>;
+  const behind ={ pulls: [draft()], steps: { done: 2, total: 7 }, movedAt: h(96), agentMovedAt: h(96) } satisfies Partial<BehindThreadIn>;
   const cases: { name: string; t: BehindThreadIn }[] = [
     { name: "archived", t: thread({ ...behind, archived: true }) },
     { name: "snoozed", t: thread({ ...behind, snoozed: true }) },

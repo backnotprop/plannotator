@@ -177,9 +177,11 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         resumable: !!owner && !live && deps.resumes(row.thread_id, owner.session),
         agentMovedAt,
         movedAt,
-        steps: progress ? { done: progress.done, total: progress.total } : null,
+        steps: progress ? { done: progress.done, total: progress.total, at: ms(steps?.updated_at) } : null,
         pulls: ins,
         nudges: nudges.get(row.thread_id) ?? [],
+        // Nudges are Inbox notes: `last_author` and `unseen` read past them.
+        unreadAgentLast: row.last_author === "agent" && row.unseen > 0,
       };
     });
   };

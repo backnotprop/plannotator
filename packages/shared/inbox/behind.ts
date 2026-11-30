@@ -12,7 +12,9 @@
  *   switch off: no checklist is read at all);
  * - nothing has moved for a day while work is plainly unfinished (covered by the two above: an open PR or an
  *   unfinished checklist, quiet that long, is always one of them);
- * - the work is done but the thread is still open: every PR merged or closed and every step done, a day on.
+ * - the work is done but the thread is still open: every PR merged or closed and every step done, a day on, and the
+ *   person has read the agent's newest message (listed is what the agent owes, never what the person has not read:
+ *   the owner, 2026-11-30; an agent closes a finished thread with resolve_message).
  * Never: an archived or snoozed thread, one that waits on the person in any way the list knows (an open question or
  * action item, a step marked waiting, a session stopped on a permission prompt), one whose session is working now,
  * one whose open PR's checks are running or not known, one the agent moved in the last 2 hours. "The person wrote
@@ -71,10 +73,16 @@ export interface BehindThreadIn {
   agentMovedAt: number | null;
   /** Anything that moved here: the agent, the person, a PR's state. */
   movedAt: number;
-  steps: { done: number; total: number } | null;
+  /** `at`: when the checklist last changed, ms (what its nudges are counted from), or null when not known. */
+  steps: { done: number; total: number; at?: number | null } | null;
   pulls: readonly BehindPullIn[];
   /** When each nudge was sent, oldest first. */
   nudges: readonly number[];
+  /**
+   * The newest message is the agent's and the person has not read it (`last_author` agent, `unseen` above 0): what
+   * is left is the person's reading, not the agent's work, so finished work left open is not listed for it.
+   */
+  unreadAgentLast?: boolean;
 }
 
 export type BehindSignal =
@@ -98,7 +106,7 @@ export interface BehindVerdict {
   action: BehindAction;
   /** The session ended: the row sits last, on two lines. */
   ended: boolean;
-  /** Nudges since the last movement. */
+  /** Nudges since the stuck thing last moved (a PR's push or review request; else anything in the thread). */
   nudged: number;
   /** The reason as the nudge says it (`behindReason`). */
   reason: string;
@@ -154,9 +162,11 @@ const PULL_WHY_ORDER = ["failing", "conflict", "changes", "green", "quiet"] as c
 
 /**
  * The one signal that makes the thread behind and when that began (what the age counts from), or null when nothing
- * does. PRs lead, then the checklist, then done-not-closed.
+ * does. PRs lead, then the checklist, then done-not-closed. `moved`: when the stuck thing itself last moved, which
+ * nudges are counted from (a PR's last push; for changes requested, the request; the checklist's last change), or null
+ * to count from the thread's last movement. So an agent that answers each nudge without moving it reaches "Nudged 3×".
  */
-function signalOf(t: BehindThreadIn, now: number): { signal: BehindSignal; since: number } | null {
+function signalOf(t: BehindThreadIn, now: number): { signal: BehindSignal; since: number; moved: number | null } | null {
   const quiet = now - t.movedAt;
   const agentQuiet = now - (t.agentMovedAt ?? t.movedAt);
   // `behindNever` already left out a thread with an open PR the reader does not know: every one here is known.
@@ -170,16 +180,18 @@ function signalOf(t: BehindThreadIn, now: number): { signal: BehindSignal; since
     const signal: BehindSignal = { kind: "pr", state: lead.pull.state as "open" | "draft", label: lead.pull.label, why: lead.why };
     // A quiet PR counts from its last push; the others from the thread's last movement.
     const since = (lead.why === "quiet" || lead.why === "green") && lead.pull.pushedAt != null ? lead.pull.pushedAt : t.movedAt;
-    return { signal, since };
+    const moved = lead.why === "changes" ? (lead.pull.changesRequestedAt ?? null) : (lead.pull.pushedAt ?? null);
+    return { signal, since, moved };
   }
   const steps = t.steps && t.steps.total > 0 ? t.steps : null;
-  if (steps && steps.done < steps.total && agentQuiet >= BEHIND_IDLE_MS) return { signal: { kind: "steps", done: steps.done, total: steps.total }, since: t.agentMovedAt ?? t.movedAt };
+  if (steps && steps.done < steps.total && agentQuiet >= BEHIND_IDLE_MS) return { signal: { kind: "steps", done: steps.done, total: steps.total }, since: t.agentMovedAt ?? t.movedAt, moved: steps.at ?? null };
   const pullsDone = t.pulls.length > 0 && t.pulls.every((pull) => pull.state === "merged" || pull.state === "closed");
   const stepsDone = steps ? steps.done >= steps.total : true;
-  if ((pullsDone || steps) && (t.pulls.length === 0 || pullsDone) && stepsDone && quiet >= BEHIND_QUIET_MS) {
+  // Done but open, with the agent's newest message not read yet: the agent owes nothing; the person has reading left.
+  if ((pullsDone || steps) && (t.pulls.length === 0 || pullsDone) && stepsDone && quiet >= BEHIND_QUIET_MS && !t.unreadAgentLast) {
     const shown = t.pulls.find((pull) => pull.state === "merged") ?? t.pulls[0] ?? null;
     const state = shown ? (shown.state as "merged" | "closed") : null;
-    return { signal: { kind: "done", label: shown?.label ?? null, state, done: steps?.done ?? 0, total: steps?.total ?? 0 }, since: t.movedAt };
+    return { signal: { kind: "done", label: shown?.label ?? null, state, done: steps?.done ?? 0, total: steps?.total ?? 0 }, since: t.movedAt, moved: null };
   }
   return null;
 }
@@ -204,7 +216,7 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
   if (!found) return null;
   const { signal } = found;
   const quietMs = Math.max(0, now - found.since);
-  const since = Math.max(t.movedAt, t.agentMovedAt ?? 0);
+  const since = found.moved ?? Math.max(t.movedAt, t.agentMovedAt ?? 0);
   const after = t.nudges.filter((at) => at > since);
   const last = after.length > 0 ? after[after.length - 1]! : null;
   const ended = t.session === "ended";

@@ -132,6 +132,23 @@ describe("the list", () => {
     expect(world([row(1, { last_agent_at: ago(5) })], { pulls: [pull(id(1), "open")], read: approved }).behind.answer().rows).toEqual([]);
   });
 
+  test("the list row says the agent's newest message is unread: finished work left open is not listed for it, an unfinished checklist still is", () => {
+    const unread = { last_author: "agent", unseen: 1, section: "new" } as Partial<InboxListRow>;
+    const rows = [row(1, unread), row(2, unread), row(3, { last_author: "agent", unseen: 0 } as Partial<InboxListRow>)];
+    const { behind } = world(rows, { steps: [steps(id(1), 4, 4), steps(id(2), 2, 7), steps(id(3), 4, 4)] });
+    expect(behind.answer().rows.map((r) => [r.id, r.signal.kind])).toEqual([
+      [id(2), "steps"],
+      [id(3), "done"],
+    ]);
+  });
+
+  test("a checklist's nudges count from its last change: an agent that answers each nudge without changing it reaches Nudged 3×", () => {
+    const nudge = (n: number, at: string) => ({ id: `msg_n${n}`, thread_id: id(1), created_at: at, tidy: { id: `ndg_${n}`, wake: true } }) as unknown as InboxMessage;
+    const notes = [nudge(1, ago(30)), nudge(2, ago(20)), nudge(3, ago(5))];
+    const { behind } = world([row(1, { last_at: ago(4), last_agent_at: ago(4) })], { steps: [steps(id(1), 2, 7, ago(48))], notes });
+    expect(behind.answer().rows.map((r) => [r.action, r.nudged])).toEqual([["stuck", 3]]);
+  });
+
   test("with the Checklist switch off, no checklist is a reason", () => {
     const { behind } = world([row(1), row(2)], { steps: [steps(id(1), 3, 6), steps(id(2), 4, 4)], stepsOn: false });
     expect(behind.answer().rows).toEqual([]);
