@@ -23,29 +23,38 @@
  * So only the box's shell is shared. The draft's claim, sent and release, the Send's steps, restore after load, file
  * save, thread change, the Send's own lines, conflict handling and recipients still run in Thread.tsx for the Inbox and in
  * the controller for a plain host: two implementations, not one, until a later change moves each across.
- * Inbox-only plumbing, never exported from a shared package.
+ *
+ * The types are generic over the host's engines (`Drafts`, `Files`): its page, mentions and hooks' options are what
+ * those engines make and take, and `handle.wired` gives back their own hooks. The files hook is the files engine's
+ * (`engines.files`); the drafts engine is not run for a wired host (its `page` and `mentions` are given), only its
+ * types are read. The Inbox's pane is the one wired host; a second host uses the plain host (replyComposerHost.ts).
  */
 import type { ReactNode } from 'react';
-import type { useComposeFiles } from '../../compose/ComposeFiles';
-import type { ReplyDraftOptions, ReplyDraftPage } from '../../replyDraft';
-import type { ThreadMentions } from '../../threadMentions';
-import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice } from './replyBoxSeams';
-import type { ReplyComposerHost, ReplyComposerSlots } from './replyComposerHost';
+import type { ReplyComposerHost, ReplyComposerSlotsOf } from './replyComposerHost';
+import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
 
-/** The files hook's options, as `useComposeFiles` takes them. Inbox-only plumbing, never exported from a shared package. */
-export type ReplyComposerFilesOptions = NonNullable<Parameters<typeof useComposeFiles>[1]>;
+/** The page a drafts engine makes. */
+export type ReplyDraftPageOf<Drafts extends ReplyDraftEngine> = ReturnType<Drafts['create']>['page'];
+/** The draft hook's options, as that page's `useReplyDraft` takes them. */
+export type ReplyDraftOptionsOf<Drafts extends ReplyDraftEngine> = NonNullable<Parameters<ReplyDraftPageOf<Drafts>['useReplyDraft']>[1]>;
+/** The draft hook that page gives. */
+export type ReplyDraftHookOf<Drafts extends ReplyDraftEngine> = ReturnType<ReplyDraftPageOf<Drafts>['useReplyDraft']>;
+/** The files hook's options, as a files engine's `useFiles` takes them. */
+export type ReplyFilesOptionsOf<Files extends ReplyFilesEngine> = NonNullable<Parameters<Files['useFiles']>[1]>;
+/** The files hook a files engine gives. */
+export type ReplyFilesHookOf<Files extends ReplyFilesEngine> = ReturnType<Files['useFiles']>;
 
-/** What the box shows and does in this render, for a wired host. Inbox-only plumbing, never exported from a shared package. */
-export interface ReplyComposerWiringView {
+/** What the box shows and does in this render, for a wired host. */
+export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraftEngine>, Voice extends ReplyBoxVoice = ReplyBoxVoice> {
   /** The box is open (closed: the host draws its own foot). */
   open: boolean;
   /** A Send of the shown thread is out, started by the host (the box shows it sending). */
   sending: boolean;
   /** The words are drawn in the thread as a sending bubble: the field shows none. */
   sendingWords: boolean;
-  slots: ReplyComposerSlots;
+  slots: Slots;
   recipients?: ReplyBoxRecipients;
-  voice?: ReplyBoxVoice;
+  voice?: Voice;
   skills?: ReplyBoxSkills;
   /** The line under the box as the host draws it, from the controller's line (`handle.wired.error`). */
   errorLine: ReactNode;
@@ -63,28 +72,36 @@ export interface ReplyComposerWiringView {
   attach: (list: FileList) => void;
 }
 
-/** What a wired host hands in. Inbox-only plumbing, never exported from a shared package. */
-export interface ReplyComposerWiring {
+/** What a wired host hands in. */
+export interface ReplyComposerWiring<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+> {
   /** The draft page the host's other parts read (the Inbox's floaters and row menus). */
-  page: ReplyDraftPage;
+  page: ReplyDraftPageOf<Drafts>;
   /** The mentions scope the host's other parts read. */
-  mentions: ThreadMentions;
+  mentions: ReplyDraftScope<Drafts>;
   /** The draft hook's options, as the host builds them each render (its store, if not the page's default). */
-  draft: ReplyDraftOptions;
+  draft: ReplyDraftOptionsOf<Drafts>;
   /**
    * The files hook's options, as the host builds them each render (no `uploader`: the hook's own). The words a long
    * paste is placed in are the controller's; `setText` is how the hook changes them (Put back, a paste's tile).
    */
-  files: Omit<ReplyComposerFilesOptions, 'text'> & { setText: (text: string) => void };
-  view: () => ReplyComposerWiringView;
+  files: Omit<ReplyFilesOptionsOf<Files>, 'text'> & { setText: (text: string) => void };
+  view: () => ReplyComposerWiringView<Slots, Voice>;
 }
 
 /**
  * A wired host: the plain host's contract without the store and uploader (the wiring's hooks carry their own), and
  * without `browserStorage` / `sendClearsDraft` (its page keeps what it keeps; its Send clears the draft itself).
- * Inbox-only plumbing, never exported from a shared package.
  */
-export interface ReplyComposerWiredHost
-  extends Omit<ReplyComposerHost, 'uploader' | 'draftStore' | 'slots' | 'voice' | 'skills' | 'recipients' | 'browserStorage' | 'sendClearsDraft'> {
-  wiring: ReplyComposerWiring;
+export interface ReplyComposerWiredHost<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+> extends Omit<ReplyComposerHost<Drafts, Files, Slots, Voice>, 'uploader' | 'draftStore' | 'slots' | 'voice' | 'skills' | 'recipients' | 'browserStorage' | 'sendClearsDraft'> {
+  wiring: ReplyComposerWiring<Drafts, Files, Slots, Voice>;
 }

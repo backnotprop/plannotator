@@ -12,35 +12,33 @@
  * 4. One Send at a time per thread, and the box read-only while it is out: nothing typed or attached meanwhile.
  * 5. A refused draft save (a conflict) never replaces the box's words; saving waits for the host's choice.
  *
- * Each controller has its own mentions scope and draft page, so two boxes (even on one thread) share nothing, and with
- * `browserStorage: false` neither keeps anything in the browser. The Inbox's thread pane (Thread.tsx) is a wired host
- * (replyComposerWiring.ts): it hands in its own page, mentions, hook options and Send, and keeps 2, 3 and 5 itself.
+ * Each controller has its own mentions scope and draft page (its drafts engine's `create`), so two boxes (even on one
+ * thread) share nothing, and with `browserStorage: false` neither keeps anything in the browser. With no engines
+ * (engines.ts `NO_DRAFTS`, `NO_FILES`) nothing is kept at all and no file is taken. The Inbox's thread pane
+ * (Thread.tsx) is a wired host (replyComposerWiring.ts): it hands in its own page, mentions, hook options and Send, and
+ * keeps 2, 3 and 5 itself.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import type { InboxDraftFile } from '@plannotator/core/inbox-types';
-import { pastedSignature, useComposeFiles, useFileDrop } from '../../compose/ComposeFiles';
-import { createReplyDraftPage } from '../../replyDraft';
-import { useReplyHasWords, useReplyTextStore, type ReplyText } from '../../replyText';
-import { SEND_NOT_SENT, UPLOADING_LINE } from '../../sendFailure';
-import { isComposingKey } from '../../shortcuts/guards';
-import { createThreadMentions, type ThreadMentions } from '../../threadMentions';
-import type { ReplyBoxProps } from './ReplyBox';
-import type { ReplyBoxRecipients } from './replyBoxSeams';
-import type { ReplyComposerDraft, ReplyComposerHost, ReplyDraftConflict, ReplySendResult } from './replyComposerHost';
+import { isImeCompositionKey } from '../../../utils/commentSubmitKey';
+import { useReplyHasWords, useReplyTextStore } from '../field/replyText';
+import { NO_DRAFTS, NO_FILES } from './engines';
+import { pastedSignature } from './fileSignature';
+import type { ReplyComposerDraft, ReplyComposerHost, ReplyDraftConflict, ReplySendResult, ReplyComposerSlotsOf } from './replyComposerHost';
 import { hostSeams, NO_MENTION_REFS } from './replyComposerSeams';
-import type { ReplyComposerWiredHost, ReplyComposerWiringView } from './replyComposerWiring';
-
-export { UPLOADING_LINE };
+import type { ReplyComposerWiredHost, ReplyComposerWiringView, ReplyDraftHookOf, ReplyFilesHookOf } from './replyComposerWiring';
+import type { ReplyBoxProps, ReplyBoxRecipients, ReplyBoxText, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine, ReplyMentionsScope } from './types';
+import { REPLY_BOX_WORDS } from './words';
 
 /** The outside surfaces' way in: a closed foot, full screen's card, a pane drop, shortcuts, a row's Mention in reply. */
-export interface ReplyComposerHandle {
+export interface ReplyComposerHandle<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   isOpen: boolean;
   /** Open the box; the field takes focus. */
   open: () => void;
   /** Close the box: the words stay, saved as the draft. */
   close: () => void;
   /** The live words (full screen's card writes into the same store). */
-  replyText: ReplyText;
+  replyText: ReplyBoxText;
   /** Files from outside the box (a drop on the pane). Nothing while a Send is out. */
   addFiles: (list: FileList) => void;
   /** The same guarded Send as the button's. */
@@ -51,8 +49,8 @@ export interface ReplyComposerHandle {
   cancel: () => void;
   /** The box's draft: its conflict, its not-saved states and the choices that resume saving. */
   draft: ReplyComposerDraft;
-  /** This box's mentions scope (`requestMention` puts a thread in its words). */
-  mentions: ThreadMentions;
+  /** This box's mentions scope, its drafts engine's (the Inbox's `requestMention` puts a thread in its words). */
+  mentions: Scope;
   /** Whether words or files wait for a draft save (a host's leave guard). */
   unsaved: () => boolean;
   /** Discard, as the bin's: nothing while a Send is out. */
@@ -65,25 +63,54 @@ export interface ReplyComposerHandle {
 /**
  * A wired host's handle (replyComposerWiring.ts): what the Inbox's pane may call. Not `cancel` (it would release the
  * pane's draft claim mid-Send), `open` / `close` (the box's open state is the pane's), nor the draft's choices (they
- * would pass by the pane's own words handler); `wired` is its reads of the draft and files hooks.
- * Inbox-only plumbing, never exported from a shared package.
+ * would pass by the pane's own words handler); `wired` is its reads of the draft and files hooks, as its engines give
+ * them.
  */
-export type ReplyComposerWiredHandle = Omit<ReplyComposerHandle, 'cancel' | 'open' | 'close' | 'draft'> & {
+export type ReplyComposerWiredHandle<Drafts extends ReplyDraftEngine = ReplyDraftEngine, Files extends ReplyFilesEngine = ReplyFilesEngine> = Omit<
+  ReplyComposerHandle<ReplyDraftScope<Drafts>>,
+  'cancel' | 'open' | 'close' | 'draft'
+> & {
   draft: Omit<ReplyComposerDraft, 'keepMine' | 'takeTheirs' | 'reload'>;
   /** Also the line under the box: the pane's own lines are set here, so the controller's clears reach them. */
-  wired: { draft: ReplyDraftHook; files: ReplyFilesHook; error: string | null; setError: (line: SetStateAction<string | null>) => void };
+  wired: { draft: ReplyDraftHookOf<Drafts>; files: ReplyFilesHookOf<Files>; error: string | null; setError: (line: SetStateAction<string | null>) => void };
 };
 
-type ReplyDraftHook = ReturnType<ReturnType<typeof createReplyDraftPage>['useReplyDraft']>;
-type ReplyFilesHook = ReturnType<typeof useComposeFiles>;
+/**
+ * The box's props, with the host's own types for what it gave (`Given`: its slots and its voice) as it gave them.
+ * Render `<ReplyBox {...box.props} />`.
+ */
+export interface ReplyComposerBox<Scope extends ReplyMentionsScope = ReplyMentionsScope, Given = unknown> {
+  readonly props: ReplyBoxProps<Scope> & Given;
+}
+
+/** What a host of these types gets back as `box`. */
+type BoxOf<Drafts extends ReplyDraftEngine, Slots, Voice> = ReplyComposerBox<ReplyDraftScope<Drafts>, Slots & { voice?: Voice }>;
 
 const NO_DROP = () => {};
-const NO_FILES: readonly InboxDraftFile[] = [];
-const errorText = (error: unknown) => (error instanceof Error && error.message.trim() !== '' ? error.message : SEND_NOT_SENT);
+const NO_DRAFT_FILES: readonly InboxDraftFile[] = [];
 
-export function useReplyComposer(host: ReplyComposerWiredHost): { box: { readonly props: ReplyBoxProps }; handle: ReplyComposerWiredHandle };
-export function useReplyComposer(host: ReplyComposerHost): { box: { readonly props: ReplyBoxProps }; handle: ReplyComposerHandle };
-export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHost): { box: { readonly props: ReplyBoxProps }; handle: ReplyComposerHandle | ReplyComposerWiredHandle } {
+export function useReplyComposer<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+>(host: ReplyComposerWiredHost<Drafts, Files, Slots, Voice>): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerWiredHandle<Drafts, Files> };
+export function useReplyComposer<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+>(host: ReplyComposerHost<Drafts, Files, Slots, Voice>): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerHandle<ReplyDraftScope<Drafts>> };
+/** Either host, for a wrapper that hands both on (the Inbox's old path): the handle is the one the host's kind gives. */
+export function useReplyComposer<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+>(
+  host: ReplyComposerHost<Drafts, Files, Slots, Voice> | ReplyComposerWiredHost<Drafts, Files, Slots, Voice>,
+): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerHandle<ReplyDraftScope<Drafts>> | ReplyComposerWiredHandle<Drafts, Files> };
+export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHost): { box: ReplyComposerBox; handle: ReplyComposerHandle | ReplyComposerWiredHandle } {
   const hostRef = useRef(host);
   hostRef.current = host;
   const { threadId } = host;
@@ -96,13 +123,21 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     return 'wiring' in now ? now.wiring.view() : null;
   };
   const plain = (): ReplyComposerHost => hostRef.current as ReplyComposerHost;
+  /** The words, the host's over ui's (the Inbox's): read when a line is set. */
+  const words = () => ({ ...REPLY_BOX_WORDS, ...hostRef.current.words });
+  // The engines, as the box mounts (each is hooks or a factory: one for the box's life). None: nothing kept, no files.
+  const [filesEngine] = useState(() => host.engines?.files ?? NO_FILES);
+  const takesFiles = filesEngine !== NO_FILES;
   // Per box: its mentions, its draft page and its wrappers of the host's store and uploader (nothing at module level).
   const [seams] = useState(() => (wiring ? null : hostSeams(plain)));
-  const [mentions] = useState(() => wiring?.mentions ?? createThreadMentions({ keepInBrowser: plain().browserStorage, refs: plain().mentionRefs ?? NO_MENTION_REFS }));
-  const [page] = useState(() => wiring?.page ?? createReplyDraftPage({ keepInBrowser: plain().browserStorage, mentions }));
+  const [made] = useState(() =>
+    wiring ? null : (plain().engines?.drafts ?? NO_DRAFTS).create({ keepInBrowser: plain().browserStorage, refs: plain().mentionRefs ?? NO_MENTION_REFS }),
+  );
+  const [mentions] = useState(() => wiring?.mentions ?? made!.mentions);
+  const [page] = useState(() => wiring?.page ?? made!.page);
   const replyText = useReplyTextStore();
   const hasWords = useReplyHasWords(replyText);
-  const draft = page.useReplyDraft(threadId, wiring ? wiring.draft : { store: seams!.store });
+  const draft = page.useReplyDraft(threadId, wiring ? wiring.draft : seams!.store ? { store: seams!.store } : {});
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [open, setOpen] = useState(true);
@@ -147,8 +182,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const draftAboveRef = useRef<HTMLDivElement | null>(null);
 
-  const files = useComposeFiles(
-    NO_FILES,
+  const files = filesEngine.useFiles(
+    NO_DRAFT_FILES,
     wiring
       ? {
           ...wiring.files,
@@ -178,7 +213,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     files.add(list);
     setErrorFor(threadRef.current, null);
   };
-  const drop = useFileDrop((list) => addFiles(list));
+  const drop = filesEngine.useDrop((list) => addFiles(list));
 
   /** The words changed: the draft saves them after a pause, with the files beside them. Read-only while a Send is out. */
   const change = (text: string) => {
@@ -289,7 +324,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     const now = plain();
     // (1) Never while a file uploads: the host is not called.
     if (files.uploading) {
-      setErrorFor(thread, now.uploadingLine ?? UPLOADING_LINE);
+      setErrorFor(thread, now.uploadingLine ?? words().uploading);
       return;
     }
     if (now.voice?.handle.busy || now.voice?.handle.others.busy) return;
@@ -328,7 +363,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       syncOut();
       draftRef.current.release(thread);
       saveBox(thread);
-      setErrorFor(thread, errorText(failed));
+      setErrorFor(thread, failed instanceof Error && failed.message.trim() !== '' ? failed.message : words().sendFailed);
       return;
     }
     if (given()) return;
@@ -344,15 +379,17 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     syncOut();
     setClearFailed((was) => (was === thread ? null : was));
     // The draft: cleared by the host's send, or by one discard of the version the words were saved as. None holds
-    // them (null): the server's draft is another window's, and stays.
-    if (now.sendClearsDraft || version === null) return draftRef.current.sent(thread);
+    // them (null): the server's draft is another window's, and stays. No store of the host's: the engine's is not
+    // the controller's to clear.
+    const store = now.draftStore;
+    if (now.sendClearsDraft || version === null || !store) return draftRef.current.sent(thread);
     // Saves of the next words wait for that discard (none races it); the box takes them meanwhile.
     const finish = () => {
       if (out.current.has(thread)) return;
       draftRef.current.sent(thread);
       if (threadRef.current === thread && (replyText.get() !== '' || files.current().length > 0)) saveBox(thread);
     };
-    now.draftStore.discard(thread, { base: version }).then(finish, () => {
+    store.discard(thread, { base: version }).then(finish, () => {
       setClearFailed(thread);
       finish();
     });
@@ -406,7 +443,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       // An input method's Escape ends its composition, never the box.
-      if (isComposingKey(event.nativeEvent)) return;
+      if (isImeCompositionKey(event.nativeEvent)) return;
       event.preventDefault();
       const view = wiredView();
       if (view) view.escape();
@@ -529,13 +566,16 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       onPutBackFile: (key, field) => {
         if (!filesBusy()) files.putBack(key, field);
       },
-      onAttachFiles: (list) => {
-        if (filesBusy()) return;
-        const now = wiredView();
-        if (!now) return addFiles(list);
-        now.attach(list);
-        setErrorFor(threadRef.current, null);
-      },
+      // No files engine: no + menu.
+      onAttachFiles: takesFiles
+        ? (list) => {
+            if (filesBusy()) return;
+            const now = wiredView();
+            if (!now) return addFiles(list);
+            now.attach(list);
+            setErrorFor(threadRef.current, null);
+          }
+        : undefined,
       onPaste: (event) => {
         if (filesBusy()) return;
         if (files.paste(event)) setErrorFor(threadRef.current, null);
@@ -556,6 +596,10 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
           {error}
         </div>
       ),
+      // The host's seams, as it gave them.
+      parts: host.parts,
+      words: host.words,
+      textSize: host.textSize,
     };
   };
 

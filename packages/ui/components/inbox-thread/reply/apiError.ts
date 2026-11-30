@@ -1,3 +1,8 @@
+/**
+ * A refusal with its code and words: what the reply controller's uploader wrapper throws for a refusal worded for the
+ * person (replyComposerSeams.ts). One class: the Inbox's `apiError.ts` re-exports this one, so `instanceof` holds
+ * across both packages.
+ */
 export const ANSWERED_IN_REPLY_LINE = 'This question was marked answered from your reply. Reopen it on the card to pick here.';
 
 export class InboxApiError extends Error {

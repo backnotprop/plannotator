@@ -36,14 +36,27 @@
  * picker's order, capped at `maxRecipients`. Mentions: a pasted thread id becomes one only through `mentionRefs`; with
  * none nothing is read. With `browserStorage: false` nothing is kept in localStorage or sessionStorage. The box never
  * fetches on its own.
+ *
+ * Engines (`engines`, from `ReplyComposerHostSeams`): where the draft and the files are kept. With none the controller
+ * uses `NO_DRAFTS` and `NO_FILES` (engines.ts): nothing is saved or read, no file is taken (no + menu), and nothing
+ * is written to storage or fetched, whatever the store, uploader and `browserStorage` say. The draft rules above are a
+ * drafts engine's (the Inbox's); the file rules a files engine's. `draftStore` and `uploader` go to those engines.
  */
 import type { DraftFileUploader, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import type { InboxReplyDraft, InboxReplyMention } from '@plannotator/core/inbox-types';
-import type { RecipientRow } from '../../replyRecipients';
-import type { SessionLabels } from '../../sessionLabels';
-import type { MentionRefs } from '../../threadMentions';
-import type { ReplyBoxProps } from './ReplyBox';
-import type { ReplyBoxSkills, ReplyBoxVoice } from './replyBoxSeams';
+import type {
+  MentionRefs,
+  RecipientRow,
+  ReplyBoxProps,
+  ReplyBoxSkills,
+  ReplyBoxVoice,
+  ReplyComposerHostSeams,
+  ReplyDraftEngine,
+  ReplyDraftScope,
+  ReplyFilesEngine,
+  ReplyMentionsScope,
+  SessionLabels,
+} from './types';
 
 /** What one Send carries, as the box holds it when Send is pressed. */
 export interface ReplySendResult {
@@ -137,20 +150,44 @@ export type ReplyComposerOwned =
   | 'onDiscardDraft'
   | 'onClose'
   | 'errorLine'
-  | 'draftNotSaved';
+  | 'draftNotSaved'
+  // The host's seams (`parts`, `words`, `textSize`): never a slot.
+  | 'parts'
+  | 'words'
+  | 'textSize';
 
 /** The rest of the box (what shows above it and with the reply): neutral by default, the host's to fill. */
-export type ReplyComposerSlots = Partial<Omit<ReplyBoxProps, ReplyComposerOwned>>;
+export type ReplyComposerSlots<Scope extends ReplyMentionsScope = ReplyMentionsScope> = Partial<Omit<ReplyBoxProps<Scope>, ReplyComposerOwned>>;
 
-export interface ReplyComposerHost {
+/** The slots a host of these engines may fill. */
+export type ReplyComposerSlotsOf<Drafts extends ReplyDraftEngine> = ReplyComposerSlots<ReplyDraftScope<Drafts>>;
+
+/**
+ * `Drafts` and `Files`: the engines' own types (absent: ui's `NO_DRAFTS` and `NO_FILES`), so the box's `mentions`,
+ * its `parts` and a wired host's hooks are typed as the host's engines make them. `Slots` and `Voice`: the host's own
+ * types for its slots and its voice (narrower than the box's, as the Inbox's comments and voice handle are); the box's
+ * props carry them as given.
+ */
+export interface ReplyComposerHost<
+  Drafts extends ReplyDraftEngine = ReplyDraftEngine,
+  Files extends ReplyFilesEngine = ReplyFilesEngine,
+  Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
+  Voice extends ReplyBoxVoice = ReplyBoxVoice,
+> extends ReplyComposerHostSeams<Drafts, Files> {
   /** The thread the reply answers (its draft, its mentions). Changing it is a new box (the rules above). */
   threadId: string;
   /** The host sends; MUST settle. Resolves: the box empties. Rejects: words and files stay, the Error's message shows. */
   send: (result: ReplySendResult) => Promise<void>;
-  /** Where the files' bytes go. `previewUrl` draws a reloaded draft's picture. A refusal's message shows on its tile. */
-  uploader: DraftFileUploader;
-  /** Where the draft is kept: read when the thread opens, saved after a pause in typing, cleared after a Send. */
-  draftStore: ReplyDraftStore;
+  /**
+   * Where the files' bytes go, for a files engine. `previewUrl` draws a reloaded draft's picture. A refusal's message
+   * shows on its tile. Absent: the files engine's own (none with `NO_FILES`).
+   */
+  uploader?: DraftFileUploader;
+  /**
+   * Where the draft is kept, for a drafts engine: read when the thread opens, saved after a pause in typing, cleared
+   * after a Send. Absent: the drafts engine's own, and the controller clears no draft after a Send (none with `NO_DRAFTS`).
+   */
+  draftStore?: ReplyDraftStore;
   /** A draft save was refused as `draft_conflict` (once each time the conflict is raised). */
   onDraftConflict?: (conflict: ReplyDraftConflict) => void;
   /** Who can get the reply. Absent: no recipient control, `to` is empty. */
@@ -158,7 +195,7 @@ export interface ReplyComposerHost {
   /** The Skills button and the `/` list. Absent: neither, and no skill list is read. */
   skills?: ReplyBoxSkills;
   /** The reply's voice (from reply/replyVoice.ts). Absent: no microphone and no voice code. */
-  voice?: ReplyBoxVoice;
+  voice?: Voice;
   /** How a pasted or dropped thread id becomes a mention. Absent: it stays words, and nothing is read. */
   mentionRefs?: MentionRefs;
   /** False: nothing the box does is kept in localStorage or sessionStorage (a shared computer keeps no one's words). */
@@ -171,12 +208,12 @@ export interface ReplyComposerHost {
   replyTo?: string | null;
   /** Read at each Send and handed back as `extra`. */
   extra?: () => unknown;
-  /** The line a Send pressed while a file uploads shows. Default: the Inbox's. */
+  /** The line a Send pressed while a file uploads shows. Default: `words.uploading` (the Inbox's). */
   uploadingLine?: string;
   phone?: boolean;
   /** The field's placeholder and accessible name's "Reply to …". */
   placeholder?: string;
   replyToNames?: string;
   /** What shows above the box and with the reply (quote, notices, answers, chips, `draftStamp`, `conflict`…). */
-  slots?: ReplyComposerSlots;
+  slots?: Slots;
 }
