@@ -11,7 +11,10 @@
  *  - Mark read and Archive from the menu, with the row's own toasts;
  *  - Mention in reply only while a reply holds words not sent yet (the owner,
  *    2026-11-22): none with no thread open or with the open thread's box
- *    empty, there once words are typed, and it puts the row in that reply.
+ *    empty, there once words are typed, and it puts the row in that reply;
+ *  - Rename thread… on a thread that is not open: the thread opens with its
+ *    name as a field that keeps focus, and Enter saves the new name to the bar
+ *    and the row.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * Screenshots at 1440, light and dark, land in /tmp/row-menu-shots/ (or
@@ -267,4 +270,33 @@ test('Mention in reply shows only while a reply holds words not sent yet, and pu
   await expect(mention).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect(world.errors).toEqual([]);
+});
+
+test('Rename thread… on the row of a thread that is not open opens it with its name as a field that keeps focus; Enter saves', async () => {
+  const { threads } = world;
+  // A page of its own: the last test left words unsent in a reply, which would hold a reload with its question.
+  const page = await world.context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(world.url);
+  const pane = page.locator(`section.ib-pane[data-thread-id="${threads.search}"]`);
+  await expect(rowButton(page, threads.search)).toBeVisible();
+  await expect(pane).toHaveCount(0);
+  await rowButton(page, threads.search).click({ button: 'right' });
+  await page.locator('[data-row-action="rename"]').click();
+  await expect(pane).toBeVisible();
+  const field = pane.getByRole('textbox', { name: 'Thread name' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('search');
+  // The thread opening after the field drew must not take its focus (leaving the field cancels it).
+  await page.waitForTimeout(400);
+  await expect(field).toBeFocused();
+  await page.keyboard.type('Search index pick');
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveCount(0);
+  await expect(pane.locator('[data-header-subject]')).toContainText('Search index pick');
+  await expect(rowButton(page, threads.search)).toContainText('Search index pick');
+  expect(errors).toEqual([]);
+  await page.close();
 });

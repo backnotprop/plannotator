@@ -652,6 +652,14 @@ function isUnlistedNote(message: InboxMessage): boolean {
   return isAckNote(message) || isMovedNote(message) || isNotMarkedNote(message);
 }
 
+/**
+ * The person renamed this root after it was written (`renameThread`; compose's own name has the root's time): its
+ * `thread_name` is no longer the one the first call sent, so a retry of that call does not compare names.
+ */
+function renamedSince(message: InboxMessage): boolean {
+  return message.named_by?.kind === "person" && message.named_by.at !== message.created_at;
+}
+
 /** Two tray reactions are the same emoji with the same name (null is 👍 Looks good). */
 function sameReaction(a: InboxReaction | null, b: InboxReaction | null): boolean {
   return (a?.emoji ?? null) === (b?.emoji ?? null) && (a?.label ?? "") === (b?.label ?? "");
@@ -1321,9 +1329,11 @@ export class InboxStore {
   }
 
   /**
-   * The roots a name routes to (agents' names: a name, once there, never
-   * changes), oldest first, across a combined project: one name, one thread,
-   * from either folder. The keys stay per folder, so an undo leaves each as it was.
+   * The roots a name routes to (agents' names; the index only grows: a thread
+   * the person renamed keeps the names it had and gains the new one), in the
+   * order they took the name (by first message across a combined project):
+   * one name, one thread, from either folder. The keys stay per folder, so an
+   * undo leaves each as it was.
    */
   private rootsNamed(projectId: string, name: string): string[] {
     const key = inboxThreadNameKey(name);
@@ -4587,8 +4597,16 @@ export class InboxStore {
     const checked = checkInboxThreadName(name);
     if (!checked.ok) throw new InboxError("validation_error", `name: ${checked.message}`, { field: "name" });
     if (root.thread_name === checked.name) return { thread_id: threadId, thread_name: checked.name };
-    if (this.threadNameTaken(root.project_id, checked.name, threadId)) {
-      throw new InboxError("thread_name_taken", `Another open thread in this project is already named "${checked.name}".`, { field: "name" });
+    // The one thread that has the name rides the refusal (`thread_id`, as compose's does), called by the name it shows
+    // now: one the person renamed still answers to its old name, which nothing shows any more.
+    const holders = this.openThreadsNamed(root.project_id, checked.name, threadId);
+    if (holders.length > 0) {
+      const shown = holders.length === 1 ? (this.messages.get(holders[0]!)?.thread_name ?? null) : null;
+      const message =
+        shown === null || inboxThreadNameKey(shown) === inboxThreadNameKey(checked.name)
+          ? `Another open thread in this project is already named "${shown ?? checked.name}".`
+          : `Another open thread in this project, "${shown}", still answers to "${checked.name}".`;
+      throw new InboxError("thread_name_taken", message, { field: "name", ...(holders.length === 1 ? { thread_id: holders[0] } : {}) });
     }
     const at = this.stamp();
     this.appendMessage({ ...root, thread_name: checked.name, named_by: { kind: "person", at } }, at);
@@ -4656,11 +4674,12 @@ export class InboxStore {
         // call's, whatever the routing would say now, and so is what its
         // naming came to.
         // A reply's `thread` counts only where it could name the thread (the reply kept `thread_naming`):
-        // anywhere else it is ignored, and an older store never recorded it.
+        // anywhere else it is ignored, and an older store never recorded it. A root the person renamed since keeps
+        // no record of the name the call sent: the name is not compared.
         const naming = !!message.thread_naming;
         const liveIds = (sites: readonly { id: string }[] | undefined) => (sites ?? []).map((site) => site.id);
         const same = sameInboxSend(
-          { body: message.body, reply_to: message.reply_to, thread_name: message.thread_name ?? null, reply_thread: naming ? (message.reply_thread ?? null) : null, guide: message.guide?.input_sha256 ?? null, supersedes: message.supersedes ?? [], done: message.done ?? [], answered: (message.answered_in_reply ?? []).map((r) => r.question), live: liveIds(message.live_sites) },
+          { body: message.body, reply_to: message.reply_to, thread_name: renamedSince(message) ? threadName : (message.thread_name ?? null), reply_thread: naming ? (message.reply_thread ?? null) : null, guide: message.guide?.input_sha256 ?? null, supersedes: message.supersedes ?? [], done: message.done ?? [], answered: (message.answered_in_reply ?? []).map((r) => r.question), live: liveIds(message.live_sites) },
           { body, reply_to: replyTo, thread_name: threadName, reply_thread: naming ? replyThread : null, guide: input.guide?.input_sha256 ?? null, supersedes, done, answered: answered.map((r) => r.question), live: liveIds(input.live_sites) },
         );
         if (!same) {
@@ -8135,8 +8154,10 @@ export class InboxStore {
     let threadName = this.sentThreadName(input.thread_name, auto);
     for (const message of this.messages.values()) {
       if (!message.started_by_person || message.idempotency_key !== key) continue;
-      // A retry is the same Send: the same body and the same name the person typed (compose's suggestion is the body's own).
-      if (message.body !== body || (message.named_by?.kind === "person" ? message.thread_name : null) !== (auto ? null : threadName)) {
+      // A retry is the same Send: the same body and the same name the person typed (compose's suggestion is the body's
+      // own). After a rename the root no longer holds the Send's name, so only the body is compared.
+      const typed = message.named_by?.kind === "person" ? message.thread_name : null;
+      if (message.body !== body || (!renamedSince(message) && typed !== (auto ? null : threadName))) {
         throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: message.id });
       }
       return { message, replayed: true };

@@ -2,8 +2,9 @@
  * The person renames a thread (Rename… in its ⋯ menu): the name every reader shows changes, and an agent that named
  * the thread can still reach it. What can regress: an agent's later send with the OLD name starting a second thread,
  * one with the NEW name not reaching it, routing changing after a replay of the log, a name another open thread has or
- * answers to being taken (its sends would move here), an invalid name being stored, and a rename writing a line when
- * nothing changes.
+ * answers to being taken (its sends would move here), the refusal not pointing at the thread that holds the name, an
+ * invalid name being stored, a rename writing a line when nothing changes, and a retry of the Send or the agent's send
+ * that started the thread (same idempotency key) being refused once the thread was renamed.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,7 +21,9 @@ afterEach(() => {
 function world() {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-rename-"));
   roots.push(dir);
-  const store = InboxStore.open(dir);
+  // A clock a second on per write: a rename never shares its root's time.
+  let tick = Date.parse("2026-11-29T10:00:00.000Z");
+  const store = InboxStore.open(dir, { now: () => new Date((tick += 1000)) });
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
   return { dir, store, project };
 }
@@ -35,6 +38,16 @@ function code(fn: () => unknown): string {
     throw error;
   }
   return "ok";
+}
+
+function refusal(fn: () => unknown): InboxError {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof InboxError) return error;
+    throw error;
+  }
+  throw new Error("not refused");
 }
 
 describe("renaming a thread", () => {
@@ -87,11 +100,44 @@ describe("renaming a thread", () => {
     const b = store.sendMessage({ project_id: project.id, author: agent("ses_b"), body: "B.", thread: "Harbor berth list" }).message.thread_id;
     expect(code(() => store.renameThread(b, "harbor ROLLBACK notes"))).toBe("thread_name_taken");
     store.renameThread(a, "Rollback drill");
-    // A's old name still routes to A: B may not take it, or the agent's sends would move from A to B.
-    expect(code(() => store.renameThread(b, "Harbor rollback notes"))).toBe("thread_name_taken");
+    // A's old name still routes to A: B may not take it, or the agent's sends would move from A to B. The refusal
+    // points at A, by the name A shows now, so the person can find it.
+    const held = refusal(() => store.renameThread(b, "Harbor rollback notes"));
+    expect(held.code).toBe("thread_name_taken");
+    expect(held.details.thread_id).toBe(a);
+    expect(held.message).toContain('"Rollback drill"');
     expect(store.thread(b)!.thread_name).toBe("Harbor berth list");
     store.resolveThread(a, true);
     expect(code(() => store.renameThread(b, "Rollback drill"))).toBe("ok");
+  });
+
+  test("a retry of the Send that started a thread, with the same key, after the person renamed it, is the same Send", () => {
+    const { store, project } = world();
+    const to = { host: "claude-code", session: "ses_a" };
+    for (const [key, named] of [
+      ["k-typed", { thread_name: "Drill plan" }],
+      ["k-auto", { thread_name: "Plan the drill", thread_name_auto: true }],
+      ["k-none", {}],
+    ] as const) {
+      const send = () => store.startPersonThread({ project_id: project.id, body: `Plan the drill (${key}).`, to, idempotency_key: key, ...named });
+      const first = send().message;
+      store.renameThread(first.id, `Friday drill ${key}`);
+      const retry = send();
+      expect([retry.replayed, retry.message.id]).toEqual([true, first.id]);
+      expect(store.thread(first.id)!.thread_name).toBe(`Friday drill ${key}`);
+    }
+  });
+
+  test("an agent's retry of its first send, with the same key, after the person renamed the thread, is the same send", () => {
+    const { store, project } = world();
+    const send = () => store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Step 3 goes first.", thread: "Harbor rollback notes", idempotency_key: "k-agent" });
+    const first = send().message;
+    store.renameThread(first.thread_id, "Rollback drill");
+    const retry = send();
+    expect([retry.replayed, retry.message.id]).toEqual([true, first.id]);
+    expect(store.listRow(first.thread_id)!.thread_name).toBe("Rollback drill");
+    // A different body with that key is still another message.
+    expect(code(() => store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Another.", thread: "Harbor rollback notes", idempotency_key: "k-agent" }))).toBe("idempotency_key_reused");
   });
 
   test("an invalid name is refused and the old one stays; the same name writes nothing", () => {

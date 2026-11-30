@@ -106,14 +106,14 @@ describe("POST /api/inbox/threads/:id/name", () => {
   test("refuses an empty name, a missing name, a missing thread, another open thread's name, and requests without the window's guards", async () => {
     const w = await world();
     const a = await w.send({ thread: "Harbor rollback notes", body: "A." });
-    await w.send({ thread: "Harbor berth list", agent_session: "ses_b", body: "B." });
+    const b = await w.send({ thread: "Harbor berth list", agent_session: "ses_b", body: "B." });
     const path = `/api/inbox/threads/${a.thread_id}/name`;
-    expect((await w.post(path, { name: "   " })).status).toBe(400);
-    expect((await w.post(path, {})).status).toBe(400);
+    expect((await w.post(path, { name: "   " })).status).toBe(422);
+    expect((await w.post(path, {})).status).toBe(422);
     expect((await w.post("/api/inbox/threads/msg_01M8MZMFB6QGC79A3JXQPM1BAD/name", { name: "Drill" })).status).toBe(404);
     const taken = await w.post(path, { name: "harbor berth LIST" });
     expect(taken.status).toBe(409);
-    expect(((await taken.json()) as { code: string }).code).toBe("thread_name_taken");
+    expect(((await taken.json()) as { code: string; thread_id?: string })).toMatchObject({ code: "thread_name_taken", thread_id: b.thread_id });
     expect((await w.post(path, { name: "Drill" }, { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
     expect((await w.post(path, { name: "Drill", serverSession: "an-older-inbox" })).status).toBe(409);
     expect((await fetch(`${w.base}${path}`)).status).toBe(405);
