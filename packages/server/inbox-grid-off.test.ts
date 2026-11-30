@@ -1,6 +1,6 @@
 /**
  * Grid off adds nothing to the list (approval "inbox-agent-grid"; its switch is off by default): on a running Inbox,
- * a list read has no `now`, no row carries `grid_seen`, `steps_progress` or `pulls.items`, whether or not it asks
+ * a list read has no `now`, no row carries `grid_seen`, `grid_hidden`, `steps_progress` or `pulls.items`, whether or not it asks
  * `grid=1`, and the answer is the one a read that never heard of Grid gets. With Grid on, only a read that asks gets
  * Grid's fields. What regresses if this fails: everyone's list (window, phone, linked machines) grows and redraws
  * for a page they never turned on. Every test runs under its own temp data dir.
@@ -49,6 +49,9 @@ test("Grid off: no list read carries anything of Grid, asked or not; on, only a 
   // A look kept for the thread (a window with Grid on elsewhere sent it).
   const look = await fetch(`${base}/api/inbox/grid/seen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seen: [{ thread: sent.thread_id, through: 1, at: 1 }] }) });
   expect(look.status).toBe(200);
+  // And a Hide (inbox-grid-hidden.ts), the same way.
+  const hide = await fetch(`${base}/api/inbox/grid/hidden`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread: sent.thread_id, hidden: true, at: Date.now() }) });
+  expect(await hide.json()).toEqual({ thread: sent.thread_id, hidden: true });
 
   const list = async (query: string) => (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${query}`)).json()) as Answer;
   const nothingOfGrid = (answer: Answer) => {
@@ -56,6 +59,7 @@ test("Grid off: no list read carries anything of Grid, asked or not; on, only a 
     expect(rowsOf(answer).length).toBe(1);
     for (const row of rowsOf(answer)) {
       expect("grid_seen" in row).toBe(false);
+      expect("grid_hidden" in row).toBe(false);
       expect("steps_progress" in row).toBe(false);
       expect((row.pulls as { items?: unknown } | undefined)?.items).toBeUndefined();
     }
@@ -74,4 +78,10 @@ test("Grid off: no list read carries anything of Grid, asked or not; on, only a 
   const grid = await list("&grid=1");
   expect(typeof grid.now).toBe("string");
   expect(rowsOf(grid)[0]!.grid_seen).toEqual({ through: 1, at: 1 });
+  expect(rowsOf(grid)[0]!.grid_hidden).toBe(true);
+  // A new message in the thread does not bring it back; Unhide does.
+  await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_a", agent_host: "claude-code", agent_name: "Claude Code", reply_to: sent.thread_id, body: "Still exporting." } });
+  expect(rowsOf(await list("&grid=1"))[0]!.grid_hidden).toBe(true);
+  await fetch(`${base}/api/inbox/grid/hidden`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread: sent.thread_id, hidden: false, at: Date.now() + 1 }) });
+  expect("grid_hidden" in rowsOf(await list("&grid=1"))[0]!).toBe(false);
 });

@@ -829,6 +829,7 @@ packages/ui/components/Viewer.reopenComment.test.tsx
 packages/ui/components/CodeFilePopout.reopen.test.tsx
 packages/ui/components/AnnotationPanel.reopenEdit.test.tsx
 packages/ui/components/AnnotationPanel.parity.test.tsx
+packages/ui/components/AnnotationPanel.pictureOnlyEdit.test.tsx
 packages/ui/components/AnnotationCard.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.reopenComment.test.tsx
 packages/ui/components/StarAskCard.test.tsx
@@ -900,6 +901,7 @@ packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx
 packages/ui/components/CommentPopover.hostDraft.test.tsx
+packages/ui/components/CommentPopover.pictureOnly.test.tsx
 packages/ui/components/CodeSnippetPreview.lineClick.test.tsx
 packages/review-editor/live/live.dom.test.tsx
 packages/review-editor/components/minimap/DiffMinimap.sync.test.tsx
