@@ -14,6 +14,7 @@ import { bytesOfBase64, createInboxAgentPieces, inboxAgentPieceAction } from "./
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
+import { createFarCloudFiles } from "./inbox-far-cloud-read";
 import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
@@ -64,7 +65,7 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
  * fetch_file of a message this store does not hold, while a machine is linked: that machine's piece, in the same
  * answer as one of this computer's (inbox-agent-files.ts `inboxAgentFetchAction`). Null: not a far message.
  */
-async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Record<string, unknown>, turn: <T>(read: () => Promise<T>) => Promise<T>): Promise<ToolResult | null> {
+async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Record<string, unknown>, turn: <T>(read: () => Promise<T>) => Promise<T>, cloudFile: ReturnType<typeof createFarCloudFiles>): Promise<ToolResult | null> {
   const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
   if (!messageId || store.message(messageId) || !mcp.filePieceOnMachine) return null;
   const extra = Object.keys(args).find((field) => !inboxAgentFetchFields.includes(field));
@@ -73,7 +74,8 @@ async function farFetchAction(store: InboxStore, mcp: InboxMcpContext, args: Rec
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) throw new DoorRefusal("validation_error", "offset: where the piece starts, in bytes from 0 (the next_offset of the piece before).");
   const file = typeof args.file === "string" ? args.file.trim() : "";
   const read = mcp.filePieceOnMachine;
-  const piece = await turn(() => read({ message_id: messageId, file }, offset));
+  // Of a person's message there, only what its read lists for a cloud agent (inbox-far-cloud-read.ts).
+  const piece = await turn(async () => read({ message_id: messageId, file: file ? ((await cloudFile(mcp.readOnMachine, messageId, file)) ?? file) : file }, offset));
   if (!piece) return null;
   const end = piece.next_offset ?? piece.size;
   return ok(`${piece.name}: bytes ${offset} to ${end} of ${piece.size}${piece.next_offset === null ? ", the end" : `; next offset ${piece.next_offset}`}.`, { message_id: messageId, file, ...piece });
@@ -84,6 +86,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
   const pieces = createInboxAgentPieces(store.dir);
   // A linked machine's pieces, a few at a time per agent: each is held in memory for its answer.
   const farTurns = createTurns();
+  const farCloudFile = createFarCloudFiles();
   const inScope = (threadId: string | null | undefined, session: string): boolean => {
     if (!threadId) return false;
     for (const message of store.thread(threadId)?.messages ?? []) {
@@ -294,7 +297,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const pieceResult = inboxAgentPieceAction(pieces, agent.session, tool, args);
     if (pieceResult) return pieceResult;
     // A file of a linked machine's thread: its pieces come from there, as this computer's own do (inbox-machine-agent-piece.ts).
-    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read)) : null;
+    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read), farCloudFile) : null;
     if (far) return far;
     const fetched = await inboxAgentFetchAction(store, agent.session, tool, args);
     if (fetched) return fetched;
