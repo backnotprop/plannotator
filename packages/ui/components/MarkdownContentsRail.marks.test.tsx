@@ -1,11 +1,13 @@
 /**
  * The contents rail's annotation marks (owner-approved 2026-11, "dots beside
  * each heading's tick"), on a page: without `annotations` and
- * `onSelectAnnotation` the rail's DOM is today's; with them each tick's row
- * has its section's dots, by kind; a click or Enter selects through the host;
- * the roving order is tick, its dots, the next tick; each dot is named by its
- * kind, quote and comment; hovering or focusing one shows its card; Escape
- * closes as for a tick. The arithmetic is utils/contentsRailMarks.test.ts.
+ * `onSelectAnnotation` the rail's DOM is today's; with them the closed rail
+ * is still its ticks only (owner, 2026-11-29: no dots on the closed rail),
+ * each tick named with its row's count, and each open-panel row ends with its
+ * section's dots, by kind; a click or Enter selects through the host; the
+ * open roving order is a row, its dots, the next row; each dot is named by
+ * its kind, quote and comment; hovering or focusing one shows its card;
+ * Escape closes as for a tick. The arithmetic is utils/contentsRailMarks.test.ts.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -135,6 +137,17 @@ async function settle(): Promise<void> {
   });
 }
 
+/**
+ * The closed rail with ANNOTATIONS: today's closed rail exactly (no dot, no
+ * layer, no slot), but for its ticks' names, which count each row's threads.
+ */
+const CLOSED_RAIL_WITH_ANNOTATIONS = TODAYS_CLOSED_RAIL.replace(
+  'aria-label="Open document contents at Overview"',
+  'aria-label="Open document contents at Overview, 1 annotation"',
+)
+  .replace('aria-label="Open document contents at Overview / Planning"', 'aria-label="Open document contents at Overview / Planning, 2 annotations"')
+  .replace('aria-label="Open document contents at Overview / Planning / Risks"', 'aria-label="Open document contents at Overview / Planning / Risks, 4 annotations"');
+
 const nav = () => document.querySelector<HTMLElement>('nav[aria-label="Document contents"]');
 const ticks = () => [...document.querySelectorAll<HTMLButtonElement>('[data-contents-index]')];
 const marks = (row?: number) =>
@@ -200,37 +213,37 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     act(() => fixture.root.unmount());
   });
 
-  test('each row has its section’s dots by kind; the closed rail shows three, then two and a “more”', async () => {
+  test('closed, a rail with comments is today’s ticks, no dot; its ticks’ names count them; open, each row ends with its section’s dots by kind', async () => {
     const fixture = mountRail();
     fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: () => {} });
     await settle();
-    // Ticks stay adjacent siblings in the list; the dots are in their own layer.
-    expect(document.querySelectorAll('.pn-contents-rail-list > .pn-contents-rail-mark')).toHaveLength(0);
-    expect(document.querySelector('.pn-contents-rail-marks')).not.toBeNull();
+    // No dot, no "more", no layer, no slot: the closed rail's DOM is the rail without comments', but for the names.
+    expect(nav()!.outerHTML).toBe(CLOSED_RAIL_WITH_ANNOTATIONS);
+    expect(marks()).toHaveLength(0);
+    expect(card()).toBeNull();
+
+    // Open: the row's dots at its end, seven at most; the label makes room for them.
+    act(() => ticks()[0]!.click());
+    expect(document.querySelectorAll('.pn-contents-rail-list > .pn-contents-rail-mark')).toHaveLength(7);
     expect(marks(0).map((mark) => [mark.dataset.markId, mark.dataset.kind])).toEqual([['g1', 'global']]);
     expect(marks(1).map((mark) => [mark.dataset.markId, mark.dataset.kind])).toEqual([
       ['c1', 'comment'],
       ['d1', 'deletion'],
     ]);
-    expect(marks(2).map((mark) => mark.dataset.markId)).toEqual(['c2', 'c3']);
-    expect(more(2)!.getAttribute('aria-label')).toBe('2 more annotations in Risks');
-    expect(marks(3)).toHaveLength(0);
-    // Beside the tick's line, on its row: 5 px slots each (the rest of the row is the tick's).
-    // (Their inline placement is logical, which this DOM does not keep; the built page's pictures show it.)
-    expect(marks(1).map((mark) => [mark.style.top, mark.style.width])).toEqual([
-      ['16px', '5px'],
-      ['16px', '5px'],
-    ]);
-    // A row with marks says so to its tick (its grown line stops before them); one without does not.
-    expect(ticks().map((tick) => tick.dataset.marks)).toEqual(['', '', '', undefined, undefined]);
-
-    // Open: the row's dots at its end, seven at most; the label makes room for them.
-    act(() => ticks()[0]!.click());
-    expect(document.querySelectorAll('.pn-contents-rail-list > .pn-contents-rail-mark')).toHaveLength(7);
     expect(marks(2).map((mark) => mark.dataset.markId)).toEqual(['c2', 'c3', 'c4', 'c5']);
     expect(more(2)).toBeNull();
+    expect(marks(3)).toHaveLength(0);
+    // On its row, in 8 px slots.
+    expect(marks(1).map((mark) => [mark.style.top, mark.style.width])).toEqual([
+      ['16px', '8px'],
+      ['16px', '8px'],
+    ]);
     const riskLabel = ticks()[2]!.querySelector<HTMLElement>('.pn-contents-rail-label')!;
     expect(riskLabel.style.paddingInlineEnd).toBe(`${4 + 4 * 8 + 6}px`);
+
+    // Closed again: the dots go with the panel.
+    act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(nav()!.outerHTML).toBe(CLOSED_RAIL_WITH_ANNOTATIONS);
     act(() => fixture.root.unmount());
   });
 
@@ -239,44 +252,59 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     const select = mock((_id: string) => {});
     fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: select, selectedAnnotationId: 'c1' });
     await settle();
+    act(() => ticks()[0]!.click());
     expect(marks(1).map((mark) => mark.dataset.selected)).toEqual(['', undefined]);
     expect(marks(1).map((mark) => mark.getAttribute('aria-current'))).toEqual(['true', null]);
     act(() => marks(1)[1]!.click());
     expect(select).toHaveBeenLastCalledWith('d1');
-    // A dot never opens the panel.
-    expect(nav()!.dataset.revealed).toBeUndefined();
     // Enter is the button's own click.
     act(() => marks(0)[0]!.focus());
     act(() => marks(0)[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })));
     expect(select).toHaveBeenLastCalledWith('g1');
-    // The closed row's "more" opens the panel at its row.
-    act(() => more(2)!.click());
-    expect(nav()!.dataset.revealed).toBe('');
-    expect(ticks()[2]!.dataset.highlighted).toBe('');
     act(() => fixture.root.unmount());
   });
 
-  test('the roving order is a tick, its dots, then the next tick; each dot is named by kind, quote and comment', async () => {
+  test('the roving order is a tick (closed: ticks only), open a row, its dots, then the next row; each dot is named by kind, quote and comment', async () => {
     const fixture = mountRail();
     fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: () => {} });
     await settle();
+    const walk = (steps: number) => {
+      const order: string[] = [];
+      for (let step = 0; step < steps; step++) {
+        const focused = document.activeElement as HTMLElement;
+        order.push(focused.getAttribute('aria-label') ?? '');
+        key(focused, { key: 'ArrowDown' });
+      }
+      return order;
+    };
+    // Closed: the ticks, each named with its row's count.
     act(() => ticks()[0]!.focus());
-    const order: string[] = [];
-    for (let step = 0; step < 9; step++) {
-      const focused = document.activeElement as HTMLElement;
-      order.push(focused.getAttribute('aria-label') ?? '');
-      key(focused, { key: 'ArrowDown' });
-    }
-    expect(order).toEqual([
-      'Open document contents at Overview',
+    expect(walk(5)).toEqual([
+      'Open document contents at Overview, 1 annotation',
+      'Open document contents at Overview / Planning, 2 annotations',
+      'Open document contents at Overview / Planning / Risks, 4 annotations',
+      'Open document contents at Overview / Review',
+      'Open document contents at Overview / Review / Evidence',
+    ]);
+    // Only the current tick is a tab stop, as before.
+    expect([...nav()!.querySelectorAll('[tabindex="0"]')]).toEqual([ticks()[0]!]);
+
+    // Open: a row, then its dots.
+    key(document.activeElement!, { key: 'Home' });
+    key(document.activeElement!, { key: 'Enter' });
+    expect(nav()!.dataset.revealed).toBe('');
+    act(() => ticks()[0]!.focus());
+    expect(walk(10)).toEqual([
+      'Go to Overview',
       'Global: Looks right overall.',
-      'Open document contents at Overview / Planning',
+      'Go to Overview / Planning',
       'Comment, "Four workers to start": Four is a guess…',
       'Deletion, "the old cron job"',
-      'Open document contents at Overview / Planning / Risks',
+      'Go to Overview / Planning / Risks',
       'Comment, "risk one": First risk.',
       'Comment, "risk two": Second risk.',
-      '2 more annotations in Risks',
+      'Comment, "risk three": Third risk.',
+      'Comment, "risk four": Fourth risk.',
     ]);
     key(document.activeElement!, { key: 'Home' });
     expect(document.activeElement).toBe(ticks()[0]!);
@@ -285,9 +313,7 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     key(document.activeElement!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(ticks()[3]!);
     key(document.activeElement!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(more(2));
-    // Only the current tick is a tab stop, as before.
-    expect([...nav()!.querySelectorAll('[tabindex="0"]')]).toEqual([ticks()[0]!]);
+    expect(document.activeElement).toBe(marks(2)[3]!);
     act(() => fixture.root.unmount());
   });
 
@@ -295,6 +321,7 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     const fixture = mountRail();
     fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: () => {} });
     await settle();
+    act(() => ticks()[0]!.click());
     expect(card()).toBeNull();
     const c1 = marks(1)[0]!;
     act(() => void c1.dispatchEvent(new Event('pointerover', { bubbles: true })));
@@ -321,8 +348,7 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     expect(card()!.textContent).toContain('Global');
     expect(card()!.querySelector('.font-mono')).toBeNull();
 
-    // Open, a dot is in the panel's roving order; Escape on it closes the panel and leaves the rail.
-    act(() => ticks()[0]!.click());
+    // A dot is in the panel's roving order; Escape on it closes the panel and leaves the rail.
     act(() => marks(2)[3]!.focus());
     expect(ticks()[2]!.dataset.highlighted).toBe('');
     expect(card()!.textContent).toContain('Fourth risk.');
@@ -348,6 +374,8 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     fixture.viewport.querySelectorAll('p')[3]!.append(mark);
     fixture.render({ annotations: covered, onSelectAnnotation: () => {} });
     await settle();
+    expect(ticks()[3]!.getAttribute('aria-label')).toBe('Open document contents at Overview / Review, 3 annotations');
+    act(() => ticks()[0]!.click());
     expect(marks(3).map((entry) => entry.dataset.markId)).toEqual(['b-outer', 'a-inner', 'c-third']);
     act(() => fixture.root.unmount());
   });
@@ -361,6 +389,12 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     const select = mock((_id: string) => {});
     fixture.render({ annotations: threaded, onSelectAnnotation: select, selectedAnnotationId: 'c1-r4' });
     await settle();
+    // Closed, the ticks count threads: the comment and its six replies are one.
+    expect(ticks().map((tick) => tick.getAttribute('aria-label')).slice(0, 2)).toEqual([
+      'Open document contents at Overview, 1 annotation',
+      'Open document contents at Overview / Planning, 2 annotations',
+    ]);
+    act(() => ticks()[0]!.click());
     expect(marks(0).map((mark) => mark.dataset.markId)).toEqual(['g1']);
     expect(marks(1).map((mark) => mark.dataset.markId)).toEqual(['c1', 'd1']);
     // A selected reply marks its thread's dot; the card is the root's.
@@ -369,29 +403,10 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     expect(card()!.querySelector('.pn-contents-rail-card-text')!.textContent).toBe('Four is a guess. Size it from the peak retry rate.');
     act(() => marks(1)[0]!.click());
     expect(select).toHaveBeenLastCalledWith('c1');
-    act(() => ticks()[0]!.click());
-    expect(marks(1).map((mark) => mark.dataset.markId)).toEqual(['c1', 'd1']);
-    expect(marks(0).map((mark) => mark.dataset.markId)).toEqual(['g1']);
     act(() => fixture.root.unmount());
   });
 
-  test('a dot focused in the closed rail leaves no card when a tick opens the panel', async () => {
-    const fixture = mountRail();
-    fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: () => {} });
-    await settle();
-    act(() => marks(1)[0]!.focus());
-    expect(card()).not.toBeNull();
-    // The tick's press keeps focus where it is; the panel opens and the dots move under the list.
-    act(() => void ticks()[0]!.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true })));
-    act(() => ticks()[0]!.click());
-    await settle();
-    expect(nav()!.dataset.revealed).toBe('');
-    expect(card()).toBeNull();
-    expect(marks().filter((mark) => mark.dataset.highlighted !== undefined)).toHaveLength(0);
-    act(() => fixture.root.unmount());
-  });
-
-  test('Escape dismisses the closed rail’s hover card, and is left to the host when no card is up', async () => {
+  test('closing the panel takes its dots and their card with it; the closed rail leaves Escape to the host', async () => {
     const fixture = mountRail();
     fixture.render({ annotations: ANNOTATIONS, onSelectAnnotation: () => {} });
     await settle();
@@ -401,11 +416,24 @@ describe.if(hasDom)('contents rail annotation marks', () => {
       return event.defaultPrevented;
     };
     expect(escape()).toBe(false);
+    act(() => ticks()[0]!.click());
     act(() => void marks(1)[0]!.dispatchEvent(new Event('pointerover', { bubbles: true })));
     expect(card()).not.toBeNull();
+    // Escape takes off the panel, the card with it.
     expect(escape()).toBe(true);
+    expect(nav()!.dataset.revealed).toBeUndefined();
+    expect(marks()).toHaveLength(0);
     expect(card()).toBeNull();
     expect(escape()).toBe(false);
+    // A dot focused when the panel closes leaves nothing on the closed rail, nor in the panel opened again.
+    act(() => ticks()[0]!.click());
+    act(() => marks(1)[0]!.focus());
+    expect(card()).not.toBeNull();
+    act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(nav()!.outerHTML).toBe(CLOSED_RAIL_WITH_ANNOTATIONS);
+    act(() => ticks()[0]!.click());
+    expect(card()).toBeNull();
+    expect(marks().filter((mark) => mark.dataset.highlighted !== undefined)).toHaveLength(0);
     act(() => fixture.root.unmount());
   });
 
@@ -432,11 +460,13 @@ describe.if(hasDom)('contents rail annotation marks', () => {
     const fixture = mountRail();
     fixture.render({ annotations: [...ANNOTATIONS, note('late', AnnotationType.COMMENT, 'late words', 'Late.')], onSelectAnnotation: () => {} });
     await settle();
-    expect(marks().some((mark) => mark.dataset.markId === 'late')).toBe(false);
+    expect(ticks()[4]!.getAttribute('aria-label')).toBe('Open document contents at Overview / Review / Evidence');
     const mark = document.createElement('mark');
     mark.dataset.highlightId = 'late';
     act(() => void fixture.viewport.querySelectorAll('p')[4]!.append(mark));
     await settle();
+    expect(ticks()[4]!.getAttribute('aria-label')).toBe('Open document contents at Overview / Review / Evidence, 1 annotation');
+    act(() => ticks()[0]!.click());
     expect(marks(4).map((entry) => entry.dataset.markId)).toEqual(['late']);
     act(() => fixture.root.unmount());
   });

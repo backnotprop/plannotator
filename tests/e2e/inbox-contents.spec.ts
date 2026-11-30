@@ -259,7 +259,7 @@ test('side by side at 1440: Hide then Show, focus following each; reloaded with 
   });
 });
 
-test('side by side at 1440: the file\'s comments are dots beside their sections\' ticks; a hover shows one, a click jumps to it', async ({ browser }) => {
+test('side by side at 1440: the closed rail draws no dot; the open panel\'s rows end with their sections\' comments; a hover shows one, a click jumps to it', async ({ browser }) => {
   await withPlan(browser, { width: 1440, height: 900 }, 'side', async (page, pane) => {
     // Comments saved on the file (a global one, a comment in Design, a deletion and a comment in Rollout), then the page again.
     const attachment = decodeURIComponent(/[#&]file=([^&]+)/.exec(page.url())![1]!);
@@ -286,7 +286,16 @@ test('side by side at 1440: the file\'s comments are dots beside their sections\
     const { rail, ticks } = await railParts(pane);
     const dots = (row: number) => rail.locator(`.pn-contents-rail-mark[data-row="${row}"]`);
 
-    // Each section's dots on its tick's row, right of the tick's line: the global one on the title's row.
+    // Closed (owner, 2026-11-29): no dot, no "more"; a tick whose section has comments says how many in its name.
+    await expect(ticks.nth(4)).toHaveAccessibleName(/, 2 annotations$/);
+    await expect(ticks.nth(0)).toHaveAccessibleName(/, 1 annotation$/);
+    await expect(ticks.nth(2)).toHaveAccessibleName(/, 1 annotation$/);
+    await expect(ticks.nth(1)).toHaveAccessibleName(/^Open document contents at [^,]+$/);
+    await expect(rail.locator('.pn-contents-rail-mark, .pn-contents-rail-more')).toHaveCount(0);
+
+    // Open: each section's dots at the end of its row, left of the dock: the global one on the title's row.
+    await ticks.nth(0).click();
+    await expect(rail).toHaveAttribute('data-revealed', '');
     await expect.poll(() => rail.locator('.pn-contents-rail-mark').evaluateAll((marks) =>
       marks.map((mark) => `${(mark as HTMLElement).dataset.row}:${(mark as HTMLElement).dataset.markId}:${(mark as HTMLElement).dataset.kind}`))).toEqual([
       '0:g1:global', '2:c1:comment', '4:d1:deletion', '4:c2:comment',
@@ -296,8 +305,8 @@ test('side by side at 1440: the file\'s comments are dots beside their sections\
       for (let i = 0; i < count; i++) {
         const dot = (await dots(row).nth(i).boundingBox())!;
         expect(Math.abs(dot.y + dot.height / 2 - (tick.y + tick.height / 2))).toBeLessThan(1);
-        expect(dot.x).toBeGreaterThanOrEqual(tick.x + 21);
-        expect(dot.x + dot.width).toBeLessThanOrEqual(tick.x + tick.width + 0.5);
+        expect(dot.x).toBeGreaterThan(tick.x + tick.width / 2);
+        expect(dot.x + dot.width).toBeLessThanOrEqual(tick.x + tick.width - 36 + 0.5);
       }
     }
     await expect(dots(2).first()).toHaveAccessibleName('Comment, "Design paragraph 2: a worker claims each job": Say how many workers…');
