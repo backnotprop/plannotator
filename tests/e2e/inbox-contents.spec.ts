@@ -255,7 +255,8 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
       // the page's right edge (the 24 px padding + 6 px), the thread rail's band (68 px before it; 634 px of text at
       // 1440 instead of 595).
       expect(Math.abs(column.x - today.left)).toBeLessThan(1);
-      expect(column.width).toBeLessThan(today.width);
+      // (At 1512 the pane has room for the whole 640 px, so the two are equal there.)
+      expect(column.width).toBeLessThanOrEqual(today.width);
       expect(Math.round(content.left + content.width - (column.x + column.width))).toBe(6);
       // The band starts at the text: the dock there (within the pixel the rail floors it to), the closed ticks 12 px
       // from the text and 12 px from the page's edge, as a thread's ticks sit.
