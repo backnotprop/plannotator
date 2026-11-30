@@ -16,6 +16,7 @@ import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { createInboxAgentDoor } from "./inbox-agent-door";
 import { inboxDecisionExportRoute } from "./inbox-decision-export";
+import { createInboxHtmlAssets } from "./inbox-attachments";
 import { farSendMessage } from "./inbox-far-send";
 import { farAgentReply, readFarFiles, type FarReplyDeps } from "./inbox-mcp-far-reply";
 import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
@@ -556,6 +557,25 @@ describe("a cloud agent's message carried here from a linked computer", () => {
     } finally {
       app.stop();
     }
+  });
+});
+
+describe("a cloud agent's HTML page", () => {
+  test("shows no picture from outside its own folder, framed or opened on its own; another page still does", async () => {
+    const w = contentWorld();
+    const page = join(w.ledger.root, "page.html");
+    const html = `<html><body><img src="${w.decoy.png}"><img src="../outside/decoy.png"></body></html>`;
+    writeFileSync(page, html);
+    const assets = createInboxHtmlAssets();
+    const served = async (text: string) => {
+      const urls = [...text.matchAll(/\/api\/html-assets\/[A-Za-z0-9]+\/decoy\.png/g)].map((match) => match[0]);
+      return Promise.all(urls.map(async (url) => (await assets.handle(new Request(`http://127.0.0.1${url}`), new URL(`http://127.0.0.1${url}`)))!.status));
+    };
+    expect(await served(assets.rewriteHtml(html, page, true))).toEqual([]);
+    const document = assets.documentUrl(page, true)!;
+    const opened = await assets.handle(new Request(`http://127.0.0.1${document}`), new URL(`http://127.0.0.1${document}`));
+    expect(await served(await opened!.text())).toEqual([]);
+    expect(await served(assets.rewriteHtml(html, page))).toEqual([200, 200]);
   });
 });
 
