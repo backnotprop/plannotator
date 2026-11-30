@@ -610,7 +610,7 @@ export function createInboxScheduled(deps: {
         throw new InboxError(
           "routine_not_approved",
           record.approved_sha256 === undefined
-            ? `${record.name} runs for you once the person turns it on again in Routines in the Inbox. Nothing was run.`
+            ? `${record.name} runs for you once the person turns it off and on again in Routines in the Inbox. Nothing was run.`
             : `${record.name} changed since the person turned it on: it runs for you once they turn it on again in Routines in the Inbox. Nothing was run.`,
         );
       }
