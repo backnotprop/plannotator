@@ -4502,6 +4502,8 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-agrow .ib-aghint { flex: none; }
 .ib-agrow .ib-agsub { grid-column: 2 / 4; margin-top: -2px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; display: flex; gap: 6px; align-items: flex-start; color: var(--muted-foreground); }
 .ib-agrow .ib-agsub.ib-agwarn { color: color-mix(in oklch, var(--warning) 80%, var(--foreground)); }
+/* A state to act on under a row's explanation (Orca closed, not here, too old): its own line, a small gap above. */
+.ib-agrow .ib-agsub.ib-agstate { margin-top: 4px; }
 .pn-inbox .ib-agrow .ib-agsub svg.ib-ic { width: 13px; height: 13px; margin-top: 2px; flex: none; }
 .ib-agrow.ib-agna .ib-agk { color: var(--muted-foreground); }
 /* Settings → Agents' "Start agents from New message": its own group, first, with no agent mark to indent under. */
