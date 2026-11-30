@@ -2150,7 +2150,8 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    const { supersede_skipped: _skipped, ...wired } = message;
+    // A thread's Inbox (multiple Inboxes) is the window's alone: never served with the message.
+    const { supersede_skipped: _skipped, inbox: _inbox, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -4516,6 +4517,11 @@ export class InboxStore {
   }
 
   private appendMessage(message: InboxMessage, at: string): void {
+    // A new thread starts in the Inbox the server places it in (multiple Inboxes, inbox-inboxes.ts); none: the first.
+    if (this.placeThread && message.id === message.thread_id && message.inbox === undefined && !this.messages.has(message.id)) {
+      const inbox = this.placeThread(message);
+      if (inbox) message = { ...message, inbox };
+    }
     const project = this.projectsById.get(message.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${message.project_id}.`);
     this.write(project, {
@@ -6318,6 +6324,32 @@ export class InboxStore {
     if (resolved && !isResolved) this.endPriority(root.id);
     if (!resolved && isResolved) this.endLapsedSnooze(root.id);
     return this.threadSummary(root.id)!;
+  }
+
+  /** Multiple Inboxes: where a new thread starts (the server's rule), or null for the first Inbox. */
+  private placeThread: ((root: InboxMessage) => string | null) | null = null;
+
+  /** Multiple Inboxes: the server's rule for a new thread's Inbox. */
+  placeNewThreads(rule: ((root: InboxMessage) => string | null) | null): void {
+    this.placeThread = rule;
+  }
+
+  /**
+   * Multiple Inboxes (Move to Inbox…): put a thread in an Inbox (null: the first) by appending its root line again,
+   * as Archive does. Nothing else about the thread changes, and nothing is written when it is already there.
+   */
+  setThreadInbox(threadId: string, inbox: string | null): void {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== root.id) throw new InboxError("message_not_found", `No thread ${threadId}.`);
+    if ((root.inbox ?? null) === inbox) return;
+    const at = this.stamp();
+    this.appendMessage({ ...root, inbox }, at);
+  }
+
+  /** Multiple Inboxes: a thread's stored `inbox` (inboxOf says what it means); undefined for no such thread. */
+  threadInboxField(threadId: string): string | null | undefined {
+    const root = this.messages.get(threadId);
+    return root && root.thread_id === root.id ? (root.inbox ?? null) : undefined;
   }
 
   /**

@@ -310,6 +310,8 @@ import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
 import { createInboxPins } from "./inbox-pins";
+import { createInboxInboxes } from "./inbox-inboxes";
+import { inboxAsked } from "@plannotator/core/inbox-inboxes";
 import { createInboxActedRoute } from "./inbox-acted";
 import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
@@ -901,6 +903,7 @@ const ERROR_STATUS: Record<string, number> = {
   message_not_found: 404,
   thread_not_found: 404,
   project_not_found: 404,
+  inbox_not_found: 404,
   already_combined: 409,
   question_not_found: 404,
   question_revision_conflict: 409,
@@ -1398,6 +1401,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const askListeners = new Set<(threadId: string) => void>();
   /** The sidebar's pins changed (inbox-pins.ts): the windows' streams say `event: pins`. */
   const pinListeners = new Set<() => void>();
+  /** The person's Inboxes changed (inbox-inboxes.ts): the windows' streams say `event: inboxes`. */
+  const inboxesListeners = new Set<() => void>();
   /** Hidden PRs changed (inbox-pull-hidden.ts): the windows' streams say `event: pulls-hidden` and read the lists again. */
   const pullHiddenListeners = new Set<() => void>();
   /** The person's Priority changed (inbox-priority.ts): the windows' streams say `event: priority`. */
@@ -1451,6 +1456,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const tailscaleListeners = new Set<() => void>();
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
   const windows = createInboxWindows({ graceMs: options.windowGraceMs });
+  // Multiple Inboxes (inbox-inboxes.ts): the Inboxes, the one rule for a thread's Inbox, and where a new thread starts.
+  const inboxes = createInboxInboxes({
+    store,
+    inboxDir: inboxDir(dataDir),
+    serverSession,
+    readBody: (req) => readBody(req),
+    json,
+    lastUsedInbox: () => windows.lastUsedInbox(),
+    refuseCrossSite: (req) => (isCrossSiteRequest(req) ? json(INBOX_CROSS_SITE_BODY, 403) : null),
+    onChange: () => {
+      for (const listener of inboxesListeners) listener();
+    },
+  });
   /** Event streams open now (health's `event_streams`): Inbox tabs of one origin share one. */
   let openEventStreams = 0;
   const binaryPath = options.binaryPath !== undefined ? options.binaryPath : version !== "dev" ? process.execPath : null;
@@ -2205,7 +2223,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * snoozed one (`listHiding`). Each row carries `hide_pulls`, its open PRs not hidden. Nothing is written to the thread.
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false) => {
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, inboxShown: string | null = null) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2292,9 +2310,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ? [...own.map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map((row) => withActed(inboxRowAsOf(withoutStepsWaiting(withFarTags(grid ? row : gridRowStripped(row))), now)))]
       : own;
     // Rows carry the head of a combined project; an id from before the combine (a phone, an API client) means that head.
+    // Multiple Inboxes (inbox-inboxes.ts): a window's list is one Inbox's rows, stars included; a linked machine's
+    // rows read as the first Inbox's. Without `?inbox=` (the phone, a linked machine, an older window): every Inbox's.
+    const inboxRows = inboxShown === null ? rows : inboxes.scope(rows, inboxShown);
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;
-    const scoped = shownProject ? rows.filter((row) => row.project.id === shownProject) : rows;
-    const byId = new Map(rows.map((row) => [row.thread_id, row]));
+    const scoped = shownProject ? inboxRows.filter((row) => row.project.id === shownProject) : inboxRows;
+    const byId = new Map(inboxRows.map((row) => [row.thread_id, row]));
     const unarchived = archived === "exclude" ? scoped.filter((row) => !inboxRowArchived(row)) : scoped;
     const listed = snoozedMode === "exclude" ? inboxSplitSnoozed(unarchived, now) : null;
     // The sidebar's Agents (inbox-agents-list.ts): this machine's from its own rows, every linked machine's from its list.
@@ -2324,6 +2345,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Without it they stay in their sections, each with its `snoozed` field, as an older window and the phone expect.
       sections: inboxListSections(listed ? listed.rows : unarchived),
       ...(listed ? { snoozed: listed.snoozed } : {}),
+      /** Every Inbox, what waits in each (the switcher's card, the tab's count over all) and the one listed. Additive. */
+      ...(inboxShown !== null
+        ? {
+            inboxes: inboxes.wire(rows, inboxShown, (list) => {
+              const open = archived === "exclude" ? list.filter((row) => !inboxRowArchived(row)) : list;
+              return inboxListSections(snoozedMode === "exclude" ? inboxSplitSnoozed(open, now).rows : open);
+            }),
+          }
+        : {}),
       /** This Inbox keeps snoozes: a linked machine offers Snooze on this machine's rows only when its list says so. Additive. */
       snoozes: true,
       /**
@@ -2439,6 +2469,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { fromMs, toMs };
   };
 
+  /** Multiple Inboxes: the Inbox a window's list is of (`?inbox=`, unknown: the first), or null for every Inbox's rows. */
+  const inboxShownOf = (url: URL): string | null => {
+    const value = url.searchParams.get("inbox");
+    return value === null ? null : inboxAsked(value, inboxes.known());
+  };
   const projectFilterOf = (url: URL): string | null => {
     const value = url.searchParams.get("project");
     if (value === null || value === "") return null;
@@ -4684,6 +4719,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows, and a linked machine that asks (`pins=1`: a star writes no record, inbox-peer-link.ts).
         const onPins = () => send(`event: pins\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("pins") === "1") pinListeners.add(onPins);
+        // The person's Inboxes changed (inbox-inboxes.ts): windows only read the list (and its `inboxes`) again.
+        const onInboxes = () => send(`event: inboxes\ndata: {}\n\n`);
+        if (windowId) inboxesListeners.add(onInboxes);
         // Hidden PRs changed (inbox-pull-hidden.ts; this window's Hide, another's, or a read that saw one merged): the
         // list, Reviews and the board read again. Windows only: a linked machine's lists hide by its own records.
         const onPullsHidden = () => send(`event: pulls-hidden\ndata: {}\n\n`);
@@ -4798,6 +4836,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           draftListeners.delete(onDraft);
           askListeners.delete(onAsk);
           pinListeners.delete(onPins);
+          inboxesListeners.delete(onInboxes);
           pullHiddenListeners.delete(onPullsHidden);
           priorityListeners.delete(onPriority);
           gridSeenListeners.delete(onGridSeen);
@@ -6834,7 +6873,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
         // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there.
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn());
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM, gridRead));
+        const inboxShown = inboxShownOf(url);
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM, gridRead, inboxShown));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const remembered = (all: Record<string, string>) => {
           const out: Record<string, string> = {};
@@ -6861,7 +6901,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // the model, the labels too, goes as it is now. Without it, as before.
         const since = url.searchParams.get("since");
         if (since === null) return json(model);
-        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}`, model, since || null));
+        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}${inboxShown ? `|${inboxShown}` : ""}`, model, since || null));
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a
@@ -7669,7 +7709,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "served_by: 8 to 64 letters, digits, - or _.", { field: "served_by" });
         }
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
-        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true });
+        // `inbox` (additive, multiple Inboxes): the Inbox the window shows, where a new thread starts (inbox-inboxes.ts).
+        const shownInbox = isInboxId("box", body.inbox) ? body.inbox : undefined;
+        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, inbox: shownInbox });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {
@@ -8307,6 +8349,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Pins (approval "inbox-pinned-threads"): pin, unpin and the order of the sidebar's pinned threads.
       const pinned = await pins.route(req, url);
       if (pinned) return pinned;
+      // Multiple Inboxes (inbox-inboxes.ts): the Inboxes, and Move to Inbox….
+      const inboxAnswer = await inboxes.route(req, url);
+      if (inboxAnswer) return inboxAnswer;
       // Add to Priority and Remove from Priority.
       const prioritized = await priority.route(req, url);
       if (prioritized) return prioritized;

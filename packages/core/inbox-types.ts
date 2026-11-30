@@ -87,7 +87,7 @@ export { ulid } from "./ulid";
 import { ulid } from "./ulid";
 
 /** `upl`: a file the person uploaded for a message; `drf`: a draft of one (compose); `crd`: a Board card; `stp`: a session's steps in a thread; `ini`: a Board initiative; `lch`: a launch (an agent started from the Inbox); `sch`: a routine. */
-export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch";
+export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch" | "box";
 
 export function inboxId(prefix: InboxIdPrefix, now?: number): string {
   return `${prefix}_${ulid(now)}`;
@@ -118,6 +118,8 @@ const ID_RE: Record<InboxIdPrefix, RegExp> = {
   ini: /^ini_[0-9A-HJKMNP-TV-Z]{26}$/,
   /** A routine (packages/server/inbox-scheduled.ts). */
   sch: /^sch_[0-9A-HJKMNP-TV-Z]{26}$/,
+  /** One of the person's Inboxes (multiple Inboxes, inbox-inboxes.ts); never `ibx_`, which names a computer's Inbox. */
+  box: /^box_[0-9A-HJKMNP-TV-Z]{26}$/,
 };
 
 export function isInboxId(prefix: InboxIdPrefix, value: unknown): value is string {
@@ -649,6 +651,12 @@ export interface InboxMessage {
    * links to it. Dropped by Unarchive. Absent otherwise and on older records. Additive.
    */
   moved_to?: InboxMovedTo | null;
+  /**
+   * On a root (multiple Inboxes, inbox-inboxes.ts): the Inbox the thread is in. Absent, unknown or deleted: the first
+   * Inbox (`inboxOf` decides). Written by appending the root line again (Move to Inbox…) or when the thread starts.
+   * Never in anything an agent reads. Additive: an older build keeps it on its own root rewrites and ignores it.
+   */
+  inbox?: string | null;
   /**
    * On a root: each press of Remove on one of the thread's agents (approval "inbox-remove-agent-from-thread",
    * `inboxRemovedNow`): the agent is out of the thread until the person writes to it again. The Undo of a press

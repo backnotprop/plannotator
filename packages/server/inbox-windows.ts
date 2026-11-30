@@ -70,6 +70,8 @@ interface WindowRecord {
   via: "local" | "tailnet";
   /** When the window last reported `used` (it had focus); 0 before that. */
   usedAt: number;
+  /** The Inbox the window shows (multiple Inboxes), as it last reported; null before it says. */
+  inbox: string | null;
   drop: ReturnType<typeof setTimeout> | null;
 }
 
@@ -81,9 +83,11 @@ export interface InboxWindows {
    * leader whose stream this follower tab listens to (absent or null for a
    * tab with its own stream). A report also takes back an earlier `gone`.
    */
-  report(id: string, report: { permission: InboxWindowPermission; origin: string | null; via: "local" | "tailnet"; servedBy?: string | null; used?: boolean }): void;
+  report(id: string, report: { permission: InboxWindowPermission; origin: string | null; via: "local" | "tailnet"; servedBy?: string | null; used?: boolean; inbox?: string | null }): void;
   /** The open window on this computer the person used last (`plannotator inbox --open <thread>` moves it), or null. */
   lastUsed(): string | null;
+  /** The Inbox shown by the open window (any device) the person used last that said one, or null (inbox-inboxes.ts). */
+  lastUsedInbox(): string | null;
   /** The tab closed (its pagehide beacon, or the leader saw its lock released): it stops counting now. */
   leave(id: string): void;
   /** What Settings shows: open windows and how many can notify. */
@@ -146,7 +150,7 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
   const recordOf = (id: string, via: "local" | "tailnet"): WindowRecord => {
     let record = windows.get(id);
     if (!record) {
-      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, usedAt: 0, drop: null };
+      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, usedAt: 0, inbox: null, drop: null };
       windows.set(id, record);
     }
     return record;
@@ -195,6 +199,7 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
       record.gone = false;
       record.servedBy = report.servedBy && report.servedBy !== id ? report.servedBy : null;
       if (report.used) record.usedAt = now();
+      if (report.inbox !== undefined) record.inbox = report.inbox;
       // A report before the stream (or after it closed) is kept for the grace only
       // (a follower's, for as long as its leader is known: see scheduleDrop).
       if (record.streams === 0) scheduleDrop(id, record);
@@ -220,6 +225,14 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
         if (!best || entry[1].usedAt >= best[1].usedAt) best = entry;
       }
       return best ? best[0] : null;
+    },
+    lastUsedInbox() {
+      let best: WindowRecord | null = null;
+      for (const record of windows.values()) {
+        if (record.inbox === null || !isOpen(record)) continue;
+        if (!best || record.usedAt >= best.usedAt) best = record;
+      }
+      return best ? best.inbox : null;
     },
     subscribe(listener) {
       listeners.add(listener);
