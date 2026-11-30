@@ -1745,12 +1745,18 @@ repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true
 # (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/installed_plugins.json, at user
 # scope), run the two commands this script used to only print. This runs after
 # the repair above, so a repaired clone is what gets copied. It never installs
-# the plugin, never touches another marketplace or plugin, never prompts (stdin
+# the plugin, never touches another marketplace or plugin (apart from the
+# companion plannotator-run, below), never prompts (stdin
 # is /dev/null), and never fails the install: each command is time-bounded and
 # a failure prints the manual commands. Opt out with --skip-claude-plugin,
 # PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or skipInstall.claudePlugin; --minimal
 # exits before this. install.ps1 / install.cmd carry the same steps.
 CLAUDE_PLUGIN_ID="plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+CLAUDE_RUN_PLUGIN_ID="plannotator-run@plannotator"
+CLAUDE_RUN_PLUGIN_MIN_CLAUDE="2.1.326"
 CLAUDE_PLUGIN_REGISTRY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1759,11 +1765,12 @@ claude_plugin_version=""
 # The installed plugin's version before this run (for notify_claude_plugin_reload).
 claude_plugin_from_version=""
 
-# The registry value for plannotator@plannotator (a JSON array of per-scope
-# install records; an object in the older v1 file), or nothing.
+# The registry value for plannotator@plannotator, or the plugin id in $1 (a
+# JSON array of per-scope install records; an object in the older v1 file),
+# or nothing.
 claude_plugin_registry_entry() {
     [ -f "$CLAUDE_PLUGIN_REGISTRY" ] || return 0
-    awk -v key="\"$CLAUDE_PLUGIN_ID\"" '
+    awk -v key="\"${1:-$CLAUDE_PLUGIN_ID}\"" '
         { buf = buf $0 "\n" }
         END {
             pos = 1
@@ -1803,7 +1810,7 @@ claude_plugin_registry_entry() {
 # project- or local-scope-only install is left alone, because `claude plugin
 # update` works on the user scope by default.
 claude_plugin_user_record() {
-    _cp_entry=$(claude_plugin_registry_entry | tr -d '\r\n')
+    _cp_entry=$(claude_plugin_registry_entry "${1:-}" | tr -d '\r\n')
     [ -n "$(printf '%s' "$_cp_entry" | tr -d ' \t[]{}')" ] || return 0
     if printf '%s' "$_cp_entry" | grep -q '"scope"[[:space:]]*:'; then
         printf '%s' "$_cp_entry" | tr '}' '\n' |
@@ -1953,6 +1960,33 @@ update_claude_plugin_if_installed() {
         fi
         [ -z "$_cp_failed" ] || break
     done
+    # The companion plugin, after both commands above, only when one local
+    # `claude --version` reads 2.1.326 or later (an unknown version does
+    # nothing). Its failure is a note below and never changes the result.
+    _cp_run_verb=""
+    _cp_run_failed=""
+    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ]; then
+        _cp_cc=""
+        if run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" --version >"$_cp_log" 2>/dev/null; then
+            _cp_cc=$(grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' "$_cp_log" 2>/dev/null | head -n 1)
+        fi
+        if [ -n "$_cp_cc" ] && awk -v a="$_cp_cc" -v b="$CLAUDE_RUN_PLUGIN_MIN_CLAUDE" 'BEGIN {
+            split(a, x, "."); split(b, y, ".")
+            for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0)
+            exit 0
+        }'; then
+            _cp_run_verb="install"
+            [ -z "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ] || _cp_run_verb="update"
+            _cp_rc=0
+            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin "$_cp_run_verb" "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || _cp_rc=$?
+            if [ "$_cp_rc" -eq 124 ]; then
+                _cp_run_failed="timed out after ${_cp_secs}s"
+            elif [ "$_cp_rc" -ne 0 ]; then
+                _cp_last=$(tr -cd '[:print:]\n' < "$_cp_log" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c 1-200)
+                _cp_run_failed="claude exited ${_cp_rc}${_cp_last:+: ${_cp_last}}"
+            fi
+        fi
+    fi
     rm -rf "$_cp_tmp" 2>/dev/null || true
     if [ "$_cp_missing" -eq 1 ]; then
         claude_plugin_state="no-marketplace"
@@ -1975,6 +2009,12 @@ update_claude_plugin_if_installed() {
     else
         claude_plugin_state="current"
         echo "Claude Code plugin: already up to date${claude_plugin_version:+ (${claude_plugin_version})}."
+    fi
+    if [ -n "$_cp_run_failed" ]; then
+        echo "Claude Code plugin: could not ${_cp_run_verb} ${CLAUDE_RUN_PLUGIN_ID} (${_cp_run_failed}). Run this, then restart Claude Code:"
+        echo "  claude plugin ${_cp_run_verb} ${CLAUDE_RUN_PLUGIN_ID} --scope user"
+    elif [ "$_cp_run_verb" = "install" ]; then
+        echo "Claude Code plugin: installed ${CLAUDE_RUN_PLUGIN_ID} (restart Claude Code to load it)."
     fi
 }
 update_claude_plugin_if_installed || true

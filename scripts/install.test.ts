@@ -4094,8 +4094,18 @@ function claudePluginRegistry(
 // FAKE_CLAUDE_NEW_VERSION when that is set, as the real command records the
 // new install. FAKE_CLAUDE_FAIL=<marketplace|plugin> fails that step;
 // FAKE_CLAUDE_HANG=1 never returns. With FAKE_CLAUDE_ENV_LOG it also notes the
-// CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS each call saw.
+// CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS each call saw. `--version` prints
+// FAKE_CLAUDE_VERSION (nothing by default, an unknown version, so the
+// companion plugin plannotator-run is left alone) and is logged only as
+// "CLAUDECODE was set" if that leaks; FAKE_CLAUDE_VERSION_FAIL=1 makes it exit
+// 1. The companion's commands are steps run-install / run-plugin.
 const FAKE_CLAUDE = `#!/bin/bash
+if [ "$1" = "--version" ]; then
+  if [ -n "$CLAUDECODE" ]; then echo "CLAUDECODE was set" >> "$FAKE_CLAUDE_LOG"; fi
+  [ -z "$FAKE_CLAUDE_VERSION" ] || printf '%s\\n' "$FAKE_CLAUDE_VERSION"
+  [ "$FAKE_CLAUDE_VERSION_FAIL" != "1" ] || exit 1
+  exit 0
+fi
 printf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"
 if [ -n "$FAKE_CLAUDE_ENV_LOG" ]; then printf '%s\\n' "\${CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS-unset}" >> "$FAKE_CLAUDE_ENV_LOG"; fi
 if [ -n "$CLAUDECODE" ]; then echo "CLAUDECODE was set" >> "$FAKE_CLAUDE_LOG"; fi
@@ -4103,6 +4113,8 @@ if [ "$FAKE_CLAUDE_HANG" = "1" ]; then exec sleep 30; fi
 step=""
 [ "$1 $2 $3" = "plugin marketplace update" ] && step="marketplace"
 [ "$1 $2" = "plugin update" ] && step="plugin"
+[ "$1 $2" = "plugin install" ] && step="install"
+case "$3" in plannotator-run@*) step="run-$step" ;; esac
 if [ -n "$FAKE_CLAUDE_FAIL" ] && [ "$FAKE_CLAUDE_FAIL" = "$step" ]; then
   echo "Updating marketplace..."
   echo "\${FAKE_CLAUDE_FAIL_MESSAGE:-Error: failed to reach github.com}" >&2
@@ -4163,6 +4175,29 @@ const MANUAL_PLUGIN_COMMANDS =
   "  claude plugin marketplace update plannotator\n  claude plugin update plannotator@plannotator --scope user\n";
 const READD_PLUGIN_COMMANDS =
   "  claude plugin marketplace add backnotprop/plannotator\n  claude plugin update plannotator@plannotator --scope user\n";
+
+// The companion plugin plannotator-run (apps/hook-run): installed or updated
+// after the plugin, only on Claude Code 2.1.326 or later.
+const RUN_PLUGIN_INSTALL = "plugin install plannotator-run@plannotator --scope user";
+const RUN_PLUGIN_UPDATE = "plugin update plannotator-run@plannotator --scope user";
+const RUN_PLUGIN_INSTALLED_LINE =
+  "Claude Code plugin: installed plannotator-run@plannotator (restart Claude Code to load it).\n";
+/** The default registry plus a user-scope plannotator-run record. */
+function registryWithCompanion(): string {
+  const registry = JSON.parse(claudePluginRegistry([{ scope: "user", version: "0.28.7" }]));
+  const run = JSON.parse(claudePluginRegistry([{ scope: "user", version: "0.28.7" }], "plannotator-run@plannotator"));
+  registry.plugins["plannotator-run@plannotator"] = run.plugins["plannotator-run@plannotator"];
+  return JSON.stringify(registry, null, 2);
+}
+const RUN_PLUGIN_FAILURES: Array<[string, () => string | undefined, string, string]> = [
+  ["install", () => undefined, "run-install", RUN_PLUGIN_INSTALL],
+  ["update", registryWithCompanion, "run-plugin", RUN_PLUGIN_UPDATE],
+];
+const RUN_PLUGIN_UNKNOWN_VERSIONS: Array<[string, Record<string, string>]> = [
+  ["prints no version", {}],
+  ["prints no X.Y.Z", { FAKE_CLAUDE_VERSION: "Claude Code (dev build)" }],
+  ["exits non-zero", { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)", FAKE_CLAUDE_VERSION_FAIL: "1" }],
+];
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh updates an installed Claude Code plugin (fake claude, sandbox HOME)",
@@ -4449,6 +4484,94 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(out).toContain(
         `Claude Code plugin: could not update it (no temporary directory). Run these, then restart Claude Code:\n${MANUAL_PLUGIN_COMMANDS}`,
       );
+    });
+
+    for (const version of ["2.1.326 (Claude Code)", "2.2.0 (Claude Code)", "10.0.1 (Claude Code)"]) {
+      test(`Claude Code ${version}, companion not installed: plannotator-run is installed after the plugin update`, () => {
+        const s = setupClaudePluginSandbox({});
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+          ...s.env,
+          FAKE_CLAUDE_VERSION: version,
+          FAKE_CLAUDE_NEW_VERSION: "0.28.11",
+        });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(out).toContain(
+          `Claude Code plugin: updated to 0.28.11 (restart Claude Code to load it).\n${RUN_PLUGIN_INSTALLED_LINE}`,
+        );
+      });
+    }
+
+    test("Claude Code 2.1.329, companion installed: plannotator-run is updated", () => {
+      const s = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+      const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...s.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+      });
+      expect(code).toBe(0);
+      expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+      expect(out).toContain("Claude Code plugin: already up to date (0.28.7).\n");
+      expect(out).not.toContain("plannotator-run");
+    });
+
+    for (const version of ["2.1.325 (Claude Code)", "1.9.999 (Claude Code)"]) {
+      test(`Claude Code ${version}: no companion command, and an installed companion is left as it is`, () => {
+        for (const registry of [undefined, registryWithCompanion()]) {
+          const s = setupClaudePluginSandbox({ registry });
+          const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, FAKE_CLAUDE_VERSION: version });
+          expect(code).toBe(0);
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(out).not.toContain("plannotator-run");
+        }
+      });
+    }
+
+    for (const [name, env] of RUN_PLUGIN_UNKNOWN_VERSIONS) {
+      test(`claude --version ${name}: no companion command, the plugin update still succeeds`, () => {
+        const s = setupClaudePluginSandbox({});
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, { ...s.env, ...env });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+        expect(out).toContain("Claude Code plugin: already up to date (0.28.7).");
+        expect(out).not.toContain("plannotator-run");
+      });
+    }
+
+    for (const [verb, registry, step, command] of RUN_PLUGIN_FAILURES) {
+      test(`a failing companion ${verb} keeps the install green, the plugin's result, and prints its command`, () => {
+        const s = setupClaudePluginSandbox({ registry: registry() });
+        const { code, out } = runInstallSh(s.sandbox, PLUGIN_INSTALL_ARGS, {
+          ...s.env,
+          FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+          FAKE_CLAUDE_FAIL: step,
+        });
+        expect(code).toBe(0);
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, command]);
+        expect(out).toContain(
+          `Claude Code plugin: already up to date (0.28.7).\nClaude Code plugin: could not ${verb} plannotator-run@plannotator (claude exited 3: Error: failed to reach github.com). Run this, then restart Claude Code:\n  claude ${command}\n`,
+        );
+        expect(out).toContain("The Claude Code plugin is up to date (0.28.7).");
+      });
+    }
+
+    test("a failing plugin update or a --version pin runs no companion command", () => {
+      const failed = setupClaudePluginSandbox({});
+      const f = runInstallSh(failed.sandbox, PLUGIN_INSTALL_ARGS, {
+        ...failed.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+        FAKE_CLAUDE_FAIL: "plugin",
+      });
+      expect(f.code).toBe(0);
+      expect(failed.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+      const pinned = setupClaudePluginSandbox({});
+      const p = runInstallSh(pinned.sandbox, [...PLUGIN_INSTALL_ARGS, "--version", "v0.27.0"], {
+        ...pinned.env,
+        FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)",
+      });
+      expect(p.code).toBe(0);
+      expect(pinned.calls()).toEqual([]);
+      expect(p.out).toContain("Claude Code plugin: not updated: pinned to v0.27.0; updating would install the newest plugin.\n");
+      expect(p.out).not.toContain("plannotator-run");
     });
   },
 );
@@ -5295,7 +5418,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
           const s = setupClaudePluginSandbox({});
           writeFileSync(
             join(s.sandbox.stub, "claude"),
-            `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"\nexit 0\n`,
+            `#!/bin/sh\n[ "$1" = "--version" ] && exit 0\nprintf '%s\\n' "$*" >> "$FAKE_CLAUDE_LOG"\nexit 0\n`,
             { mode: 0o755 },
           );
           const r = runWindowsClaudePluginUpdate(runner, s);
@@ -5347,6 +5470,70 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
           expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
         }, PWSH_SCANNER_TIMEOUT_MS);
       }
+
+      test(`${runner}: Claude Code 2.1.326, companion not installed - plannotator-run is installed after the plugin update`, () => {
+        const s = setupClaudePluginSandbox({});
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          env: { FAKE_CLAUDE_VERSION: "2.1.326 (Claude Code)", FAKE_CLAUDE_NEW_VERSION: "0.28.11" },
+        });
+        expectState(runner, r, "updated");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_INSTALL]);
+        expect(r.out).toContain(
+          `Claude Code plugin: updated to 0.28.11 (restart Claude Code to load it).\n${RUN_PLUGIN_INSTALLED_LINE}`,
+        );
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: Claude Code 10.0.1, companion installed - plannotator-run is updated`, () => {
+        const s = setupClaudePluginSandbox({ registry: registryWithCompanion() });
+        const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "10.0.1 (Claude Code)" } });
+        expectState(runner, r, "current");
+        expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, RUN_PLUGIN_UPDATE]);
+        expect(r.out).not.toContain("plannotator-run");
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: Claude Code 2.1.325 - no companion command, an installed companion is left as it is`, () => {
+        for (const registry of [undefined, registryWithCompanion()]) {
+          const s = setupClaudePluginSandbox({ registry });
+          const r = runWindowsClaudePluginUpdate(runner, s, { env: { FAKE_CLAUDE_VERSION: "2.1.325 (Claude Code)" } });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(r.out).not.toContain("plannotator-run");
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      test(`${runner}: claude --version unknown - no companion command, the plugin update still succeeds`, () => {
+        for (const [, env] of RUN_PLUGIN_UNKNOWN_VERSIONS) {
+          const s = setupClaudePluginSandbox({});
+          const r = runWindowsClaudePluginUpdate(runner, s, { env });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual(CLAUDE_PLUGIN_COMMANDS);
+          expect(r.out).not.toContain("plannotator-run");
+        }
+      }, PWSH_SCANNER_TIMEOUT_MS);
+
+      for (const [verb, registry, step, command] of RUN_PLUGIN_FAILURES) {
+        test(`${runner}: a failing companion ${verb} keeps the plugin's result and prints its command`, () => {
+          const s = setupClaudePluginSandbox({ registry: registry() });
+          const r = runWindowsClaudePluginUpdate(runner, s, {
+            env: { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)", FAKE_CLAUDE_FAIL: step },
+          });
+          expectState(runner, r, "current");
+          expect(s.calls()).toEqual([...CLAUDE_PLUGIN_COMMANDS, command]);
+          expect(r.out).toContain(
+            `Claude Code plugin: already up to date (0.28.7).\nClaude Code plugin: could not ${verb} plannotator-run@plannotator (claude exited 3: Error: failed to reach github.com). Run this, then restart Claude Code:\n  claude ${command}\n`,
+          );
+        }, PWSH_SCANNER_TIMEOUT_MS);
+      }
+
+      test(`${runner}: a --version pin runs no companion command`, () => {
+        const s = setupClaudePluginSandbox({});
+        const r = runWindowsClaudePluginUpdate(runner, s, {
+          pinned: "v0.27.0",
+          env: { FAKE_CLAUDE_VERSION: "2.1.329 (Claude Code)" },
+        });
+        expectState(runner, r, "skipped");
+        expect(s.calls()).toEqual([]);
+      }, PWSH_SCANNER_TIMEOUT_MS);
     }
   },
 );
