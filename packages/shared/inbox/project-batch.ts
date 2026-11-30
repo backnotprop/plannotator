@@ -66,18 +66,19 @@ export interface ProjectUndoResult {
   skipped: string[];
 }
 
-function projectRows(store: InboxStore, projectId: string): InboxListRow[] {
+/** The project's threads in the Inbox the person is looking at (multiple Inboxes), or in every Inbox (`"all"`). */
+function projectRows(store: InboxStore, projectId: string, inbox: string | "all"): InboxListRow[] {
   if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
-  return store.listRows({ projectId });
+  return store.rowsIn({ inbox, projectId });
 }
 
-/** Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. */
-export function markProjectRead(store: InboxStore, projectId: string): ProjectReadBatch {
+/** Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on, in the Inbox shown. */
+export function markProjectRead(store: InboxStore, projectId: string, inbox: string | "all"): ProjectReadBatch {
   const read: string[] = [];
   const looked: string[] = [];
   // A batch never ends a snooze: those threads are out of the list the person is clearing.
   const snoozed = store.snoozedThreads();
-  for (const row of projectRows(store, projectId)) {
+  for (const row of projectRows(store, projectId, inbox)) {
     if (snoozed.has(row.thread_id)) continue;
     // A thread back from a snooze and otherwise Quiet: nothing to mark, only its clock to take away.
     if (!inboxRowOffersMarkRead(row)) {
@@ -95,12 +96,12 @@ export function markProjectRead(store: InboxStore, projectId: string): ProjectRe
   return { read, looked };
 }
 
-/** Archive all: resolve every listed open thread; Mark read on one that came back. */
-export function archiveProject(store: InboxStore, projectId: string): ProjectArchiveBatch {
+/** Archive all: resolve every listed open thread in the Inbox shown; Mark read on one that came back. */
+export function archiveProject(store: InboxStore, projectId: string, inbox: string | "all"): ProjectArchiveBatch {
   const resolved: string[] = [];
   const read: string[] = [];
   const snoozed = store.snoozedThreads();
-  for (const row of projectRows(store, projectId)) {
+  for (const row of projectRows(store, projectId, inbox)) {
     if (inboxRowArchived(row) || snoozed.has(row.thread_id)) continue;
     try {
       if (row.resolved_at !== null) {

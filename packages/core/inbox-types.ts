@@ -652,12 +652,6 @@ export interface InboxMessage {
    */
   moved_to?: InboxMovedTo | null;
   /**
-   * On a root (multiple Inboxes, inbox-inboxes.ts): the Inbox the thread is in. Absent, unknown or deleted: the first
-   * Inbox (`inboxOf` decides). Written by appending the root line again (Move to Inbox…) or when the thread starts.
-   * Never in anything an agent reads. Additive: an older build keeps it on its own root rewrites and ignores it.
-   */
-  inbox?: string | null;
-  /**
    * On a root: each press of Remove on one of the thread's agents (approval "inbox-remove-agent-from-thread",
    * `inboxRemovedNow`): the agent is out of the thread until the person writes to it again. The Undo of a press
    * drops its entry. Absent on every other message and on older records. Additive.

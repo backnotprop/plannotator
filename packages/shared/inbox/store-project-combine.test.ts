@@ -328,12 +328,12 @@ describe("the group", () => {
     const inA = say(store, docs.id, "A.");
     const inB = say(store, site.id, "B.");
     store.combineProject(site.id, docs.id);
-    const batch = archiveProject(store, docs.id);
+    const batch = archiveProject(store, docs.id, "all");
     expect([...batch.resolved].sort()).toEqual([inA.thread_id, inB.thread_id].sort());
     const undone = unarchiveProject(store, docs.id, batch);
     expect(undone.skipped).toEqual([]);
     expect(store.message(inB.thread_id)!.resolved_at).toBeNull();
-    expect(markProjectRead(store, docs.id).read.sort()).toEqual([inA.thread_id, inB.thread_id].sort());
+    expect(markProjectRead(store, docs.id, "all").read.sort()).toEqual([inA.thread_id, inB.thread_id].sort());
   });
 });
 

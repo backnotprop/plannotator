@@ -112,6 +112,18 @@ export const FRONT_BURST_MS = 30_000;
  * root and is never first), an agent's, open, and not a thread this page
  * already knew. An Inbox without `first` notifies no new thread.
  */
+/**
+ * What a message's or question's record says of its thread (the stream's `thread_subject` and `thread_project`,
+ * multiple Inboxes), or null for a record without them (an older Inbox, another kind).
+ */
+export function threadAbout(event: InboxEvent): { threadId: string; subject: string | null; project: string | null } | null {
+  const said = event as { thread_subject?: unknown; thread_project?: unknown };
+  if (said.thread_subject === undefined && said.thread_project === undefined) return null;
+  const threadId = event.kind === 'message' ? event.message.thread_id : event.kind === 'question' ? event.thread_id : null;
+  if (!threadId) return null;
+  return { threadId, subject: typeof said.thread_subject === 'string' ? said.thread_subject : null, project: typeof said.thread_project === 'string' ? said.thread_project : null };
+}
+
 export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
   return (
     first === true &&
@@ -384,6 +396,9 @@ export function useInboxNotifications(options: {
   const tabsRef = useRef({ onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront });
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
+  // Multiple Inboxes: each thread's subject and project as its records said (`threadAbout`), for a thread in another
+  // Inbox, which this window's list does not hold.
+  const about = useRef(new Map<string, { subject: string | null; project: string | null }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -506,6 +521,8 @@ export function useInboxNotifications(options: {
 
   const observe = useCallback((event: InboxEvent | null) => {
     if (!event) return;
+    const said = threadAbout(event);
+    if (said) about.current.set(said.threadId, said);
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
       messages.current.set(message.id, { threadId: message.thread_id, author: message.author });
@@ -554,7 +571,7 @@ export function useInboxNotifications(options: {
       const earlier = burst.current.get(item.threadId);
       burst.current.delete(item.threadId);
       burst.current.set(item.threadId, {
-        project: rows.get(item.threadId)?.project.name ?? 'Plannotator Inbox',
+        project: rows.get(item.threadId)?.project.name ?? about.current.get(item.threadId)?.project ?? 'Plannotator Inbox',
         asks: item.asks || (earlier?.asks ?? false),
       });
     }
@@ -563,10 +580,11 @@ export function useInboxNotifications(options: {
     if (burst.current.size <= 1) {
       const item = items.at(-1)!;
       const row = rows.get(item.threadId);
+      const said = about.current.get(item.threadId);
       text = threadNotificationText({
-        project: row?.project.name ?? 'Plannotator Inbox',
+        project: row?.project.name ?? said?.project ?? 'Plannotator Inbox',
         agent: authorName(item.author),
-        subject: row?.subject ?? '(no subject)',
+        subject: row?.subject ?? said?.subject ?? '(no subject)',
         section: row?.section ?? null,
         asks: burst.current.get(item.threadId)?.asks ?? item.asks,
         failed: item.failed === true,

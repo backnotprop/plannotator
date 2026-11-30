@@ -311,7 +311,7 @@ import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
 import { createInboxPins } from "./inbox-pins";
 import { createInboxInboxes } from "./inbox-inboxes";
-import { inboxAsked } from "@plannotator/core/inbox-inboxes";
+import { inboxOf } from "@plannotator/core/inbox-inboxes";
 import { createInboxActedRoute } from "./inbox-acted";
 import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
@@ -904,6 +904,8 @@ const ERROR_STATUS: Record<string, number> = {
   thread_not_found: 404,
   project_not_found: 404,
   inbox_not_found: 404,
+  // The Inboxes' side files from a newer Plannotator (packages/shared/inbox/inboxes.ts).
+  inboxes_newer: 409,
   already_combined: 409,
   question_not_found: 404,
   question_revision_conflict: 409,
@@ -1402,7 +1404,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The sidebar's pins changed (inbox-pins.ts): the windows' streams say `event: pins`. */
   const pinListeners = new Set<() => void>();
   /** The person's Inboxes changed (inbox-inboxes.ts): the windows' streams say `event: inboxes`. */
-  const inboxesListeners = new Set<() => void>();
+  const inboxesListeners = new Set<(data: object) => void>();
   /** Hidden PRs changed (inbox-pull-hidden.ts): the windows' streams say `event: pulls-hidden` and read the lists again. */
   const pullHiddenListeners = new Set<() => void>();
   /** The person's Priority changed (inbox-priority.ts): the windows' streams say `event: priority`. */
@@ -1459,15 +1461,32 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Multiple Inboxes (inbox-inboxes.ts): the Inboxes, the one rule for a thread's Inbox, and where a new thread starts.
   const inboxes = createInboxInboxes({
     store,
-    inboxDir: inboxDir(dataDir),
     serverSession,
     readBody: (req) => readBody(req),
     json,
-    lastUsedInbox: () => windows.lastUsedInbox(),
-    refuseCrossSite: (req) => (isCrossSiteRequest(req) ? json(INBOX_CROSS_SITE_BODY, 403) : null),
-    onChange: () => {
-      for (const listener of inboxesListeners) listener();
+    // `live` is made further down: a thread written before then (none today) inherits nothing.
+    continuesOf: (session) => {
+      try {
+        return live.continuesOf(session);
+      } catch {
+        return [];
+      }
     },
+    refuseCrossSite: (req) => (isCrossSiteRequest(req) ? json(INBOX_CROSS_SITE_BODY, 403) : null),
+  });
+  // A change to the Inboxes, or a thread moved, tells the windows (`event: inboxes`; a move with its `from` and `to`).
+  // For linked computers later: the event can ride the peer re-read (PEER_REREAD_EVENTS, inbox-peer-link.ts), as pins do.
+  // Each name, colour and order is stamped with this computer's Inbox id (`machines` is made further down).
+  store.inboxes.stampAs(() => {
+    try {
+      return machines?.selfId ?? null;
+    } catch {
+      return null;
+    }
+  });
+  store.inboxes.onChange((change) => {
+    const data = change.kind === "move" ? { thread_id: change.thread_id, from: change.from, to: change.to } : {};
+    for (const listener of inboxesListeners) listener(data);
   });
   /** Event streams open now (health's `event_streams`): Inbox tabs of one origin share one. */
   let openEventStreams = 0;
@@ -2275,8 +2294,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf.get(row.thread_id);
       return tags ? { ...row, tags } : row;
     };
+    // Every Inbox's rows: the card counts each Inbox's, and the list is scoped to the one shown below (`inboxRows`).
     const allOwn = store
-      .listRows()
+      .rowsIn({ inbox: "all" })
       .map((row) => withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
@@ -2472,7 +2492,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Multiple Inboxes: the Inbox a window's list is of (`?inbox=`, unknown: the first), or null for every Inbox's rows. */
   const inboxShownOf = (url: URL): string | null => {
     const value = url.searchParams.get("inbox");
-    return value === null ? null : inboxAsked(value, inboxes.known());
+    return value === null ? null : inboxOf(value, inboxes.known());
   };
   const projectFilterOf = (url: URL): string | null => {
     const value = url.searchParams.get("project");
@@ -4646,6 +4666,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
   };
 
+  /**
+   * A line as the event stream gives it (windows, a linked machine): a thread's line also says which Inbox the thread is
+   * in (`inbox`, multiple Inboxes), so a window showing another Inbox neither counts it as new nor reads its list again.
+   * A message's or a question's line also carries its thread's subject and project name (`thread_subject`,
+   * `thread_project`), so a notification for a thread in another Inbox, which is not in that window's list, still
+   * names it. The phone relay's frames stay `eventPayload`'s.
+   */
+  const streamPayload = (line: InboxLine) => {
+    const payload = eventPayload(line);
+    const threadId = line.kind === "message" || line.kind === "steps" || line.kind === "thread_pull" ? line.record.thread_id : line.kind === "question" ? (payload as { thread_id: string | null }).thread_id : null;
+    if (!threadId) return payload;
+    const inbox = store.inboxes.inboxOf(threadId);
+    if (line.kind !== "message" && line.kind !== "question") return { ...payload, inbox };
+    const root = store.message(threadId);
+    const subject = root?.subject ? displayInboxSubject(root.subject) : null;
+    return { ...payload, inbox, thread_subject: subject, thread_project: root ? (store.project(root.project_id)?.name ?? null) : null };
+  };
+
   const eventStream = (req: Request, url: URL, via: RequestVia): Response => {
     // A reconnect: EventSource sends the last id it saw, while its URL still
     // carries the cursor it first opened with. The last id wins, so a tab that
@@ -4660,12 +4698,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return Number.isSafeInteger(value) ? value : null;
     };
     const cursor = seqOf(req.headers.get("last-event-id")) ?? seqOf(url.searchParams.get("cursor"));
+    // Multiple Inboxes: a window's stream says each thread's Inbox (`streamPayload`); the phone's door and a linked
+    // machine get the lines as before, so nothing new reaches the phone.
+    const payloadOf = fromDeviceDoor.has(req) ? eventPayload : streamPayload;
     // `once=1` (additive): the hello and the replay after the cursor, then the response ends. A tab that
     // listens to another tab's stream (packages/inbox/sharedEvents.ts) fetches what it missed (it slept,
     // or the new leader started past it) without holding a connection open. Not counted as a stream.
     if (url.searchParams.get("once") === "1") {
       let text = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`;
-      if (cursor !== null) for (const line of store.changesSince(cursor)) text += `id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`;
+      if (cursor !== null) for (const line of store.changesSince(cursor)) text += `id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`;
       return new Response(text, {
         headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
       });
@@ -4683,7 +4724,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         openEventStreams += 1;
         let counted = true;
-        const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`);
+        const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`);
         send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
         if (cursor !== null) for (const line of store.changesSince(cursor)) sendLine(line);
         const unsubscribe = store.subscribe(sendLine);
@@ -4720,7 +4761,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const onPins = () => send(`event: pins\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("pins") === "1") pinListeners.add(onPins);
         // The person's Inboxes changed (inbox-inboxes.ts): windows only read the list (and its `inboxes`) again.
-        const onInboxes = () => send(`event: inboxes\ndata: {}\n\n`);
+        const onInboxes = (data: object) => send(`event: inboxes\ndata: ${JSON.stringify(data)}\n\n`);
         if (windowId) inboxesListeners.add(onInboxes);
         // Hidden PRs changed (inbox-pull-hidden.ts; this window's Hide, another's, or a read that saw one merged): the
         // list, Reviews and the board read again. Windows only: a linked machine's lists hide by its own records.
@@ -6097,6 +6138,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     launch,
     machine: () => machines.selfId,
+    startInInbox: inboxes.startIn,
     places: (sessions) => rex.places(rexHints(sessions)),
     onDraftsChange: () => {
       for (const listener of draftListeners) listener(null);
@@ -7710,8 +7752,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
         // `inbox` (additive, multiple Inboxes): the Inbox the window shows, where a new thread starts (inbox-inboxes.ts).
-        const shownInbox = isInboxId("box", body.inbox) ? body.inbox : undefined;
-        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, inbox: shownInbox });
+        // Kept as the Inbox the person last had in front of them when the window has focus (any window, tailnet too).
+        if (body.used === true && isInboxId("box", body.inbox)) store.inboxes.setLastShown(body.inbox);
+        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {
@@ -8873,8 +8916,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           process.stderr.write(`Inbox: the project menu's batch on ${projectId} stopped partway: ${error}\n`);
           return { error: { code: "batch_incomplete", message: "Stopped partway; the other threads did not change." } };
         };
+        // Multiple Inboxes: a window names the Inbox it shows, and only that Inbox's threads change. Without it (the
+        // phone, an older window): every Inbox's, as before.
+        const batchInbox = isInboxId("box", body.inbox) ? inboxOf(body.inbox, store.inboxes.live()) : "all";
         if (action === "read") {
-          const { error, ...batch } = markProjectRead(store, projectId);
+          const { error, ...batch } = markProjectRead(store, projectId, batchInbox);
           for (const id of batch.read) scheduleSetAside(id);
           answer = { project: folder(), batch, threads: rows([...batch.read, ...batch.looked]), ...incomplete(error) };
         } else if (action === "unread") {
@@ -8885,7 +8931,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } else {
           if (body.resolved !== undefined && typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: must be a boolean.", { field: "resolved" });
           if (body.resolved !== false) {
-            const { error, ...batch } = archiveProject(store, projectId);
+            const { error, ...batch } = archiveProject(store, projectId, batchInbox);
             // A came-back thread sent back by Mark read: its set-aside note, as for the single action.
             for (const id of batch.read) scheduleSetAside(id);
             answer = { project: folder(), batch, threads: rows([...batch.resolved, ...batch.read]), ...incomplete(error) };

@@ -1397,7 +1397,6 @@
       "InboxMessageWire.handoff",
       "InboxMessageWire.id",
       "InboxMessageWire.idempotency_key",
-      "InboxMessageWire.inbox",
       "InboxMessageWire.inline_images",
       "InboxMessageWire.launch",
       "InboxMessageWire.launch_note",

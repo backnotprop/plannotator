@@ -107,6 +107,8 @@ export function createInboxCompose(options: {
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
+  /** Multiple Inboxes (inbox-inboxes.ts `startIn`): write the new thread in the Inbox the request names. */
+  startInInbox?: <T extends { message: InboxMessage }>(inbox: unknown, start: () => T) => T;
 }) {
   const { store, serverSession, live, json } = options;
   const boardOn = options.boardOn ?? (() => false);
@@ -236,7 +238,7 @@ export function createInboxCompose(options: {
           }
         });
       }
-      result = store.startPersonThread({
+      const start = () => store.startPersonThread({
         project_id: project.id,
         body: body.body,
         to: { host: target.host, session: target.session },
@@ -255,6 +257,8 @@ export function createInboxCompose(options: {
         ...(prepared ? { launch: prepared.launch } : {}),
         sent_from: sentFrom,
       });
+      // Multiple Inboxes: the thread starts in the Inbox the window shows (`inbox`, inbox-inboxes.ts).
+      result = options.startInInbox ? options.startInInbox(body.inbox, start) : start();
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);

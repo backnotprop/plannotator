@@ -1,8 +1,9 @@
 /**
- * Multiple Inboxes' routes and list rules (inbox-inboxes.ts) over a real store in a temp folder, called directly:
- * New Inbox, rename, recolour, reorder, delete (its threads fall back to the first, none deleted), Move to Inbox…,
- * the guards, the list scoped to one Inbox with what waits in each, every thread in exactly one Inbox, the tab's
- * count over every Inbox, and where a new thread starts.
+ * Multiple Inboxes' routes and rules (inbox-inboxes.ts) over a real store in a temp folder, called directly: New Inbox,
+ * rename, recolour, reorder, delete (its threads go to the first, none deleted), Move to Inbox… (an id checked by form
+ * only), the guards, the list scoped to one Inbox with what waits in each, every thread in exactly one Inbox, the tab's
+ * count over every Inbox; where a new thread starts, rung by rung; thread names staying per project; an agent's reads
+ * over every Inbox; the project menu's batch actions on the Inbox shown only.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -13,8 +14,9 @@ import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxListSections } from "@plannotator/shared/inbox/list";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { archiveProject, markProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { createInboxInboxes } from "./inbox-inboxes";
-import { createInboxWindows } from "./inbox-windows";
+import { listScopedRows } from "./inbox-mcp";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -24,22 +26,21 @@ afterEach(() => {
 const agent = (session: string): InboxAuthor => ({ kind: "agent", host: "claude-code", session, name: null });
 const SESSION = "srv-session";
 
-function setup() {
-  const root = mkdtempSync(join(tmpdir(), "plannotator-inbox-inboxes-"));
-  roots.push(root);
+function setup(dir?: string) {
+  const root = dir ?? mkdtempSync(join(tmpdir(), "plannotator-inbox-inboxes-"));
+  if (!dir) roots.push(root);
   const store = InboxStore.open(root);
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
-  let lastUsed: string | null = null;
   let changes = 0;
+  store.inboxes.onChange(() => void (changes += 1));
   let crossSite = false;
+  const continues = new Map<string, string[]>();
   const inboxes = createInboxInboxes({
     store,
-    inboxDir: inboxDir(root),
     serverSession: SESSION,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
-    lastUsedInbox: () => lastUsed,
-    onChange: () => void (changes += 1),
+    continuesOf: (session) => continues.get(session) ?? [],
     refuseCrossSite: () => (crossSite ? Response.json({ code: "cross_site" }, { status: 403 }) : null),
   });
   const call = async (method: string, path: string, body?: Record<string, unknown>) => {
@@ -48,7 +49,9 @@ function setup() {
     return { status: res?.status ?? 0, body: (res ? await res.json() : null) as any };
   };
   const send = (session: string, body: string, thread: string) => store.sendMessage({ project_id: project.id, author: agent(session), body, thread }).message;
-  return { root, store, project, inboxes, call, send, useWindow: (id: string | null) => void (lastUsed = id), changes: () => changes, setCrossSite: (on: boolean) => void (crossSite = on) };
+  // The window had focus showing this Inbox (POST /api/inbox/window's `used` with `inbox`).
+  const shown = (id: string) => store.inboxes.setLastShown(id);
+  return { root, store, project, inboxes, call, send, shown, continues, changes: () => changes, setCrossSite: (on: boolean) => void (crossSite = on) };
 }
 
 const sectionsOf = (rows: InboxListRow[]) => inboxListSections(rows);
@@ -81,6 +84,8 @@ describe("the Inboxes' routes", () => {
     await expect(t.call("POST", "/api/inbox/inboxes", { name: "Writing", colour: "plaid" })).rejects.toBeInstanceOf(InboxError);
     await expect(t.call("POST", "/api/inbox/inboxes/box_01KZZZZZZZZZZZZZZZZZZZZZZZ", { name: "X" })).rejects.toMatchObject({ code: "inbox_not_found" });
     await expect(t.call("POST", `/api/inbox/inboxes/${INBOX_FIRST_ID}`, { deleted: true })).rejects.toBeInstanceOf(InboxError);
+    // Deleting one already gone changes nothing and is no error (another window deleted it first).
+    expect((await t.call("POST", "/api/inbox/inboxes/box_01KZZZZZZZZZZZZZZZZZZZZZZZ", { deleted: true })).status).toBe(200);
     expect((await t.call("POST", "/api/inbox/inboxes", { name: "Writing", colour: "teal", serverSession: "old" })).status).toBe(409);
     t.setCrossSite(true);
     expect((await t.call("POST", "/api/inbox/inboxes", { name: "Writing", colour: "teal" })).status).toBe(403);
@@ -97,13 +102,23 @@ describe("the Inboxes' routes", () => {
     expect(moved.body).toEqual({ thread_id: a.id, inbox: lab.id });
     expect((await t.call("GET", `/api/inbox/inboxes?thread=${a.id}`)).body.thread_inbox).toBe(lab.id);
     expect((await t.call("GET", `/api/inbox/inboxes?thread=${b.id}`)).body.thread_inbox).toBe(INBOX_FIRST_ID);
-    await expect(t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: "box_01KZZZZZZZZZZZZZZZZZZZZZZZ" })).rejects.toBeInstanceOf(InboxError);
     await t.call("POST", `/api/inbox/inboxes/${lab.id}`, { deleted: true });
     expect(t.inboxes.inboxOfThread(a.id)).toBe(INBOX_FIRST_ID);
-    expect(t.store.listRows().map((row) => row.thread_id).sort()).toEqual([a.id, b.id].sort());
-    // Moving it to the first writes the root back to no field.
-    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: INBOX_FIRST_ID });
-    expect(t.store.threadInboxField(a.id)).toBeNull();
+    expect(t.store.rowsIn({ inbox: "all" }).map((row) => row.thread_id).sort()).toEqual([a.id, b.id].sort());
+    expect(t.store.rowsIn({ inbox: INBOX_FIRST_ID }).map((row) => row.thread_id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  test("Move to Inbox… checks the id's form only: a well-formed id not known here is kept (a forwarded write must not get a 4xx)", async () => {
+    const t = setup();
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    const later = "box_01KZZZZZZZZZZZZZZZZZZZZZZZ";
+    const moved = await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: later });
+    expect(moved.status).toBe(200);
+    // It reads as the first Inbox until that Inbox exists here.
+    expect(moved.body.inbox).toBe(INBOX_FIRST_ID);
+    await expect(t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: "home" })).rejects.toMatchObject({ code: "validation_error" });
+    await expect(t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: "ibx_01KZZZZZZZZZZZZZZZZZZZZZZZ" })).rejects.toMatchObject({ code: "validation_error" });
+    await expect(t.call("POST", "/api/inbox/threads/msg_01KZZZZZZZZZZZZZZZZZZZZZZZ/inbox", { inbox: later })).rejects.toMatchObject({ code: "thread_not_found" });
   });
 });
 
@@ -117,7 +132,7 @@ describe("the list of one Inbox", () => {
     await t.call("POST", `/api/inbox/threads/${ids[2]}/inbox`, { inbox: lab.id });
     await t.call("POST", `/api/inbox/threads/${ids[3]}/inbox`, { inbox: gone.id });
     await t.call("POST", `/api/inbox/inboxes/${gone.id}`, { deleted: true });
-    const rows = t.store.listRows();
+    const rows = t.store.rowsIn({ inbox: "all" });
     const known = [...t.inboxes.known()];
     const per = known.map((id) => t.inboxes.scope(rows, id).map((row) => row.thread_id));
     // Exactly one each: the union is every row, and no row is in two.
@@ -137,42 +152,99 @@ describe("the list of one Inbox", () => {
   });
 });
 
-describe("the window the person used last (inbox-windows.ts)", () => {
-  test("its reported Inbox; a window that is gone or never said one does not count", () => {
-    let clock = 1_000;
-    const windows = createInboxWindows({ graceMs: 50, now: () => clock });
-    const lab = "box_01KAAAAAAAAAAAAAAAAAAAAAAA";
-    expect(windows.lastUsedInbox()).toBeNull();
-    windows.connect("window-aaaa", { permission: "granted", origin: null, via: "local" });
-    windows.connect("window-bbbb", { permission: "granted", origin: null, via: "tailnet" });
-    windows.report("window-aaaa", { permission: "granted", origin: null, via: "local", used: true, inbox: INBOX_FIRST_ID });
-    expect(windows.lastUsedInbox()).toBe(INBOX_FIRST_ID);
-    clock += 10;
-    windows.report("window-bbbb", { permission: "granted", origin: null, via: "tailnet", used: true, inbox: lab });
-    expect(windows.lastUsedInbox()).toBe(lab);
-    windows.leave("window-bbbb");
-    expect(windows.lastUsedInbox()).toBe(INBOX_FIRST_ID);
-    windows.stop();
-  });
-});
-
 describe("where a new thread starts", () => {
-  test("the open window's Inbox; a session keeps its Inbox after the window switches; no window: the first", async () => {
+  test("rung 1: a reply stays in its thread's Inbox, wherever the person is looking", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    t.shown(INBOX_FIRST_ID);
+    const reply = t.store.sendMessage({ project_id: t.project.id, author: agent("ses_a"), body: "More.", reply_to: a.id }).message;
+    expect(reply.thread_id).toBe(a.id);
+    expect(t.inboxes.inboxOfThread(a.id)).toBe(lab.id);
+  });
+
+  test("rung 2: New message carries the window's Inbox, and the live session it goes to takes it; a launch's session takes it when its real id arrives", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    t.shown(INBOX_FIRST_ID);
+    // New message from a window showing Home lab, while another window (in front last) shows the first.
+    const mine = t.inboxes.startIn(lab.id, () => t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the glossary.", to: { host: "claude-code", session: "ses_live" }, idempotency_key: "k1" }));
+    expect(t.inboxes.inboxOfThread(mine.message.thread_id)).toBe(lab.id);
+    expect(t.inboxes.inboxOfThread(t.send("ses_live", "A thread of its own", "Glossary follow-up").id)).toBe(lab.id);
+    // Without a named Inbox (an older window): the Inbox last in front.
+    const older = t.inboxes.startIn(undefined, () => t.store.startPersonThread({ project_id: t.project.id, body: "Older window.", to: { host: "claude-code", session: "ses_other" }, idempotency_key: "k2" }));
+    expect(t.inboxes.inboxOfThread(older.message.thread_id)).toBe(INBOX_FIRST_ID);
+    // A launch: the root goes to a placeholder; the real session id arrives at settle and takes the thread's Inbox.
+    const launch = { id: "lch_01KAAAAAAAAAAAAAAAAAAAAAAA", agent: "claude-code", session_ref: null, folder: "/work/harbor", scratch: false, started_at: new Date().toISOString() };
+    const launched = t.inboxes.startIn(lab.id, () => t.store.startPersonThread({ project_id: t.project.id, body: "Start on the ledger.", to: { host: "claude-code", session: `launch:${launch.id}` }, idempotency_key: "k3", launch } as never));
+    expect(t.inboxes.inboxOfThread(launched.message.thread_id)).toBe(lab.id);
+    expect(t.store.inboxes.sessionInbox(`launch:${launch.id}`)).toBeUndefined();
+    t.store.settleLaunch(launched.message.id, { to: { host: "claude-code", session: "ses_launched" }, session_ref: "chat-1" });
+    expect(t.inboxes.inboxOfThread(t.send("ses_launched", "Split out", "Ledger rounding").id)).toBe(lab.id);
+  });
+
+  test("rung 3: a session that continues another takes its ancestor's Inbox", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    t.shown(lab.id);
+    t.send("ses_old", "Before the hand-over", "Fern keys");
+    t.shown(INBOX_FIRST_ID);
+    t.continues.set("ses_new", ["ses_old"]);
+    expect(t.inboxes.inboxOfThread(t.send("ses_new", "After the hand-over", "Fern rotation").id)).toBe(lab.id);
+  });
+
+  test("rung 4: fixed at the session's first new thread from the Inbox last in front, kept across a restart; none: the first", async () => {
     const t = setup();
     const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
     const none = t.send("ses_none", "Before any window", "Before");
     expect(t.inboxes.inboxOfThread(none.id)).toBe(INBOX_FIRST_ID);
-    t.useWindow(lab.id);
+    t.shown(lab.id);
     const first = t.send("ses_lab", "Starts here", "Quill glossary pass");
     expect(t.inboxes.inboxOfThread(first.id)).toBe(lab.id);
-    t.useWindow(INBOX_FIRST_ID);
-    const later = t.send("ses_lab", "Its next thread", "Second");
-    expect(t.inboxes.inboxOfThread(later.id)).toBe(lab.id);
+    t.shown(INBOX_FIRST_ID);
+    expect(t.inboxes.inboxOfThread(t.send("ses_lab", "Its next thread", "Second").id)).toBe(lab.id);
     // The session that started before any window keeps the first.
-    t.useWindow(lab.id);
+    t.shown(lab.id);
     expect(t.inboxes.inboxOfThread(t.send("ses_none", "Again", "Again").id)).toBe(INBOX_FIRST_ID);
-    // A thread the person starts goes to the window's Inbox.
-    const mine = t.store.sendMessage({ project_id: t.project.id, author: { kind: "person" } as InboxAuthor, body: "From New message", subject: "Mine" } as never).message;
-    expect(t.inboxes.inboxOfThread(mine.id)).toBe(lab.id);
+    // A restart: the session keeps its Inbox, and the Inbox last in front is still known for a new session.
+    const again = setup(t.root);
+    expect(again.inboxes.inboxOfThread(again.send("ses_lab", "After a restart", "Third").id)).toBe(lab.id);
+    expect(again.inboxes.inboxOfThread(again.send("ses_fresh", "A new session", "Fresh").id)).toBe(lab.id);
+  });
+
+  test("thread names stay per project: an agent's named follow-up reaches the same thread after it was moved", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Auth plan", "auth");
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    expect(t.send("ses_a", "Auth, part two", "auth").thread_id).toBe(a.id);
+  });
+});
+
+describe("who reads every Inbox, and who reads the one shown", () => {
+  test("an agent's own reads list a thread moved to another Inbox", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    t.shown(INBOX_FIRST_ID);
+    expect(listScopedRows(t.store, null, "ses_a").map((row) => row.thread_id)).toEqual([a.id]);
+    expect(listScopedRows(t.store, new Set([t.project.id]), null).map((row) => row.thread_id)).toEqual([a.id]);
+  });
+
+  test("the project menu's Mark all as read and Archive all change only the Inbox shown", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const here = t.send("ses_a", "Deploy window?", "Deploy");
+    const there = t.send("ses_b", "Ledger close?", "Ledger");
+    await t.call("POST", `/api/inbox/threads/${there.id}/inbox`, { inbox: lab.id });
+    const read = markProjectRead(t.store, t.project.id, INBOX_FIRST_ID);
+    expect([...read.read, ...read.looked]).toEqual([here.id]);
+    const archived = archiveProject(t.store, t.project.id, INBOX_FIRST_ID);
+    expect(archived.resolved).toEqual([here.id]);
+    expect(t.store.listRow(there.id)?.resolved_at).toBeNull();
+    // Every Inbox's ("all", the phone and older windows): the other thread too.
+    expect(archiveProject(t.store, t.project.id, "all").resolved).toEqual([there.id]);
   });
 });

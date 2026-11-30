@@ -711,17 +711,20 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
     const group = context.store.canonicalProjectId(candidate.id);
     if (counted.has(group)) continue;
     counted.add(group);
-    const rows = context.store.listRows({ projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+    const rows = context.store.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
     if (rows.length > 0) found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
   }
   return found.sort((a, b) => b.threads - a.threads || a.root.localeCompare(b.root)).slice(0, PROJECTS_INSIDE_MAX);
 }
 
-/** The list rows of `projectIds` (every project when null), of one session's threads when given. */
+/**
+ * The list rows of `projectIds` (every project when null), of one session's threads when given. Every Inbox's
+ * (`"all"`, multiple Inboxes): moving a thread to another Inbox never hides it from its own agent.
+ */
 export function listScopedRows(store: InboxStore, projectIds: ReadonlySet<string> | null, session: string | null) {
-  if (projectIds === null) return store.listRows({ session });
-  if (projectIds.size === 1) return store.listRows({ projectId: [...projectIds][0]!, session });
-  return store.listRows({ session }).filter((row) => projectIds.has(row.project.id));
+  if (projectIds === null) return store.rowsIn({ inbox: "all", session });
+  if (projectIds.size === 1) return store.rowsIn({ inbox: "all", projectId: [...projectIds][0]!, session });
+  return store.rowsIn({ inbox: "all", session }).filter((row) => projectIds.has(row.project.id));
 }
 
 /**

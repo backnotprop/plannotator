@@ -1,10 +1,10 @@
 /**
  * Multiple Inboxes (draft, the owner's "let me create multiple Inboxes"): the rules that need no disk.
  *
- * One store holds every Inbox's threads. A thread's Inbox is its root message's additive `inbox` field (written by
- * appending the root line again, as Archive does); absent, unknown or deleted means the first Inbox. The first Inbox
- * always exists (today's Inbox, id `INBOX_FIRST_ID`); `inboxes.json` may give it another name or colour. `inboxOf`
- * is the only place that decides which Inbox a thread is in.
+ * One store holds every Inbox's threads. A thread's Inbox is kept in a side file (thread-inboxes.json,
+ * packages/shared/inbox/inboxes.ts), never in the event log; absent, unknown or deleted means the first Inbox. The first
+ * Inbox always exists (today's Inbox, id `INBOX_FIRST_ID`, the same constant on every computer); `inboxes.json` may give
+ * it another name or colour. `inboxOf` is the only place that decides which Inbox a thread is in.
  */
 import type { InboxListRow, InboxListSection } from "./inbox-types";
 import { INBOX_TAG_SWATCHES } from "./inbox-tag-colours";
@@ -53,6 +53,7 @@ export interface InboxesWire {
 
 export const INBOX_NAME_MAX = 60;
 
+/** An Inbox id by its form alone: the first Inbox's, or `box_<ulid>`. Whether it exists here is another question. */
 export function isInboxBoxId(value: unknown): value is string {
   return typeof value === "string" && INBOX_ID_RE.test(value);
 }
@@ -68,30 +69,15 @@ export function isInboxColour(value: unknown): value is InboxColour {
   return typeof value === "string" && (INBOX_COLOURS as readonly string[]).includes(value);
 }
 
-/** The first Inbox as it shows when inboxes.json says nothing of it. */
-export function defaultFirstInbox(): InboxDef {
-  return { id: INBOX_FIRST_ID, name: "Inbox", colour: "violet", order: 0, created_at: "1970-01-01T00:00:00.000Z" };
-}
-
-/** Every Inbox in order, the first always among them (its saved name and colour when it has them). */
-export function inboxesInOrder(saved: readonly InboxDef[]): InboxDef[] {
-  const first = saved.find((def) => def.id === INBOX_FIRST_ID) ?? defaultFirstInbox();
-  const rest = saved.filter((def) => def.id !== INBOX_FIRST_ID);
-  return [first, ...rest].sort((a, b) => a.order - b.order || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-}
-
 /**
- * The Inbox a thread is in: its root's `inbox` when that Inbox exists, else the first. The ONE rule: the list, the
- * counts, the card, Move to Inbox… and the tab count all ask it.
+ * The Inbox a thread is in, from its thread-inboxes.json entry: that Inbox when it exists here (`live`: not deleted),
+ * else the first. The ONE rule: the list, the counts, the card, Move to Inbox…, the batch actions and the events all
+ * come through it (`InboxInboxes.inboxOf`).
  */
-export function inboxOf(rootInbox: string | null | undefined, known: ReadonlySet<string>): string {
-  return rootInbox && known.has(rootInbox) ? rootInbox : INBOX_FIRST_ID;
+export function inboxOf(entry: string | null | undefined, live: ReadonlySet<string>): string {
+  return entry && live.has(entry) ? entry : INBOX_FIRST_ID;
 }
 
-/** The Inbox a window asked for: a known one, else the first. */
-export function inboxAsked(value: string | null | undefined, known: ReadonlySet<string>): string {
-  return inboxOf(value, known);
-}
 
 const WAITING_SECTIONS = new Set(["stopped", "holding", "waiting", "tagged"]);
 

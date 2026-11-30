@@ -119,7 +119,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       scheduledFrame(null);
       return;
     }
-    // The person's Inboxes changed (multiple Inboxes): the list (and its `inboxes`) reads again, as for pins.
+    // The person's Inboxes changed, or a thread moved (`{ thread_id, from, to }`; a linked computer's re-read says
+    // nothing): whatever it says, the list reads again, and with it every Inbox's counts on the card, as for pins.
     case 'inboxes':
     case 'pins':
       handlers.onPins?.();

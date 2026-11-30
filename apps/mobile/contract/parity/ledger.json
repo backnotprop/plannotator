@@ -24711,9 +24711,7 @@
     {
       "id": "undecided-field-inboxmessagewire-inbox",
       "title": "field:InboxMessageWire.inbox",
-      "surface": [
-        "field:InboxMessageWire.inbox"
-      ],
+      "surface": [],
       "flows": [],
       "mobile": "undecided",
       "why": "",

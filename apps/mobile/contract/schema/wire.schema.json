@@ -4579,16 +4579,6 @@
             }
           ]
         },
-        "inbox": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "removed": {
           "anyOf": [
             {

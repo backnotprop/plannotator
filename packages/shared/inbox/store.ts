@@ -184,6 +184,8 @@ import { inboxDraftsBytes } from "./drafts";
 import { pruneInboxAsks } from "./ask";
 import { checkInboxReplyDraftInput, type InboxReplyDraftInput, inboxReplyDraftFileIds, inboxReplyDraftKey, readInboxReplyDrafts, removeInboxReplyDraft, writeInboxReplyDraft } from "./reply-drafts";
 import { checkInboxPinOrder, checkInboxPinRestore, readInboxPins, writeInboxPins } from "./pins";
+import { InboxInboxes } from "./inboxes";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } from "./artifact-pins";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
@@ -1106,10 +1108,14 @@ export class InboxStore {
   /** Where the records are kept (`store-log/log.ts`). */
   private readonly log: InboxLog;
 
+  /** Multiple Inboxes (inboxes.ts): the person's Inboxes and which Inbox each thread is in, in side files. */
+  readonly inboxes: InboxInboxes;
+
   private constructor(dataDir: string, now: () => Date, log: InboxLogFactory) {
     this.dir = inboxDir(dataDir);
     this.now = now;
     this.log = log(this.dir);
+    this.inboxes = new InboxInboxes(this.dir, () => this.now().getTime());
   }
 
   /** Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by default. */
@@ -1147,6 +1153,7 @@ export class InboxStore {
     this.loadSnoozes();
     this.loadPriority();
     this.loadThreadTags();
+    this.inboxes.prune((threadId) => this.isThreadRoot(threadId));
   }
 
   /**
@@ -2150,8 +2157,7 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    // A thread's Inbox (multiple Inboxes) is the window's alone: never served with the message.
-    const { supersede_skipped: _skipped, inbox: _inbox, ...wired } = message;
+    const { supersede_skipped: _skipped, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -4517,10 +4523,11 @@ export class InboxStore {
   }
 
   private appendMessage(message: InboxMessage, at: string): void {
-    // A new thread starts in the Inbox the server places it in (multiple Inboxes, inbox-inboxes.ts); none: the first.
-    if (this.placeThread && message.id === message.thread_id && message.inbox === undefined && !this.messages.has(message.id)) {
+    // A new thread starts in the Inbox the server places it in (multiple Inboxes, inbox-inboxes.ts), kept in its side
+    // file before the line is written, so the line's event already says which Inbox it is in. None: the first.
+    if (this.placeThread && message.id === message.thread_id && !this.messages.has(message.id)) {
       const inbox = this.placeThread(message);
-      if (inbox) message = { ...message, inbox };
+      if (inbox && inbox !== INBOX_FIRST_ID) this.inboxes.setThread(message.id, inbox, true);
     }
     const project = this.projectsById.get(message.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${message.project_id}.`);
@@ -6335,21 +6342,15 @@ export class InboxStore {
   }
 
   /**
-   * Multiple Inboxes (Move to Inbox…): put a thread in an Inbox (null: the first) by appending its root line again,
-   * as Archive does. Nothing else about the thread changes, and nothing is written when it is already there.
+   * The list's rows of one Inbox, or of every Inbox (`"all"`). `inbox` is required, so no caller forgets it: what the
+   * person's window lists passes the Inbox it shows; what an agent reads passes "all" (moving a thread never hides it
+   * from its own agent).
    */
-  setThreadInbox(threadId: string, inbox: string | null): void {
-    const root = this.messages.get(threadId);
-    if (!root || root.thread_id !== root.id) throw new InboxError("message_not_found", `No thread ${threadId}.`);
-    if ((root.inbox ?? null) === inbox) return;
-    const at = this.stamp();
-    this.appendMessage({ ...root, inbox }, at);
-  }
-
-  /** Multiple Inboxes: a thread's stored `inbox` (inboxOf says what it means); undefined for no such thread. */
-  threadInboxField(threadId: string): string | null | undefined {
-    const root = this.messages.get(threadId);
-    return root && root.thread_id === root.id ? (root.inbox ?? null) : undefined;
+  rowsIn(scope: { inbox: string | "all"; projectId?: string | null; session?: string | null }): InboxListRow[] {
+    const rows = this.listRows({ projectId: scope.projectId, session: scope.session });
+    if (scope.inbox === "all") return rows;
+    const live = this.inboxes.live();
+    return rows.filter((row) => this.inboxes.inboxOf(row.thread_id, live) === scope.inbox);
   }
 
   /**
@@ -8500,6 +8501,8 @@ export class InboxStore {
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
+    // Multiple Inboxes: the started session's own new threads start in its launch thread's Inbox.
+    this.inboxes.bindSession(outcome.to.session, this.inboxes.inboxOf(message.thread_id));
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
     // or to the chat's Orca id goes to that session too, but what another connection holds now.
