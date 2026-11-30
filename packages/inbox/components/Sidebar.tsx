@@ -219,6 +219,8 @@ export interface SidebarProps {
   mcpCommand?: readonly string[] | null;
   /** The foot's Connect agent pill (default true). The onboarding tour's sidebar leaves it out: it is for the person's own agents. */
   connectPrompt?: boolean;
+  /** The list's store cursor: Fallen behind's pill reads again when it moves (behind/useBehind.ts), never per render. */
+  listCursor?: string | number | null;
   /**
    * Opens the Feedback dialog (components/FeedbackDialog.tsx) on a tab: the Help menu's Feedback and Common questions.
    * Absent: no "?" on the Settings row (the onboarding tour's sidebar).
@@ -277,8 +279,8 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
-  // Fallen behind: read again with every list read (the projects come new with each), never in the tour's sidebar.
-  const behind = useBehind(props.connectPrompt !== false && props.reviewOnly !== true, props.projects);
+  // Fallen behind: read again when the list's cursor moves (debounced), never in the tour's sidebar.
+  const behind = useBehind(props.connectPrompt !== false && props.reviewOnly !== true, props.listCursor ?? null);
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.

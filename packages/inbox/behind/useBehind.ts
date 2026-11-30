@@ -6,12 +6,15 @@ import { behindApi, type BehindAnswer } from './behindApi';
  * comes: once every 15 minutes while the page shows. Everything else rides the list's own reads.
  */
 const BEHIND_TICK_MS = 15 * 60_000;
+/** A burst of list changes (an agent writing several messages) costs one read, this long after the last. */
+export const BEHIND_SETTLE_MS = 1_500;
 
 /**
- * Fallen behind's list for the sidebar pill: read again whenever the list itself was read again (`heard` changes:
- * the list's live events already drive those reads), and on a slow tick for the age rules. No poll of its own.
+ * Fallen behind's list for the sidebar pill: read once at the start, again after the list's store cursor moved
+ * (`listKey`: a string or number that changes only when the list's live events brought something new; never an array,
+ * whose identity changes with each render) once it settles, and on a slow tick for the age rules. No poll of its own.
  */
-export function useBehind(enabled: boolean, heard: unknown): { answer: BehindAnswer | null; reload: () => Promise<void>; set: (answer: BehindAnswer) => void } {
+export function useBehind(enabled: boolean, listKey: string | number | null): { answer: BehindAnswer | null; reload: () => Promise<void>; set: (answer: BehindAnswer) => void } {
   const [answer, setAnswer] = useState<BehindAnswer | null>(null);
   const turn = useRef(0);
   const reload = useCallback(async () => {
@@ -27,7 +30,14 @@ export function useBehind(enabled: boolean, heard: unknown): { answer: BehindAns
   }, [enabled]);
   useEffect(() => {
     void reload();
-  }, [reload, heard]);
+  }, [reload]);
+  const firstKey = useRef(listKey);
+  useEffect(() => {
+    if (!enabled || listKey === firstKey.current) return;
+    firstKey.current = listKey;
+    const wait = setTimeout(() => void reload(), BEHIND_SETTLE_MS);
+    return () => clearTimeout(wait);
+  }, [enabled, listKey, reload]);
   useEffect(() => {
     if (!enabled) return;
     const tick = setInterval(() => {

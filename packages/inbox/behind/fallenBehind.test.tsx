@@ -1,0 +1,195 @@
+/**
+ * Fallen behind in the window (behind/): the pill, its dialog and the thread's nudge note, over a stand-in for the two
+ * routes (no Inbox runs). What regresses: the pill reading again on every render (a request storm), Resume posting a
+ * reply in the person's name, a "Nudged 3×" thread losing the person's own Nudge, the announcements, opening a thread
+ * leaving the dialog up, buttons Tab cannot reach, focus lost when the dialog closes, and a nudge drawn as a Tidy.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { BehindAnswer, BehindRow } from './behindApi';
+
+const hasDom = typeof document !== 'undefined';
+const { BehindPill } = (hasDom ? await import('./BehindPill') : {}) as typeof import('./BehindPill');
+const { useBehind, BEHIND_SETTLE_MS } = (hasDom ? await import('./useBehind') : {}) as typeof import('./useBehind');
+const { BEHIND_WORDS } = (hasDom ? await import('./behindWords') : {}) as typeof import('./behindWords');
+const { TidyNote } = (hasDom ? await import('../components/Tidy') : {}) as typeof import('../components/Tidy');
+
+const pi = { host: 'pi', name: 'Pi' };
+const base = { agent: pi, quietMs: 96 * 3_600_000, age: '4d', ended: false, nudged: 0, reason: 'its checklist is at 3 of 6' };
+const ROWS: BehindRow[] = [
+  { ...base, id: 'msg_a', name: 'Harbor deploy window', signal: { kind: 'pr', state: 'draft', label: '#212', why: 'quiet' }, action: 'nudge' },
+  { ...base, id: 'msg_b', name: 'fern-api retries', signal: { kind: 'steps', done: 3, total: 6 }, action: 'nudge' },
+  { ...base, id: 'msg_d', name: 'ledger export', signal: { kind: 'steps', done: 2, total: 7 }, action: 'stuck', nudged: 3 },
+  { ...base, id: 'msg_c', name: 'quill-docs search', signal: { kind: 'steps', done: 1, total: 4 }, action: 'resume', ended: true },
+];
+
+let rows: BehindRow[] = [];
+let gets = 0;
+let posts: { path: string; body: Record<string, unknown> }[] = [];
+let savedFetch: typeof fetch;
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let opened: string[] = [];
+
+const answerOf = (): BehindAnswer => ({ count: rows.filter((r) => r.action !== 'nudged' && r.action !== 'none').length, rows });
+
+beforeEach(() => {
+  if (!hasDom) return;
+  rows = ROWS.map((r) => ({ ...r }));
+  gets = 0;
+  posts = [];
+  opened = [];
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push({ path, body });
+      if (!path.includes('/behind/nudge')) return json({});
+      const ids = body.threads as string[];
+      rows = rows.map((r) => (ids.includes(r.id) ? { ...r, action: 'nudged' } : r));
+      return json({ ...answerOf(), nudged: ids, skipped: [] });
+    }
+    if (path.includes('/behind')) gets += 1;
+    return json(answerOf());
+  }) as typeof fetch;
+  host = document.createElement('div');
+  // The sidebar foot the dialog falls back to when its pill is gone.
+  host.innerHTML = '<aside class="ib-side"><button type="button" class="ib-cpill" data-connect="">Connect agent</button></aside><div data-mount=""></div>';
+  document.body.appendChild(host);
+  root = createRoot(host.querySelector('[data-mount]')!);
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = savedFetch;
+});
+
+function Harness({ cursor }: { cursor: number; tick?: object }) {
+  const behind = useBehind(true, cursor);
+  return <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => opened.push(thread)} />;
+}
+
+const settle = async (ms = 0) => {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+};
+const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel as never) as T | null;
+const click = async (el: Element | null) => {
+  expect(el).not.toBeNull();
+  await act(async () => {
+    (el as HTMLElement).click();
+  });
+  await settle();
+};
+const live = () => q('[data-fb-live]')!.textContent!.trim();
+
+async function openDialog() {
+  act(() => root!.render(<Harness cursor={1} />));
+  await settle();
+  const pill = q('[data-fallen-behind]')!;
+  pill.focus();
+  await click(pill);
+  return pill;
+}
+
+test.skipIf(!hasDom)('renders many times with the same list cursor: one read; a burst of cursor moves: one more read once it settles', async () => {
+  for (let i = 0; i < 25; i++) act(() => root!.render(<Harness cursor={7} tick={{}} />));
+  await settle(50);
+  expect(gets).toBe(1);
+  for (const cursor of [8, 9, 10]) act(() => root!.render(<Harness cursor={cursor} tick={{}} />));
+  await settle(BEHIND_SETTLE_MS + 200);
+  expect(gets).toBe(2);
+});
+
+test.skipIf(!hasDom)('the pill counts what the person can act on, and opens the dialog on the first thread', async () => {
+  await openDialog();
+  expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('4');
+  expect(q('[data-dialog="fallen-behind"]')).not.toBeNull();
+  expect(document.activeElement?.classList.contains('ib-fb-name')).toBe(true);
+});
+
+test.skipIf(!hasDom)("Nudge on a row nudges that thread alone, and says so", async () => {
+  await openDialog();
+  await click(q('[data-fb-nudge="msg_a"]'));
+  expect(posts.map((p) => [p.path.includes('/behind/nudge'), p.body.threads])).toEqual([[true, ['msg_a']]]);
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
+  expect(live()).toBe(BEHIND_WORDS.nudged);
+});
+
+test.skipIf(!hasDom)('Nudge all nudges every thread with a Nudge showing (not the ended one, not Nudged 3×), and says how many', async () => {
+  await openDialog();
+  await click(q('[data-fb-all]'));
+  expect(posts).toHaveLength(1);
+  expect(posts[0]!.body.threads).toEqual(['msg_a', 'msg_b']);
+  expect(q('.ib-fb-sent')!.textContent).toContain(BEHIND_WORDS.sent(2));
+  expect(live()).toBe(BEHIND_WORDS.sent(2));
+});
+
+test.skipIf(!hasDom)("Resume sends the thread's nudge to the ended session, never a reply in the person's name", async () => {
+  await openDialog();
+  await click(q('[data-fb-resume="msg_c"]'));
+  expect(posts.map((p) => p.path.includes('/behind/nudge'))).toEqual([true]);
+  expect(posts[0]!.body.threads).toEqual(['msg_c']);
+  expect(posts.some((p) => p.path.includes('/reply'))).toBe(false);
+  expect(q('[data-fb-row="msg_c"] [data-fb-starting]')).not.toBeNull();
+  expect(live()).toBe(BEHIND_WORDS.starting);
+});
+
+test.skipIf(!hasDom)('a thread nudged 3 times says so and keeps the Nudge button the person can still reach and press', async () => {
+  await openDialog();
+  const row = q('[data-fb-row="msg_d"]')!;
+  expect(row.querySelector('.ib-fb-stuck')!.textContent).toBe(BEHIND_WORDS.stuck);
+  await click(row.querySelector('[data-fb-nudge="msg_d"]'));
+  expect(posts[0]!.body.threads).toEqual(['msg_d']);
+});
+
+test.skipIf(!hasDom)("every row's action and the foot are in Tab's reach (enabled, not taken out of the tab order)", async () => {
+  await openDialog();
+  const dialog = q('[data-dialog="fallen-behind"]')!;
+  const reachable = new Set([...dialog.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.disabled && b.tabIndex >= 0 && !b.closest('[hidden], [inert]')));
+  for (const sel of ['[data-fb-nudge="msg_a"]', '[data-fb-nudge="msg_b"]', '[data-fb-nudge="msg_d"]', '[data-fb-resume="msg_c"]', '[data-fb-all]', '.ib-fb-how']) {
+    expect(reachable.has(dialog.querySelector<HTMLButtonElement>(sel)!)).toBe(true);
+  }
+  for (const id of ['msg_a', 'msg_b', 'msg_d']) expect(dialog.querySelector(`[data-fb-nudge="${id}"]`)!.getAttribute('aria-label')).toContain(rows.find((r) => r.id === id)!.name);
+});
+
+test.skipIf(!hasDom)('opening a thread from its name closes the dialog and opens that thread', async () => {
+  await openDialog();
+  await click(q('[data-fb-row="msg_b"] .ib-fb-name'));
+  expect(opened).toEqual(['msg_b']);
+  expect(q('[data-dialog="fallen-behind"]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('closing returns focus to the pill; with the pill gone after Nudge all took the count to 0, to the sidebar foot', async () => {
+  const pill = await openDialog();
+  await click(q('[data-dialog="fallen-behind"] [aria-label="Close"]'));
+  expect(document.activeElement).toBe(pill);
+  rows = rows.filter((r) => r.action === 'nudge');
+  act(() => root!.unmount());
+  root = createRoot(host!.querySelector('[data-mount]')!);
+  await openDialog();
+  await click(q('[data-fb-all]'));
+  expect(q('[data-fallen-behind]')).toBeNull();
+  await click(q('[data-dialog="fallen-behind"] [aria-label="Close"]'));
+  expect(document.activeElement).toBe(q('[data-connect]'));
+});
+
+test.skipIf(!hasDom)("a nudge in its thread is its own quiet line with the agent's name and the words it got, never a Tidy", async () => {
+  const words = 'This thread looks unfinished: its checklist is at 3 of 6.';
+  act(() => root!.render(<TidyNote run="ndg_01M80000000000000000000009" agent="Pi" words={words} time="9:02 AM" fullWhen="Nov 30, 2026, 9:02 AM" />));
+  const note = q('[data-nudge-note]')!;
+  expect(note).not.toBeNull();
+  expect(q('[data-tidy-note]')).toBeNull();
+  expect(note.textContent).toContain(BEHIND_WORDS.sentTo('Pi'));
+  expect(note.querySelector('[data-nudge-words]')!.textContent).toBe(words);
+});
