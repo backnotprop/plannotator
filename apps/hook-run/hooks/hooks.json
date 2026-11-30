@@ -1,0 +1,4 @@
+{
+  "description": "EXPERIMENT: one hook on tool.run, by name, which opens a held plannotator call through the main plannotator plugin's module. Claude Code before 2.1.326 refuses this module; the main plugin is not affected.",
+  "modules": ["./register.ts"]
+}
