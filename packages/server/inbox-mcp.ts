@@ -958,9 +958,9 @@ export async function sendAgentMessage(
   // Asynchronous and yielding; the blobs stay staged until the store accepts the message.
   // Pictures sent as bytes go first, so each is taken now: their bytes are not on disk for a later read to find.
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
-  // A session on another computer (inbox-far-send.ts): only the pictures it sent as bytes, never a path on this disk.
-  const farAuthor = input.agent_machine ?? context.farAuthor;
-  const captured = (farAuthor ? !!fromBytes : bodyShowsLocalImages(input.body))
+  // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
+  const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || !!context.noLocalReads;
+  const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
     ? await captureInboxInlineImages(store.dir, {
         body: input.body,
         root: project.root,
@@ -971,7 +971,7 @@ export async function sendAgentMessage(
         ...(uploaded && fromBytes
           ? {
               files: uploaded.pictures,
-              refs: farAuthor ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
+              refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
               max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
             }
           : {}),
@@ -1035,7 +1035,7 @@ export async function sendAgentMessage(
   const markedDone = result.done ?? [];
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
-  const notPlayed = await mediaNotShown(input.body, { root: project.root, base: basePath });
+  const notPlayed = context.noLocalReads ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
   // Links to a file that opens nothing in the window (a session on another computer names its own disk: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
   const notFound = farAuthor ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);

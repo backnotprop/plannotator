@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxId, type InboxInlineImage } from "@plannotator/core/inbox-types";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
@@ -71,6 +72,8 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const src = url.searchParams.get("path");
   const fromBytes = src ? message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(store.dir, image)) : undefined;
   if (fromBytes) return inboxImageResponse(req, await capturedPicture(store.dir, fromBytes), inboxImageWidth(url));
+  // A cloud agent's message shows only what it sent as bytes: nothing it names is read from this computer, a sound or video included.
+  if (isInboxCloudAuthor(message.author)) return refuse(404, "image_not_attached", "A cloud agent's picture shows only from a file it attached when it sent the message.");
 
   const input = {
     body: message.body,
@@ -310,7 +313,8 @@ export function createInboxImageCapture(
 
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
     const version = store.threadVersion(threadId);
-    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder));
+    // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
+    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder)).filter(({ message }) => !isInboxCloudAuthor(message.author));
     const start = clock();
     const last = triedAt.get(threadId);
     const changed = last !== undefined && last !== version;

@@ -1,0 +1,155 @@
+/**
+ * A paired cloud agent works from content (inbox-no-local-reads.ts): through the agent door's own handler, on a store,
+ * with no Inbox running. A file outside every project (`decoy`) is never read for it, at send or later, and a path's
+ * answer is the same whether a file is there or not. An agent on this computer, given the same call, still reads it.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
+import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createInboxAgentDoor } from "./inbox-agent-door";
+import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
+import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { createInboxImageCapture, inboxMessageImageRoute } from "./inbox-message-images";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const TOKEN = `tok_${"A".repeat(43)}`;
+type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, any> };
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: Request) => Promise<Response>) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-door-content-")));
+  roots.push(root);
+  const store = InboxStore.open(join(root, "data"));
+  const ledgerRoot = join(root, "ledger");
+  mkdirSync(join(ledgerRoot, "src"), { recursive: true });
+  writeFileSync(join(ledgerRoot, "src", "pay.ts"), "export const pay = 1;\n");
+  const ledger = store.ensureProject({ name: "ledger", root: ledgerRoot });
+  // Outside every project: a picture and a text file, with bytes no other file here has.
+  const outside = join(root, "outside");
+  mkdirSync(outside);
+  const decoyBytes = Buffer.concat([PNG, Buffer.from("decoy-picture")]);
+  const decoy = { png: join(outside, "decoy.png"), txt: join(outside, "decoy.txt"), missing: join(outside, "missing.png") };
+  writeFileSync(decoy.png, decoyBytes);
+  writeFileSync(decoy.txt, "decoy-text\n");
+  const agent: InboxCloudAgent = { session: "cloud.0123456789ab", name: "Fixer", preset: "other", url: null, key: null, project_id: null, created_at: "2026-11-21T00:00:00.000Z", key_set_at: null, key_rejected_at: null, device_id: "dev_1" };
+  const place = join(store.dir, "cloud-agents", agent.session, "Fixer");
+  mkdirSync(place, { recursive: true });
+  const agents = {
+    byDevice: (id: string) => (id === "dev_1" ? agent : null),
+    homeRoot: () => place,
+    home: () => store.ensureProject({ name: "Fixer", root: place }),
+    homeName: () => "Fixer",
+    seen: () => {},
+  } as unknown as InboxCloudAgents;
+  const device = { id: "dev_1", revoked_at: null };
+  const devices = { byToken: (token: string) => (token === TOKEN ? device : null), byId: () => device, isOtherDevice: () => false, touch: () => {} };
+  const resolved: string[] = [];
+  // The Inbox's own context, as inbox.ts gives a local agent (a path names a project, made on first use).
+  const local = {
+    store,
+    baseUrl: () => "http://localhost:1/",
+    resolveProject: async (path: string) => {
+      resolved.push(path);
+      return store.projectByRoot(path) ?? store.ensureProject({ name: "made", root: path });
+    },
+    recordAttachments: (paths: readonly string[], _project: unknown, base: string) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
+    ...mcp,
+  } as InboxMcpContext;
+  const door = createInboxAgentDoor({ store, agents, devices: () => devices as never, mcp: local, ...(route ? { route } : {}) });
+  const call = async (tool: string, args: Record<string, unknown>): Promise<Result> => {
+    const response = await door.handle(new Request("http://127.0.0.1/api/inbox/agent/call", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ tool, arguments: args }) }));
+    return ((await response.json()) as { result: Result }).result;
+  };
+  /** The same tool call from an agent on this computer: the Inbox's own context, no door. */
+  const localCall = async (tool: string, args: Record<string, unknown>): Promise<Result> => {
+    const handler = createMcpHandler(() => createInboxMcpServer(local), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
+    const response = await handler.fetch(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: { agent_session: "ses-local", agent_host: "claude-code", ...args } } }) }));
+    return mcpAnswerOfResponse(response.status, await response.text())!.result as Result;
+  };
+  const error = (result: Result) => (result.isError ? result.content[0]!.text : null);
+  /** Whether the decoy's bytes are anywhere the Inbox keeps a file. */
+  const decoyKept = () => existsSync(inboxBlobPath(store.dir, sha(decoyBytes))) || existsSync(inboxBlobPath(store.dir, sha(Buffer.from("decoy-text\n"))));
+  return { root, store, ledger, agent, place, decoy, decoyBytes, resolved, call, localCall, error, decoyKept };
+}
+
+describe("a cloud agent's files are the bytes it sent", () => {
+  test("a path in attachments is refused before anything is kept, with the same answer for a file that is there and one that is not", async () => {
+    const w = contentWorld();
+    const before = w.store.listRows({}).length;
+    for (const tool of ["send_message", "submit_guide"]) {
+      const answers = new Set<string | null>();
+      for (const path of [w.decoy.txt, w.decoy.missing, "src/pay.ts"]) answers.add(w.error(await w.call(tool, { project: "ledger", body: "Notes.", attachments: [{ name: "a.md", data: Buffer.from("# a\n").toString("base64") }, path] })));
+      expect([...answers]).toHaveLength(1);
+      expect([...answers][0]).toStartWith(tool === "send_message" ? "validation_error: attachments[1]: not a file sent to this computer." : "validation_error: attachments[1]: ");
+    }
+    expect([w.store.listRows({}).length, w.decoyKept()]).toEqual([before, false]);
+  });
+
+  test("a picture its body names by a path is never read, at send, on the window's request or by the capture on open; a guide's intent too", async () => {
+    const w = contentWorld();
+    const sent = await w.call("send_message", { project: "ledger", body: `See ![a](${w.decoy.png}) and ![b](${w.decoy.missing})` });
+    expect(w.error(sent)).toBeNull();
+    const id = sent.structuredContent!.message_id as string;
+    expect(w.store.message(id)!.inline_images ?? []).toEqual([]);
+    const sentNothing = await w.call("send_message", { project: "ledger", body: "Plain." });
+    // The send's own answer says nothing a plain send does not: the missing picture and the present one read alike.
+    expect(Object.keys(sent.structuredContent!).sort()).toEqual(Object.keys(sentNothing.structuredContent!).sort());
+    for (const path of [w.decoy.png, w.decoy.missing]) {
+      const url = new URL(`http://127.0.0.1/api/inbox/messages/${id}/image?path=${encodeURIComponent(path)}`);
+      expect((await inboxMessageImageRoute(new Request(url), url, w.store))!.status).toBe(404);
+    }
+    const capture = createInboxImageCapture(w.store);
+    capture.schedule(w.store.message(id)!.thread_id);
+    await capture.idle();
+    capture.stop();
+    expect(w.store.message(id)!.inline_images ?? []).toEqual([]);
+    const guide = await w.call("submit_guide", { project: "ledger", guide: { title: "Pay", intent: `How pay works. ![scan](${w.decoy.png})`, sections: [{ title: "Pay", overview: "One.", diffs: [{ file: "src/pay.ts", summary: "Pay." }] }] }, patch: "diff --git a/src/pay.ts b/src/pay.ts\n--- a/src/pay.ts\n+++ b/src/pay.ts\n@@ -1 +1 @@\n-export const pay = 0;\n+export const pay = 1;\n" });
+    expect(w.error(guide)).toBeNull();
+    expect(w.store.message(guide.structuredContent!.message_id as string)!.inline_images ?? []).toEqual([]);
+    expect(w.error(await w.call("fetch_file", { message_id: id, file: "decoy.png" }))).not.toBeNull();
+    expect(w.decoyKept()).toBe(false);
+  });
+
+  test("a routine's files, paths each run reads, are refused", async () => {
+    const calls: unknown[] = [];
+    const scheduled = { list: () => [], create: async (input: unknown) => void calls.push(input), update: async (...args: unknown[]) => void calls.push(args) };
+    const w = contentWorld({ scheduledOn: () => true, scheduled: () => scheduled as never });
+    expect(w.error(await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", attachments: [w.decoy.txt] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(w.error(await w.call("routine", { op: "update", id: "sch_1", attachments: [w.decoy.missing] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(calls).toEqual([]);
+  });
+
+  test("what it sent as bytes still attaches, and the person's own files still fetch", async () => {
+    const w = contentWorld();
+    const sent = await w.call("send_message", { project: "ledger", body: "Notes.", attachments: [{ name: "notes.md", data: Buffer.from("# n\n").toString("base64") }] });
+    expect(w.error(sent)).toBeNull();
+    expect(w.store.message(sent.structuredContent!.message_id as string)!.attachments!.map((a) => a.name)).toEqual(["notes.md"]);
+    const files = await recordInboxAttachments(w.store.dir, ["src/pay.ts"], { base: w.ledger.root, at: new Date().toISOString() });
+    const person = w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "person" }, body: "The code.", reply_to: sent.structuredContent!.message_id as string, attachments: files }).message;
+    const fetched = await w.call("fetch_file", { message_id: person.id, file: "pay.ts" });
+    expect(w.error(fetched)).toBeNull();
+    expect(Buffer.from(fetched.structuredContent!.data as string, "base64").toString("utf8")).toBe("export const pay = 1;\n");
+  });
+});
+
+describe("an agent on this computer, given the same calls", () => {
+  test("still attaches a path and shows a picture its body names by a path", async () => {
+    const w = contentWorld();
+    const sent = await w.localCall("send_message", { project_path: w.ledger.root, body: `See ![a](${w.decoy.png})`, attachments: [w.decoy.txt] });
+    expect(sent.isError ?? false).toBe(false);
+    const message = w.store.message(sent.structuredContent!.message_id as string)!;
+    expect(readFileSync(message.attachments![0]!.path, "utf8")).toBe("decoy-text\n");
+    expect(message.inline_images!.map((image) => image.size)).toEqual([w.decoyBytes.length]);
+  });
+});

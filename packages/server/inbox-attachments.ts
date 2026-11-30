@@ -36,6 +36,7 @@ import { basename, dirname, relative as relativeTo, resolve as resolvePath, sep 
 import { htmlAssetPathRefused, isWithinDirectory } from "@plannotator/shared/html-assets-node";
 import { HTML_ASSET_DOCUMENT_CSP, htmlAssetDocumentHeaders, htmlAssetHeaders, MAX_HTML_ASSET_DOCUMENT_BYTES, refusesHiddenHtmlAssetPath } from "@plannotator/shared/html-assets";
 import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import {
   checkCurrentAsync,
   inboxAttachmentState,
@@ -355,6 +356,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (attachment.kind !== "markdown") throw new InboxError("validation_error", "Only Markdown attachments show inline images.");
       const project = store.project(message.project_id);
       if (!project) throw new InboxError("project_not_found", "The attachment's project is gone.");
+      // A cloud agent's Markdown file: the pictures it names are never read from this computer.
+      if (isInboxCloudAuthor(message.author)) return inboxImageResponse(req, { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's file shows no pictures from this computer." });
       const document = url.searchParams.get("document");
       const page = document === null ? null : await readInboxLinkedPage(attachment.path, document, "markdown");
       const body = page?.text ?? (await readVersion(store, attachment, versionOf(url))).toString("utf8");
