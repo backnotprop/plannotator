@@ -136,6 +136,10 @@ for (const layout of ['side', 'full'] as const) {
       const strip = (await pane.locator('.ib-toolstrip').boundingBox())!;
       expect(strip.x + strip.width).toBeLessThan(lane.x);
       await expect(ticks.first()).toHaveAttribute('aria-current', 'location');
+      // Closed, the ticks are the Inbox thread rail's short ones: 6 px for the top heading, a pixel less per level
+      // below it (H1, H2, H2, H3, H2, H2). Opened, the panel's lines keep their longer lengths.
+      const lineWidths = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().width)));
+      expect(await lineWidths()).toEqual([6, 5, 5, 4, 5, 5]);
       if (layout === 'side') {
         await shot(page, 'final-side-1680-light');
       } else {
@@ -145,6 +149,8 @@ for (const layout of ['side', 'full'] as const) {
       await ticks.nth(4).click();
       await expect(rail).toHaveAttribute('data-revealed', '');
       await expect(rail.locator('.pn-contents-rail-label')).toHaveText(HEADINGS);
+      // The top heading's line at the open panel's rest (16 px), the picked one at its full 22 px (an H2).
+      await expect.poll(async () => { const open = await lineWidths(); return [open[0], open[4]]; }).toEqual([16, 22]);
       // Every heading's breadcrumb names it.
       await expect(rail.getByRole('button', { name: 'Go to Refund worker plan / Design / Idempotency keys' })).toBeVisible();
       if (layout === 'side') await shot(page, 'final-side-1680-open-light');

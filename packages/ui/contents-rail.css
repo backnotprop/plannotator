@@ -152,6 +152,8 @@
 
 .pn-contents-rail-marker {
   --pn-contents-line-width: 26px;
+  --pn-contents-line-units: 26;
+  --pn-contents-rest: 6;
 
   position: relative;
   display: flex;
@@ -185,6 +187,7 @@
 
 .pn-contents-rail-line {
   --marker-progress: 0;
+  --pn-contents-near: 0;
 
   display: block;
   width: var(--pn-contents-line-width);
@@ -207,18 +210,51 @@
     background-color var(--motion-duration-basic, 150ms) ease;
 }
 
-/* H1:H2 is 12px:10px with the shorter line inset 2px toward the document, at
- * a deliberately longer scale, then the same step for H3 and H4. */
+/* The open panel's lines: H1:H2 is 12px:10px with the shorter line inset 2px
+ * toward the document, at a deliberately longer scale, then the same step for
+ * H3 and H4. `--pn-contents-line-units` is the same width without its unit,
+ * for the closed rail's scale below. */
 .pn-contents-rail-marker[data-level="2"] {
   --pn-contents-line-width: 22px;
+  --pn-contents-line-units: 22;
 }
 
 .pn-contents-rail-marker[data-level="3"] {
   --pn-contents-line-width: 18px;
+  --pn-contents-line-units: 18;
 }
 
 .pn-contents-rail-marker[data-level="4"] {
   --pn-contents-line-width: 14px;
+  --pn-contents-line-units: 14;
+}
+
+/* The closed rail's ticks are the Inbox thread rail's short ticks
+ * (packages/inbox/thread/tickEntries.ts; the owner, 2026-11-30: "slim those,
+ * even on all documents, to the shorter ticks, just to give the document
+ * more space again ... We should use the same length"): 6 px at rest for
+ * the document's top headings, one pixel shorter for each level below them
+ * (5, 4, 3 px, by `data-depth`), so it still reads as an outline. Focus on a
+ * tick grows it and its neighbours as the Inbox's pointer does: 16 px on
+ * it, then 12, 9 and 7 (`--pn-contents-near`, set by the lens rules below;
+ * never shorter than the tick's rest). Drawn by the same scale as the open
+ * panel's lines, so opening grows them from these lengths to the panel's. */
+.pn-contents-rail-marker[data-depth="1"] {
+  --pn-contents-rest: 5;
+}
+
+.pn-contents-rail-marker[data-depth="2"] {
+  --pn-contents-rest: 4;
+}
+
+.pn-contents-rail-marker[data-depth="3"] {
+  --pn-contents-rest: 3;
+}
+
+.pn-contents-rail:not([data-revealed]) .pn-contents-rail-line {
+  transform: scaleX(
+    calc(max(var(--pn-contents-rest), var(--pn-contents-near)) / var(--pn-contents-line-units))
+  );
 }
 
 .pn-contents-rail-marker[data-current] .pn-contents-rail-line {
@@ -229,6 +265,7 @@
 .pn-contents-rail-marker[data-highlighted] .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible .pn-contents-rail-line {
   --marker-progress: 1;
+  --pn-contents-near: 16;
   background: var(--foreground);
   opacity: 1;
 }
@@ -238,6 +275,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.7;
+  --pn-contents-near: 12;
   opacity: 0.78;
 }
 
@@ -246,6 +284,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.4;
+  --pn-contents-near: 9;
   opacity: 0.58;
 }
 
@@ -254,6 +293,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.2;
+  --pn-contents-near: 7;
   opacity: 0.46;
 }
 

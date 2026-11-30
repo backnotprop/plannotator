@@ -3247,6 +3247,13 @@ The annotation marks were dots beside each closed tick and at the end of each op
 - **Open.** As before: each row ends with its dots (seven, then "+N"), the card on hover or focus, a click selects, the roving order a row, its dots, its "+N". `MarkdownContentsRail.marks.test.tsx` pins the closed rail with annotations against the closed rail without them.
 - **Kept.** `utils/contentsRailMarks` is unchanged, `layoutContentsRailMarks(rows, groups, false)` included (the rail reads only each closed row's `total`). A host that passes no `annotations` (Workspaces today) sees no change at all.
 
+## Contents rail: short closed ticks (unreleased; every host, no opt-in, no API change)
+
+The owner, 2026-11-30, on the closed rail: "I think I want to slim those up because they're just a little bit distracting. ... we could slim those, even on all documents, to the shorter ticks, just to give the document more space again. ... We should use the same length", the same as the Inbox thread's tick rail (`packages/inbox/thread/tickEntries.ts`). CSS only (`contents-rail.css`):
+
+- **Closed.** A tick rests at 6 px for the document's top headings (whatever their level), 5, 4 and 3 px one, two and three levels below them (`data-depth`), so the rail still reads as an outline; it was 16, 13.5, 11 and 8.6 px by heading level. Focus on a tick grows it to 16 px and its neighbours to 12, 9 and 7, the thread rail's grown lengths. Same place (the tick's left end 4 px into the dock), colours and opacities.
+- **Open.** Unchanged: the panel's lines keep their lengths by level and their lens, and opening grows the ticks from the closed lengths to those. New custom properties on the marker and line: `--pn-contents-line-units` (the line width without its unit), `--pn-contents-rest`, `--pn-contents-near`.
+
 ## A pick from the `/`, `$` or `@` list is the browser's own edit (every host, no opt-in, no API change)
 
 - **`useSkillReferenceAutocomplete`** and **`useMentionAutocomplete`**: `select` writes the pick (and a command row's removal of its typed trigger) into the focused field with `execCommand('insertText')` over the replaced range, the typing run ended before and after, so it is one ⌘Z step of its own and the field's `input` event runs the host's onChange as typing does. Before, the words went through `setText` as a value write, outside the browser's undo stack, and Chrome then replayed older steps onto the new words (⌘Z after select all, Backspace, `Run /dep` and a pick read `Run /deploy-preview alpha beta gamma`). With the field not focused, or no `execCommand`, `setText` writes them as before. A host's `setText` is then called from its onChange, with the same words.
