@@ -165,11 +165,32 @@ export interface ReplyBoxRecipients {
   onTagAnother?: () => void;
   /** Remove a row's agent from the thread (a row with `removable`). Absent: no Remove. */
   onRemove?: (row: RecipientRow) => void;
+  /** Rename… in each agent row's ⋯ menu (`RecipientRename`). Absent: no ⋯ and no menu: the list as it was. */
+  rename?: RecipientRename;
   labels?: SessionLabels;
   /** The folder a session works in. */
   folderOf?: (session: string) => string;
   /** A phone: the pane its sheet is drawn in. */
   section?: HTMLElement | null;
+}
+
+/**
+ * Rename an agent where the person sees it: a row's ⋯ menu in "Who gets this reply" offers Rename…, and the row's name
+ * becomes the host's own field in its place (the Inbox: the sidebar's agent name field, so the two renames are one).
+ * Every agent row gets the ⋯ (never a start row). The box draws the ⋯, the menu and the row around the field; the
+ * field, its save and its words are the host's.
+ */
+export interface RecipientRename {
+  /** The field, drawn in the row's name's place. Called on each render: return an element of a stable component. */
+  field: (props: RecipientRenameFieldProps) => ReactNode;
+}
+
+export interface RecipientRenameFieldProps {
+  row: RecipientRow;
+  /** The row's own name as it shows it (its title, else its label), without the fallback name a shared title adds. */
+  name: string;
+  /** Close the field, after a save or a cancel. `refocus`: focus goes back to the row's ⋯ (Enter, Escape). */
+  done: (refocus: boolean) => void;
 }
 
 /** The recipient control's props, as the phone and computer controls take them (Inbox `components/PhoneReplyRecipient.tsx`). */
@@ -183,6 +204,8 @@ export interface RecipientControlProps {
   onToggle?: (row: RecipientRow) => void;
   onTagAnother?: () => void;
   onRemove?: (row: RecipientRow) => void;
+  /** Rename… in each agent row's ⋯ menu. Absent: no ⋯. */
+  rename?: RecipientRename;
   /** The thread's pane: a phone's sheet is drawn in it. */
   section: HTMLElement | null;
   labels: SessionLabels;
@@ -734,6 +757,9 @@ export interface ReplyBoxWords {
   recipientRemove: (name: string) => string;
   recipientAlso: (name: string) => string;
   recipientTagAnother: string;
+  /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
+  recipientOptions: (name: string) => string;
+  recipientRename: string;
   /** An agent with no name and no host, where the list says its agent's name. */
   recipientUnknownAgent: string;
   /** The joiners of a list of names: "Pi, Codex and OpenCode" (the chip's names and its accessible name). */

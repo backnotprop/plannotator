@@ -25,6 +25,8 @@ export type {
   MentionRefs,
   PastedText,
   RecipientControlProps,
+  RecipientRename,
+  RecipientRenameFieldProps,
   RecipientRow,
   RecipientState,
   ReplyBoxComments,
@@ -88,13 +90,14 @@ export { caretToEndOnFirstFocus, focusReplyEnd } from './replyCaret';
 export type { ReplyDraftsNeedStore } from './replyComposerHost';
 
 // Who gets the reply (./recipients/). Its `.tsx` files (ReplyBoxRecipients, ReplyRecipientControl, ReplyRecipient,
-// TagStack, hostMarks) resolve by their own paths.
+// TagStack, hostMarks, RecipientRowMenu) resolve by their own paths.
 export { agentName, namesList, type NamesJoiners } from './recipients/agentNames';
 export { markRecipientList } from './recipients/recipientListMark';
 export { RECIPIENT_QUIET, recipientNames, type RecipientName } from './recipients/recipientNames';
 export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from './recipients/recipientRules';
 export { labelOf, shortLabel } from './recipients/sessionLabel';
 export { quietWord, recipientWords, type RecipientWords } from './recipients/words';
+export { useRowRename, type RowRename } from './recipients/useRowRename';
 
 // The controller and its engines. Its hook (useReplyComposer.tsx) resolves by its own path.
 export { ANSWERED_IN_REPLY_LINE, InboxApiError, readJson } from './apiError';

@@ -120,6 +120,68 @@ test.skipIf(!hasDom)("a host's words reach the list's quiet words and an unnamed
   expect(host!.querySelector('[data-recipient-chip] .ib-rto-l')?.textContent).toBe('to');
 });
 
+test.skipIf(!hasDom)('a host that passes no `rename`: no ⋯ and no menu; a row is its name, its Remove and its circle, as before', () => {
+  const removable: RecipientRow = { ...BOB, removable: true };
+  mount({ rows: [ADA, removable], chosen: [ADA], open: true, onRemove: () => {} });
+  const row = document.querySelector('[data-recipient-row="ses_bob"]')!;
+  expect([...row.children].map((el) => el.className)).toEqual(['ib-rpick-name', 'ib-rpick-rm', 'ib-rpick-tick']);
+  expect(row.hasAttribute('data-menu')).toBe(false);
+  expect(document.querySelector('[data-recipient-more], [data-recipient-menu], .ib-rpick-dots')).toBeNull();
+});
+
+const START: RecipientRow = { session: 'start:claude-code', host: 'claude-code', label: 'New Claude Code session', short: 'New Claude Code session', state: 'live', start: { project: 'ledger', asleep: false } };
+
+async function pressMore(session: string) {
+  const more = document.querySelector<HTMLElement>(`[data-recipient-more="${session}"]`)!;
+  await act(async () => {
+    more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    more.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    more.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    more.click();
+  });
+}
+
+test.skipIf(!hasDom)("`rename`: each agent row's ⋯ (never a start row's) offers Rename…, which puts the host's field in the name's place; Escape there is the field's, and focus goes back to the ⋯", async () => {
+  const removable: RecipientRow = { ...BOB, removable: true };
+  const asked: { session: string; name: string }[] = [];
+  const rename = {
+    field: ({ row, name, done }: { row: RecipientRow; name: string; done: (refocus: boolean) => void }) => {
+      asked.push({ session: row.session, name });
+      return <input data-host-field={row.session} defaultValue={name} onKeyDown={(event) => event.key === 'Escape' && done(true)} />;
+    },
+  };
+  const { opened } = mount({ rows: [ADA, removable, START], chosen: [ADA], open: true, onRemove: () => {}, rename, labels: { ses_bob: 'Fern api notes' } });
+  const row = (id: string) => document.querySelector(`[data-recipient-row="${id}"]`)!;
+  // Its ⋯ before Remove: Remove stays beside the circle.
+  expect([...row('ses_bob').children].map((el) => el.className)).toEqual(['ib-rpick-name', 'ib-rpick-dots', 'ib-rpick-rm', 'ib-rpick-tick']);
+  expect(row('ses_bob').querySelector('[data-recipient-more]')!.getAttribute('aria-label')).toBe('Fern api notes options');
+  expect(row(START.session).querySelector('[data-recipient-more]')).toBeNull();
+  await pressMore('ses_bob');
+  expect(row('ses_bob').hasAttribute('data-menu')).toBe(true);
+  const items = [...document.querySelectorAll('[data-recipient-menu="ses_bob"] [role="menuitem"]')];
+  expect(items.map((el) => el.textContent?.trim())).toEqual(['Rename…']);
+  await act(async () => (items[0] as HTMLElement).click());
+  // The host's field, told the row and its own name; no ⋯ and no Remove beside it, the circle kept.
+  expect(asked.at(-1)).toEqual({ session: 'ses_bob', name: 'Fern api notes' });
+  const input = row('ses_bob').querySelector<HTMLInputElement>('[data-host-field="ses_bob"]')!;
+  expect(input).not.toBeNull();
+  expect(row('ses_bob').querySelector('.ib-rpick-name, [data-recipient-more], [data-recipient-remove]')).toBeNull();
+  expect(row('ses_bob').querySelector('[data-recipient-tick]')).not.toBeNull();
+  await act(async () => {
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  expect(document.querySelector('[data-host-field]')).toBeNull();
+  expect(opened).not.toContain(false);
+  expect(document.activeElement).toBe(row('ses_bob').querySelector('[data-recipient-more]'));
+  act(() => root!.unmount());
+  host!.remove();
+  root = null;
+  // One row and nothing else to pick but a rename: a list, not words.
+  expect(mount({ rows: [ADA], chosen: [ADA], rename }).chip()!.tagName).toBe('BUTTON');
+});
+
 /** What a screen reader reads of `el`: its text, leaving out what is `aria-hidden`. */
 function spokenText(el: Element): string {
   let out = '';
