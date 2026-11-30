@@ -12,6 +12,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgentsModel } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
@@ -147,7 +148,7 @@ function draw(settings: SettingsModel = settingsModel) {
 }
 
 const sidebarPill = () => document.querySelector('.ib-side-foot button[data-connect-prompt]');
-const pagePill = () => document.querySelector<HTMLButtonElement>('[data-settings-section="agents"] .ib-spg-h button[data-connect-prompt]');
+const pagePill = () => document.querySelector<HTMLButtonElement>('[data-settings-section="agents"] button[data-connect-prompt]');
 
 test.skipIf(!hasDom)("with the sidebar's pill hidden, Agents has it by its title; a press copies the same prompt and focus stays on it", async () => {
   phoneAt(false);
@@ -167,10 +168,10 @@ test.skipIf(!hasDom)("with the sidebar's pill hidden, Agents has it by its title
   expect(written).toHaveLength(1);
   expect(written[0]).toContain(`\`${BIN} inbox --help\``);
   expect(pagePill()!.textContent).toBe('Copied');
-  expect(document.activeElement).toBe(pagePill());
+  expectFocusOn(pagePill(), 'the pill showing Copied');
   act(() => jest.advanceTimersByTime(CONNECT_COPIED_MS));
   expect(pagePill()!.textContent).toBe(NAME);
-  expect(document.activeElement).toBe(pagePill());
+  expectFocusOn(pagePill(), 'the pill back to its name');
 });
 
 test.skipIf(!hasDom)("while the sidebar's pill shows, Agents still has its own", async () => {

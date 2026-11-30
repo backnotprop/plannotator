@@ -12,6 +12,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { MessageActs, MessageActsRef } from './parts/messageActs';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ArtifactsView, HtmlArtifactOpen } = (hasDom ? await import('./components/ArtifactsView') : {}) as typeof import('./components/ArtifactsView');
@@ -141,7 +142,7 @@ test("a block's tile is in the grid, in text, and opens the block's own page big
   await act(async () => dialog!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
   await settle();
   expect(opened()).toBeNull();
-  expect(document.activeElement).toBe(tiles()[1]!);
+  expectFocusOn(tiles()[1], 'the tile it was opened from');
 });
 
 test('a message whose text takes no comments opens its block without the pen', async () => {

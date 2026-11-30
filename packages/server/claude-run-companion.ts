@@ -17,21 +17,27 @@
  * binary (the internal `claude-run-companion` subcommand): its own process group, no stdio, unref'd, so the CLI's
  * `process.exit` neither waits for it nor kills it. The Inbox, which stays up, runs it in process.
  *
- * Once a check has seen the companion installed (it installed it, or found it there) the marker remembers it, and
- * a later check that finds it gone leaves it gone: the person removed it. Finding the main plugin gone forgets that,
- * and so does `plannotator uninstall` (forgetRunCompanion).
+ * The companion is installed once per Claude Code config folder (CLAUDE_CONFIG_DIR, else ~/.claude), so the marker
+ * keeps one entry per folder: once a check has seen the companion installed there (it installed it, or found it), the
+ * entry holds the main plugin's `installedAt` at that time. A later check that finds it gone, with the main plugin
+ * still that same install, leaves it gone: the person removed it. Another folder, a main plugin installed again since
+ * (a new `installedAt`), or a marker with no entry for the folder: never installed there, so it is installed. Finding
+ * the main plugin gone forgets the folder's entry, and `plannotator uninstall` forgets them all (forgetRunCompanion).
  *
  * What it runs, from the home folder (never a project's settings in view), with the same `claude` the Inbox asks
  * its version (the environment's PATH), CLAUDECODE cleared as the installers clear it (a run started from a Claude
  * Code session inherits it, and it marks a nested Claude Code):
  *   1. `claude --version`: below 2.1.326, or not a Claude Code version, and nothing else runs (Claude Code before
  *      2.1.326 refuses the companion's hook).
- *   2. `claude plugin list --json`: only when `plannotator@plannotator` is installed for the user and
- *      `plannotator-run@plannotator` is not (in any scope) does it go on.
+ *   2. `claude plugin list --json`: only when `plannotator@plannotator` is installed for the user and enabled, and
+ *      `plannotator-run@plannotator` is not installed for the user (a project or local row does not count) does it go on.
  *   3. `claude plugin install plannotator-run@plannotator --scope user`; when the marketplace copy does not know the
  *      companion yet, `claude plugin marketplace update plannotator` once, then the install again.
- * Never an uninstall, never another scope, never when the main plugin is not installed for the user. The plugin
- * loads at Claude Code's next start.
+ * Never an uninstall, never another scope, never when the main plugin is not installed for the user or the person
+ * disabled it. The plugin loads at Claude Code's next start. A failure logs one sanitized line of why.
+ *
+ * The installers keep the same marker's `companionSeenIn` entries by the same rule (they read this folder's entry
+ * before installing and set it after), so a companion the person removed stays removed whichever of them added it.
  *
  * The Pi server has none of this: Pi is not Claude Code.
  */
@@ -41,7 +47,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, resolveUpdateCheck } from "@plannotator/shared/config";
 import { parseStableVersion, readInstallFlags, updateLog } from "@plannotator/shared/update-check";
-import type { AgentEnvironment } from "./inbox-agents";
+import { claudeConfigDir, type AgentEnvironment } from "./inbox-agents";
+import { realish } from "./inbox-restart";
 
 export const CLAUDE_MAIN_PLUGIN_ID = "plannotator@plannotator";
 export const CLAUDE_RUN_COMPANION_ID = "plannotator-run@plannotator";
@@ -66,6 +73,7 @@ export type RunCompanionOutcome =
   | "no-claude"
   | "old-or-unknown-claude"
   | "no-main-plugin"
+  | "main-plugin-disabled"
   | "already-installed"
   | "left-removed"
   | "installed"
@@ -102,8 +110,12 @@ export function claudeTakesCompanion(versionLine: string): boolean {
   return true;
 }
 
-/** From `claude plugin list --json`: the main plugin installed for the user, and the companion in any scope. */
-export function readPluginList(stdout: string): { main: boolean; companion: boolean } | null {
+/**
+ * From `claude plugin list --json`: the main plugin installed for the user and enabled, installed for the user but
+ * disabled (each row's `enabled` is `false` after `claude plugin disable`, Claude Code 2.1.287 to 2.1.330), the
+ * companion installed for the user, and that user row's `installedAt` (the registry's, printed by 2.1.287 to 2.1.330).
+ */
+export function readPluginList(stdout: string): { main: boolean; mainDisabled: boolean; companion: boolean; mainInstalledAt: string | null } | null {
   let list: unknown;
   try {
     list = JSON.parse(stdout);
@@ -111,40 +123,118 @@ export function readPluginList(stdout: string): { main: boolean; companion: bool
     return null;
   }
   if (!Array.isArray(list)) return null;
-  const rows = list.filter((row): row is { id?: unknown; scope?: unknown } => !!row && typeof row === "object");
+  const rows = list.filter((row): row is { id?: unknown; scope?: unknown; enabled?: unknown; installedAt?: unknown } => !!row && typeof row === "object");
+  // User scope (or none printed) only, as the installers read the user record: a project or local row is not the user's.
+  const forUser = (row: { scope?: unknown }) => row.scope === "user" || row.scope === undefined;
+  const mainRows = rows.filter((row) => row.id === CLAUDE_MAIN_PLUGIN_ID && forUser(row));
+  const mainRow = mainRows.find((row) => row.enabled !== false);
+  const main = !!mainRow;
   return {
-    main: rows.some((row) => row.id === CLAUDE_MAIN_PLUGIN_ID && (row.scope === "user" || row.scope === undefined)),
-    companion: rows.some((row) => row.id === CLAUDE_RUN_COMPANION_ID),
+    main,
+    mainDisabled: !main && mainRows.length > 0,
+    companion: rows.some((row) => row.id === CLAUDE_RUN_COMPANION_ID && forUser(row)),
+    mainInstalledAt: typeof mainRow?.installedAt === "string" && mainRow.installedAt ? mainRow.installedAt : null,
   };
 }
 
-/** The marker: when the day was spent, what came of it, and whether a check ever saw the companion installed. */
+/**
+ * One line of why a command failed, for update.log: its output's last non-empty line, no colour sequences (removed
+ * whole, before the control characters, so ordinary text such as `[5m]` stays), no control characters, 120 at most.
+ */
+export function failureReason(result: { timedOut: boolean; exitCode: number | null; stdout: string; stderr: string }): string {
+  if (result.timedOut) return "timed out";
+  for (const text of [result.stderr, result.stdout]) {
+    const line = text
+      .split(/\r?\n/)
+      .map((l) =>
+        l
+          .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
+          .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+          .trim(),
+      )
+      .filter(Boolean)
+      .at(-1);
+    if (line) return line.slice(0, 120);
+  }
+  return `exit ${result.exitCode}`;
+}
+
+/** The install's output says the marketplace copy does not know the companion (the installers' pattern). */
+function unknownToMarketplace(output: string): boolean {
+  return output.split(/\r?\n/).some((line) => /marketplace/i.test(line) && /not found|not exist|no such|unknown/i.test(line));
+}
+
+/**
+ * One Claude Code config folder's entry: the companion was seen installed there while the main plugin's user record
+ * had this `installedAt` (Claude Code keeps it through `plugin update` and sets it anew on an uninstall and install).
+ */
+export interface RunCompanionSeen {
+  seen: true;
+  mainInstalledAt: string;
+}
+
+/**
+ * The marker: when the day was spent, what came of it, and per Claude Code config folder (its real path, lower case
+ * on Windows: runCompanionFolderKey) whether the companion was seen installed there. The installers read and write
+ * the same `companionSeenIn` entries, compact, keys and fields in this order. An older marker's `companionSeen: true`
+ * (one flag for every folder) is not read: no entry for any folder.
+ */
 interface RunCompanionMarker {
   checkedAt?: number;
   outcome?: RunCompanionOutcome;
-  companionSeen?: true;
+  companionSeenIn?: Record<string, RunCompanionSeen>;
+}
+
+/** Claude Code's config folder (CLAUDE_CONFIG_DIR, else ~/.claude) as the marker keys it: its real path. */
+export function runCompanionFolderKey(e: Pick<AgentEnvironment, "env" | "homeDir" | "platform">): string {
+  const folder = realish(claudeConfigDir(e as AgentEnvironment));
+  return e.platform === "win32" ? folder.toLowerCase() : folder;
+}
+
+/** The well-formed entries only; anything else in the marker reads as never seen. */
+function readSeenIn(value: unknown): Record<string, RunCompanionSeen> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>).flatMap(([folder, entry]): [string, RunCompanionSeen][] => {
+    const seen = entry as { seen?: unknown; mainInstalledAt?: unknown } | null;
+    return seen && typeof seen === "object" && seen.seen === true && typeof seen.mainInstalledAt === "string" && seen.mainInstalledAt
+      ? [[folder, { seen: true, mainInstalledAt: seen.mainInstalledAt }]]
+      : [];
+  });
+  // Object.fromEntries defines each key as its own property: a folder named "__proto__" is only a key.
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function seenEntry(marker: RunCompanionMarker, folder: string): RunCompanionSeen | undefined {
+  return marker.companionSeenIn && Object.hasOwn(marker.companionSeenIn, folder) ? marker.companionSeenIn[folder] : undefined;
 }
 
 function readMarker(dataDir: string): RunCompanionMarker {
   try {
     const value = JSON.parse(readFileSync(join(dataDir, RUN_COMPANION_MARKER), "utf-8")) as Record<string, unknown>;
     if (!value || typeof value !== "object") return {};
+    const seenIn = readSeenIn(value.companionSeenIn);
     return {
       ...(typeof value.checkedAt === "number" ? { checkedAt: value.checkedAt } : {}),
       ...(typeof value.outcome === "string" ? { outcome: value.outcome as RunCompanionOutcome } : {}),
-      ...(value.companionSeen === true ? { companionSeen: true as const } : {}),
+      ...(seenIn ? { companionSeenIn: seenIn } : {}),
     };
   } catch {
     return {};
   }
 }
 
+/** Written whole to a temp file in the data dir, then renamed over the marker: a reader never sees half of it. */
 function writeMarker(dataDir: string, marker: RunCompanionMarker): boolean {
+  const temp = join(dataDir, `${RUN_COMPANION_MARKER}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
   try {
     if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
-    writeFileSync(join(dataDir, RUN_COMPANION_MARKER), `${JSON.stringify(marker)}\n`);
+    writeFileSync(temp, `${JSON.stringify(marker)}\n`);
+    renameSync(temp, join(dataDir, RUN_COMPANION_MARKER));
     return true;
   } catch {
+    try {
+      unlinkSync(temp);
+    } catch {}
     return false;
   }
 }
@@ -184,7 +274,7 @@ export function claimRunCompanionDay(dataDir: string, now: number): "claimed" | 
     const marker = readMarker(dataDir);
     if (checkedRecently(marker, now)) return "checked-recently";
     // The day is spent before anything runs: a failure, a hang or a crash is tried again tomorrow, never in a loop.
-    return writeMarker(dataDir, { checkedAt: now, ...(marker.companionSeen ? { companionSeen: true } : {}) }) ? "claimed" : "off";
+    return writeMarker(dataDir, { checkedAt: now, ...(marker.companionSeenIn ? { companionSeenIn: marker.companionSeenIn } : {}) }) ? "claimed" : "off";
   } finally {
     try {
       unlinkSync(claim);
@@ -214,54 +304,90 @@ export async function ensureRunCompanion(options: RunCompanionOptions): Promise<
 export async function runClaimedRunCompanion(options: RunCompanionOptions): Promise<RunCompanionOutcome> {
   if (switchedOff(options)) return "off";
   const before = readMarker(options.dataDir);
-  const outcome = await attempt(options, !!before.companionSeen).catch((): RunCompanionOutcome => "failed");
-  // Seen installed: kept, and set by an install or a find; forgotten when the main plugin is gone.
-  const seen = outcome === "installed" || outcome === "already-installed" || outcome === "left-removed" || (outcome !== "no-main-plugin" && !!before.companionSeen);
-  writeMarker(options.dataDir, { checkedAt: before.checkedAt ?? (options.now ?? Date.now)(), outcome, ...(seen ? { companionSeen: true } : {}) });
+  const result = await attempt(options, before).catch((): Attempt => ({ outcome: "failed" }));
+  const outcome = result.outcome;
+  // This folder's entry: set by an install or a find, forgotten when the main plugin is gone there, else kept. The
+  // marker is read again first: an installer may have written another folder's entry meanwhile.
+  const latest = readMarker(options.dataDir);
+  const seenIn = { ...latest.companionSeenIn };
+  if (result.folder !== undefined) {
+    if ((outcome === "installed" || outcome === "already-installed") && result.mainInstalledAt) seenIn[result.folder] = { seen: true, mainInstalledAt: result.mainInstalledAt };
+    else if (outcome === "no-main-plugin") delete seenIn[result.folder];
+  }
+  writeMarker(options.dataDir, {
+    checkedAt: latest.checkedAt ?? before.checkedAt ?? (options.now ?? Date.now)(),
+    outcome,
+    ...(Object.keys(seenIn).length ? { companionSeenIn: seenIn } : {}),
+  });
   try {
-    options.log?.(`plannotator-run: ${outcome}`);
+    options.log?.(`plannotator-run: ${outcome}${result.reason ? `: ${result.reason}` : ""}`);
   } catch {}
   return outcome;
 }
 
-/** `plannotator uninstall`: forget that the companion was ever seen, so a later install adds it again. Silent. */
+/**
+ * `plannotator uninstall`: forget that the companion was ever seen (in every Claude Code config folder), so a later
+ * install adds it again, and the day spent, so an install right after is picked up by the next session rather than
+ * the next day. Silent.
+ */
 export function forgetRunCompanion(dataDir: string): void {
   const marker = readMarker(dataDir);
-  if (!marker.companionSeen) return;
-  const { companionSeen: _forgotten, ...rest } = marker;
+  if (!marker.companionSeenIn && marker.checkedAt === undefined) return;
+  const { companionSeenIn: _forgotten, checkedAt: _spent, ...rest } = marker;
   writeMarker(dataDir, rest);
 }
 
-async function attempt(options: RunCompanionOptions, seenBefore: boolean): Promise<RunCompanionOutcome> {
+/**
+ * An outcome, for a command that failed one sanitized line of why (failureReason), and once the plugin list was read
+ * the config folder's key and the main plugin's `installedAt` (for this folder's entry in the marker).
+ */
+type Attempt = { outcome: RunCompanionOutcome; reason?: string; folder?: string; mainInstalledAt?: string };
+
+/** The first line of `claude --version` that reads `x.y.z (Claude Code)` (a wrapper may print its own line first), or "". */
+export function claudeCodeVersionLine(stdout: string): string {
+  return stdout.split(/\r?\n/).map((l) => l.trim()).find((l) => /^\d+\.\d+\.\d+ \(Claude Code\)/.test(l)) ?? "";
+}
+
+async function attempt(options: RunCompanionOptions, before: RunCompanionMarker): Promise<Attempt> {
   const e = await options.environment();
   const claude = e.which("claude");
-  if (!claude) return "no-claude";
-  // CLAUDECODE cleared, as the installers do: `cleanEnv` with the environment's own variables minus that one.
+  if (!claude) return { outcome: "no-claude" };
+  // CLAUDECODE cleared, as the installers do: `cleanEnv` with the environment's own variables minus that one
+  // (Windows names variables without regard to case).
+  const isClaudeCode = (key: string) => (e.platform === "win32" ? key.toUpperCase() === "CLAUDECODE" : key === "CLAUDECODE");
   const runEnv: Record<string, string> = {};
-  for (const [key, value] of Object.entries(e.env)) if (value !== undefined && key !== "CLAUDECODE") runEnv[key] = value;
+  for (const [key, value] of Object.entries(e.env)) if (value !== undefined && !isClaudeCode(key)) runEnv[key] = value;
   // From the home folder: `plugin list` and the marketplace lookup never see a project's `.claude/settings*.json`.
   const run = (args: string[], timeoutMs: number) => e.run([claude, ...args], { timeoutMs, env: runEnv, cleanEnv: true, cwd: e.homeDir });
 
   const version = await run(["--version"], VERSION_TIMEOUT_MS);
-  const line = version.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
-  if (version.timedOut || version.exitCode !== 0 || !claudeTakesCompanion(line)) return "old-or-unknown-claude";
+  if (version.timedOut || version.exitCode !== 0 || !claudeTakesCompanion(claudeCodeVersionLine(version.stdout))) return { outcome: "old-or-unknown-claude" };
 
   const listed = await run(["plugin", "list", "--json"], LIST_TIMEOUT_MS);
-  const plugins = listed.timedOut || listed.exitCode !== 0 ? null : readPluginList(listed.stdout);
-  if (!plugins) return "failed";
-  if (!plugins.main) return "no-main-plugin";
-  if (plugins.companion) return "already-installed";
-  // A check saw it installed before and it is gone now: the person removed it, and it stays removed.
-  if (seenBefore) return "left-removed";
+  if (listed.timedOut || listed.exitCode !== 0) return { outcome: "failed", reason: failureReason(listed) };
+  const plugins = readPluginList(listed.stdout);
+  if (!plugins) return { outcome: "failed", reason: "plugin list: not a list" };
+  const folder = runCompanionFolderKey(e);
+  const mainInstalledAt = plugins.mainInstalledAt ?? undefined;
+  const found = { folder, ...(mainInstalledAt ? { mainInstalledAt } : {}) };
+  // Turned off by the person: nothing is added beside it.
+  if (plugins.mainDisabled) return { outcome: "main-plugin-disabled", ...found };
+  if (!plugins.main) return { outcome: "no-main-plugin", ...found };
+  if (plugins.companion) return { outcome: "already-installed", ...found };
+  // Seen installed in this config folder beside this same install of the main plugin, and gone now: the person
+  // removed it, and it stays removed. Another folder, a main plugin installed again since, or an older marker: never
+  // installed here.
+  const seen = seenEntry(before, folder);
+  if (seen && mainInstalledAt && seen.mainInstalledAt === mainInstalledAt) return { outcome: "left-removed", ...found };
 
   const install = () => run(["plugin", "install", CLAUDE_RUN_COMPANION_ID, "--scope", "user"], PLUGIN_TIMEOUT_MS);
   let installed = await install();
-  if (!installed.timedOut && installed.exitCode !== 0 && /not found in marketplace/i.test(`${installed.stdout}\n${installed.stderr}`)) {
+  if (!installed.timedOut && installed.exitCode !== 0 && unknownToMarketplace(`${installed.stdout}\n${installed.stderr}`)) {
     const updated = await run(["plugin", "marketplace", "update", "plannotator"], PLUGIN_TIMEOUT_MS);
-    if (updated.timedOut || updated.exitCode !== 0) return "failed";
+    if (updated.timedOut || updated.exitCode !== 0) return { outcome: "failed", reason: failureReason(updated), ...found };
     installed = await install();
   }
-  return !installed.timedOut && installed.exitCode === 0 ? "installed" : "failed";
+  return !installed.timedOut && installed.exitCode === 0 ? { outcome: "installed", ...found } : { outcome: "failed", reason: failureReason(installed), ...found };
 }
 
 /**

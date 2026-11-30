@@ -4,7 +4,8 @@
  * unloads it first; Linux writes and enables a systemd user unit only when `systemctl --user` answers, and says
  * unavailable otherwise with nothing left behind; Windows has none. On macOS a rewrite keeps the EnvironmentVariables
  * a person added, read by plutil (scripted here everywhere, the real one on macOS on temp files), and when plutil cannot
- * read them the file is the fresh-install one.
+ * read them the file is the fresh-install one. The macOS item runs the Inbox Interactive (an app's priority), and an
+ * older Background file is rewritten so.
  */
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -95,7 +96,7 @@ const freshPlist = (dataDir: string) => {
     `    <key>PLANNOTATOR_DATA_DIR</key><string>${dataDir}</string>`,
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
-    "  <key>ProcessType</key><string>Background</string>",
+    "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key><string>${log}</string>`,
     `  <key>StandardErrorPath</key><string>${log}</string>`,
     "</dict>",
@@ -320,6 +321,35 @@ onMac("macOS: a missing or unreadable existing plist gives the fresh-install fil
   }
 });
 
+test("macOS: the Inbox runs with an app's priority, never launchd's background or low-priority disk class (#4257)", async () => {
+  const w = world();
+  const item = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: w.run });
+  await item.add();
+  const plist = readFileSync(item.path!, "utf8");
+  expect(plist).toContain("<key>ProcessType</key><string>Interactive</string>");
+  expect(plist).not.toContain("Background");
+  expect(plist).not.toContain("LowPriority");
+  expect(plist).not.toContain("<key>Nice</key>");
+});
+
+test("macOS: a login item an older Plannotator wrote with ProcessType Background is rewritten Interactive, keeping the person's env", async () => {
+  const w = world();
+  const run: LoginRunner = async () => ({ code: 0, stdout: JSON.stringify({ PATH: "/opt/homebrew/bin:/usr/bin" }) });
+  const item = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run });
+  // The file as 0.29.x wrote it, with an env entry the person added.
+  putExisting(item, freshPlist(w.dataDir).replace("<string>Interactive</string>", "<string>Background</string>").replace("<key>PLANNOTATOR_DATA_DIR</key>", "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key>"));
+  expect(readFileSync(item.path!, "utf8")).toContain("<string>Background</string>");
+  expect(await item.add()).toBe("added");
+  const plist = readFileSync(item.path!, "utf8");
+  expect(plist).toContain("<key>ProcessType</key><string>Interactive</string>");
+  expect(plist).not.toContain("Background");
+  expect(plist).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>");
+  if (process.platform === "darwin") {
+    execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
+    expect(execFileSync("/usr/bin/plutil", ["-extract", "ProcessType", "raw", "-o", "-", item.path!], { encoding: "utf8" }).trim()).toBe("Interactive");
+  }
+});
+
 test("Linux: a user unit only where systemctl --user answers", async () => {
   const none = world({ "systemctl --user show-environment": 1 });
   const missing = inboxLoginItem({ platform: "linux", home: none.home, argv: ["plannotator"], dataDir: none.dataDir, run: none.run });
@@ -332,6 +362,8 @@ test("Linux: a user unit only where systemctl --user answers", async () => {
   const unit = readFileSync(item.path!, "utf8");
   expect(unit).toContain('ExecStart="/usr/local/bin/plannotator" "inbox" "--no-open"');
   expect(unit).toContain('Environment="PLANNOTATOR_DATA_DIR=/srv/100%%/data"');
+  // systemd's default scheduling, as for any app the person runs: nothing lowers the Inbox's CPU or disk priority.
+  expect(unit).not.toMatch(/Nice=|CPUSchedulingPolicy=|IOSchedulingClass=|IOSchedulingPriority=|CPUWeight=|IOWeight=/);
   expect(w.ran).toEqual(["systemctl --user show-environment", "systemctl --user enable plannotator-inbox.service"]);
   await item.remove();
   expect(w.ran.at(-1)).toBe("systemctl --user disable plannotator-inbox.service");

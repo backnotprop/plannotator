@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
@@ -229,7 +230,7 @@ describe.skipIf(!hasDom)('two equal actions', () => {
       expect(button.closest('form')).toBeNull();
     }
     expect(d.querySelectorAll('button')).toHaveLength(2);
-    expect(document.activeElement).toBe(d);
+    expectFocusOn(d, 'the routines dialog');
     act(() => void d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     await wait(30);
     expect(dialog()).not.toBeNull();
@@ -244,12 +245,12 @@ describe.skipIf(!hasDom)('two equal actions', () => {
     const on = d.querySelector<HTMLButtonElement>('[data-routines-intro-on]')!;
     const tab = (shiftKey = false) => act(() => void (document.activeElement ?? d).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })));
     tab();
-    expect(document.activeElement).toBe(no);
+    expectFocusOn(no, 'No thanks');
     act(() => on.focus());
     tab();
-    expect(document.activeElement).toBe(no);
+    expectFocusOn(no, 'No thanks');
     tab(true);
-    expect(document.activeElement).toBe(on);
+    expectFocusOn(on, 'Turn on');
   });
 });
 

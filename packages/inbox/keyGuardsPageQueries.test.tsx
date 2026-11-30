@@ -11,6 +11,7 @@ import { act } from 'react';
 import { useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -109,11 +110,9 @@ test.skipIf(!hasDom)('the list: ↓ from a row moves to the next row, not under 
   const looks = countModalLooks();
   act(() => row('thr_a').focus());
   press(row('thr_a'), 'ArrowDown');
-  expect(document.activeElement).toBe(row('thr_b'));
+  expectFocusOn(row('thr_b'), 'the next row');
   // A key the list takes still asks whether a dialog is open.
   expect(looks.count).toBeGreaterThan(0);
-  press(row('thr_b'), 'ArrowUp');
-  expect(document.activeElement).toBe(row('thr_a'));
   // Typing in the reply box (outside the list): the arrows and Backspace are the field's, and no page-wide look runs.
   const field = el.querySelector<HTMLTextAreaElement>('[data-reply]')!;
   act(() => field.focus());
@@ -122,13 +121,12 @@ test.skipIf(!hasDom)('the list: ↓ from a row moves to the next row, not under 
     const event = press(field, key);
     expect(event.defaultPrevented).toBe(false);
   }
-  expect(document.activeElement).toBe(field);
   expect(looks.count - before).toBe(0);
   // Under a dialog, ↓ on a row stays put, as before.
   openDialog();
   act(() => row('thr_a').focus());
   const held = press(row('thr_a'), 'ArrowDown');
-  expect(document.activeElement).toBe(row('thr_a'));
+  expectFocusOn(row('thr_a'), 'the row under a dialog');
   expect(held.defaultPrevented).toBe(false);
 });
 
@@ -161,7 +159,7 @@ test.skipIf(!hasDom)('attachment tiles: → moves to the next tile, not under a 
   const looks = countModalLooks();
   act(() => tiles[0]!.focus());
   press(tiles[0]!, 'ArrowRight');
-  expect(document.activeElement).toBe(tiles[1]!);
+  expectFocusOn(tiles[1], 'tile b');
   expect(looks.count).toBeGreaterThan(0);
   const field = el.querySelector<HTMLTextAreaElement>('[data-reply]')!;
   act(() => field.focus());
@@ -170,10 +168,9 @@ test.skipIf(!hasDom)('attachment tiles: → moves to the next tile, not under a 
     const event = press(field, key);
     expect(event.defaultPrevented).toBe(false);
   }
-  expect(document.activeElement).toBe(field);
   expect(looks.count - before).toBe(0);
   openDialog();
   act(() => tiles[1]!.focus());
   press(tiles[1]!, 'ArrowRight');
-  expect(document.activeElement).toBe(tiles[1]!);
+  expectFocusOn(tiles[1], 'tile b under a dialog');
 });

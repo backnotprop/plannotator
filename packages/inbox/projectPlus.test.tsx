@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import type { MachineView, ProjectFolder } from './api';
 import { lastLaunchAgent, newSessionTip, projectCanStart, projectPlusOn } from './compose/model';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ProjectRow } = (hasDom ? await import('./components/ProjectRow') : {}) as typeof import('./components/ProjectRow');
@@ -162,7 +163,7 @@ test.skipIf(!hasDom)('F3: pressed, New message names a new session of the last a
   open({ projectId: 'prj_bill', machine: null, agent: 'pi' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project in To');
   expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expectFocusOn(inDialog('textarea'), 'the message box');
 });
 
 test.skipIf(!hasDom)("F5: a project on an asleep machine opens on that machine, the agent that machine has, and Send waits for it", async () => {
