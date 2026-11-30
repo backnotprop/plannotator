@@ -15,34 +15,39 @@
  * ended, a start row closes the list: New message's "+ [mark] New Claude Code
  * session in ledger" (thread/replyStart.ts); it takes the reply alone.
  *
- * The rules are replyRecipients.ts; ThreadPane owns the choice and Send. The
- * rows are named as a phone's sheet names them (thread/recipientNames.ts).
+ * The rules are recipientRules.ts; the host owns the choice and Send (in the
+ * Inbox, ThreadPane). The rows are named as a phone's sheet names them
+ * (recipientNames.ts). Agent marks are the host's (RecipientMark.tsx); every
+ * word is `words` (words.ts).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
-import { HostMark, Icon } from '../icons';
-import { canAddRecipient, type RecipientRow } from '../replyRecipients';
-import type { SessionLabels } from '../sessionLabels';
-import { namesList } from '../tags';
-import { skillMenuHost } from './ComposerFieldBase';
-import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
-import { leadMaxWidth } from './FieldLead';
-import { skillListRoom } from '../caretMenu';
-import { recipientNames } from '../thread/recipientNames';
-import { TagStack } from './TagPicker';
-import { isTextCut, Tip } from './Tip';
-import { markRecipientList } from '../pageMarks';
+import { Icon } from '../../icons';
+import type { RecipientRow, SessionLabels } from '../types';
+import { namesList } from './agentNames';
+import { skillMenuHost } from '../../field/ComposerFieldBase';
+import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
+import { leadMaxWidth } from '../../field/FieldLead';
+import { skillListRoom } from '../../field/caretMenu';
+import { recipientNames } from './recipientNames';
+import { canAddRecipient } from './recipientRules';
+import { useRecipientMark } from './RecipientMark';
+import { TagStack } from './TagStack';
+import { isTextCut, Tip } from '../../Tip';
+import { markRecipientList } from './recipientListMark';
+import { recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
 const NO_LABELS: SessionLabels = {};
 const NO_FOLDER = () => '';
 
-function Face({ tile, full, short, ended }: { tile: ReactNode; full: string; short: string; ended: boolean }) {
+/** What the chip and the pill draw; `plain`: the words alone, with no chevron (nothing else to pick). */
+function Face({ tile, full, short, ended, words, plain = false }: { tile: ReactNode; full: string; short: string; ended: boolean; words: RecipientWords; plain?: boolean }) {
   return (
     <>
-      <span className="ib-rto-l">to</span>
+      <span className="ib-rto-l">{words.recipientTo}</span>
       {tile}
       <span className="ib-rto-n">
         <span className="ib-rto-full" dir="auto">
@@ -52,27 +57,33 @@ function Face({ tile, full, short, ended }: { tile: ReactNode; full: string; sho
           {short}
         </span>
       </span>
-      {ended && <span className="ib-rto-q">ended</span>}
-      <svg className="ib-rto-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      {ended && <span className="ib-rto-q">{words.recipientState.ended}</span>}
+      {!plain && (
+        <svg className="ib-rto-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
     </>
   );
 }
 
-const QUIET: Record<RecipientRow['state'], string | null> = { live: null, ended: 'ended', reader: 'Not woken', old: 'Update' };
+/** A row's state word, or null while it is live. */
+const quietOf = (state: RecipientRow['state'], words: RecipientWords): string | null => (state === 'live' ? null : words.recipientState[state]);
 
 /** A start row's lead: New message's "+" and the agent's mark. */
-const StartTile = ({ host }: { host: string | null }) => (
-  <>
-    <span className="ib-cp-plus" aria-hidden="true">
-      <Icon name="plus" size={12} />
-    </span>
-    <span className="ib-atile">
-      <HostMark host={host} />
-    </span>
-  </>
-);
+const StartTile = ({ host }: { host: string | null }) => {
+  const Mark = useRecipientMark();
+  return (
+    <>
+      <span className="ib-cp-plus" aria-hidden="true">
+        <Icon name="plus" size={12} />
+      </span>
+      <span className="ib-atile">
+        <Mark host={host} />
+      </span>
+    </>
+  );
+};
 
 /** The list's own gap from the pill (inbox.css sets the same 6 px for `.ib-rpick`'s `bottom`). */
 const RPICK_GAP = 6;
@@ -144,7 +155,7 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
 }
 
 /** What the pill and the chip show and say for the chosen recipients, named as the list names them. */
-function recipientFace(rows: readonly RecipientRow[], chosen: readonly RecipientRow[], labels: SessionLabels, folderOf: (session: string) => string) {
+function recipientFace(rows: readonly RecipientRow[], chosen: readonly RecipientRow[], labels: SessionLabels, folderOf: (session: string) => string, w: RecipientWords, Mark: ReturnType<typeof useRecipientMark>) {
   const one = chosen.length === 1 ? chosen[0]! : null;
   const named = recipientNames(rows, labels, folderOf);
   const nameOf = (row: RecipientRow) => named.get(row.session)?.name ?? row.label;
@@ -153,18 +164,18 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
     const name = nameOf(row);
     return graphemesOf(name).length <= PILL_TITLE_MAX ? name : row.label;
   };
-  const names = namesList(chosen.map(nameOf));
+  const names = namesList(chosen.map(nameOf), w);
   const ended = one?.state === 'ended';
   const tile = one?.start ? (
     <StartTile host={one.host} />
   ) : one ? (
     <span className="ib-atile">
-      <HostMark host={one.host} agent={one.session} />
+      <Mark host={one.host} agent={one.session} />
     </span>
   ) : (
     <TagStack participants={chosen} />
   );
-  const words = one ? pillOf(one) : `${chosen.length} agents`;
+  const words = one ? pillOf(one) : w.recipientCount(chosen.length);
   /** The face leaves something out (several names, a title too long, the fallback name): the hover says it whole. */
   const partial = chosen.length > 1 || (one !== null && words !== nameOf(one));
   return { one, named, nameOf, pillOf, names, ended, tile, words, partial };
@@ -184,7 +195,7 @@ export function saysWords(name: string, words: string): boolean {
  * pane). The one source for what it shows and what its name says.
  */
 const NARROW_FIELD = 480;
-function useNarrowField(chipRef: RefObject<HTMLButtonElement | null>): boolean {
+function useNarrowField(chipRef: RefObject<HTMLElement | null>): boolean {
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
     const field = chipRef.current?.closest<HTMLElement>('.ib-cfield');
@@ -246,7 +257,7 @@ function textWidth(el: Element): number {
  * first commit, `tight` starting false), and it decides once per shown name, widest and font size, so a decision can
  * never undo itself in a loop of commits.
  */
-function useTightChip(chipRef: RefObject<HTMLButtonElement | null>): boolean {
+function useTightChip(chipRef: RefObject<HTMLElement | null>): boolean {
   const [tight, setTight] = useState(false);
   const tightNow = useRef(false);
   /** The word and its gap, as last drawn, and at which font size. */
@@ -306,6 +317,10 @@ function useTightChip(chipRef: RefObject<HTMLButtonElement | null>): boolean {
  * [tile] Pi ⌄", the same words and names as the pill. A long name gives way with "…" (inbox.css caps the chip), and
  * then, as when it shows a fallback name, the short name or "2 agents", the hover says who in full. Its accessible
  * name is the pill's, led by the words it shows when those differ ("To Pi · Copy pass on the order summary").
+ *
+ * `plain` (the one row there is, with nothing else to pick): the same words and mark, with no chevron, as words and
+ * not a button: no list, no press, not in the tab order. The Inbox never draws it: its threads with one agent have
+ * no chip at all.
  */
 function RecipientChip({
   rows,
@@ -317,6 +332,8 @@ function RecipientChip({
   noun = 'reply',
   buttonRef,
   attrs,
+  words: w,
+  plain = false,
 }: {
   rows: readonly RecipientRow[];
   chosen: readonly RecipientRow[];
@@ -328,17 +345,41 @@ function RecipientChip({
   buttonRef?: RefObject<HTMLButtonElement | null>;
   /** `aria-*` and `data-*` attributes of the host (the list it controls). */
   attrs?: Record<string, string | undefined>;
+  words: RecipientWords;
+  plain?: boolean;
 }) {
-  const { one, names, ended, tile, words, partial } = recipientFace(rows, chosen, labels, folderOf);
-  const ownRef = useRef<HTMLButtonElement | null>(null);
+  const Mark = useRecipientMark();
+  const { one, names, ended, tile, words, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
+  const ownRef = useRef<HTMLElement | null>(null);
   const narrow = useNarrowField(ownRef);
   const tight = useTightChip(ownRef);
   // The name starts with the words the chip shows (a narrow field's short name, a fallback name), then who that is,
   // when those words are not already in it: "To Pi · Copy pass on the order summary".
   const shown = one ? (narrow ? one.short : words) : null;
   const spoken = shown && !saysWords(names, shown) ? `${shown} · ${names}` : names;
+  const when = (trigger: Element) => !open && (partial || (narrow && one !== null && one.short !== names) || isTextCut(trigger.querySelector('.ib-rto-n')));
+  if (plain) {
+    return (
+      <Tip content={names} when={when}>
+        <span
+          ref={(node) => {
+            ownRef.current = node;
+          }}
+          className="ib-rto-chip"
+          data-recipient-chip=""
+          data-recipient-plain=""
+          data-recipient-chosen={chosen.map((r) => r.session).join(' ')}
+          data-ended={ended ? '' : undefined}
+          data-narrow={narrow ? '' : undefined}
+          data-tight={tight ? '' : undefined}
+        >
+          <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} plain />
+        </span>
+      </Tip>
+    );
+  }
   return (
-    <Tip content={names} when={(trigger) => !open && (partial || (narrow && one !== null && one.short !== names) || isTextCut(trigger.querySelector('.ib-rto-n')))}>
+    <Tip content={names} when={when}>
       <button
         ref={(node) => {
           ownRef.current = node;
@@ -352,14 +393,14 @@ function RecipientChip({
         data-ended={ended ? '' : undefined}
         data-narrow={narrow ? '' : undefined}
         data-tight={tight ? '' : undefined}
-        aria-label={`To ${spoken}${ended ? ', ended' : ''}. Change who gets this ${noun}`}
+        aria-label={w.recipientChange(spoken, ended, noun)}
         aria-expanded={open}
         // The press must not take focus from the words.
         onMouseDown={(event) => event.preventDefault()}
         onClick={onClick}
         {...attrs}
       >
-        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} />
+        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} />
       </button>
     </Tip>
   );
@@ -379,6 +420,8 @@ export function ReplyRecipient({
   noun = 'reply',
   chip = false,
   max,
+  plain = false,
+  words,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -403,17 +446,26 @@ export function ReplyRecipient({
   chip?: boolean;
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
+  /** With `chip`: nothing else can be picked (one row, chosen), so the chip is words, with no chevron and no list. */
+  plain?: boolean;
+  /** The words it says (words.ts). Absent: the Inbox's. */
+  words?: Partial<RecipientWords>;
 }) {
+  const w = recipientWords(words);
+  const Mark = useRecipientMark();
+  const asWords = chip && plain;
+  /** The list shows: never under a chip that is only words. */
+  const listOpen = open && !asWords;
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
-  const spot = useListSpot(pillRef, open, rows.some((row) => row.start), chip);
+  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip);
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
-  const { one, named, nameOf, pillOf, names, ended, tile, words, partial } = recipientFace(rows, chosen, labels, folderOf);
+  const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
 
   // A press outside the pill and its list closes the list; so does Escape, before anything else hears it.
   useEffect(() => {
-    if (!open) return;
+    if (!listOpen) return;
     const press = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (!target?.closest?.('[data-recipient-list], [data-recipient]')) onOpen(false);
@@ -430,7 +482,7 @@ export function ReplyRecipient({
       document.removeEventListener('pointerdown', press);
       window.removeEventListener('keydown', key, true);
     };
-  }, [open, onOpen]);
+  }, [listOpen, onOpen]);
 
   const button = (
     <button
@@ -439,42 +491,42 @@ export function ReplyRecipient({
       className="ib-rto"
       data-recipient=""
       data-ended={ended ? '' : undefined}
-      aria-label={`To ${names}${ended ? ', ended' : ''}. Change who gets this ${noun}`}
+      aria-label={w.recipientChange(names, ended, noun)}
       aria-expanded={open}
       aria-controls={open ? listId : undefined}
       // The press must not take focus from the reply field.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onOpen(!open)}
     >
-      <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} />
+      <Face tile={tile} full={faceWords} short={one ? one.short : faceWords} ended={ended} words={w} />
     </button>
   );
 
-  const list = open ? (
-    <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={`Who gets this ${noun}`} onMouseDown={(event) => event.preventDefault()} style={spot}>
+  const list = listOpen ? (
+    <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} style={spot}>
       {rows.map((row) => {
         const on = chosenIds.includes(row.session);
         const { title, agent } = named.get(row.session)!;
-        const quiet = QUIET[row.state];
+        const quiet = quietOf(row.state, w);
         if (row.start || !onToggle) {
           // Picked like a name; its circle only shows the choice (a new session is never a second recipient).
           return (
             <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-start={row.host ?? ''} data-on={on ? '' : undefined}>
               {row.start ? (
-                <button type="button" className="ib-rpick-name" aria-label={`${row.label} in ${row.start.project}`} onClick={() => onOnly(row)}>
+                <button type="button" className="ib-rpick-name" aria-label={w.startLabel(row.label, row.start.project)} onClick={() => onOnly(row)}>
                   <StartTile host={row.host} />
                   <span className="ib-rpick-l" dir="auto">
                     {row.label}
                   </span>
                   <span className="ib-cp-stin" dir="auto">
-                    in {row.start.project}
+                    {w.startIn(row.start.project)}
                   </span>
-                  {row.start.asleep && <span className="ib-rpick-q">starts when it's back</span>}
+                  {row.start.asleep && <span className="ib-rpick-q">{w.startAsleep}</span>}
                 </button>
               ) : (
                 <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
                   <span className="ib-atile">
-                    <HostMark host={row.host} agent={row.session} />
+                    <Mark host={row.host} agent={row.session} />
                   </span>
                   <span className="ib-rpick-ol">
                     <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
@@ -499,7 +551,7 @@ export function ReplyRecipient({
           <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined}>
             <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
               <span className="ib-atile">
-                <HostMark host={row.host} agent={row.session} />
+                <Mark host={row.host} agent={row.session} />
               </span>
               <span className="ib-rpick-ol">
                 <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
@@ -514,15 +566,15 @@ export function ReplyRecipient({
             {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
                 circle, which never moves; one press, no dialog. */}
             {row.removable && onRemove && (
-              <button type="button" className="ib-rpick-rm" data-recipient-remove={row.session} aria-label={`Remove ${nameOf(row)} from this thread`} onClick={() => onRemove(row)}>
-                Remove
+              <button type="button" className="ib-rpick-rm" data-recipient-remove={row.session} aria-label={w.recipientRemove(nameOf(row))} onClick={() => onRemove(row)}>
+                {w.remove}
               </button>
             )}
             <button
               type="button"
               role="checkbox"
               aria-checked={on}
-              aria-label={`Also send to ${nameOf(row)}`}
+              aria-label={w.recipientAlso(nameOf(row))}
               className="ib-rpick-tick"
               data-recipient-tick={row.session}
               disabled={!canAddRecipient(row, chosenIds, rows, max)}
@@ -537,7 +589,7 @@ export function ReplyRecipient({
       })}
       {onTagAnother && (
         <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
-          Tag another agent
+          {w.recipientTagAnother}
         </button>
       )}
     </div>
@@ -545,10 +597,11 @@ export function ReplyRecipient({
 
   // The list portals out of the reply box's own boxes (see useListSpot): nothing renders in place.
   const portal = list && host && spot ? createPortal(list, host) : null;
+  if (asWords) return <RecipientChip rows={rows} chosen={chosen} open={false} onClick={() => {}} labels={labels} folderOf={folderOf} noun={noun} words={w} plain />;
   if (chip) {
     return (
       <>
-        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} />
+        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
         {portal}
       </>
     );
@@ -559,7 +612,7 @@ export function ReplyRecipient({
     <span className="ib-rto-slot">
       {rows.map((row) => (
         <span key={row.session} className="ib-rto ib-rto-ghost" aria-hidden="true">
-          <Face tile={<span className="ib-atile" />} full={pillOf(row)} short={row.short} ended={row.state === 'ended'} />
+          <Face tile={<span className="ib-atile" />} full={pillOf(row)} short={row.short} ended={row.state === 'ended'} words={w} />
         </span>
       ))}
       {pill}

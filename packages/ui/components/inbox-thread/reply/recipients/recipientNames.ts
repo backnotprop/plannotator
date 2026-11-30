@@ -1,8 +1,8 @@
 /**
  * How "Who gets this reply" names each agent, on a computer's list and a phone's sheet alike, by the `thread` context
- * of the one name ladder (agents/model.ts `agentRowName`): its session's own name (sessionLabels.ts: a name the person
- * gave, else the name given in the agent, else its host's title) with "<agent> · <folder>" under it; else its agent's
- * name (the fallback name, numbered: replyRecipients.ts) with the folder under it. Never the name of the thread it got
+ * of the one name ladder (the Inbox's agents/model.ts `agentRowName`): its session's own name (the host's labels: in
+ * the Inbox a name the person gave, else the name given in the agent, else its host's title) with "<agent> · <folder>"
+ * under it; else its agent's name (the fallback name, numbered: the Inbox's replyRecipients.ts) with the folder under it. Never the name of the thread it got
  * first: inside a thread that would only repeat the title the person is reading. An agent that is not live says its
  * state where the folder goes.
  *
@@ -10,9 +10,9 @@
  * `@` list does ("Review (Claude Code 2)"): two sessions of one agent stay told apart. The fallback is the row's
  * `fallback` (named as if no session were renamed), so two sessions renamed alike never read "Reviewer (Reviewer)".
  */
-import type { RecipientRow } from '../replyRecipients';
-import { labelOf, type SessionLabels } from '../sessionLabels';
-import { agentName } from '../tags';
+import type { RecipientRow, SessionLabels } from '../types';
+import { agentName } from './agentNames';
+import { labelOf } from './sessionLabel';
 
 export const RECIPIENT_QUIET: Record<RecipientRow['state'], string | null> = { live: null, ended: 'ended', reader: 'Not woken', old: 'Update' };
 

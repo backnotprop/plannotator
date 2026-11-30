@@ -77,6 +77,13 @@ export { inboxSkillFilter } from '../field/skillFilter';
 
 // The shell.
 
-// Who gets the reply (./recipients/).
+// Who gets the reply (./recipients/). Its `.tsx` files (ReplyBoxRecipients, ReplyRecipientControl, ReplyRecipient,
+// TagStack, RecipientMark) resolve by their own paths.
+export { agentName, namesList, type NamesJoiners } from './recipients/agentNames';
+export { markRecipientList } from './recipients/recipientListMark';
+export { RECIPIENT_QUIET, recipientNames, type RecipientName } from './recipients/recipientNames';
+export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from './recipients/recipientRules';
+export { labelOf, shortLabel } from './recipients/sessionLabel';
+export { RECIPIENT_WORDS, recipientWords, type RecipientListWords, type RecipientWords } from './recipients/words';
 
 // The controller and its engines.
