@@ -2,9 +2,10 @@
  * The agents' read-only search (approval "inbox-agent-search", 2026-10-19):
  * the person's ⌘K index (packages/shared/inbox/search.ts), over messages, in
  * the caller's project unless it asks for every project. It answers compact
- * rows (thread id, message id, author, time, snippet) and writes nothing: no
- * recent-searches entry, no read mark, no new storage (the index is the
- * window's own, in memory). Why it exists: an agent hunting a reply it may
+ * rows (thread id, message id, author, time, snippet) and writes almost nothing:
+ * no recent-searches entry, no new storage (the index is the window's own, in
+ * memory); only a person's message it returns is marked read by an agent, as a
+ * thread read marks it (`personRowsOf`). Why it exists: an agent hunting a reply it may
  * have missed read eight whole threads (~400 KB) where one search settles it.
  */
 
@@ -54,6 +55,15 @@ export function rowOf(row: InboxSearchMessageRow, withProject: boolean): InboxAg
     ...(row.question ? { question: row.question.key } : {}),
     ...(withProject ? { project: row.project.name } : {}),
   };
+}
+
+/**
+ * The person's messages among the rows an agent's search returns. Their words reached that agent, so the search marks
+ * them read by an agent (`recordAgentRead`), as a thread read does: Take back is no longer offered on them, and its
+ * "never got it" stays true. Only rows returned, never a match past the limit; the person's own search marks nothing.
+ */
+export function personRowsOf(rows: readonly InboxSearchMessageRow[]): string[] {
+  return rows.filter((row) => row.author.kind === "me").map((row) => row.id);
 }
 
 export function searchRowText(row: InboxAgentSearchRow): string {
@@ -110,6 +120,8 @@ export function registerInboxSearchTool(server: McpServer, context: InboxMcpCont
         let total = 0;
         // This computer's rows in the order it always gave them (project by project), and each with its rank.
         const ranked: { row: InboxAgentSearchRow; score: number }[] = [];
+        // This computer's messages by the person among them (`personRowsOf`).
+        const mine = new Set<string>();
         if (projectIds === null || projectIds.length > 0) {
           if (!index.ready()) {
             await Promise.race([index.ensureBuilt(), new Promise((resolve) => setTimeout(resolve, INBOX_AGENT_SEARCH_BUILD_WAIT_MS))]);
@@ -117,12 +129,13 @@ export function registerInboxSearchTool(server: McpServer, context: InboxMcpCont
           }
           // The caller's project (and the one an older Inbox kept for its worktree, threadReadScope), or every project.
           for (const project of projectIds ?? [null]) {
-            const answer = index.search({ q, project, group: "messages", offset: 0, limit, scores: true }, "agent");
+            const answer = index.search({ q, project, group: "messages", offset: 0, limit, scores: true });
             total += answer.totals?.messages ?? 0;
             const scores = answer.scores?.messages ?? [];
             (answer.groups?.messages ?? []).forEach((row, i) => {
               if (row.type === "message") ranked.push({ row: rowOf(row, projectIds === null), score: scores[i] ?? 0 });
             });
+            for (const id of personRowsOf((answer.groups?.messages ?? []).filter((row) => row.type === "message"))) mine.add(id);
           }
         }
         const away = await far;
@@ -135,6 +148,8 @@ export function registerInboxSearchTool(server: McpServer, context: InboxMcpCont
           ranked.sort((a, b) => b.score - a.score);
         }
         const results = ranked.slice(0, limit).map(({ row }) => row);
+        // The person's messages this answer returns are read by an agent (no session is named here, as a far read).
+        context.store.recordAgentRead(results.filter((row) => !row.machine && mine.has(row.message_id)).map((row) => row.message_id), null);
         const lines = away?.lines.length ? `\n${away.lines.join("\n")}` : "";
         const head =
           results.length === 0

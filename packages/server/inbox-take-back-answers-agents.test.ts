@@ -20,6 +20,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { localRouteFetch } from "../../apps/hook/server/inbox-route-fetch";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { inboxAgentReads, inboxDecisionExportRoute, threadDecisionExport } from "./inbox-decision-export";
+import { agentSearchDoorAnswer } from "./inbox-far-find";
 import { agentReadDoorAnswer } from "./inbox-far-read";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 
@@ -123,42 +124,72 @@ describe("a read that shows a sent answer ends its reply's take-back", () => {
   });
 });
 
-describe("an agent's search never finds a reply that can still be taken back", () => {
-  const searchOf = async (setup: ReturnType<typeof answered>, query: string) => {
+describe("an agent's search returns the person's replies, and each it returns is then the agent's", () => {
+  /** An agent's search through the tool: the message ids it returned. */
+  const agentSearch = async (setup: ReturnType<typeof answered>, query: string, limit?: number) => {
     const index = new InboxSearchIndex(setup.store);
     try {
       await index.ensureBuilt();
       setup.context.searchIndex = index;
-      const found = await setup.tools().search!.handler({ query, all_projects: true }, {});
-      const agent = (found.structuredContent!.results as { message_id: string; snippet: string }[]).map((r) => ({ id: r.message_id, snippet: r.snippet }));
-      const person = (index.search({ q: query, group: "messages" }).groups?.messages ?? []).map((r) => r.id);
-      return { agent, person };
+      const found = await setup.tools().search!.handler({ query, all_projects: true, ...(limit ? { limit } : {}) }, {});
+      return (found.structuredContent!.results as { message_id: string }[]).map((r) => r.message_id);
+    } finally {
+      index.dispose();
+    }
+  };
+  /** The person's own search (the window's ⌘K index). */
+  const personSearch = async (setup: ReturnType<typeof answered>, query: string) => {
+    const index = new InboxSearchIndex(setup.store);
+    try {
+      await index.ensureBuilt();
+      return (index.search({ q: query, group: "messages" }).groups?.messages ?? []).map((r) => r.id);
     } finally {
       index.dispose();
     }
   };
 
-  test("held: the person's search finds it, an agent's does not; once delivered, an agent's search finds it", async () => {
+  test("a reply no agent ever got: the person's search finds it and marks nothing; an agent's finds it, and Take back is then refused", async () => {
     const held = answered({ body: "The ledger export is ready." });
-    const before = await searchOf(held, "Friday");
-    expect(before.person).toEqual([held.reply.id]);
-    expect(before.agent).toEqual([]);
-    held.store.recordDelivery(held.reply.id, { host: "claude-code", session: "ses_a" });
-    expect((await searchOf(held, "Friday")).agent.map((r) => r.id)).toEqual([held.reply.id]);
+    expect(await personSearch(held, "Friday")).toEqual([held.reply.id]);
+    expect(held.store.takeBackable(held.reply.id)).toBe(true);
+    expect(held.store.message(held.reply.id)?.read_by_agent).toBeUndefined();
+
+    expect(await agentSearch(held, "Friday")).toEqual([held.reply.id]);
+    expect(held.store.message(held.reply.id)?.read_by_agent?.session).toBeNull();
+    expect(takeBackRefusal(held.store, held.reply.id)).toBe("agent_has_it");
   });
 
-  test("an action items' report is never in a reply's words: no mark or note is found or shown, by anyone", async () => {
+  test("a match past the limit is not returned and not marked", async () => {
+    const setup = answered({ body: "The ledger export is ready." });
+    const more = [1, 2, 3].map((n) => setup.store.sendReply(setup.asked.id, { idempotency_key: `more${n}`, words: `Friday works, take ${n}.` }).reply.id);
+    const returned = await agentSearch(setup, "Friday", 1);
+    expect(returned).toHaveLength(1);
+    for (const id of [setup.reply.id, ...more]) expect(setup.store.takeBackable(id)).toBe(!returned.includes(id));
+  });
+
+  test("an action items' report and its note: the person finds it; an agent that finds it has it", async () => {
     const asked = answered({ body: `${QUESTION}\n\n:::action\nApprove the deploy on Vercel\n:::` });
     const item = asked.store.questionsOf(asked.asked.id).find((q) => q.kind === "action")!;
     asked.store.markAction(asked.asked.id, item.key, { outcome: "done", note: "Promoted the zephyr build." });
     const [report] = asked.store.settleActions(0);
-    asked.store.recordDelivery(report!.id, { host: "claude-code", session: "ses_a" });
-    expect(report!.body).toContain("zephyr");
-    const found = await searchOf(asked, "zephyr");
-    expect(found).toEqual({ agent: [], person: [] });
-    // The person's own words in the reply before it are found as ever (delivered, so an agent's search too).
-    asked.store.recordDelivery(asked.reply.id, { host: "claude-code", session: "ses_a" });
-    expect((await searchOf(asked, "Friday")).agent.map((r) => r.id)).toEqual([asked.reply.id]);
+    expect(await personSearch(asked, "zephyr")).toEqual([report!.id]);
+    expect(asked.store.takeBackable(report!.id)).toBe(true);
+    expect(await agentSearch(asked, "zephyr")).toEqual([report!.id]);
+    expect(takeBackRefusal(asked.store, report!.id)).toBe("agent_has_it");
+  });
+
+  test("a linked computer's search marks the person's replies it returns there (no session)", async () => {
+    const held = answered({ body: "The ledger export is ready." });
+    const index = new InboxSearchIndex(held.store);
+    try {
+      await index.ensureBuilt();
+      const res = await agentSearchDoorAnswer({ store: held.store, searchIndex: index }, new URL("http://door.local/api/inbox/device/agent-search?q=Friday&all=1"));
+      expect(((await res.json()) as { results: { message_id: string }[] }).results.map((r) => r.message_id)).toEqual([held.reply.id]);
+    } finally {
+      index.dispose();
+    }
+    expect(held.store.message(held.reply.id)?.read_by_agent?.session).toBeNull();
+    expect(held.store.takeBackable(held.reply.id)).toBe(false);
   });
 });
 
