@@ -9,6 +9,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_WORDS, farAnswerCleaned, farThreadReadText, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
 import { ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import type { FarFilePiece } from "./inbox-machine-agent-piece";
+import type { InboxSendUpload } from "./inbox-cloud-pictures";
 
 export interface InboxFarReadMcpContext {
   store: InboxStore;
@@ -31,7 +32,8 @@ export interface InboxFarReadMcpContext {
    * send_message's answer in a thread on another computer that tagged this session there (inbox-mcp-far-reply.ts).
    * Null: not such a thread (the send goes on as before). Absent: no machines here.
    */
-  farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
+  /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. */
+  farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[]) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
   /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */
   farAuthor?: { id: string; name: string | null };
 }

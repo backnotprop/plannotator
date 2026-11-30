@@ -19,7 +19,8 @@ import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { openItemsLabel } from "@plannotator/core/inbox-open-questions";
 import { inboxQuestionKeysWithRecommendedMarker, inboxQuestionsToCheck, parseInboxQuestionBlocks, type InboxQuestionToCheck, type PrototypeAppTarget } from "@plannotator/core/inbox-questions";
-import { checkSendPrototypes } from "./inbox-prototypes";
+import { checkSendPrototypes, contentOnlyPrototypeApps } from "./inbox-prototypes";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
@@ -947,10 +948,13 @@ export async function sendAgentMessage(
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
   // probed, before anything is written. A replay of a message already sent probes nothing: an app stopped since the
   // first send must not make a retry read as "not sent".
+  // A cloud agent's words (the door's call, or its message carried here from a linked computer): nothing in them is
+  // read or asked for on this computer (inbox-no-local-reads.ts).
+  const cloud = !!context.noLocalReads || isInboxCloudAuthor({ kind: "agent", host: input.agent_host, session: input.agent_session });
   const prototypes = await checkSendPrototypes(input.body, {
     attachments: attachments ?? [],
     bases: [here && isAbsolute(here) ? here : project.root, basePath ?? "", project.root],
-    checkApps: context.checkPrototypeApps,
+    checkApps: cloud ? contentOnlyPrototypeApps(input.body, context.checkPrototypeApps) : context.checkPrototypeApps,
     probing: !(input.idempotency_key && store.agentMessageByKey(project.id, input.idempotency_key)),
   });
   // The images the body shows, copied now under the message-image route's rules (inline-images.ts):
@@ -959,7 +963,7 @@ export async function sendAgentMessage(
   // Pictures sent as bytes go first, so each is taken now: their bytes are not on disk for a later read to find.
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
   // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
-  const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || !!context.noLocalReads;
+  const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
   const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
     ? await captureInboxInlineImages(store.dir, {
         body: input.body,
@@ -1035,7 +1039,7 @@ export async function sendAgentMessage(
   const markedDone = result.done ?? [];
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
-  const notPlayed = context.noLocalReads ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
+  const notPlayed = cloud ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
   // Links to a file that opens nothing in the window (a session on another computer names its own disk, a cloud agent none here: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
   const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
@@ -1381,7 +1385,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx)) : null;
+        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;

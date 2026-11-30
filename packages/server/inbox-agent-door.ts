@@ -18,8 +18,6 @@ import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import { firstPathIn, notSentFileRefusal } from "./inbox-no-local-reads";
-import { noRunningAppRefusal } from "./inbox-prototypes";
-import { isWebPrototype } from "./inbox-web-prototypes";
 
 export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
@@ -120,15 +118,6 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
         const known = store.projectByRoot(path);
         return { projects: known ? [known] : [], unresolved: false };
       },
-      // A running app on the person's computer is not checked for it, with the words a send gets where none is shown;
-      // a web page is checked as for any agent.
-      checkPrototypeApps: local.checkPrototypeApps
-        ? async (apps, probing) => {
-            const app = apps.find((candidate) => !isWebPrototype(candidate.target));
-            if (app) throw noRunningAppRefusal(app);
-            return local.checkPrototypeApps!(apps, probing);
-          }
-        : undefined,
       // Only the files it sent as bytes in this send, each once, in its order: a path is never opened here.
       recordAttachments: async (items) => {
         const path = items.findIndex((item) => typeof item !== "string" || !sent.has(item));

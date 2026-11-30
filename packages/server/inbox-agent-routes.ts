@@ -22,8 +22,8 @@ export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/tidy\?surface=list$/ },
   { method: "POST", path: new RegExp(`^/api/inbox/projects/${ID}/combine$`) },
   { method: "POST", path: /^\/api\/inbox\/icon-animate$/ },
+  // `plannotator inbox export-decisions`: the download. Not `--pr`: posting on a pull request is the person's, through their own account.
   { method: "GET", path: new RegExp(`^/api/inbox/threads/${ID}/decisions\\?[A-Za-z0-9_=&%.+/-]*$`) },
-  { method: "POST", path: new RegExp(`^/api/inbox/threads/${ID}/decisions/post$`) },
   // `plannotator inbox capability` (inbox-capability-agent.ts): the list. A turn is not carried: a cloud agent turns no capability on or off.
   { method: "GET", path: /^\/api\/inbox\/capability$/ },
   // `plannotator inbox canvas` (inbox-canvas-agent.ts): a read, a picture or a change.

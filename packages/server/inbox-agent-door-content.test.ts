@@ -13,7 +13,12 @@ import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
+import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { createInboxAgentDoor } from "./inbox-agent-door";
+import { inboxDecisionExportRoute } from "./inbox-decision-export";
+import { farSendMessage } from "./inbox-far-send";
+import { farAgentReply, readFarFiles, type FarReplyDeps } from "./inbox-mcp-far-reply";
+import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
 import { ROUTES } from "./inbox-agent-routes";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
@@ -328,7 +333,6 @@ const DOOR_ROUTES = [
   "POST ^/api/inbox/projects/[A-Za-z0-9_-]{1,80}/combine$",
   "POST ^\\/api\\/inbox\\/icon-animate$",
   "GET ^/api/inbox/threads/[A-Za-z0-9_-]{1,80}/decisions\\?[A-Za-z0-9_=&%.+/-]*$",
-  "POST ^/api/inbox/threads/[A-Za-z0-9_-]{1,80}/decisions/post$",
   "GET ^\\/api\\/inbox\\/capability$",
   "POST ^\\/api\\/inbox\\/canvas\\/agent$",
 ];
@@ -347,6 +351,125 @@ describe("every action and route the agent door carries is declared", () => {
     for (const [name, places] of tools) expect([name, places]).toEqual([name, DOOR_ACTIONS[name]!.places.filter((field) => field !== "file" && field !== "path").sort()]);
     const plain = (text: string) => text.replace(/\\\//g, "/");
     expect(ROUTES.map((route) => plain(`${route.method} ${route.path.source}`))).toEqual(DOOR_ROUTES.map(plain));
+  });
+});
+
+describe("a cloud agent's question is exported as the window shows it", () => {
+  /** A world whose door route answers the decisions download, as the Inbox's own handler does. */
+  const exportWorld = () => {
+    let store: InboxStore | null = null;
+    const seen: string[] = [];
+    const w = contentWorld({}, async (req) => {
+      seen.push(`${req.method} ${new URL(req.url).pathname}`);
+      return (await inboxDecisionExportRoute(new URL(req.url), store!, { version: "0" })) ?? new Response(null, { status: 404 });
+    });
+    store = w.store;
+    const question = (src: string) => [":::question", "Which layout?", `Shows: ![The layout](${src})`, "- [ ] A", "- [ ] B", ":::"].join("\n");
+    /** The pictures the JSON download embeds for the thread of `sent`, and the download's text. */
+    const exported = async (sent: Result) => {
+      expect(sent.isError ?? false).toBe(false);
+      const thread = w.store.message(sent.structuredContent!.message_id as string)!.thread_id;
+      const answer = await w.call("route", { method: "GET", path: `/api/inbox/threads/${thread}/decisions?format=json` });
+      expect(answer.structuredContent!.status).toBe(200);
+      const text = answer.structuredContent!.body as string;
+      return { pictures: Object.keys((JSON.parse(text) as { images: Record<string, string> }).images).length, text };
+    };
+    return { ...w, seen, question, exported };
+  };
+
+  test("a picture its question names by a path, outside the project or in it, is not in the download; one it sent as bytes is", async () => {
+    const w = exportWorld();
+    for (const src of [w.decoy.png, "../outside/decoy.png"]) {
+      const got = await w.exported(await w.call("send_message", { project: "ledger", body: w.question(src) }));
+      expect([src, got.pictures, got.text.includes(w.decoyBytes.toString("base64"))]).toEqual([src, 0, false]);
+    }
+    const sentAsBytes = await w.exported(await w.call("send_message", { project: "ledger", body: w.question("layout.png"), attachments: [{ name: "layout.png", data: PNG.toString("base64") }] }));
+    expect(sentAsBytes.pictures).toBe(1);
+  });
+
+  test("a local agent's question still shows the picture it names by a path", async () => {
+    const w = exportWorld();
+    expect((await w.exported(await w.localCall("send_message", { project_path: w.ledger.root, body: w.question(w.decoy.png) }))).pictures).toBe(1);
+  });
+
+  test("decisions are not posted on a pull request through the door; the download still answers", async () => {
+    const w = exportWorld();
+    const sent = await w.call("send_message", { project: "ledger", body: w.question("none.png") });
+    const thread = w.store.message(sent.structuredContent!.message_id as string)!.thread_id;
+    expect(w.error(await w.call("route", { method: "POST", path: `/api/inbox/threads/${thread}/decisions/post`, body: { pull: "acme/ledger#1" } }))).toStartWith("validation_error: method, path:");
+    expect(w.seen).toEqual([]);
+  });
+});
+
+/** A thread on a linked computer, and that computer as a stand-in that takes every write and keeps what it was sent. */
+const FAR_THREAD = "msg_01JD0000000000000000000000";
+function linkedWorld(mcp: Partial<InboxMcpContext> = {}) {
+  const read: string[] = [];
+  const held: { body: Record<string, unknown>; files: string[] }[] = [];
+  let dir = "";
+  const deps: FarReplyDeps = {
+    placeOf: async (id) => (id === FAR_THREAD ? { machine: "mac_laptop", thread_id: FAR_THREAD } : null),
+    nameOf: () => "Laptop",
+    // An older Plannotator there: it takes an answer, and knows nothing of who wrote it.
+    takes: () => true,
+    holdWrite: (_machine, _route, body, _thread, _wait, own) => (held.push({ body, files: (own?.files ?? []).map((file) => file.name) }), Promise.resolve({ state: "delivered", answer: { text: "Sent.", structured: {} } } as never)),
+    heldWrite: () => null,
+    dismissHeld: () => {},
+    readFiles: (paths, base) => (read.push(...paths), readFarFiles(dir, paths, base)),
+    sentFiles: (ids) => inboxUploadAttachments(dir, ids, new Date().toISOString()),
+    holdFiles: async (files) => files.map((file, i) => ({ upload: `upl_${i}`, name: file.name })),
+  };
+  const w = contentWorld({ farReply: (input, next, working, sent) => farAgentReply(deps, input, next, working, sent), ...mcp });
+  dir = w.store.dir;
+  return { ...w, read, held };
+}
+
+describe("a cloud agent's reply into a thread on a linked computer", () => {
+  test("reads nothing here and sends no file of this disk, whatever its body names, even to a computer that does not know who wrote it", async () => {
+    const w = linkedWorld();
+    for (const body of [`See ![k](${w.decoy.png}).`, `See ![k](${w.decoy.txt}).`, "See ![k](src/pay.ts).", `See ![k](${w.decoy.missing}).`]) {
+      const answer = await w.call("send_message", { reply_to: FAR_THREAD, project_path: w.ledger.root, body });
+      expect(w.error(answer)).toStartWith("validation_error: body: ");
+    }
+    const prototype = [":::question", "Which checkout?", "- [ ] A · Classic", "    Prototype: http://localhost:5173/a", "- [ ] B · Total first", ":::"].join("\n");
+    expect(w.error(await w.call("send_message", { reply_to: FAR_THREAD, project: "ledger", body: prototype }))).toEndWith("this Inbox shows no running app.");
+    expect([w.read, w.held]).toEqual([[], []]);
+  });
+
+  test("what it sent as bytes goes, named as it named it; its words carry who wrote them", async () => {
+    const w = linkedWorld();
+    const answer = await w.call("send_message", { reply_to: FAR_THREAD, project: "ledger", body: "The layout: ![layout](layout.png)", attachments: [{ name: "layout.png", data: PNG.toString("base64") }] });
+    expect(w.error(answer)).toBeNull();
+    expect(w.read).toEqual([]);
+    expect(w.held.map((write) => [write.files, write.body.host, write.body.session])).toEqual([[["layout.png"], INBOX_CLOUD_HOSTS.other, w.agent.session]]);
+  });
+
+  test("an agent on this computer still sends the file its body shows from this disk", async () => {
+    const w = linkedWorld();
+    const answer = await w.localCall("send_message", { reply_to: FAR_THREAD, project_path: w.ledger.root, body: `See ![k](${w.decoy.png}).` });
+    expect(answer.isError ?? false).toBe(false);
+    expect(w.read).toEqual([w.decoy.png]);
+    expect(w.held).toHaveLength(1);
+  });
+});
+
+describe("a cloud agent's message carried here from a linked computer", () => {
+  test("asks for no running app here and reads no picture it names; a linked computer's local agent's app is checked as before", async () => {
+    const app = standIn();
+    try {
+      const w = contentWorld({ checkPrototypeApps: app.checkPrototypeApps as never });
+      const root = w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "person" }, body: "Which checkout?" }).message;
+      const body = [`Shown: ![k](${w.decoy.png})`, ":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${app.url}`, "- [ ] B · Total first", ":::"].join("\n");
+      const base = { store: w.store, baseUrl: () => "http://localhost:1/", checkPrototypeApps: app.checkPrototypeApps } as unknown as InboxMcpContext;
+      const send = (session: string, host: string) => farSendMessage(base, { machine: "mac_laptop", machine_name: "Laptop", session, host, name: "Fixer", args: { reply_to: root.id, body, idempotency_key: `k-${session}` } } as never);
+      await expect(send(w.agent.session, INBOX_CLOUD_HOSTS.other)).rejects.toThrow("this Inbox shows no running app.");
+      expect(app.seen).toEqual([]);
+      const local = await send("ses-laptop", "claude-code");
+      expect(app.seen).toEqual(["/checkout"]);
+      expect(w.store.message(local.structured.message_id as string)!.inline_images ?? []).toEqual([]);
+    } finally {
+      app.stop();
+    }
   });
 });
 
