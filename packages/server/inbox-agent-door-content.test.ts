@@ -354,6 +354,28 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
     expect((await w.localCall("submit_guide", { project_path: w.ledger.root, guide: guide(".hidden/notes.ts"), walkthrough: true })).isError ?? false).toBe(false);
   });
 
+  test("a walkthrough reads nothing in a project that is the home folder or above it, with the answer a missing file gets", async () => {
+    const w = contentWorld({ codeReviewOn: () => true });
+    const kept = process.env.HOME;
+    process.env.HOME = join(w.root, "outside");
+    try {
+      const home = w.store.ensureProject({ name: "home", root: join(w.root, "outside") }).name;
+      const above = w.store.ensureProject({ name: "above", root: w.root }).name;
+      const guide = (file: string) => ({ title: "Notes", intent: "The notes.", sections: [{ title: "Notes", overview: "One.", diffs: [{ file, summary: "It." }] }] });
+      const answers = new Set<string | null>();
+      for (const [project, file] of [[home, "decoy.txt"], [home, "gone.txt"], [above, "outside/decoy.txt"], [above, "ledger/src/pay.ts"]] as const) {
+        answers.add(w.error(await w.call("submit_guide", { project, guide: guide(file), walkthrough: true }))!.replace(file, "<file>"));
+      }
+      expect([...answers]).toEqual(["invalid_guide: <file> isn't a file in the project."]);
+      // A project below the home folder reads as before; an agent on this computer reads the home folder's.
+      expect(w.error(await w.call("submit_guide", { project: "ledger", guide: guide("src/pay.ts"), walkthrough: true }))).toBeNull();
+      expect((await w.localCall("submit_guide", { project_path: join(w.root, "outside"), guide: guide("decoy.txt"), walkthrough: true })).isError ?? false).toBe(false);
+    } finally {
+      if (kept === undefined) delete process.env.HOME;
+      else process.env.HOME = kept;
+    }
+  });
+
   test("a capability is not turned on or off through the door's route; the list still reads", async () => {
     const seen: string[] = [];
     const w = contentWorld({}, async (req) => (seen.push(`${req.method} ${new URL(req.url).pathname}`), Response.json({ ok: true })));

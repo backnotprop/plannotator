@@ -4,6 +4,7 @@
  * so the same viewers draw the code as it was then, with nothing marked as changed.
  */
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inboxAttachmentNameRefusal } from "@plannotator/core/inbox-types";
 import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
@@ -73,6 +74,25 @@ export function walkthroughFilePatch(path: string, text: string, ranges: [number
 }
 
 const outside = (path: string) => !path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
+
+/**
+ * Whether `root` is the home folder or a folder above it (`/`, `/Users`): a folder project may be (`~`), and a cloud
+ * agent's walkthrough reads nothing there (inbox-no-local-reads.ts). Judged as named and by realpath.
+ */
+export function walkthroughRootTooWide(root: string, home = process.env.HOME || homedir()): boolean {
+  const above = (folder: string, of: string) => {
+    const rel = relative(folder, of);
+    return rel === "" || (!outside(rel) && !isAbsolute(rel));
+  };
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  return above(resolve(root), resolve(home)) || above(real(root), real(home));
+}
 
 /**
  * A file named relative to `folder`, once it is certain to be a file inside it (a link out of the folder isn't), with
@@ -234,20 +254,22 @@ export function readInboxWalkthrough(guide: unknown, folders: readonly string[],
       if (!ref || typeof ref !== "object" || typeof (ref as { file?: unknown }).file !== "string") return ref;
       const { lines, ...kept } = ref as { file: string; lines?: unknown };
       const found = folders.map((folder) => fileInFolder(folder, kept.file, hidden)).find(Boolean);
+      const missing = `${kept.file} isn't a file in the project.`;
       if (!found) {
-        problems.push(`${kept.file} isn't a file in the project.`);
+        problems.push(missing);
         return kept;
       }
-      // A secret's name, as named and where it leads (the rule attachments use): never read, for any agent.
+      // A secret's name, as named and where it leads (the rule attachments use): never read, for any agent. Without
+      // hidden files (a cloud agent's), a refused file reads as one that is not there.
       const secret = inboxAttachmentNameRefusal(found.full) ?? inboxAttachmentNameRefusal(found.real);
       if (secret) {
-        problems.push(`${kept.file}: .env files are never read into a walkthrough (they hold secrets).`);
+        problems.push(hidden ? `${kept.file}: .env files are never read into a walkthrough (they hold secrets).` : missing);
         return kept;
       }
       // The Inbox's own keys (own-secrets.ts), when the project is its data folder.
       const ownKey = inboxOwnSecretRefusal(found.full) ?? inboxOwnSecretRefusal(found.real);
       if (ownKey) {
-        problems.push(`${kept.file}: ${ownKey}`);
+        problems.push(hidden ? `${kept.file}: ${ownKey}` : missing);
         return kept;
       }
       const ranges = lines === undefined || lines === null ? null : walkthroughRangesOf(lines);
