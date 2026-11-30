@@ -1549,7 +1549,7 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'Plannotator for VS Code is a different extension. It opens plan and code reviews in an editor tab for agents that run in VS Code’s terminal. It doesn’t connect VS Code’s chat to the Inbox.', src: 'apps/vscode-extension/README.md' },
       { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to VS Code.', src: 'apps/hook/server/cli.ts' },
-      { text: 'In a terminal of a remote window (Remote-SSH, WSL, a dev container), `code` can’t add a server, so Plannotator leaves VS Code to you there: add `plannotator-inbox` with VS Code’s MCP: Add Server command.', src: 'packages/server/inbox-agents-vscode.ts' },
+      { text: 'In WSL, and in a terminal of a remote window (Remote-SSH, a dev container), `code` can’t add a server that works there, so Plannotator leaves VS Code to you: add `plannotator-inbox` with VS Code’s MCP: Add Server command.', src: 'packages/server/inbox-agents-vscode.ts' },
     ],
     examples: ['Ask VS Code’s chat to send you a question when it needs a decision. Answer it in the Inbox.'],
   },

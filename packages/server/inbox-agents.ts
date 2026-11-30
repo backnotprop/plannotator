@@ -2039,7 +2039,9 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string):
   }
   const before = classify(spec.raw(e) ?? { kind: "absent" }, ourCommands(options), true);
   if (before.kind === "unreadable") {
-    return { kind: "failed", reason: `${displayPath(file, e)} can't be read (${before.reason}), so Plannotator left it as it was`, path: file };
+    // VS Code: held like a failed add (`seen`), so the terminal's "tries again once … updated" holds for this one too.
+    const held = way.kind === "cli" && way.seen !== undefined ? { seen: way.seen } : {};
+    return { kind: "failed", reason: `${displayPath(file, e)} can't be read (${before.reason}), so Plannotator left it as it was`, path: file, ...held };
   }
   if (before.kind === "ours") return { kind: "already", record: { state: "found", reach: "mcp", path: file, at } };
   if (before.kind === "other") return { kind: "foreign", record: { state: "foreign", reach: "mcp", path: file, at }, path: file };
@@ -2268,11 +2270,14 @@ export async function connectInboxAgents(options: ConnectOptions): Promise<Inbox
       case "added":
         report.added.push(spec.id);
         file.agents[spec.id] = outcome.record;
+        // Connected: a failure held from an earlier start no longer applies.
+        if (file.install_failed) delete file.install_failed[spec.id];
         if (outcome.granted) (report.granted ??= []).push({ agent: spec.id, ...outcome.granted });
         break;
       case "already":
         report.already.push(spec.id);
         if (outcome.record) file.agents[spec.id] = outcome.record;
+        if (file.install_failed) delete file.install_failed[spec.id];
         if (outcome.granted) (report.granted ??= []).push({ agent: spec.id, ...outcome.granted });
         break;
       case "foreign":
@@ -3011,9 +3016,12 @@ export async function setInboxAgentReach(id: InboxAgentId, on: boolean, options:
 
 /** After a plain uninstall removed entries: forget their records, so a reinstall connects them again. */
 export function forgetInboxAgents(dataDir: string, ids: readonly InboxAgentId[]): void {
-  if (ids.length === 0 || !existsSync(inboxAgentsPath(dataDir))) return;
+  if (!existsSync(inboxAgentsPath(dataDir))) return;
   const file = readInboxAgents(dataDir);
+  // A failure held back from each start (`install_failed`) is forgotten too: a reinstall tries it again.
+  if (ids.length === 0 && !file.install_failed) return;
   for (const id of ids) delete file.agents[id];
+  delete file.install_failed;
   try {
     writeInboxAgents(dataDir, file);
   } catch {

@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { connectInboxAgents, createAgentEnvironmentFor, formatConnectReport, inboxAgentReach, planInboxAgentRemoval, readInboxAgents, setInboxAgentReach, vscodeMcpConfig } from "./inbox-agents";
+import { connectInboxAgents, createAgentEnvironmentFor, forgetInboxAgents, formatConnectReport, inboxAgentReach, planInboxAgentRemoval, readInboxAgents, setInboxAgentReach, vscodeMcpConfig } from "./inbox-agents";
+import { VSCODE_WSL_BY_HAND, vscodeByHand } from "./inbox-agents-vscode";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 const OURS = [...SELF, "inbox", "mcp"];
@@ -180,6 +181,41 @@ describe("VS Code", () => {
     writeFileSync(failFile, "");
     expect(await setInboxAgentReach("vscode", true, options(failing))).toBeNull();
     expect(codeCalls()).toHaveLength(3);
+    expect(readInboxAgents(dataDir).install_failed?.vscode).toBeUndefined();
+  });
+
+  test("WSL outside a VS Code terminal (WSL_DISTRO_NAME or WSL_INTEROP, or Windows' code under /mnt/<drive>/): by hand, `code` never run", async () => {
+    fake.install("code");
+    for (const marker of [{ WSL_DISTRO_NAME: "Ubuntu" }, { WSL_INTEROP: "/run/WSL/1_interop" }]) {
+      const report = await connect({ ...marker, FAKE_AGENT_CWD_LOG: everyRun() });
+      expect(report.manual).toEqual(["vscode"]);
+    }
+    expect(codeRuns()).toEqual([]);
+    expect(existsSync(mcpJson())).toBe(false);
+    // Windows' VS Code as WSL's PATH names it (no such folder here: the path as written is what is judged).
+    expect(vscodeByHand("linux", {}, "/mnt/c/Users/ada/AppData/Local/Programs/Microsoft VS Code/bin/code")).toBe(VSCODE_WSL_BY_HAND);
+    expect(vscodeByHand("linux", {}, "/mnt/data/tools/code")).toBeNull();
+  });
+
+  test("an mcp.json that can't be read is held like a failed add; a start that connects, and uninstall, clear what was held", async () => {
+    fake.install("code");
+    mkdirSync(dirname(mcpJson()), { recursive: true });
+    writeFileSync(mcpJson(), "{ not json");
+    expect((await connect()).failed.map((f) => f.agent)).toEqual(["vscode"]);
+    writeFileSync(mcpJson(), "{}");
+    // Same VS Code, same Plannotator: held (the terminal said it waits for an update or Settings).
+    expect((await connect()).added).toEqual([]);
+    expect(codeCalls()).toHaveLength(0);
+    // Uninstall forgets what was held.
+    forgetInboxAgents(dataDir, []);
+    expect(readInboxAgents(dataDir).install_failed).toBeUndefined();
+    // Held again; then VS Code is updated and the start connects it: what was held goes.
+    writeFileSync(mcpJson(), "{ not json");
+    await connect();
+    expect(readInboxAgents(dataDir).install_failed?.vscode).toBeDefined();
+    writeFileSync(mcpJson(), "{}");
+    expect((await connect({ FAKE_CODE_VERSION: "1.107.0\nabc\narm64" })).added).toEqual(["vscode"]);
+    expect(codeCalls()).toHaveLength(1);
     expect(readInboxAgents(dataDir).install_failed?.vscode).toBeUndefined();
   });
 

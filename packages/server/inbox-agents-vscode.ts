@@ -18,11 +18,21 @@ export const VSCODE_WINDOWS_BY_HAND = 'on Windows its code command can\'t be han
  */
 export const VSCODE_REMOTE_BY_HAND = "this code is VS Code's remote terminal command, which can't add a server; add plannotator-inbox with VS Code's MCP: Add Server command";
 
-/** Why VS Code is connected by hand here (Windows, a remote terminal's `code`), or null when `code --add-mcp` can run. */
+/**
+ * WSL outside a VS Code terminal: WSL puts the Windows PATH on its own, so `code` is Windows' VS Code
+ * (`/mnt/c/…/Microsoft VS Code/bin/code`). Its `--add-mcp` would write a Linux command into the Windows profile, where
+ * it can never start, and Plannotator (reading WSL's own folder) would neither find nor remove it.
+ */
+export const VSCODE_WSL_BY_HAND = "in WSL this code is Windows' VS Code, which can't start a server from WSL; add plannotator-inbox with VS Code's MCP: Add Server command";
+
+/** Why VS Code is connected by hand here (Windows, WSL, a remote terminal's `code`), or null when `code --add-mcp` can run. */
 export function vscodeByHand(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, code: string | null): string | null {
   if (platform === "win32") return VSCODE_WINDOWS_BY_HAND;
   if (env.VSCODE_IPC_HOOK_CLI) return VSCODE_REMOTE_BY_HAND;
-  if (code && /[\\/]remote-cli[\\/]/.test(realPathOr(code))) return VSCODE_REMOTE_BY_HAND;
+  const real = code ? realPathOr(code) : null;
+  if (real && /[\\/]remote-cli[\\/]/.test(real)) return VSCODE_REMOTE_BY_HAND;
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return VSCODE_WSL_BY_HAND;
+  if (real && /^\/mnt\/[a-zA-Z]\//.test(real)) return VSCODE_WSL_BY_HAND;
   return null;
 }
 

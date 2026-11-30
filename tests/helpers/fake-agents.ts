@@ -62,6 +62,17 @@ export function agentFreeSystemBin(root: string, from: readonly string[] = ["/us
   return dir;
 }
 
+let sharedSystemBin: string | null = null;
+
+/** agentFreeSystemBin of the real /usr/bin and /bin, built once per test process and removed when it exits. */
+export function fakeSystemBin(): string {
+  if (sharedSystemBin && existsSync(sharedSystemBin)) return sharedSystemBin;
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-system-bin-")));
+  process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+  sharedSystemBin = agentFreeSystemBin(root);
+  return sharedSystemBin;
+}
+
 export interface FakeAgents {
   root: string;
   home: string;
@@ -337,7 +348,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
   mkdirSync(pids, { recursive: true });
   const script = join(root, "fake-agent.js");
   writeFileSync(script, FAKE);
-  const systemBin = agentFreeSystemBin(root);
+  const systemBin = fakeSystemBin();
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
