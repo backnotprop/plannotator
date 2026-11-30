@@ -1,0 +1,275 @@
+/**
+ * Multiple Inboxes, take B ("What waits"; .ops boards B-1…B-14): the sprite and the current Inbox's name are the
+ * sidebar's header block, one line, no taller than before. It opens the card: each Inbox with its mark, name, what
+ * waits in it and the title of its top waiting thread; New Inbox (a name, a colour, Create: you land in the new,
+ * empty Inbox); Edit Inboxes… (rename, recolour, delete: its threads go back to the first Inbox, none is deleted).
+ * Also here: the empty Inbox's words and the thread ⋯ menu's Move to Inbox….
+ */
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { Popover } from '@base-ui/react/popover';
+import { Menu } from '@base-ui/react/menu';
+import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
+import { INBOX_COLOURS, INBOX_FIRST_ID, inboxColourHex, type InboxColour, type InboxDef, type InboxWithWaits } from '@plannotator/core/inbox-inboxes';
+import { post } from '../api';
+import { inboxUrl } from '../inboxUrl';
+import { Icon } from '../icons';
+import { TaterMark } from '../components/TaterMark';
+import { inboxesSnapshot, subscribeInboxes, switchInbox } from './current';
+
+export { useInboxWindow } from './useInboxWindow';
+
+export function useInboxes() {
+  return useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot);
+}
+
+/** An Inbox's mark: its first letter on its colour. */
+export function InboxMark({ inbox, small }: { inbox: Pick<InboxDef, 'name' | 'colour'>; small?: boolean }) {
+  return (
+    <span className="ib-ibx-mark" data-small={small ? '' : undefined} style={{ background: inboxColourHex(inbox.colour) }} aria-hidden="true">
+      {Array.from(inbox.name.trim())[0]?.toUpperCase() ?? ''}
+    </span>
+  );
+}
+
+const create = (name: string, colour: InboxColour) => post<{ inbox: InboxDef }>(inboxUrl('/inboxes'), { name, colour });
+const change = (id: string, body: Record<string, unknown>) => post<unknown>(inboxUrl(`/inboxes/${id}`), body);
+export const moveThreadToInbox = (threadId: string, inbox: string) => post<unknown>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/inbox`), { inbox });
+
+/** Up and Down move between the card's rows and fields. */
+function onCardKeys(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-ibx-nav]')];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (at < 0 && items.length === 0) return;
+  event.preventDefault();
+  const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
+  items[next]?.focus();
+}
+
+function Swatches({ value, onPick }: { value: InboxColour; onPick: (colour: InboxColour) => void }) {
+  return (
+    <div className="ib-ibx-sw" role="radiogroup" aria-label="Colour">
+      {INBOX_COLOURS.map((colour) => (
+        <button
+          key={colour}
+          type="button"
+          role="radio"
+          aria-checked={colour === value}
+          aria-label={colour}
+          className="ib-ibx-swatch"
+          style={{ background: inboxColourHex(colour) }}
+          onClick={() => onPick(colour)}
+          data-ibx-colour={colour}
+        />
+      ))}
+    </div>
+  );
+}
+
+function waitsLine(inbox: InboxWithWaits): { waiting: string | null; rest: string } {
+  const waiting = inbox.waiting > 0 ? `${inbox.waiting} waiting on you` : null;
+  const fresh = inbox.new > 0 ? `${inbox.new} new` : null;
+  return { waiting, rest: fresh ?? (waiting ? '' : 'Nothing new') };
+}
+
+function Row({ inbox, current, onPick }: { inbox: InboxWithWaits; current: boolean; onPick: () => void }) {
+  const { waiting, rest } = waitsLine(inbox);
+  return (
+    <button type="button" className="ib-mi ib-ibx-row" data-ibx-nav="" data-ibx-row={inbox.id} data-current={current ? '' : undefined} aria-current={current ? 'true' : undefined} onClick={onPick}>
+      <InboxMark inbox={inbox} />
+      <span className="ib-ibx-text">
+        <span className="ib-t" dir="auto">
+          {inbox.name}
+        </span>
+        <span className="ib-d">
+          {waiting && (
+            <span className="ib-ibx-wait">
+              <Icon name="questionBubble" size={13} />
+              {waiting}
+            </span>
+          )}
+          {waiting && rest && ' · '}
+          {rest}
+        </span>
+        {inbox.top && inbox.waiting > 0 && (
+          <span className="ib-d ib-ibx-top" dir="auto">
+            {inbox.top}
+          </span>
+        )}
+      </span>
+      {current && <Icon name="check" size={15} className="ib-ibx-check" />}
+    </button>
+  );
+}
+
+function NewInbox({ onMade }: { onMade: (inbox: InboxDef) => void }) {
+  const [name, setName] = useState('');
+  const [colour, setColour] = useState<InboxColour>(INBOX_COLOURS[0]);
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => focusAfterSwap(() => field.current), []);
+  const submit = () => {
+    if (!name.trim()) return;
+    void create(name, colour).then((answer) => onMade(answer.inbox)).catch(() => {});
+  };
+  return (
+    <div className="ib-ibx-new" data-ibx-new="">
+      <label className="ib-ibx-field">
+        <InboxMark inbox={{ name: name || ' ', colour }} small />
+        <input
+          ref={field}
+          value={name}
+          aria-label="New Inbox"
+          maxLength={60}
+          data-ibx-nav=""
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+      </label>
+      <div className="ib-ibx-newfoot">
+        <Swatches value={colour} onPick={setColour} />
+        <button type="button" className="ib-ibx-create" disabled={!name.trim()} onClick={submit} data-ibx-create="">
+          Create
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EditRow({ inbox }: { inbox: InboxWithWaits }) {
+  const [name, setName] = useState(inbox.name);
+  const save = () => {
+    if (name.trim() && name.trim() !== inbox.name) void change(inbox.id, { name }).catch(() => setName(inbox.name));
+  };
+  return (
+    <div className="ib-ibx-edit" data-ibx-edit={inbox.id}>
+      <label className="ib-ibx-field">
+        <InboxMark inbox={{ name: name || inbox.name, colour: inbox.colour }} small />
+        <input value={name} aria-label={inbox.name} maxLength={60} data-ibx-nav="" onChange={(event) => setName(event.target.value)} onBlur={save} onKeyDown={(event) => event.key === 'Enter' && save()} />
+        {inbox.id !== INBOX_FIRST_ID && (
+          <button type="button" className="ib-ibx-del" aria-label="Delete" onClick={() => void change(inbox.id, { deleted: true }).catch(() => {})} data-ibx-delete="">
+            <Icon name="x" size={14} />
+          </button>
+        )}
+      </label>
+      <Swatches value={inbox.colour} onPick={(colour) => void change(inbox.id, { colour }).catch(() => {})} />
+    </div>
+  );
+}
+
+/** The sidebar's header block (the sprite and the current Inbox's name) and its card. */
+export function InboxSwitcher() {
+  const { current, wire } = useInboxes();
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'list' | 'new' | 'edit'>('list');
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setContainer(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
+  const list = wire?.list ?? [];
+  const shown = list.find((inbox) => inbox.id === current);
+  const name = shown?.name ?? 'Inbox';
+  const pick = (id: string) => {
+    setOpen(false);
+    switchInbox(id);
+  };
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setMode('list');
+      }}
+      modal={false}
+    >
+      <Popover.Trigger ref={anchor} className="ib-brand ib-ibx-head" data-sidebar-item="logo" aria-label={`Inboxes: ${name}`} data-ibx-head="">
+        <span className="ib-ibx-sprite">
+          <TaterMark />
+          {list.length > 1 && shown && <InboxMark inbox={shown} small />}
+        </span>
+        <b dir="auto">{name}</b>
+        <Icon name="unfold" size={14} className="ib-ibx-chev" />
+      </Popover.Trigger>
+      <Popover.Portal container={container ?? undefined}>
+        <Popover.Positioner className="ib-ibx-pos" anchor={anchor} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
+          <Popover.Popup className="ib-menu ib-ibx-card" aria-label="Inboxes" data-ibx-card="" onKeyDown={onCardKeys}>
+            {mode === 'edit'
+              ? list.map((inbox) => <EditRow key={`${inbox.id}:${inbox.name}:${inbox.colour}`} inbox={inbox} />)
+              : list.map((inbox) => <Row key={inbox.id} inbox={inbox} current={inbox.id === current} onPick={() => pick(inbox.id)} />)}
+            {mode === 'new' ? (
+              <NewInbox onMade={(made) => pick(made.id)} />
+            ) : (
+              mode === 'list' && (
+                <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" onClick={() => setMode('new')} data-ibx-new-open="">
+                  <Icon name="plus" size={15} />
+                  New Inbox
+                </button>
+              )
+            )}
+            <div className="ib-ibx-sep" role="separator" />
+            <button type="button" className="ib-mi ib-ibx-act" data-ibx-nav="" aria-pressed={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'list' : 'edit')} data-ibx-edit-open="">
+              <Icon name="pen" size={15} />
+              Edit Inboxes…
+            </button>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** An empty Inbox (one of several): its name, with the sprite above it. Nothing with one Inbox, as before. */
+export function InboxEmpty() {
+  const { current, wire } = useInboxes();
+  const shown = wire && wire.list.length > 1 ? wire.list.find((inbox) => inbox.id === current) : undefined;
+  if (!shown) return null;
+  return (
+    <div className="ib-empty-list ib-ibx-empty" data-inbox-empty="">
+      <TaterMark />
+      <b dir="auto">Nothing in {shown.name} yet</b>
+    </div>
+  );
+}
+
+/** The thread ⋯ menu's "Move to Inbox…" (only with more than one Inbox); it swaps in the Inboxes, as Add tag does. */
+export function MoveToInboxItem({ onOpen }: { onOpen: () => void }) {
+  const { wire } = useInboxes();
+  if (!wire || wire.list.length < 2) return null;
+  return (
+    <Menu.Item className="ib-pmi" label="Move to Inbox…" closeOnClick={false} onClick={onOpen} data-move-inbox-item="">
+      <Icon name="moveOut" size={15} />
+      Move to Inbox…
+      <span className="ib-zsub">
+        <Icon name="chevR" size={13} />
+      </span>
+    </Menu.Item>
+  );
+}
+
+export function MoveToInboxList({ threadId, onBack }: { threadId: string; onBack: () => void }) {
+  const { current, wire } = useInboxes();
+  return (
+    <>
+      <Menu.Item className="ib-pmi ib-zb" label="Move to Inbox…" closeOnClick={false} onClick={onBack} data-move-inbox-back="">
+        <Icon name="chevL" size={14} />
+        Move to Inbox…
+      </Menu.Item>
+      {(wire?.list ?? []).map((inbox) => (
+        <Menu.Item
+          key={inbox.id}
+          className="ib-pmi"
+          label={inbox.name}
+          onClick={() => inbox.id !== current && void moveThreadToInbox(threadId, inbox.id).catch(() => {})}
+          data-move-inbox={inbox.id}
+        >
+          <InboxMark inbox={inbox} small />
+          <span dir="auto">{inbox.name}</span>
+          {inbox.id === current && <Icon name="check" size={15} className="ib-ibx-check" />}
+        </Menu.Item>
+      ))}
+    </>
+  );
+}

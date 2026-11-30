@@ -1,0 +1,45 @@
+/* Multiple Inboxes, take B (inboxes/InboxSwitcher.tsx): the header block, the card, New Inbox, Edit Inboxes…,
+   the empty Inbox and Move to Inbox…. One line in the header, as tall as the brand row was. */
+.pn-inbox .ib-ibx-head { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 9px; padding: 0 6px; margin-bottom: 10px; min-width: 0; }
+.pn-inbox .ib-ibx-head:hover, .pn-inbox .ib-ibx-head[data-popup-open] { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.pn-inbox .ib-ibx-head:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
+.pn-inbox .ib-ibx-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pn-inbox .ib-ibx-head .ib-ibx-sprite { position: relative; display: inline-flex; flex: none; margin: 0; color: inherit; }
+.pn-inbox .ib-ibx-head .ib-ibx-sprite .ib-ibx-mark { position: absolute; right: -3px; bottom: 1px; }
+.pn-inbox .ib-ibx-head .ib-ibx-chev { flex: none; color: var(--muted-foreground); margin-left: -3px; }
+
+.pn-inbox .ib-ibx-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: #fff; font-weight: 650; font-size: 13px; line-height: 1; margin: 0; }
+.pn-inbox .ib-ibx-mark[data-small] { width: 17px; height: 17px; border-radius: 5px; font-size: 10px; }
+
+.ib-ibx-pos { z-index: 40; }
+.pn-inbox .ib-ibx-card { width: 300px; max-width: calc(100vw - 24px); padding: 6px; background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22); max-height: min(560px, 80vh); overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.pn-inbox .ib-ibx-card .ib-mi { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; align-items: center; }
+.pn-inbox .ib-ibx-card .ib-ibx-row { align-items: flex-start; }
+.pn-inbox .ib-ibx-card .ib-ibx-row[data-current] { background: color-mix(in oklch, var(--primary) 10%, transparent); }
+.pn-inbox .ib-ibx-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.pn-inbox .ib-ibx-text .ib-t, .pn-inbox .ib-ibx-text .ib-d { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-ibx-wait { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-weight: 550; }
+.pn-inbox .ib-ibx-check { flex: none; color: var(--primary); margin-top: 2px; }
+.pn-inbox .ib-ibx-act { font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.pn-inbox .ib-ibx-act .ib-ic { color: var(--muted-foreground); }
+.pn-inbox .ib-ibx-sep { height: 1px; background: var(--border); margin: 4px 2px; }
+
+.pn-inbox .ib-ibx-new, .pn-inbox .ib-ibx-edit { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.pn-inbox .ib-ibx-field { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.pn-inbox .ib-ibx-field:focus-within { border-color: var(--primary); }
+.pn-inbox .ib-ibx-field input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); outline: none; }
+.pn-inbox .ib-ibx-newfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pn-inbox .ib-ibx-sw { display: flex; align-items: center; gap: 5px; }
+.pn-inbox .ib-ibx-swatch { width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; box-shadow: 0 0 0 2px transparent; }
+.pn-inbox .ib-ibx-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px var(--foreground); }
+.pn-inbox .ib-ibx-swatch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.pn-inbox .ib-ibx-create { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 600; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+.pn-inbox .ib-ibx-create:disabled { opacity: 0.5; cursor: default; }
+.pn-inbox .ib-ibx-del { display: inline-flex; border: 0; background: transparent; color: var(--muted-foreground); padding: 4px; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-ibx-del:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+
+.pn-inbox .ib-ibx-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.pn-inbox .ib-ibx-empty .ib-tater { width: 38.5px; height: 44px; overflow: hidden; transform: scaleX(-1); }
+.pn-inbox .ib-ibx-empty .ib-tater-strip { display: block; width: 924px; height: 44px; background-size: 924px 44px; background-repeat: no-repeat; background-position: left center; }
+
+.pn-inbox .ib-pmi .ib-ibx-check { margin-left: auto; }

@@ -17,6 +17,7 @@ import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
 import { Tip } from './Tip';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
+import { MoveToInboxItem, MoveToInboxList } from '../inboxes/InboxSwitcher';
 import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
@@ -351,6 +352,8 @@ export function ThreadMore(
   const ship = useThreadShipMenu(thread, phone, ref.current, props.onToast);
   // Add tag's list, swapped in as Snooze's times are (approval "inbox-thread-tags").
   const [tagView, setTagView] = useState(false);
+  // Move to Inbox… (multiple Inboxes): the Inboxes, swapped in as Add tag's list is.
+  const [moveView, setMoveView] = useState(false);
   const tags = useThreadTags();
   const tagging = !!tags?.can(thread.thread_id);
   // Only a new request opens it: the menu mounting again (J/K into a thread) keeps it shut.
@@ -579,6 +582,7 @@ export function ThreadMore(
           setView(null);
           setExportView(false);
           setTagView(false);
+          setMoveView(false);
         }
       }}
     >
@@ -626,6 +630,8 @@ export function ThreadMore(
                   }}
                 />
               </>
+            ) : moveView ? (
+              <MoveToInboxList threadId={thread.thread_id} onBack={() => setMoveView(false)} />
             ) : exportView && exportOffered ? (
               <>
                 <div className="ib-pm-title" dir="auto" aria-hidden="true">
@@ -685,6 +691,7 @@ export function ThreadMore(
                     Rename thread…
                   </Menu.Item>
                 )}
+                <MoveToInboxItem onOpen={() => setMoveView(true)} />
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
                   <Icon name="stack" size={15} />
                   Copy thread

@@ -1,0 +1,91 @@
+/**
+ * Multiple Inboxes in the window (draft; server: packages/server/inbox-inboxes.ts). The Inbox this window shows is
+ * the WINDOW's state: saved per browser (localStorage) and in the address (`?inbox=<id>`, absent for the first
+ * Inbox), never a server global. The list read asks for it (`inboxListQuery`), the window's presence report carries
+ * it (where a new thread starts), and the list model's `inboxes` (every Inbox and what waits in each) lands here.
+ * No React here: api.ts reads it.
+ */
+import { INBOX_FIRST_ID, type InboxesWire } from '@plannotator/core/inbox-inboxes';
+
+const STORAGE_KEY = 'plannotator-inbox-current';
+const ID = /^box_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function initial(): string {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('inbox');
+    if (asked && ID.test(asked)) return asked;
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved && ID.test(saved)) return saved;
+  } catch {
+    // No storage (a private window): the first Inbox.
+  }
+  return INBOX_FIRST_ID;
+}
+
+let current = typeof window === 'undefined' ? INBOX_FIRST_ID : initial();
+let wire: InboxesWire | null = null;
+const listeners = new Set<() => void>();
+let reader: (() => unknown) | null = null;
+let snapshot: { current: string; wire: InboxesWire | null } = { current, wire };
+
+const emit = () => {
+  snapshot = { current, wire };
+  for (const listener of listeners) listener();
+};
+
+function writeAddress(id: string): void {
+  try {
+    const url = new URL(window.location.href);
+    if (id === INBOX_FIRST_ID) url.searchParams.delete('inbox');
+    else url.searchParams.set('inbox', id);
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url.href);
+    window.localStorage.setItem(STORAGE_KEY, id);
+  } catch {
+    // Kept for this page only.
+  }
+}
+
+/** The Inbox this window shows. */
+export function currentInbox(): string {
+  return current;
+}
+
+/** The list read's query part: this window's Inbox. */
+export function inboxListQuery(): string {
+  return `&inbox=${encodeURIComponent(current)}`;
+}
+
+/** A list model read: its `inboxes` (an older Inbox sends none). The server names the Inbox it listed. */
+export function learnInboxes(model: object): void {
+  const read = (model as { inboxes?: InboxesWire }).inboxes;
+  if (!read) return;
+  wire = read;
+  if (wire.current !== current) {
+    current = wire.current;
+    writeAddress(current);
+  }
+  emit();
+}
+
+/** The window's list read (App's), called on a switch. */
+export function registerInboxListReader(read: (() => unknown) | null): void {
+  reader = read;
+}
+
+/** Switch this window to another Inbox: the list is read again for it. */
+export function switchInbox(id: string): void {
+  if (id === current) return;
+  current = id;
+  writeAddress(id);
+  emit();
+  reader?.();
+}
+
+export function subscribeInboxes(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function inboxesSnapshot(): { current: string; wire: InboxesWire | null } {
+  return snapshot;
+}

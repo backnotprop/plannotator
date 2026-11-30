@@ -34,6 +34,7 @@ import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
+import { currentInbox, subscribeInboxes } from './inboxes/current';
 
 /** The one tag every Inbox notification carries: a new one replaces the last. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
@@ -448,6 +449,15 @@ export function useInboxNotifications(options: {
   useEffect(() => {
     window.addEventListener('focus', reportWindow);
     return () => window.removeEventListener('focus', reportWindow);
+  }, [reportWindow]);
+  // Multiple Inboxes: a switch is reported too, so a new thread starts in the Inbox this window shows.
+  useEffect(() => {
+    let shown = currentInbox();
+    return subscribeInboxes(() => {
+      if (currentInbox() === shown) return;
+      shown = currentInbox();
+      reportWindow();
+    });
   }, [reportWindow]);
 
   // Chrome may freeze a background tab (Energy Saver) and discard one
