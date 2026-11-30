@@ -3373,3 +3373,19 @@ Pinned by `components/ImageLightbox.single.test.tsx`.
 - **Plannotator:** the Inbox passes `rename` in every thread whose computer keeps agent names (the `agent-name` linked mark), and on a linked computer's thread `offers` only the rows whose agent its agents' list knows; its field is the sidebar's agent name field and its save the sidebar's (`packages/inbox/thread/recipientRename.tsx`).
 
 Pinned by `reply/recipients/ReplyBoxRecipients.test.tsx` (no `rename`: the row is name, Remove, circle; with it: the ⋯, its one item, the host's field, Escape, focus back) and the Inbox's `renameInToList.test.tsx`.
+
+## `resetCommentDrafts()`: forget every unsent comment (next ui release after 0.69.0; additive, a no-op until a host calls it, no core change)
+
+The words of a comment not sent yet outlive its box, in this window's memory: `CommentPopover`'s draft store (a comment on words, a picture region, a code line, an HTML page, a global comment) and a diagram part's comment card's drafts (`DiagramComposer`). Before, nothing a host could call cleared them; `utils/commentDraftShelf`'s `resetCommentDraftShelf()` cleared only where the "Draft" marks go. A host that ends one person's session and starts another's in the same window could show the next person the last person's words.
+
+```ts
+import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover"; // also "@plannotator/ui/utils/commentDraftStore"
+
+resetCommentDrafts(): void
+```
+
+- **What it clears:** every comment box's words and pictures, every picture region's and diagram part's draft, and the visible drafts' places (`resetCommentDraftShelf()`), so the next mount paints no "Draft" mark.
+- **A box open at the time** keeps what it shows, but never writes it back: each box remembers the reset count it opened under (`commentDraftEpoch()`) and a write from before a reset is dropped. A mounted `Viewer`'s "Draft" marks go when it mounts again (a new document, the next person's view).
+- **Default:** nothing calls it, so plan review, annotate, code review and the Inbox keep their drafts exactly as before. The stores moved into `utils/commentDraftStore` (`commentBoxDrafts`, `diagramCardDrafts`); `restoreCommentDraft` and `hasCommentDraft` read and write the same store as before.
+
+Pinned by `components/commentDrafts.reset.test.tsx` (the same words, the same picture box and the same diagram part open empty after a reset; no "Draft" mark comes back; a box open across the reset does not write its words back).

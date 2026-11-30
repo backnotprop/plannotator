@@ -9,6 +9,7 @@ import { SparklesIcon } from './SparklesIcon';
 import { Icon } from './inbox-thread/icons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
+import { commentBoxDrafts, commentDraftEpoch } from '../utils/commentDraftStore';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
@@ -190,7 +191,8 @@ const MAX_POPOVER_WIDTH = 384;
 const GAP = 8;
 
 // Module-level draft store: survives popover unmount so reopening the same key restores in-progress text.
-const draftStore = new Map<string, { text: string; images: ImageAttachment[] }>();
+// (`utils/commentDraftStore`: this window's memory, cleared by `resetCommentDrafts()`.)
+const draftStore = commentBoxDrafts;
 
 /**
  * Put words back as the `draftKey` draft after their save failed (the
@@ -201,21 +203,24 @@ export function restoreCommentDraft(draftKey: string, text: string, images: Imag
   if (!draftStore.has(draftKey) && (text.trim() !== '' || images.length > 0)) draftStore.set(draftKey, { text, images });
 }
 
+/** Forget every unsent comment's words, the picture-region and diagram drafts, and the draft marks' places. */
+export { resetCommentDrafts } from '../utils/commentDraftStore';
+
 /** Whether words (or images) wait as the `draftKey` draft: a closed composer that kept them. */
 export function hasCommentDraft(draftKey: string): boolean {
   return draftStore.has(draftKey);
 }
 
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[]) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number) {
   useEffect(() => {
     if (!draftKey) return;
     if (hasUnsavedCommentContent(text, images)) {
-      draftStore.set(draftKey, { text, images });
+      draftStore.set(draftKey, { text, images }, openedAt);
     } else {
       draftStore.delete(draftKey);
     }
-  }, [draftKey, text, images]);
+  }, [draftKey, text, images, openedAt]);
 }
 
 interface CommentPopoverPosition {
@@ -473,7 +478,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const [dialogIsForced, setDialogIsForced] = useState(false);
   // A preference-driven dialog is never the forced kind.
   const forcedDialog = dialogIsForced && !prefersExpandedComposer;
-  const initialDraft = draftKey ? draftStore.get(draftKey) : undefined;
+  const [openedAt] = useState(commentDraftEpoch);
+  const [initialDraft] = useState(() => (draftKey ? draftStore.get(draftKey) : undefined));
   const [text, setText] = useState(initialDraft?.text ?? initialText);
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const [picturesPending, setPicturesPending] = useState(false);
@@ -567,7 +573,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages]);
 
-  useCommentDraftSync(draftKey, text, allowImages ? images : []);
+  useCommentDraftSync(draftKey, text, allowImages ? images : [], openedAt);
 
   useEffect(() => {
     onDraftChange?.(text, allowImages ? images : undefined);
@@ -668,7 +674,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
       if (draftKey) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
-          draftStore.set(draftKey, { text, images: allowImages ? images : [] });
+          draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
         } else {
           draftStore.delete(draftKey);
         }
@@ -676,7 +682,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       onClose();
       if (focusDisposition === 'restore-opener') restoreOpeningFocus();
     },
-    [allowImages, draftKey, images, onClose, restoreOpeningFocus, text],
+    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, text],
   );
 
   // Click-outside for popover mode
