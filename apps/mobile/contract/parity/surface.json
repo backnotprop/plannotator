@@ -1922,6 +1922,7 @@
       "tailscale",
       "text_size",
       "theme",
+      "thread_ticks",
       "tour",
       "update_check",
       "voice"

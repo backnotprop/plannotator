@@ -21,6 +21,7 @@ import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
+import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
@@ -308,7 +309,9 @@ export interface ThreadMoreLaunch {
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
  * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
- * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it.
+ * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
+ * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
+ * computer, only on a thread whose rail has ticks to show.
  */
 export function ThreadMore(
   props: CopyMenuHost & {
@@ -716,6 +719,7 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
+                {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
