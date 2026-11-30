@@ -76,9 +76,9 @@ If you prefer not to use the plugin system, add this to your `~/.claude/settings
 
 ## How It Works
 
-### The Plannotator mod (Claude Code 2.1.326+)
+### The Plannotator mod (Claude Code 2.1.287+)
 
-In the interactive terminal on Claude Code 2.1.326 or newer, the plugin runs the Plannotator mod. It is on by default:
+In the interactive terminal on Claude Code 2.1.287 or newer, the plugin runs the Plannotator mod. It is on by default:
 
 - Plan review, `/plannotator-review`, `/plannotator-annotate` and `/plannotator-last` don't make Claude wait. Claude ends its turn and your decision arrives later as a message. You can keep chatting meanwhile.
 - A revised plan updates the same tab. After you approve, Claude calls `ExitPlanMode` once more and works from the exact plan text you approved.

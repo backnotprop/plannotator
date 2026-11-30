@@ -1498,9 +1498,9 @@ export function register(on: On) {
     // to teach their agent the Inbox. `context` on a hook's own answer is on
     // every engine the mod loads on (checked in the 2.1.287 binary). A former
     // gap, the mod's own command typed while Claude works dropping `context`
-    // on the mid-turn path, was 2.1.287 through 2.1.312 only, below the mod's
-    // 2.1.326 floor. The installer's skill holds the name, so a queued command
-    // takes the normal path.
+    // on the mid-turn path, is on 2.1.287 through 2.1.312 only (the mod loads
+    // there again; inbox-foundation.md). The installer's skill holds the name,
+    // so a queued command takes the normal path.
     if (!isModCommand(name)) return await instance.openInbox(inboxToolName)
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
