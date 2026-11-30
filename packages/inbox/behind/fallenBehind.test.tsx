@@ -383,6 +383,28 @@ test.skipIf(!hasDom)('flipping it on saves it, the rows turn Nudged, Nudge all g
   expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('2');
 });
 
+test.skipIf(!hasDom)('flipping it on keeps the foot as tall as it was with Nudge all, so the sheet does not jump', async () => {
+  // The browser's measure: the foot is 71 px tall while Nudge all sits beside the switch's wrapped line.
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const box = measure.call(this);
+    return this.classList.contains('ib-fb-foot') && this.querySelector('[data-fb-all]') ? ({ ...box.toJSON(), height: 71 } as DOMRect) : box;
+  };
+  try {
+    await openDialog();
+    expect(q<HTMLElement>('.ib-fb-foot')!.style.minHeight).toBe('');
+    await click(autoSwitch());
+    expect(q('[data-fb-all]')).toBeNull();
+    expect(q<HTMLElement>('.ib-fb-foot')!.style.minHeight).toBe('71px');
+    // Off again, the foot takes its own height (what it holds then decides it).
+    await click(autoSwitch());
+    expect(autoSwitch()!.getAttribute('aria-checked')).toBe('false');
+    expect(q<HTMLElement>('.ib-fb-foot')!.style.minHeight).toBe('');
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = measure;
+  }
+});
+
 test.skipIf(!hasDom)("flipping it on presses a linked computer's rows as Nudge all would, so they turn at once", async () => {
   rows = [...rows, ...farRows()];
   await openDialog();
@@ -457,6 +479,6 @@ test.skipIf(!hasDom)('"How this decides" says the schedule under Nudges when', a
   await openDialog();
   await click(q('.ib-fb-how'));
   const card = q('[data-fb-how]')!;
-  expect(card.querySelector('div > p')!.textContent).toBe('At most 3 nudges: after 2 hours, 8 hours and a day. One note per agent.');
+  expect(card.querySelector('div > p')!.textContent).toBe('At most 3 nudges per thread: after 2 quiet hours, then 8 hours later, then a day after that.');
   expect(card.querySelector('div > p')!.parentElement!.querySelector('b')!.textContent).toBe(BEHIND_WORDS.howYes);
 });

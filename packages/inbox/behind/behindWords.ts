@@ -33,7 +33,7 @@ export const BEHIND_HOW_YES = [
   'Everything is done, PRs merged or closed, and the thread is still open a day later.',
 ];
 /** Under "Nudges when": the schedule "Nudge on its own" keeps (shared/inbox/behind.ts `BEHIND_AUTO_GAPS_MS`). */
-export const BEHIND_HOW_SCHEDULE = 'At most 3 nudges: after 2 hours, 8 hours and a day. One note per agent.';
+export const BEHIND_HOW_SCHEDULE = 'At most 3 nudges per thread: after 2 quiet hours, then 8 hours later, then a day after that.';
 export const BEHIND_HOW_NO = [
   'It waits on you: a question, an action item, a step marked waiting.',
   'The agent wrote or pushed in the last 2 hours, or checks are still running.',

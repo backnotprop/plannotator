@@ -51,13 +51,18 @@
 .pn-inbox .ib-fb-resume { gap: 5px; white-space: nowrap; }
 
 /* The foot, one row: "Nudge on its own" at its left, the one primary at its right. */
-.ib-fb-foot { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 2px 20px 14px; padding-top: 12px; box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
+.ib-fb-foot { box-sizing: border-box; flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 2px 20px 14px; padding-top: 12px; box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
 .ib-fb-auto { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ib-fb-auto-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .pn-inbox .ib-fb-auto-l { color: var(--foreground); font-size: var(--ib-fs-13, 13px); font-weight: 550; cursor: pointer; }
 .ib-fb-auto-d { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
 .pn-inbox .ib-fb-auto .ib-sw { cursor: pointer; }
 .pn-inbox .ib-fb-auto .ib-sw:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Off, on the dialog's surface (--popover, where the track's --muted all but vanishes in dark): the off track's outline
+   and its thumb in the muted text, as List options' switches (.ib-lo), so it reads as a switch and as off. On is the
+   window's own. */
+.pn-inbox .ib-fb-auto .ib-sw[aria-checked="false"] { border-color: color-mix(in oklch, var(--muted-foreground) 75%, var(--card)); }
+.ib-fb-auto .ib-sw[aria-checked="false"]::after { background: color-mix(in oklch, var(--muted-foreground) 85%, var(--card)); box-shadow: none; }
 .pn-inbox .ib-fb-all { height: 34px; padding: 0 16px; font-weight: 550; }
 .pn-inbox .ib-fb-sent { color: var(--muted-foreground); gap: 5px; }
 .pn-inbox .ib-fb-sent:disabled { opacity: 1; }

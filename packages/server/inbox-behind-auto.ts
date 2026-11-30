@@ -42,6 +42,11 @@ export function createBehindAuto(deps: {
   save: (on: boolean) => void;
   /** One pass through Fallen behind's nudge (inbox-behind.ts `autoNudge`): `all` when the switch just turned on. */
   nudge: (all: boolean, key: string) => unknown;
+  /**
+   * Code review only here (inbox-review-only.ts `on`, what hides the Settings row and the pill): nothing is nudged on
+   * its own meanwhile, even with the switch on (a linked computer may have flipped it), since nothing here shows it.
+   */
+  paused?: () => boolean;
   /** No clock (null) under a test or the test sandbox, unless the test gives one. */
   timers: BehindAutoTimers | null;
   everyMs?: number;
@@ -53,7 +58,7 @@ export function createBehindAuto(deps: {
   let timer: unknown = null;
   let seq = 0;
   const run = (all: boolean): void => {
-    if (!on()) return;
+    if (!on() || deps.paused?.() === true) return;
     try {
       deps.nudge(all, `${BEHIND_AUTO_KEY_PREFIX}${all ? "on" : "tick"}-${now().toString(36)}-${++seq}`);
     } catch (error) {

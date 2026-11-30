@@ -233,7 +233,7 @@ describe("restart and sleep", () => {
 });
 
 describe("the switch and its clock", () => {
-  function setup(start: boolean, opts: { saves?: boolean; timers?: BehindAutoTimers | null } = {}) {
+  function setup(start: boolean, opts: { saves?: boolean; timers?: BehindAutoTimers | null; reviewOnly?: { on: boolean } } = {}) {
     let saved: boolean | undefined = start;
     const passes: boolean[] = [];
     const hand = handTimers();
@@ -243,10 +243,26 @@ describe("the switch and its clock", () => {
         if (opts.saves !== false) saved = on;
       },
       nudge: (all) => void passes.push(all),
+      ...(opts.reviewOnly ? { paused: () => opts.reviewOnly!.on } : {}),
       timers: opts.timers === undefined ? hand.timers : opts.timers,
     });
     return { auto, passes, hand };
   }
+
+  test("code review only: on at start, turned on or ticking, nothing is nudged; back to the full Inbox, the next tick nudges", () => {
+    const reviewOnly = { on: true };
+    const started = setup(true, { reviewOnly });
+    started.auto.sync();
+    started.hand.fire();
+    expect(started.passes).toEqual([]);
+    const flipped = setup(false, { reviewOnly });
+    flipped.auto.answer({ behind_nudge: { on: true } });
+    flipped.hand.fire();
+    expect(flipped.passes).toEqual([]);
+    reviewOnly.on = false;
+    started.hand.fire();
+    expect(started.passes).toEqual([false]);
+  });
 
   test("off (the default): no clock, nothing sends", () => {
     const { auto, passes, hand } = setup(false);

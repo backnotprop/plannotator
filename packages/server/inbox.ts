@@ -5822,6 +5822,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     saved: () => loadConfig().inboxBehindNudge,
     save: (on) => saveConfig({ inboxBehindNudge: on }),
     nudge: (all, key) => behind.autoNudge(all, key),
+    paused: () => reviewOnly.on(),
     timers: options.behindNudgeTimers ?? (underTest ? null : BEHIND_AUTO_REAL_TIMERS),
     log: (line) => process.stderr.write(`${line}\n`),
   });

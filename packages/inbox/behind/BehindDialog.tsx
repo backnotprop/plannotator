@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefMarkIcon } from '../board/RefMark';
 import { Modal } from '../components/Updates';
 import { HostMark, Icon } from '../icons';
@@ -83,6 +83,18 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
   useEffect(() => {
     if (!saving && typeof answer.auto === 'boolean') setAuto(answer.auto);
   }, [answer.auto, saving]);
+  // The foot keeps the height it had with its button once the switch turns on: without "Nudge all" beside it the
+  // switch's line wraps onto fewer lines, and the sheet (its foot on the screen's edge) would jump under the finger.
+  const foot = useRef<HTMLDivElement>(null);
+  const footHeight = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = foot.current;
+    if (!el) return;
+    if (!auto) {
+      el.style.minHeight = '';
+      footHeight.current = el.getBoundingClientRect().height;
+    } else if (footHeight.current !== null) el.style.minHeight = `${footHeight.current}px`;
+  });
 
   const flip = async () => {
     const next = !auto;
@@ -252,7 +264,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         </p>
       )}
       {/* One row: the switch at the left; while it is off, the one main button at the right (on: nothing left to press). */}
-      <div className="ib-fb-foot">
+      <div className="ib-fb-foot" ref={foot}>
         <BehindAutoSwitch on={auto} busy={saving} onFlip={() => void flip()} />
         {!auto &&
           (allSent !== null && nudgeable.length === 0 ? (

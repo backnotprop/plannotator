@@ -25,7 +25,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNote, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { BEHIND_AUTO_KEY_PREFIX, BEHIND_AUTO_READ_MS, behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { BEHIND_AUTO_READ_MS, behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { INBOX_ANSWER_IN_THREAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
@@ -153,16 +153,13 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       else pulls.set(pull.thread_id, [pull]);
     }
     const nudges = new Map<string, number[]>();
-    const autoNudges = new Map<string, number[]>();
     for (const note of store.tidyNotes()) {
       if (!isInboxNudgeRun(note.tidy?.id)) continue;
       const at = ms(note.created_at);
       if (at === null) continue;
-      for (const into of note.idempotency_key?.startsWith(BEHIND_AUTO_KEY_PREFIX) ? [nudges, autoNudges] : [nudges]) {
-        const list = into.get(note.thread_id);
-        if (list) list.push(at);
-        else into.set(note.thread_id, [at]);
-      }
+      const list = nudges.get(note.thread_id);
+      if (list) list.push(at);
+      else nudges.set(note.thread_id, [at]);
     }
     const reach = deps.reachFor();
     return deps.rows().map((row): BehindThreadIn => {
@@ -211,8 +208,8 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         steps: progress ? { done: progress.done, total: progress.total, at: ms(steps?.updated_at) } : null,
         pulls: ins,
         nudges: nudges.get(row.thread_id) ?? [],
-        autoNudges: autoNudges.get(row.thread_id) ?? [],
-        personMovedAt: owner ? lastPersonAt(row.thread_id) : null,
+        // Read only for a thread whose stuck thing has no time of its own (`judge`): it copies the thread's messages.
+        personMovedAt: owner ? () => lastPersonAt(row.thread_id) : null,
         // Nudges are Inbox notes: `last_author` and `unseen` read past them.
         unreadAgentLast: row.last_author === "agent" && row.unseen > 0,
       };
