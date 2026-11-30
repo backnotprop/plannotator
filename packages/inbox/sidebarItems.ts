@@ -1,7 +1,7 @@
 /**
  * The window's side of the sidebar's items (the registry is core `INBOX_SIDEBAR_ITEMS`): each item's icon in the
  * menu and the Customize panel, and which items this Inbox draws now. An item it does not draw (Board with the
- * Board off, Reviews with Code review off, Usage without `cswap`, Search, New message, Copy prompt and the
+ * Board off, Reviews with Code review off, Usage without `cswap`, Search, New message, Connect agent and the
  * keyboard button on a phone) is left out of the menu and the panel, and keeps its place in the layout for when it comes back.
  * Agents and Tags have no icon here: the panel draws the sections' own marks (the goggles, the tag's `#`).
  */
@@ -62,7 +62,7 @@ export interface SidebarFeatures {
 
 /**
  * What the full Inbox has and code review only does not draw (the owner's mock S4 and the round-1 notes, 2026-11-23:
- * the Inbox, Artifacts, Agents, Projects, Board, Plans and Routines rows, New message and Copy prompt). Starred, Tags
+ * the Inbox, Artifacts, Agents, Projects, Board, Plans and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
  * and Grid stay as they are.
  */
 export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'];

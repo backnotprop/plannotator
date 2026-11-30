@@ -33,7 +33,7 @@ const { saveFullInbox } = (hasDom ? await import('./data/actions/fullInbox') : {
 const BASE = { board: true, plans: true, grid: true, scheduled: true, reviews: true, usage: true, artifacts: true, agents: true, tags: true, phone: false } as const;
 
 describe('the sidebar', () => {
-  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message or Copy prompt; Starred, Tags, Grid and the rest stay", () => {
+  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message or Connect agent; Starred, Tags, Grid and the rest stay", () => {
     const full = drawnSidebarItems(BASE);
     const only = drawnSidebarItems({ ...BASE, reviewOnly: true });
     for (const item of ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'] as const) {
