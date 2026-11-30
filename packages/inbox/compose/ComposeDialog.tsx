@@ -108,6 +108,9 @@ import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
 import { forgetUnsentReview, keepUnsentReview, localReviewMessage, localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewBoxRequest, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
+import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst } from './ReviewFirst';
+import { reviewNothingToOpen, reviewOpenOf, reviewToIn } from './reviewFirstModel';
+import { FolderMissingNote } from './FolderMissingNote';
 import { LaunchTipCard } from './LaunchTipCard';
 import { LAUNCH_TIP_SAID, LAUNCH_TIP_TIMES, launchTipPlace, launchTipPlainOpen, type LaunchTipPlace } from './launchTip';
 import { useComposeAutosave } from './composeAutosave';
@@ -403,7 +406,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const block = startPick.machine ? there.reads.get(startPick.machine)?.launch : model?.launch;
     const agent = block?.agents.find((a) => a.agent === startPick.agent);
     // "Another folder…": a folder under that machine's home; the Send names it, and the far side makes it a project.
-    if (agent && startPick.folder && !pulls && !box) {
+    if (agent && startPick.folder && !pulls && (!box || reviewKind === 'local')) {
       return {
         agent: agent.agent,
         name: agent.name,
@@ -419,7 +422,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const project = block?.projects.find((p) => p.id === startPick.projectId && (!onlyProjects || onlyProjects.includes(p.id)));
     return agent && project ? { agent: agent.agent, name: agent.name, project, machine: startPick.machine } : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch]);
+  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch, reviewKind]);
   // Add agent: the default start, once the launch block is read, unless the person chose To already.
   const launchPicked = useRef(false);
   useEffect(() => {
@@ -471,25 +474,27 @@ export function ComposeDialog(props: ComposeDialogProps) {
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [trustInfoOpen]);
 
+  // New review's first step (ReviewFirst.tsx): the folder picked stands for To's project until an agent is chosen.
+  const first = useReviewFirst(box, typed, reviewKind, model, current);
   // New review opens with To filled in (a plain New message never does): the choice above it already says what it is for.
   // `toFilled`: To is the box's own choice, not the person's, so it may move to an agent with changes to review (below).
   const [toFilled, setToFilled] = useState(false);
   useEffect(() => {
-    if (!box || !model || chosen || startPick) return;
+    if (!box || !model || chosen || startPick || first.holdsTo) return; // Asked first: To is in the folder picked (Review with an agent).
     const to = reviewDefaultTo(composeTargets(projects), launch, box.branch?.projectId ?? box.project ?? current?.id ?? null, lastSent, linkScratch && launch?.scratch ? SCRATCH_PICK : undefined);
     if (!to) return;
     setToFilled(true);
     if ('session' in to) setChosen(to.session);
     else setStartPick({ ...to, machine: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, model, chosen, startPick, projects, launch]);
+  }, [box, model, chosen, startPick, projects, launch, first.holdsTo]);
   // What it reviews changed: To follows, since a PR is reviewed from its own project.
   const toFollowsReview = () => {
     setChosen(null);
     setStartPick(null);
     setError(null);
   };
-  const reviewProject = target?.project ?? start?.project ?? null;
+  const reviewProject = target?.project ?? start?.project ?? first.project;
   // What a pasted link is, a moment after the typing stops.
   useEffect(() => {
     setLinkRead(null);
@@ -524,7 +529,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // Never for a box opened on one project's work (a branch, a folder's changes): another project's is not that work.
   const noChanges = !!box && reviewKind === 'local' && !!reviewSummary?.git && reviewSummary.files === 0;
   useEffect(() => {
-    if (!noChanges || !toFilled || !target?.project.id || box?.branch || box?.project) return;
+    if (!noChanges || !toFilled || !target?.project.id || box?.branch || box?.project || first.holdsTo) return;
     const others = composeTargets(projects).filter((t) => t.project.id && t.project.id !== target.project.id);
     const ids = [...new Set(others.map((t) => t.project.id!))];
     if (ids.length === 0) return;
@@ -749,7 +754,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const send = async () => {
     leaveTip();
     // Still reading the live sessions: nothing to say yet, the status line says it. Dictation still running: the words are not in yet.
-    if (busy || !model || voice.busy) return;
+    if (busy || !model || voice.busy || first.asking) return;
     // The details just opened on a changed folder: a double press or a held key never answers what it hasn't shown.
     if (Date.now() - trustChangedAt.current < ARM_MS) return;
     setError(null);
@@ -1201,7 +1206,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const toName = composeToName({ target, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
-  const toRow = phone ? null : (
+  const toRow = phone || first.asking ? null : (
     <div ref={toRowRef} className="ib-cp-to" data-start={start ? '' : undefined}>
       <span className="ib-cp-tol">To</span>
       {noAgent ? (
@@ -1373,7 +1378,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }}
       changes={reviewChanges}
       onChanges={setReviewChanges}
-      summary={reviewSummary} yourReview={reviewWork.comments?.count}
+      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />}
       pulls={props.reviewPulls ?? []}
       pullsRead={props.reviewPullsRead ?? 'read'}
       pick={reviewPick}
@@ -1425,7 +1430,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
   );
 
   // The words, what is wrong with them, and the row with Send.
-  const composer = (
+  const firstOpen = first.asking ? reviewOpenOf(first.folder, reviewChanges, reviewSummary) : null;
+  // Asked first: Local's two ways forward in place of the words and Send. Review with an agent puts To in the folder picked.
+  const composer = first.asking ? <ReviewFirstFoot phone={phone} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
+    const to = first.folder ? reviewToIn(composeTargets(projects), launch, first.folder, lastSent) : null;
+    if (to) ('session' in to ? setChosen(to.session) : setStartPick({ ...to, machine: null }));
+    first.toAgent();
+    requestAnimationFrame(() => textRef.current?.focus());
+  }} /> : (
     <>
       <div className="ib-cp-body">
         {/* The Inbox's composer field (#1914): the / and $ skill picker; the Send composes the block. */}
@@ -1750,6 +1762,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
         />
       )}
+      {!first.asking && (<>
       <div className="ib-cp-thread" data-compose-thread-row="">
         <span className="ib-cp-tol">Thread</span>
         <ThreadNameChip
@@ -1804,36 +1817,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           />
         )}
       </div>
-      {start && !start.project.exists && (
-        <div className="ib-cp-note ib-warn" data-compose-note="folder-missing">
-          <Icon name="warn" size={16} />
-          <div>
-            {startUnplugged ? (
-              <b>
-                <bdi>{startUnplugged}</bdi> isn't connected.
-              </b>
-            ) : (
-              <b>
-                <bdi>{tildePath(start.project.root, startHome)}</bdi> isn't there any more.
-              </b>
-            )}
-            <p>
-              {startUnplugged ? (
-                <>
-                  Connect it to start {start.name} in <bdi>{start.project.name}</bdi>, or pick another project. Nothing is sent until you do.
-                </>
-              ) : (
-                <>
-                  It was moved or deleted. Pick another project{launch?.scratch ? ', or a new scratch folder,' : ''} to start {start.name} in. Nothing is sent until you do.
-                </>
-              )}
-            </p>
-            <button type="button" className="ib-btn ib-sm" onClick={() => setFolderMenu(true)} data-compose-pick-folder="">
-              Pick a project
-            </button>
-          </div>
-        </div>
-      )}
+      {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {model && !anyLive && !canStart && !endedNote && (
         <div className="ib-cp-note" data-compose-note="none">
           <Icon name="info" size={16} />
@@ -1860,6 +1844,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           </div>
         </div>
       )}
+      </>)}
       {phone ? (
         // A phone: the words and the row are one card that floats over the keyboard (phoneComposer.css).
         <div className="ib-cp-pcard" data-compose-pcard="">
