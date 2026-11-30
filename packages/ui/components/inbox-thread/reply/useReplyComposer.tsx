@@ -24,7 +24,7 @@ import { isImeCompositionKey } from '../../../utils/commentSubmitKey';
 import { useReplyHasWords, useReplyTextStore } from '../field/replyText';
 import { NO_DRAFTS, NO_FILES } from './engines';
 import { pastedSignature } from './fileSignature';
-import type { ReplyComposerDraft, ReplyComposerHost, ReplyDraftConflict, ReplySendResult, ReplyComposerSlotsOf } from './replyComposerHost';
+import type { ReplyComposerDraft, ReplyComposerHost, ReplyDraftConflict, ReplyDraftsNeedStore, ReplySendResult, ReplyComposerSlotsOf } from './replyComposerHost';
 import { hostSeams, NO_MENTION_REFS } from './replyComposerSeams';
 import type { ReplyComposerWiredHost, ReplyComposerWiringView, ReplyDraftHookOf, ReplyFilesHookOf } from './replyComposerWiring';
 import type { ReplyBoxProps, ReplyBoxRecipients, ReplyBoxText, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine, ReplyMentionsScope } from './types';
@@ -100,7 +100,7 @@ export function useReplyComposer<
   Files extends ReplyFilesEngine = ReplyFilesEngine,
   Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
   Voice extends ReplyBoxVoice = ReplyBoxVoice,
->(host: ReplyComposerHost<Drafts, Files, Slots, Voice>): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerHandle<ReplyDraftScope<Drafts>> };
+>(host: ReplyComposerHost<Drafts, Files, Slots, Voice> & ReplyDraftsNeedStore): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerHandle<ReplyDraftScope<Drafts>> };
 /** Either host, for a wrapper that hands both on (the Inbox's old path): the handle is the one the host's kind gives. */
 export function useReplyComposer<
   Drafts extends ReplyDraftEngine = ReplyDraftEngine,
@@ -108,7 +108,7 @@ export function useReplyComposer<
   Slots extends ReplyComposerSlotsOf<Drafts> = ReplyComposerSlotsOf<Drafts>,
   Voice extends ReplyBoxVoice = ReplyBoxVoice,
 >(
-  host: ReplyComposerHost<Drafts, Files, Slots, Voice> | ReplyComposerWiredHost<Drafts, Files, Slots, Voice>,
+  host: (ReplyComposerHost<Drafts, Files, Slots, Voice> & ReplyDraftsNeedStore) | ReplyComposerWiredHost<Drafts, Files, Slots, Voice>,
 ): { box: BoxOf<Drafts, Slots, Voice>; handle: ReplyComposerHandle<ReplyDraftScope<Drafts>> | ReplyComposerWiredHandle<Drafts, Files> };
 export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHost): { box: ReplyComposerBox; handle: ReplyComposerHandle | ReplyComposerWiredHandle } {
   const hostRef = useRef(host);
@@ -127,7 +127,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
   const words = () => ({ ...REPLY_BOX_WORDS, ...hostRef.current.words });
   // The engines, as the box mounts (each is hooks or a factory: one for the box's life). None: nothing kept, no files.
   const [filesEngine] = useState(() => host.engines?.files ?? NO_FILES);
-  const takesFiles = filesEngine !== NO_FILES;
+  /** The engine takes files the person picks (`attach`, absent: it does): only then is there a + menu. */
+  const takesFiles = filesEngine.attach !== false;
   // Per box: its mentions, its draft page and its wrappers of the host's store and uploader (nothing at module level).
   const [seams] = useState(() => (wiring ? null : hostSeams(plain)));
   const [made] = useState(() =>
@@ -379,8 +380,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
     syncOut();
     setClearFailed((was) => (was === thread ? null : was));
     // The draft: cleared by the host's send, or by one discard of the version the words were saved as. None holds
-    // them (null): the server's draft is another window's, and stays. No store of the host's: the engine's is not
-    // the controller's to clear.
+    // them (null): the server's draft is another window's, and stays. No store of the host's: it has no drafts
+    // engine (one without a store is a type error, `ReplyDraftsNeedStore`), so nothing was kept to clear.
     const store = now.draftStore;
     if (now.sendClearsDraft || version === null || !store) return draftRef.current.sent(thread);
     // Saves of the next words wait for that discard (none races it); the box takes them meanwhile.

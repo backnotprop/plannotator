@@ -543,6 +543,8 @@ export interface ReplyFileDrop {
  * `NO_FILES` (stage 1) takes none: no + menu, no drop overlay, no file paste, no long-paste tile.
  */
 export interface ReplyFilesEngine<Options extends ReplyFilesOptions = ReplyFilesOptions, Hook extends ReplyFilesHook = ReplyFilesHook> {
+  /** False: the engine takes no file the person picks, so the box draws no + menu (`NO_FILES`). Absent: it takes them. */
+  readonly attach?: boolean;
   useFiles(initial: readonly InboxDraftFile[], options: Options): Hook;
   useDrop(onFiles: (files: FileList) => void, enabled?: boolean): ReplyFileDrop;
 }

@@ -104,6 +104,11 @@
     "components/inbox-thread/reply/apiError.ts",
     "components/inbox-thread/reply/codeOf.ts",
     "components/inbox-thread/reply/fileSignature.ts",
+    "components/inbox-thread/reply/ReplyBox.tsx",
+    "components/inbox-thread/reply/ReplyRow.tsx",
+    "components/inbox-thread/reply/replyCaret.ts",
+    "components/inbox-thread/reply/replyBoxFocus.ts",
+    "components/inbox-thread/reply/openSkillsFromBox.ts",
     "components/frame/index.ts",
     "test-consumer/frame-example.tsx",
     "test-consumer/frame-card-example.tsx"

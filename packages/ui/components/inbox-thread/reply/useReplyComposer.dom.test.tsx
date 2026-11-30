@@ -4,7 +4,10 @@
  * line), so only the controller is under test. Failures this catches: typing that does not reach the words; a Send
  * that reaches the host twice, untrimmed, or for an empty box the host carries nothing for; a rejected Send that drops
  * the words or shows no line (its own message, else the "not sent" words, a host's own when it gives them);
- * ⌘/Ctrl+Enter not sending; `to` past `maxRecipients: 1`; a + menu or file drop with no files engine; and anything
+ * ⌘/Ctrl+Enter not sending; `to` past `maxRecipients: 1`, or not empty for a host's "Everyone" row or no one chosen; a
+ * + menu or file drop with no files engine, a dropped file the browser could open over the words, a pasted file taken,
+ * a + menu decided by which object the engine is rather than what it says; a drafts engine accepted with no store
+ * (types only); and anything
  * written to localStorage or sessionStorage, or any fetch, by a box with no engines.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -12,8 +15,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { ReplyComposerHost, ReplySendResult } from './replyComposerHost';
-import type { RecipientRow, ReplyBoxProps } from './types';
+import type { ReplyComposerHost as AnyHost, ReplyDraftsNeedStore, ReplySendResult } from './replyComposerHost';
+
+/** A plain host as useReplyComposer takes one: a drafts engine only with its store. */
+type ReplyComposerHost = AnyHost & ReplyDraftsNeedStore;
+import type { ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
+import { NO_DRAFTS, NO_FILES } from './engines';
+import type { RecipientRow, ReplyBoxProps, ReplyFilesEngine } from './types';
 import type { ReplyComposerHandle } from './useReplyComposer';
 import { REPLY_BOX_WORDS } from './words';
 
@@ -281,3 +289,114 @@ test('with no files engine there is no + menu and no drop, and Discard clears th
   expect(last!.handle.unsaved()).toBe(false);
   nothingKept();
 });
+
+/** The whole space, as a host with no "everyone" value draws it: a first row of its own, mapped back to no `to`. */
+const EVERYONE: RecipientRow = { session: 'everyone', host: null, label: 'Everyone', short: 'Everyone', state: 'live' };
+const toOf = (result: ReplySendResult) => result.to.filter((id) => id !== EVERYONE.session);
+
+test('"Everyone" picked from one-pick recipients sends an empty `to`; an agent picked sends that agent', async () => {
+  if (!hasDom) return;
+  const { send, calls, ends } = fakeSend();
+  const el = mount({ threadId: THREAD, send, browserStorage: false, recipients: { rows: [EVERYONE, ADA, BOB], chosen: [EVERYONE.session], maxRecipients: 1 } });
+  expect(el.querySelector('[data-to]')!.getAttribute('data-to')).toBe(EVERYONE.session);
+  typeIn(el, 'For the whole space');
+  pressSend(el);
+  await settle();
+  expect(toOf(calls[0]!)).toEqual([]);
+  await act(async () => ends[0]!.resolve());
+  await settle();
+  act(() => last!.props.recipients!.onChange([ADA.session]));
+  typeIn(el, 'For Ada');
+  pressSend(el);
+  await settle();
+  expect(toOf(calls[1]!)).toEqual([ADA.session]);
+  nothingKept();
+});
+
+test('no one chosen with one-pick recipients (`to: []`) sends an empty `to`', async () => {
+  if (!hasDom) return;
+  const { send, calls } = fakeSend();
+  const el = mount({ threadId: THREAD, send, browserStorage: false, recipients: { rows: [ADA, BOB], maxRecipients: 1 } });
+  typeIn(el, 'To nobody in particular');
+  pressSend(el);
+  await settle();
+  expect(calls[0]!.to).toEqual([]);
+  nothingKept();
+});
+
+/** A drag or drop event as the box's handlers get it, with what it carries and whether its default was stopped. */
+function dragEvent(types: string[]) {
+  const event = { defaultPrevented: false, dataTransfer: { types, dropEffect: 'copy' }, preventDefault() {
+    event.defaultPrevented = true;
+  } };
+  return event;
+}
+
+test('with no files engine a file dragged or dropped on the box is refused, so the browser never opens it; dragged words are not', async () => {
+  if (!hasDom) return;
+  const { send, calls } = fakeSend();
+  const el = mount({ threadId: THREAD, send, browserStorage: false });
+  typeIn(el, 'Words that must stay');
+  const over = dragEvent(['Files']);
+  const dropped = dragEvent(['Files']);
+  act(() => {
+    last!.props.dropHandlers.onDragOver(over as never);
+    last!.props.dropHandlers.onDrop(dropped as never);
+  });
+  expect(over.defaultPrevented).toBe(true);
+  expect(over.dataTransfer.dropEffect).toBe('none');
+  expect(dropped.defaultPrevented).toBe(true);
+  const words = dragEvent(['text/plain']);
+  act(() => last!.props.dropHandlers.onDragOver(words as never));
+  expect(words.defaultPrevented).toBe(false);
+  expect(last!.props.dropOver).toBe(false);
+  expect(last!.props.files).toEqual([]);
+  expect(last!.handle.replyText.get()).toBe('Words that must stay');
+  pressSend(el);
+  await settle();
+  expect(calls[0]!.files).toEqual([]);
+  nothingKept();
+});
+
+test('with no files engine a paste that carries a file takes no file and leaves the words and the paste alone', async () => {
+  if (!hasDom) return;
+  const { send } = fakeSend();
+  const el = mount({ threadId: THREAD, send, browserStorage: false });
+  typeIn(el, 'Before the paste');
+  const shot = new File(['png'], 'shot.png', { type: 'image/png' });
+  const paste = { defaultPrevented: false, clipboardData: { files: [shot], items: [{ kind: 'file', type: 'image/png', getAsFile: () => shot }], types: ['Files'], getData: () => '' }, preventDefault() {
+    paste.defaultPrevented = true;
+  } };
+  act(() => last!.props.onPaste(paste as never));
+  expect(paste.defaultPrevented).toBe(false);
+  expect(last!.props.files).toEqual([]);
+  expect(errorOf(el)).toBe('');
+  expect(last!.handle.replyText.get()).toBe('Before the paste');
+  nothingKept();
+});
+
+test('the + menu follows whether the files engine takes files, never which object it is', () => {
+  if (!hasDom) return;
+  const { send } = fakeSend();
+  // A host's own engine (here NO_FILES' hooks in another object): it takes files, so the box has a + menu.
+  const taking: ReplyFilesEngine = { useFiles: NO_FILES.useFiles, useDrop: NO_FILES.useDrop };
+  mount({ threadId: THREAD, send, browserStorage: false, engines: { files: taking } });
+  expect(typeof last!.props.onAttachFiles).toBe('function');
+  // A second copy of NO_FILES (another bundle's): it says it takes none, so there is none.
+  const copy: ReplyFilesEngine = { attach: false, useFiles: NO_FILES.useFiles, useDrop: NO_FILES.useDrop };
+  mount({ threadId: THREAD, send, browserStorage: false, engines: { files: copy } });
+  expect(last!.props.onAttachFiles).toBe(undefined);
+  nothingKept();
+});
+
+/**
+ * Types only, never called: a plain host that hands a drafts engine without the store its draft is cleared from is
+ * refused (ReplyDraftsNeedStore), so a sent reply's draft cannot outlive it. tsc over this file fails if it compiles.
+ */
+export function draftsNeedTheirStore(send: (result: ReplySendResult) => Promise<void>, store: ReplyDraftStore) {
+  // @ts-expect-error a drafts engine with no draftStore
+  useReplyComposer({ threadId: THREAD, send, browserStorage: false, engines: { drafts: NO_DRAFTS } });
+  useReplyComposer({ threadId: THREAD, send, browserStorage: false, engines: { drafts: NO_DRAFTS }, draftStore: store });
+  useReplyComposer({ threadId: THREAD, send, browserStorage: false, engines: { files: NO_FILES } });
+  useReplyComposer({ threadId: THREAD, send, browserStorage: false });
+}

@@ -185,7 +185,8 @@ export interface ReplyComposerHost<
   uploader?: DraftFileUploader;
   /**
    * Where the draft is kept, for a drafts engine: read when the thread opens, saved after a pause in typing, cleared
-   * after a Send. Absent: the drafts engine's own, and the controller clears no draft after a Send (none with `NO_DRAFTS`).
+   * after a Send. Required with `engines.drafts` (`ReplyDraftsNeedStore`): the controller clears the sent words'
+   * draft from it. Absent (no drafts engine): `NO_DRAFTS` keeps none, so there is none to clear.
    */
   draftStore?: ReplyDraftStore;
   /** A draft save was refused as `draft_conflict` (once each time the conflict is raised). */
@@ -217,3 +218,10 @@ export interface ReplyComposerHost<
   /** What shows above the box and with the reply (quote, notices, answers, chips, `draftStamp`, `conflict`…). */
   slots?: Slots;
 }
+
+/**
+ * A drafts engine comes with the store its draft is cleared from: a plain host that passes `engines.drafts` without
+ * `draftStore` is a type error (useReplyComposer's signatures take the host with this). Without the store the
+ * controller could not clear the sent words' draft, and they would come back as a draft of a reply already sent.
+ */
+export type ReplyDraftsNeedStore = { engines?: { drafts?: undefined } } | { draftStore: ReplyDraftStore };

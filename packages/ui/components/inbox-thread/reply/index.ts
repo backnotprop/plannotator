@@ -81,7 +81,11 @@ export type { ReplyText } from '../field/replyText';
 export { createReplyText, useReplyHasWords, useReplyText, useReplyTextOr, useReplyTextStore } from '../field/replyText';
 export { inboxSkillFilter } from '../field/skillFilter';
 
-// The shell.
+// The shell. Its `.tsx` files (ReplyBox, ReplyRow) resolve by their own paths.
+export { insertSkillSlash } from './openSkillsFromBox';
+export { focusReplyFromBox, REPLY_BOX_CONTROLS, REPLY_FILES_SUMMARY_FROM } from './replyBoxFocus';
+export { caretToEndOnFirstFocus, focusReplyEnd } from './replyCaret';
+export type { ReplyDraftsNeedStore } from './replyComposerHost';
 
 // Who gets the reply (./recipients/). Its `.tsx` files (ReplyBoxRecipients, ReplyRecipientControl, ReplyRecipient,
 // TagStack, hostMarks) resolve by their own paths.

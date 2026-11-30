@@ -5,9 +5,10 @@
  * - `NO_DRAFTS`: each box gets a scope with no mentions and a page whose draft is never there. A claim resolves null
  *   (so no draft is cleared after a Send), save, flush, sent and release do nothing, and Discard only clears the box
  *   (the controller's own part of it).
- * - `NO_FILES`: no files. The controller then draws no + menu; the drop does nothing (no overlay), a paste is never
- *   taken as files, and a long paste stays words (no tile).
+ * - `NO_FILES`: no files. The controller then draws no + menu; a file dragged over the box is refused (no overlay, and
+ *   the browser never opens it in the page), a paste is never taken as files, and a long paste stays words (no tile).
  */
+import type { DragEvent } from 'react';
 import type { InboxReplyMention } from '@plannotator/core/inbox-types';
 import type { ReplyDraftEngine, ReplyDraftHook, ReplyDraftPage, ReplyFileDrop, ReplyFilesEngine, ReplyFilesHook, ReplyMentionsScope } from './types';
 
@@ -62,10 +63,23 @@ const NO_FILES_HOOK: ReplyFilesHook = Object.freeze({
   follow: NOTHING,
 });
 
+/** A file dragged over the box or dropped on it (not words being moved). */
+const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+/**
+ * Over the box a dragged file shows it cannot go there, and a dropped one is refused: the browser never opens the
+ * file in the page in place of the box (the words would be lost with it). Dragged words are left to the field.
+ */
+const refuseFile = (event: DragEvent) => {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+};
+
 const NO_DROP: ReplyFileDrop = Object.freeze({
   over: false,
-  handlers: Object.freeze({ onDragOver: NOTHING, onDragEnter: NOTHING, onDragLeave: NOTHING, onDrop: NOTHING }),
+  handlers: Object.freeze({ onDragOver: refuseFile, onDragEnter: NOTHING, onDragLeave: NOTHING, onDrop: refuseFile }),
 });
 
-/** No files: see the note above. */
-export const NO_FILES: ReplyFilesEngine = Object.freeze({ useFiles: () => NO_FILES_HOOK, useDrop: () => NO_DROP });
+/** No files: see the note above. `attach: false` tells the controller so, whichever copy of this module a host has. */
+export const NO_FILES: ReplyFilesEngine = Object.freeze({ attach: false, useFiles: () => NO_FILES_HOOK, useDrop: () => NO_DROP });

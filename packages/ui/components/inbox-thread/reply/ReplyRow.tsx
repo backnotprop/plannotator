@@ -15,7 +15,6 @@
  *   the person is in the cell (a chip, the line, or a list or sheet open from them), so it never remounts under them.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useInboxTextSize } from '../textSize';
 
 export function ReplyRow({
   phone,
@@ -34,6 +33,7 @@ export function ReplyRow({
   fold,
   onFold,
   fitKey,
+  textSize,
 }: {
   phone: boolean;
   /** The open questions stay open with this Send (the skip chip's quieter look). */
@@ -63,10 +63,11 @@ export function ReplyRow({
   onFold: (fold: boolean) => void;
   /** Changes whenever the chips' words do. */
   fitKey: string;
+  /** The text size: the fit is tried again when it changes (the Inbox passes its own). Absent: never for that reason. */
+  textSize?: string | number;
 }) {
   const midRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
-  const textSize = useInboxTextSize();
   const [width, setWidth] = useState(0);
   const [fonts, setFonts] = useState(0);
   const key = `${fitKey}|${textSize}|${width}|${fonts}|${pill ? 1 : 0}|${files ? 1 : 0}`;
