@@ -4416,6 +4416,7 @@ export class InboxStore {
       const session = asked.author.session ?? reader ?? "";
       const readBy = this.readByAnother(message, reader);
       this.appendMessage({ ...withoutFailedResume(message), delivery: { state: "delivered", host: asked.author.host ?? "agent", session, at, ...(readBy ? { read_by: readBy } : {}) } }, at);
+      this.recordAgentRead(this.repliesRepeatedBy(message), reader);
     }
   }
 
@@ -7659,6 +7660,7 @@ export class InboxStore {
         ),
       };
       this.appendMessage(delivered, at);
+      this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
       return delivered;
     }
     if (reply.delivery) return reply;
@@ -7666,6 +7668,8 @@ export class InboxStore {
     const { t3_wait: _t3Wait, ...kept } = withoutFailedResume(reply);
     const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn) } };
     this.appendMessage(delivered, at);
+    // The answers it repeated from an earlier reply reached the agent with it.
+    this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
     // Up to it, but never past a reply still owed to another session.
     this.markAgentChecked(reply.thread_id, Math.min(this.messageSeq.get(reply.id) ?? 0, by.markThrough ?? Number.POSITIVE_INFINITY), at, by.session);
     // A 👍 that reached the agent was seen.
@@ -8025,14 +8029,40 @@ export class InboxStore {
   }
 
   recordAgentRead(ids: Iterable<string>, reader: string | null): void {
+    const repeated: string[] = [];
     for (const id of ids) {
       const message = this.messages.get(id);
       if (message?.author.kind !== "person" || isInboxNote(message) || message.taken_back_at) continue;
+      repeated.push(...this.repliesRepeatedBy(message));
       const owner = reader !== null && this.isOwner(message, reader);
       if (owner ? !!message.delivery || message.read_by_agent?.session === reader : !!message.read_by_agent || !!this.heldBy(message)) continue;
       const at = this.stamp();
       this.appendMessage({ ...message, read_by_agent: { session: reader, at } }, at);
     }
+    if (repeated.length > 0) this.recordAgentRead(repeated, reader);
+  }
+
+  /**
+   * The earlier replies whose sent answers `reply`'s answers section repeats (a Send writes the answers already sent
+   * on each message it answers on: `earlier`). Whoever reads or gets `reply` has those answers, so each such reply is
+   * read too (`recordAgentRead`), and Take back is not offered on it. Read from the thread's records: a question
+   * `reply` sent (`sentBefore` keeps that after a later Send), and on its message, every other answer an earlier
+   * reply sent that still stood when `reply` was sent.
+   */
+  private repliesRepeatedBy(reply: InboxMessage): string[] {
+    const seq = this.messageSeq.get(reply.id) ?? 0;
+    const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
+    const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
+    if (touched.size === 0) return [];
+    const out = new Set<string>();
+    for (const r of records) {
+      const by = r.sent_reply_id;
+      if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
+      // Picked again before `reply` and not sent with it: `reply` left that answer out.
+      if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
+      out.add(by);
+    }
+    return [...out];
   }
 
   heldBy(message: InboxMessage): InboxHolder | null {

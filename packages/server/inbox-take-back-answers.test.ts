@@ -251,6 +251,37 @@ describe("Take back a reply that sent answers", () => {
     expect(seenOf(InboxStore.open(dir), asked.thread_id, asked.id)).toEqual(seenOf(store, asked.thread_id, asked.id));
   });
 
+  test("a later reply repeats an earlier reply's answer: once an agent gets or reads the later one, the earlier is read too", async () => {
+    const world = () => {
+      const s = setup();
+      pick(s.store, s.asked.id, s.format.key, { selected: ["Parquet"] });
+      const first = s.store.sendReply(s.asked.id, { idempotency_key: "k1", words: "", questions: [{ key: s.format.key, revision: now(s.store, s.asked.id, s.format.key).revision }] }).reply;
+      pick(s.store, s.asked.id, s.keep.key, { selected: ["No"] });
+      const second = s.store.sendReply(s.asked.id, { idempotency_key: "k2", words: "", questions: [{ key: s.keep.key, revision: now(s.store, s.asked.id, s.keep.key).revision }] }).reply;
+      return { ...s, first, second };
+    };
+    const delivered = world();
+    // The second reply's answers section carries the first's answer too.
+    expect(delivered.second.body).toContain("Parquet");
+    expect(delivered.store.takeBackable(delivered.first.id)).toBe(true);
+    delivered.store.recordDelivery(delivered.second.id, { host: AGENT.host, session: AGENT.session! });
+    expect(delivered.store.message(delivered.first.id)?.read_by_agent?.session).toBe(AGENT.session!);
+    expect((await delivered.takeBack(delivered.first.id)).body.code).toBe("agent_has_it");
+
+    const read = world();
+    read.store.recordAgentRead([read.second.id], "ses_other");
+    expect(read.store.message(read.first.id)?.read_by_agent).toBeTruthy();
+    expect(read.store.takeBackable(read.first.id)).toBe(false);
+
+    // A reply that repeats nothing leaves the earlier one the person's.
+    const plain = setup();
+    pick(plain.store, plain.asked.id, plain.format.key, { selected: ["CSV"] });
+    const first = plain.store.sendReply(plain.asked.id, { idempotency_key: "k1", words: "", questions: [{ key: plain.format.key, revision: now(plain.store, plain.asked.id, plain.format.key).revision }] }).reply;
+    const words = plain.store.sendReply(plain.asked.id, { idempotency_key: "k2", words: "Also: Friday." }).reply;
+    plain.store.recordAgentRead([words.id], "ses_other");
+    expect(plain.store.takeBackable(first.id)).toBe(true);
+  });
+
   test("after delivery: refused, the reply and its answers stay as they were", async () => {
     const { store, asked, format, takeBack } = setup();
     pick(store, asked.id, format.key, { selected: ["CSV"] });
