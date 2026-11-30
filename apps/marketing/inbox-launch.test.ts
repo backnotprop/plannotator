@@ -248,6 +248,31 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
+  // OpenClaw's mascot, Cline's bot and GitHub's Invertocat (Copilot CLI) are
+  // the vendors' own files on the site and the same artwork in the app.
+  test('the OpenClaw, Cline and Copilot marks are the Inbox app\'s', async () => {
+    const assets = join(marketingRoot, 'public/assets');
+    const { OPENCLAW_MARK_DATA_URI } = await import('../../packages/ui/components/icons/openclawMark');
+    expect((await readFile(join(assets, 'icon-openclaw-mascot.svg'))).toString('base64')).toBe(OPENCLAW_MARK_DATA_URI.split(',')[1]);
+    const { CLINE_BOT_PATHS } = await import('../../packages/ui/components/icons/clineMark');
+    for (const file of ['icon-cline-bot-light.svg', 'icon-cline-bot-dark.svg']) {
+      const svg = await readFile(join(assets, file), 'utf8');
+      for (const d of CLINE_BOT_PATHS) expect(svg, file).toContain(`d="${d}"`);
+    }
+    const { GITHUB_INVERTOCAT_PATH } = await import('../../packages/ui/components/icons/githubMark');
+    for (const file of ['icon-github-invertocat-black.svg', 'icon-github-invertocat-white.svg']) {
+      expect(await readFile(join(assets, file), 'utf8'), file).toContain(`d="${GITHUB_INVERTOCAT_PATH}"`);
+    }
+  });
+
+  // GitHub retired the Copilot mascot head and asks that no one show it.
+  test('no page shows the retired Copilot mascot head', async () => {
+    for (const page of [agentsPath, 'inbox/agents/copilot-cli/index.html', 'index.html', 'code-review/index.html']) {
+      expect(await read(dist.on, page), page).not.toContain('icon-copilot.svg');
+    }
+    expect(await read(dist.on, agentsPath)).toContain('src="/assets/icon-github-invertocat-black.svg"');
+  });
+
   // Each tier's line on the overview says what every agent in it has. The
   // keys behind it must be exactly the columns where none of the tier's
   // agents answers no, so the words can't claim what one of them lacks.
