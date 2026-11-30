@@ -192,7 +192,9 @@
   display: block;
   width: var(--pn-contents-line-width);
   height: 2px;
-  transform: scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
+  /* translateX(0) so the closed rule's translate-then-scale animates into it
+   * term by term when the panel opens. */
+  transform: translateX(0) scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
   transform-origin: left center;
   background: var(--muted-foreground);
   opacity: 0.4;
@@ -238,7 +240,16 @@
  * tick grows it and its neighbours as the Inbox's pointer does: 16 px on
  * it, then 12, 9 and 7 (`--pn-contents-near`, set by the lens rules below;
  * never shorter than the tick's rest). Drawn by the same scale as the open
- * panel's lines, so opening grows them from these lengths to the panel's. */
+ * panel's lines, so opening grows them from these lengths to the panel's.
+ *
+ * Closed, each tick is centred in the dock (the owner, 2026-11-30, on the
+ * short ticks at the dock's left edge: "it should be a little bit more to the
+ * right. Probably centered within that little red box ... it shouldn't be so
+ * close to the content"): the line's middle on the dock's middle, whatever
+ * its length, so a focused tick grows evenly both ways (16 px: 10 px to 26 px
+ * into a 36 px dock). The open panel's lines start 4 px into the dock as
+ * before; opening slides each to there as it grows (no motion under reduced
+ * motion, below). */
 .pn-contents-rail-marker[data-depth="1"] {
   --pn-contents-rest: 5;
 }
@@ -252,9 +263,11 @@
 }
 
 .pn-contents-rail:not([data-revealed]) .pn-contents-rail-line {
-  transform: scaleX(
-    calc(max(var(--pn-contents-rest), var(--pn-contents-near)) / var(--pn-contents-line-units))
-  );
+  --pn-contents-closed: max(var(--pn-contents-rest), var(--pn-contents-near));
+
+  /* The tick starts the line 4 px into the dock; the scale keeps its left end. */
+  transform: translateX(calc(var(--pn-contents-dock-width) / 2 - 4px - var(--pn-contents-closed) * 0.5px))
+    scaleX(calc(var(--pn-contents-closed) / var(--pn-contents-line-units)));
 }
 
 .pn-contents-rail-marker[data-current] .pn-contents-rail-line {

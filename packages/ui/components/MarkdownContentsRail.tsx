@@ -131,6 +131,9 @@ const PANEL_WIDTH = 256;
 const DOCK_WIDTH = 36;
 const PANEL_GAP = 6;
 const CONTENT_GAP = 24;
+/** The least gap the dock keeps from the reading column: with the closed ticks short and centred in the dock
+ * (2026-11-30), a host may give the column all but this, and the ticks still sit 31 px clear of the text. */
+const MIN_CONTENT_GAP = 16;
 const VIEWPORT_EDGE_INSET = 8;
 const MIN_RAIL_VIEWPORT_WIDTH = CONTENTS_RAIL_MIN_PANE_WIDTH;
 const SMOOTH_SCROLL_SETTLE = 350;
@@ -221,10 +224,11 @@ export interface CondensedContentsMarker {
 
 /** Place only the persistent marker dock in the document's existing right
  * padding, 24px right of the reading column (owner ruling 2026-10-03: the
- * rail returns to the right gutter it held from PR 76 until PR 241). The
- * Contents surface opens to the LEFT as an overlay, away from a docked
- * comments column, so this accessory never changes document width. `left`
- * is the dock's left edge. */
+ * rail returns to the right gutter it held from PR 76 until PR 241), or
+ * nearer it (down to 16px) where the gutter is narrower, the dock kept 8px
+ * inside the scroll element's edge. The Contents surface opens to the LEFT
+ * as an overlay, away from a docked comments column, so this accessory never
+ * changes document width. `left` is the dock's left edge. */
 export function resolveContentsRailGeometry(
   viewportRight: number,
   contentRight: number,
@@ -252,7 +256,7 @@ export function canShowContentsRail(
 ): boolean {
   return (
     viewportWidth >= MIN_RAIL_VIEWPORT_WIDTH &&
-    viewportRight - contentRight >= VIEWPORT_EDGE_INSET + DOCK_WIDTH + CONTENT_GAP
+    viewportRight - contentRight >= VIEWPORT_EDGE_INSET + DOCK_WIDTH + MIN_CONTENT_GAP
   );
 }
 
@@ -401,7 +405,7 @@ export interface MarkdownContentsRailProps {
   readonly hidden?: boolean;
   /**
    * Whether the rail can show: enough headings, a pane at least 480 px wide
-   * and a 68 px gutter. Called when it changes, so a host can offer its own
+   * and a 60 px gutter. Called when it changes, so a host can offer its own
    * way to Contents when the rail yields.
    */
   readonly onAvailableChange?: (available: boolean) => void;

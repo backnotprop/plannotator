@@ -2405,13 +2405,15 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-docarea:has([data-popout]) .pn-contents-rail { visibility: hidden; }
 /* Side by side with the contents rail (the owner's pick, 2026-10-30; AttachmentPane sets `data-contents-gutter`):
    the column (the Viewer's root, 640 px at most) keeps the left edge it has today, centred or at the page's
-   24 px padding, and stops 68 px short of the page's right edge (24 px padding + 44 px; one more for rounding),
-   so the rail's dock fits beside it. A page wide enough to centre 640 px with that gutter is unchanged. 100% is
-   the page's content box (its padding and scrollbar excluded). */
+   24 px padding, and stops 60 px short of the page's right edge (24 px padding + 36 px; one more for rounding),
+   the rail's least gutter (its dock 16 px right of the text, ui's MarkdownContentsRail), so the dock fits beside
+   it. It was 68 px until the closed ticks were short and centred in the dock (2026-11-30: "the content can maybe
+   just give more width"). A page wide enough to centre 640 px with that gutter is unchanged. 100% is the page's
+   content box (its padding and scrollbar excluded). */
 .ib-docscroll[data-contents-gutter] > :has(> [data-doc-text-root]) {
   align-self: flex-start;
   margin-left: max(0px, (100% - 640px) / 2);
-  max-width: min(640px, 100% - max(0px, (100% - 640px) / 2) - 45px);
+  max-width: min(640px, 100% - max(0px, (100% - 640px) / 2) - 37px);
 }
 .ib-toolstrip { position: absolute; top: 14px; left: 16px; z-index: 3; padding: 3px; border-radius: 9px; background: var(--card); box-shadow: var(--card-shadow); }
 /* An open document's Contents. On a desktop: ui's contents rail (MarkdownContentsRail, its rules in ui's

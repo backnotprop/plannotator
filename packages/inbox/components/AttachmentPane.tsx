@@ -1455,7 +1455,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         props.onSide!(text, fileSideSource(attachment, props.version, { selected: text, blockId: context.blockId, blocks: isHtml ? [] : blocks, annotations }))
     : undefined;
   // A Markdown file with 2 or more headings has Contents (contents.ts). On a desktop, Side by side and Full screen
-  // alike: ui's contents rail in the page's right gutter. Where the rail yields (its own rule: a gutter under 68 px,
+  // alike: ui's contents rail in the page's right gutter. Where the rail yields (its own rule: a gutter under 60 px,
   // a pane under 480 px), when it is hidden, and on a phone: a Contents button over the file (ContentsPanel.tsx).
   const [contentsShown, setContentsShown] = useContentsShown();
   const hasContents = view !== null && kind === 'markdown' && showsContents(documentBlocks);
@@ -1464,7 +1464,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [railFit, setRailFit] = useState<{ key: string; fits: boolean } | null>(null);
   const railFits = railFit?.key === docKey ? railFit.fits : null;
   // Side by side on a laptop (owner's pick, 2026-10-30): the page's column keeps its left edge and gives up just
-  // enough on its right for the rail's 68 px gutter (inbox.css `data-contents-gutter`), so the rail shows beside
+  // enough on its right for the rail's 60 px gutter (inbox.css `data-contents-gutter`), so the rail shows beside
   // it. Only for a file with a rail that is not hidden, and only where the rail can show at all (a page at least
   // 480 px wide, its own rule, measured on the same box: the scroll element's border box); elsewhere the column
   // is today's. So in Side by side the layout, not the rail's last measure, says whether the rail fits: a hidden
