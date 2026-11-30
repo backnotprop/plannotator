@@ -188,6 +188,17 @@ export function inboxEventsServedBy(): string | null {
   return active?.servedBy() ?? null;
 }
 
+/** The live watches of this page's subscriptions (shared or own stream), for `nudgeInboxEvents`. */
+const watches = new Set<{ nudge: () => void }>();
+
+/**
+ * The person asked for what is new (a pull to refresh, Inbox clicked): a stream that has missed a heartbeat is opened
+ * again now (liveStream.ts `nudge`), besides the list read the refresh makes, so the rows that come after it arrive too.
+ */
+export function nudgeInboxEvents(): void {
+  for (const watch of watches) watch.nudge();
+}
+
 function defaultChannel(name: string): ChannelLike {
   return new BroadcastChannel(name) as unknown as ChannelLike;
 }
@@ -701,6 +712,7 @@ export function subscribeSharedInboxEvents(
       graceLate: () => !leading,
     },
   );
+  watches.add(liveness);
   trace({ type: 'subscribe', cursor, window: win.id });
   // Live before the backlog: a frame that reached the early channel names the
   // leader, and the report that follows (`onConnect`) reads `served_by` from
@@ -785,6 +797,7 @@ export function subscribeSharedInboxEvents(
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     cancelCheck();
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = null;
@@ -852,10 +865,12 @@ export function subscribeOwnInboxEvents(
     },
   );
   let close = env.open(lastSeq, onFrame, win);
+  watches.add(liveness);
   return () => {
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     close();
   };
 }

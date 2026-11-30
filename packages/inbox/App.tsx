@@ -77,7 +77,7 @@ import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
 import { machinesModel, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
-import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
+import { discardPreparedInboxEvents, nudgeInboxEvents, prepareInboxEvents } from './sharedEvents';
 import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
@@ -2500,10 +2500,9 @@ function Inbox() {
    * adopts it as Show does (held rows settle, new rows come in and light up,
    * "N new · Show" goes away), with the drafts, settings and the open thread
    * read again too: what a page reload would bring, and nothing more (no look
-   * is recorded, so the tab's count and the rows' New stay as the server says).
-   * `closeThread`: the sidebar's row with a thread open keeps today's behaviour
-   * (the thread closes) and refreshes as well; the list adopts what it reads
-   * instead of settling the person's own reads a beat later.
+   * is recorded, so the tab's count and the rows' New stay as the server says),
+   * and a stream that missed a heartbeat opens again (`nudgeInboxEvents`), even
+   * while a read is out. `closeThread`: the sidebar's row closes the open thread.
    */
   const refreshSpinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -2512,6 +2511,7 @@ function Inbox() {
   /** A refresh is reading: another click waits for it (a second read would light nothing and take the first one's light). */
   const refreshing = useRef(false);
   const refreshInbox = async (scope: string | null, closeThread: boolean) => {
+    nudgeInboxEvents();
     if (refreshing.current) return;
     refreshing.current = true;
     try {

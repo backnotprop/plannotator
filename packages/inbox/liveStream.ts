@@ -24,7 +24,9 @@
  * were held back) waits a short grace first, so the first frame after a wake
  * can still arrive; so does a tab shown again, or back `online`, with the
  * stream silent past the window. A tab shown while the stream is dead
- * catches up at once; one back online while dead reconnects at once.
+ * catches up at once; one back online while dead reconnects at once. A
+ * refresh the person asks for (`nudge`: a pull, Inbox clicked) reconnects at
+ * once when a heartbeat was missed, without waiting for the window's end.
  *
  * While the stream is healthy this requests nothing, hidden or shown: a frame
  * only moves a timestamp, and the one timer fires once per window.
@@ -36,6 +38,11 @@ export const STREAM_STALE_MS = 25_000;
 export const DEAD_NOTE_DELAY_MS = 3_000;
 /** A check that runs this much past its time ran after a sleep (or held-back timers): it waits the grace first. */
 export const LATE_CHECK_MS = 3_000;
+/**
+ * Silent this long, a heartbeat (every 10 s) was missed: when the person asks for what is new (a pull to refresh,
+ * Inbox clicked), the stream is opened again at once instead of at the end of the window.
+ */
+export const MISSED_BEAT_MS = 15_000;
 
 export interface LiveStreamHooks {
   /** Open the stream again (or take it from the tab that holds it). */
@@ -76,6 +83,11 @@ export interface LiveStreamWatch {
   restart: () => void;
   /** The window's length changed (a follower came to lead): set the timer again, the silence kept. */
   rearm: () => void;
+  /**
+   * The person asked for what is new (a pull to refresh, Inbox clicked): silent past a missed heartbeat
+   * (`MISSED_BEAT_MS`), reconnect and catch up now; heard lately (or already acted on lately), nothing.
+   */
+  nudge: () => void;
   stop: () => void;
 }
 
@@ -194,6 +206,10 @@ export function watchLiveStream(hooks: LiveStreamHooks, env: LiveStreamEnv): Liv
     },
     rearm: () => {
       if (!graced) schedule();
+    },
+    nudge: () => {
+      if (stopped || Date.now() - silentFrom() < MISSED_BEAT_MS) return;
+      actOnSilence();
     },
     stop: () => {
       if (stopped) return;
