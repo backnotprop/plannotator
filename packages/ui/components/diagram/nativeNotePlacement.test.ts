@@ -68,3 +68,27 @@ test('on a phone, a note with no clear place sits above the zoom strip and Ask A
     }
   }
 });
+
+test('on a phone, a tall note on a part whose pin sits under it still leaves the whole part in view above the note', async () => {
+  // Before, the drawing moved until the pin reached the top, so a part above its pin went off the frame (10 of 43 px showed).
+  const { parts, frame, view, part, on } = await firstView(358);
+  const controls = [{ left: 10, top: 194, width: 152, height: 46 }, { left: 258, top: 194, width: 90, height: 46 }];
+  for (const id of ['schedule', 'canary', 'fleet']) {
+    const [pin] = placeCommentPins(on(id, 1), parts, view, frame);
+    const face = partFace(part(id), view);
+    for (const height of [88, 120, 140]) {
+      const note = placeNativeNote(pinBox(pin), face, 342, height, frame.width, frame.height, [pinBox(pin)], controls, othersWords(part(id), parts, view));
+      const dy = note.pan ?? 0;
+      const top = Math.min(face.top, pin.y - PIN_SIZE / 2) + dy;
+      const bottom = Math.max(face.top + face.height, pin.y + PIN_SIZE / 2) + dy;
+      if (bottom - top <= note.top - 18) {
+        // Room for the part and its pin above the note: both show, whole.
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(note.top);
+      } else {
+        // Too tall for that: its top stays in view.
+        expect(top).toBeGreaterThanOrEqual(0);
+      }
+    }
+  }
+});

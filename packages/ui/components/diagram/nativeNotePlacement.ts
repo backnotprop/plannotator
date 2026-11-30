@@ -56,8 +56,8 @@ export function placeNativeNote(pin: ScreenRect, part: ScreenRect, width: number
     if (foot >= edge) {
       if (clearAt(foot)) return { left: edge, top: foot };
       const top = Math.min(part.top, pin.top), bottom = Math.max(part.top + part.height, pin.top + pin.height);
-      // Above the note with a gap; a part too tall for that keeps at least its pin in view.
-      const pan = bottom - top <= foot - gap - edge ? foot - gap - bottom : edge - pin.top;
+      // Above the note with a gap; a part too tall for that keeps its top (or its pin's, if higher) in view.
+      const pan = bottom - top <= foot - gap - edge ? foot - gap - bottom : edge - top;
       return { left: edge, top: foot, pan: Math.min(0, pan) };
     }
   }

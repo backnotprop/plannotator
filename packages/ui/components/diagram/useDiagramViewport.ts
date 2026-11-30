@@ -133,9 +133,16 @@ export function useDiagramViewport(
   readonly zoomBy: (factor: number, clientX?: number, clientY?: number) => void;
   readonly toggleZoom: (clientX: number, clientY: number) => void;
   readonly panBy: (dx: number, dy: number) => void;
+  readonly nudgeBy: (dx: number, dy: number) => () => void;
   readonly panIntoView: (rect: ScreenRect) => void;
 } {
-  const [viewport, setViewport] = useState<Viewport>(IDENTITY);
+  const [viewport, setViewportState] = useState<Viewport>(IDENTITY);
+  // Counts every move of the view, so `nudgeBy`'s undo can tell whether anything moved it since.
+  const movesRef = useRef(0);
+  const setViewport = useCallback((next: Viewport | ((current: Viewport) => Viewport)) => {
+    movesRef.current++;
+    setViewportState(next);
+  }, []);
   const contentRef = useRef(content);
   contentRef.current = content;
   const fitMaxRef = useRef(fitMaxScale);
@@ -249,7 +256,18 @@ export function useDiagramViewport(
   const panBy = useCallback((dx: number, dy: number) => {
     adjustedRef.current = true;
     setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
-  }, []);
+  }, [setViewport]);
+
+  // A move made for the person, not by them (a note making room): a resize still refits, and a double tap still zooms
+  // in. It is instant. The returned undo moves the view back, unless something has moved it since.
+  const nudgeBy = useCallback((dx: number, dy: number) => {
+    setViewport((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
+    const at = movesRef.current;
+    return () => {
+      if (movesRef.current !== at) return;
+      setViewport((current) => ({ ...current, x: current.x - dx, y: current.y - dy }));
+    };
+  }, [setViewport]);
 
   const panIntoView = useCallback(
     (target: ScreenRect) => {
@@ -270,5 +288,5 @@ export function useDiagramViewport(
     [hostRef],
   );
 
-  return { viewport, fit, zoomBy, toggleZoom, panBy, panIntoView };
+  return { viewport, fit, zoomBy, toggleZoom, panBy, nudgeBy, panIntoView };
 }

@@ -62,8 +62,11 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   part?: ScreenRect;
   /** With `pinBounds`: the other parts' words, which the note keeps clear of where it can. */
   others?: readonly ScreenRect[];
-  /** With `pinBounds`: moves the drawing by `dy` px, so a part a phone's note would cover shows above it. */
-  onPan?: (dy: number) => void;
+  /**
+   * With `pinBounds`: moves the drawing by `dy` px, so a part a phone's note would cover shows above it. What it returns
+   * runs when the note closes (to move the drawing back).
+   */
+  onPan?: (dy: number) => (() => void) | void;
   heading: string;
   children: ReactNode;
   mode: 'references' | 'write' | 'note';
@@ -121,14 +124,18 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   const y = offset ? anchor.top + offset.y : beside ? anchor.top : below + height <= roomHeight - gap ? below : anchor.top - height - gap;
   const clamp = (value: number, max: number) => Math.max(gap, Math.min(max - gap, value));
   const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls, others) : null;
-  // Once the note has its size, move the drawing at most once, so its part shows beside the note.
+  // Once the note has its size, move the drawing at most once, so its part shows beside the note; closing the note
+  // moves it back.
   const panned = useRef(false);
+  const unpan = useRef<(() => void) | undefined>(undefined);
   const pan = width > 0 && roomWidth > 0 ? note?.pan ?? 0 : 0;
   useLayoutEffect(() => {
     if (panned.current || Math.abs(pan) < 1 || !onPan) return;
     panned.current = true;
-    onPan(pan);
+    const undo = onPan(pan);
+    unpan.current = typeof undo === 'function' ? undo : undefined;
   }, [pan, onPan]);
+  useEffect(() => () => { unpan.current?.(); unpan.current = undefined; panned.current = false; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
     data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
     style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}

@@ -138,22 +138,18 @@ function pinCovers(x: number, y: number, box: ScreenRect | null): boolean {
 type Point = { x: number; y: number };
 /** One way a part's pins stack: `perLine` pins `step` apart from `origin`, then the next line `wrap` further on. */
 interface PinStack { origin: Point; step: Point; wrap: Point; perLine: number }
-/**
- * Pin `i` of `count` in a stack. A line that runs leftward is numbered left to right, so it ends at `origin`. With no
- * count, the spots come nearest `origin` first.
- */
-const stackSpot = (s: PinStack, i: number, count?: number): Point => {
-  const line = Math.floor(i / s.perLine);
-  const inLine = count === undefined ? 0 : Math.min(s.perLine, count - line * s.perLine);
-  const k = count !== undefined && s.step.x < 0 ? inLine - 1 - (i % s.perLine) : i % s.perLine;
+/** Pin `i` of a stack: pin 1 at `origin`, so a new comment adds a pin at the far end and moves none of the others. */
+const stackSpot = (s: PinStack, i: number): Point => {
+  const line = Math.floor(i / s.perLine), k = i % s.perLine;
   return { x: s.origin.x + k * s.step.x + line * s.wrap.x, y: s.origin.y + k * s.step.y + line * s.wrap.y };
 };
 
 /**
  * The ways one part's pins can stack, preferred first. Every spot is off the part's words, and none depends on where
- * the part is on screen, so a stack moves with its part. A panel or tile: a row along its top edge from the corner
- * leftward, as many as its width holds, then more rows above; else down its right side, down its left side, or a row
- * under it. A connection: a row rightward from its label (or line), else leftward from the label.
+ * the part is on screen, so a stack moves with its part. A panel or tile: a row along its top edge leftward from the
+ * top-right corner, as many as its width holds, then more rows above; else down its right side from that corner, down
+ * its left side, or a row under it. A connection: a row rightward from its label (or line), else leftward from the
+ * label. Pin 1 is at the stack's start, so the row above and the right side share it.
  */
 function pinStacks(part: DiagramPart, view: Viewport): PinStack[] {
   const corner = pinPoint(part, view);
@@ -183,11 +179,31 @@ function overlapArea(a: ScreenRect, b: ScreenRect): number {
   const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
   return w > 0 && h > 0 ? w * h : 0;
 }
-/** The words of the parts a pin of `part` could be mistaken for: not a group, nor a part inside it or around it. */
+/**
+ * A group's title band: from its top down to its highest member, less the rim. Its words are its title; the rest of
+ * a group is its members, so only the band counts.
+ */
+function groupTitleBand(group: DiagramPart, parts: ReadonlyMap<string, DiagramPart>, view: Viewport): ScreenRect | null {
+  let top = Infinity;
+  for (const p of parts.values()) if (p !== group && p.kind !== 'link' && within(p, group)) top = Math.min(top, p.y);
+  if (!Number.isFinite(top) || top <= group.y) return null;
+  const band = screenRect({ ...group, h: top - group.y }, view);
+  return { left: band.left + PIN_RIM, top: band.top + PIN_RIM, width: band.width - PIN_RIM * 2, height: Math.max(0, band.height - PIN_RIM * 2) };
+}
+
+/**
+ * The words of the parts a pin of `part` could be mistaken for: not a part inside it or around it, and of a group
+ * only its title band (the band of a group around `part` counts too: a pin there reads as the group's).
+ */
 export function othersWords(part: DiagramPart, parts: ReadonlyMap<string, DiagramPart>, view: Viewport): ScreenRect[] {
   const out: ScreenRect[] = [];
   for (const other of parts.values()) {
-    if (other === part || other.kind === 'group') continue;
+    if (other === part) continue;
+    if (other.kind === 'group') {
+      const band = groupTitleBand(other, parts, view);
+      if (band) out.push(band);
+      continue;
+    }
     if (other.kind !== 'link' && part.kind !== 'link' && (within(other, part) || within(part, other))) continue;
     const words = partWords(other, view);
     if (words) out.push(words);
@@ -204,16 +220,21 @@ function shiftInto(min: number, max: number, lo: number, hi: number): number {
 }
 
 /**
- * One pin per comment. A part's pins stack together (`pinStacks`), a lone pin at its corner, and the stack moves as one: in
- * a frame of a known size, the stack of a part that shows in it is slid just far enough to lie wholly inside, so while
- * the drawing pans each pin goes with its part or stands at the frame's edge, and never hops. The first stack that
- * fits, stays off its part's words and clears the pins of earlier parts is used; with none, each pin takes the nearest
- * spot that does (or that only clears the other pins).
+ * One pin per comment. A part's pins stack together (`pinStacks`) in the order of their numbers, pin 1 at the stack's
+ * start. Which stack a part uses is judged where the stacks stand beside their parts, so it follows the drawing and
+ * the zoom, never the pan: of the stacks that stay off the part's words and apart from earlier parts' pins, the one
+ * over the fewest of the other parts' words (`othersWords`), then the preferred one. With none, each pin takes the
+ * nearest free spot of any stack. Then, in a frame of a known size, the stack of a part that shows in it slides as one
+ * just far enough to lie inside. So while the drawing pans, a pin moves with its part or stands at the frame's edge,
+ * never more than the pan step. The cost: two parts whose stacks the same edge holds can have their pins meet there.
  */
 export function placeCommentPins(comments: readonly NativeDiagramComment[], parts: ReadonlyMap<string, DiagramPart>, view: Viewport, frame?: PinFrame) {
   type Pin = { comment: NativeDiagramComment; index: number; part: DiagramPart; x: number; y: number };
   const placed: Pin[] = [];
-  const clear = (x: number, y: number) => !placed.some(p => Math.abs(p.x - x) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1);
+  // Where earlier parts' pins stand beside their parts: a stack is chosen against these, so panning cannot change it.
+  const natural: Point[] = [];
+  const clear = (s: Point) => natural.every(q => boxApart(s, q));
+  const boxApart = (a: Point, b: Point) => Math.abs(a.x - b.x) >= PIN_SIZE + 1 || Math.abs(a.y - b.y) >= PIN_SIZE + 1;
   const groups = new Map<string, { part: DiagramPart; members: { comment: NativeDiagramComment; index: number }[] }>();
   comments.forEach((comment, index) => {
     const key = partKey(comment.anchor);
@@ -225,67 +246,48 @@ export function placeCommentPins(comments: readonly NativeDiagramComment[], part
   });
   // Half a pin, and 2 px more so its shadow is not cut at the frame's edge.
   const half = PIN_SIZE / 2 + 2;
+  const numberOf = (m: { comment: NativeDiagramComment; index: number }) => m.comment.number ?? m.index + 1;
   for (const { part, members } of groups.values()) {
+    members.sort((a, b) => numberOf(a) - numberOf(b));
     const face = partFace(part, view);
     const shows = !!frame && frame.width > 0 && frame.height > 0 && face.left < frame.width && face.left + face.width > 0 &&
       face.top < frame.height && face.top + face.height > 0;
     const words = partWords(part, view);
-    const fits = (s: Point) => !shows || (s.x >= half - .01 && s.x <= frame!.width - half + .01 && s.y >= half - .01 && s.y <= frame!.height - half + .01);
-    const good = (s: Point) => fits(s) && clear(s.x, s.y) && !pinCovers(s.x, s.y, words);
-    // A stack over fewer of the other parts' words goes first, so a pin is not read as a neighbour's. This is judged
-    // where the stack stands beside its part, not where the frame's edge holds it, so panning never changes it.
+    const good = (s: Point, mine: readonly Point[]) => clear(s) && mine.every(o => boxApart(s, o)) && !pinCovers(s.x, s.y, words);
+    // A stack over fewer of the other parts' words goes first, so a pin is not read as a neighbour's.
     const others = othersWords(part, parts, view);
     const box = (s: Point): ScreenRect => ({ left: s.x - PIN_SIZE / 2, top: s.y - PIN_SIZE / 2, width: PIN_SIZE, height: PIN_SIZE });
-    const covered = (run: Point[]) => Math.round(run.reduce((sum, s) => sum + others.reduce((area, words) => area + overlapArea(box(s), words), 0), 0));
-    const stacks = pinStacks(part, view);
-    const ranked = stacks.map((stack, order) => ({ stack, order, cost: covered(members.map((_, i) => stackSpot(stack, i, members.length))) }))
-      .sort((a, b) => a.cost - b.cost || a.order - b.order).map(r => r.stack);
-    // The first stack that fits wins, unless the frame's edge pushed it onto a neighbour's words and a later one that
-    // fits stays clear of them.
-    let spots: Point[] | undefined;
-    let fallback: Point[] | undefined;
-    for (const stack of ranked) {
-      let run = members.map((_, i) => stackSpot(stack, i, members.length));
-      if (shows) {
-        const xs = run.map(s => s.x), ys = run.map(s => s.y);
-        const dx = shiftInto(Math.min(...xs), Math.max(...xs), half, frame!.width - half);
-        const dy = shiftInto(Math.min(...ys), Math.max(...ys), half, frame!.height - half);
-        run = run.map(s => ({ x: s.x + dx, y: s.y + dy }));
-      }
-      // Each spot is checked against the pins of earlier parts and of this stack alike.
-      const before = placed.length;
-      const ok = run.every((s, i) => {
-        if (!good(s)) return false;
-        placed.push({ ...members[i], part, ...s });
-        return true;
-      });
-      placed.length = before;
-      if (!ok) continue;
-      if (covered(run) === 0) { spots = run; break; }
-      fallback ??= run;
-    }
-    spots ??= fallback;
+    const covered = (run: Point[]) => Math.round(run.reduce((sum, s) => sum + others.reduce((area, w) => area + overlapArea(box(s), w), 0), 0));
+    const ranked = pinStacks(part, view).map((stack, order) => ({ stack, order, run: members.map((_, i) => stackSpot(stack, i)) }))
+      .map(r => ({ ...r, cost: covered(r.run) })).sort((a, b) => a.cost - b.cost || a.order - b.order);
+    let spots = ranked.find(r => r.run.every((s, i) => good(s, r.run.slice(0, i))))?.run;
     if (!spots) {
-      // A crowded spot or a tight frame: pin by pin, the nearest spot of any stack, each held inside the frame.
-      const reach = members.length + (shows ? Math.ceil(frame!.width / PIN_STEP) + Math.ceil(frame!.height / PIN_STEP) : 0) + 4;
-      const inside = (s: Point) => shows ? { x: Math.min(Math.max(s.x, half), Math.max(half, frame!.width - half)),
-        y: Math.min(Math.max(s.y, half), Math.max(half, frame!.height - half)) } : s;
+      // A crowded spot: pin by pin, the nearest spot of any stack that is free (or only apart from the others).
       const candidates: Point[] = [];
-      for (let i = 0; i < reach; i++) for (const stack of ranked) candidates.push(inside(stackSpot(stack, i)));
-      spots = [];
-      for (const member of members) {
-        let spot = candidates.find(good) ?? candidates.find(s => clear(s.x, s.y));
-        // Off screen with every spot taken: step along the row until it is clear (this always ends).
+      for (let i = 0; i < members.length + 8; i++) for (const r of ranked) candidates.push(stackSpot(r.stack, i));
+      const mine: Point[] = [];
+      for (let m = 0; m < members.length; m++) {
+        let spot = candidates.find(s => good(s, mine)) ?? candidates.find(s => clear(s) && mine.every(o => boxApart(s, o)));
+        // Every spot taken: step along the row until it is free (this always ends).
         for (let k = 1; !spot; k++) {
           const s = { x: candidates[0].x + Math.ceil(k / 2) * PIN_STEP * (k % 2 ? 1 : -1), y: candidates[0].y };
-          if (clear(s.x, s.y)) spot = s;
+          if (clear(s) && mine.every(o => boxApart(s, o))) spot = s;
         }
-        spots.push(spot);
-        placed.push({ ...member, part, ...spot });
+        mine.push(spot);
       }
-      placed.length -= members.length;
+      spots = mine;
     }
-    spots.forEach((s, i) => placed.push({ ...members[i], part, ...s }));
+    natural.push(...spots);
+    let run = spots;
+    if (shows) {
+      const fw = frame!.width, fh = frame!.height;
+      const xs = run.map(s => s.x), ys = run.map(s => s.y);
+      const dx = shiftInto(Math.min(...xs), Math.max(...xs), half, fw - half);
+      const dy = shiftInto(Math.min(...ys), Math.max(...ys), half, fh - half);
+      // The stack slides as one; a stack too big for the frame then has each pin held inside it.
+      run = run.map(s => ({ x: Math.min(Math.max(s.x + dx, half), Math.max(half, fw - half)), y: Math.min(Math.max(s.y + dy, half), Math.max(half, fh - half)) }));
+    }
+    run.forEach((s, i) => placed.push({ ...members[i], part, ...s }));
   }
   return placed.sort((a, b) => a.index - b.index);
 }

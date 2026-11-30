@@ -241,6 +241,8 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   }, [comments, card, asking]);
   // The frame's size, so every pin is drawn wholly inside it.
   const [frameSize, setFrameSize] = useState<PinFrame | undefined>(undefined);
+  // Whether an open note has moved the drawing up to show its part (cleared when the note closes).
+  const [notePanned, setNotePanned] = useState(false);
   useLayoutEffect(() => {
     const element = container.current;
     if (!element) return;
@@ -369,7 +371,8 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       activePart ? screenRect(activePart, viewport) : null;
     // In a frame that hugs the drawing, a drawing taller than the frame fades out at an edge it continues past.
     const drawingTop = viewport.y, drawingBottom = viewport.y + diagram.height * viewport.scale;
-    const moreAbove = !!frame && !!frameSize && drawingTop < -1;
+    // Not while a note has moved the drawing up to show its part: the fade would lie over that part's title.
+    const moreAbove = !!frame && !!frameSize && drawingTop < -1 && !notePanned;
     const moreBelow = !!frame && !!frameSize && drawingBottom > frameSize.height + 1;
     const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
     const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
@@ -418,7 +421,11 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       {card && activePart && anchorRect && !asking && <FloatingCard key={partKey(activePart) + (card.commentId ?? '')}
         pinBounds={selectedPin ? pins.map(p => ({ left: p.x - 16, top: p.y - 16, width: 32, height: 32 })) : undefined}
         part={selectedPin ? partFace(activePart, viewport) : undefined} others={selectedPin ? othersWords(activePart, parts, viewport) : undefined}
-        onPan={handle.panBy && (dy => handle.panBy!(0, dy))}
+        onPan={handle.nudgeBy && (dy => {
+          const undo = handle.nudgeBy!(0, dy);
+          setNotePanned(true);
+          return () => { undo(); setNotePanned(false); };
+        })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <TextEditor key={card.commentId ?? 'new'} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}

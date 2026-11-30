@@ -92,8 +92,11 @@ export interface DiagramCanvasHandle {
   readonly viewport: Viewport;
   readonly hostRef: React.RefObject<HTMLDivElement | null>;
   readonly panIntoView: ReturnType<typeof useDiagramViewport>['panIntoView'];
-  /** Moves the drawing by `dx`, `dy` screen pixels, as a drag would. */
-  readonly panBy?: ReturnType<typeof useDiagramViewport>['panBy'];
+  /**
+   * Moves the drawing by `dx`, `dy` screen pixels for the person, not as their pan: a resize still refits and a double
+   * tap still zooms in. Returns an undo that moves it back unless something has moved it since.
+   */
+  readonly nudgeBy?: ReturnType<typeof useDiagramViewport>['nudgeBy'];
 }
 
 /** What an Escape on the canvas did: `consumed` closed something the viewer
@@ -177,7 +180,7 @@ export function DiagramCanvas({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const [content, setContent] = useState<ContentSize | null>(null);
-  const { viewport, fit, zoomBy, toggleZoom, panBy, panIntoView } = useDiagramViewport(
+  const { viewport, fit, zoomBy, toggleZoom, panBy, nudgeBy, panIntoView } = useDiagramViewport(
     hostRef,
     content,
     fitMaxScale,
@@ -521,7 +524,7 @@ export function DiagramCanvas({
     [fit, onEscape, panBy, zoomBy],
   );
 
-  const handle = useMemo<DiagramCanvasHandle>(() => ({ viewport, hostRef, panIntoView, panBy }), [panBy, panIntoView, viewport]);
+  const handle = useMemo<DiagramCanvasHandle>(() => ({ viewport, hostRef, panIntoView, nudgeBy }), [nudgeBy, panIntoView, viewport]);
 
   return (
     <div
