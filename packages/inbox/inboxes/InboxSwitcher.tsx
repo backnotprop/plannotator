@@ -14,10 +14,15 @@ import { post } from '../api';
 import { inboxUrl, isContested, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { TaterMark } from '../components/TaterMark';
+import { Tip } from '../components/Tip';
+import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { inboxesSnapshot, subscribeInboxes, switchInbox } from './current';
+import { inboxesCardOpened, useNewInboxOpener, useNewInboxTip } from './newInbox';
+import { NewInboxTipCard } from './NewInboxTipCard';
 
 export { useInboxWindow } from './useInboxWindow';
 export { InboxPhoneTitle } from './InboxPhone';
+export { useNewInboxTipHost } from './newInbox';
 
 export function useInboxes() {
   return useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot);
@@ -221,32 +226,54 @@ export function InboxCardBody({ mode, setMode, onPick }: { mode: InboxCardMode; 
   );
 }
 
-/** The card's popover, opened by its trigger (the sidebar's header block, or the list title's chevron). */
-function InboxCard({ className, label, attrs, children }: { className: string; label: string; attrs: Record<string, string>; children: ReactNode }) {
+/**
+ * The card's popover, opened by its trigger (the sidebar's header block, the header's +, or the list title's
+ * chevron), or at New Inbox by `requestNewInbox()` (the "?" menu's New Inbox) when it is the card on screen (`where`).
+ * `startMode` 'new': it opens at New Inbox, its name field focused. `anchorTo`: the card hangs under that ancestor (the
+ * whole header row) instead of the trigger. Opening it takes the New Inbox tip away.
+ */
+function InboxCard({ className, label, attrs, children, where, startMode = 'list', anchorTo, tip }: { className: string; label: string; attrs: Record<string, string>; children: ReactNode; where: 'side' | 'desk'; startMode?: InboxCardMode; anchorTo?: string; tip?: string }) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<InboxCardMode>('list');
+  const [mode, setMode] = useState<InboxCardMode>(startMode);
   const anchor = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => setContainer(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
+  const [hangFrom, setHangFrom] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setContainer(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null);
+    setHangFrom(anchorTo ? (anchor.current?.closest<HTMLElement>(anchorTo) ?? null) : null);
+  }, [anchorTo]);
+  useNewInboxOpener(
+    where,
+    () => {
+      setMode('new');
+      setOpen(true);
+      inboxesCardOpened();
+    },
+    () => anchor.current,
+  );
   const pick = (id: string) => {
     setOpen(false);
-    setMode('list');
+    setMode(startMode);
     switchInbox(id);
   };
+  const trigger = (
+    <Popover.Trigger ref={anchor} className={className} aria-label={label} {...attrs}>
+      {children}
+    </Popover.Trigger>
+  );
   return (
     <Popover.Root
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setMode('list');
+        if (next) inboxesCardOpened();
+        else setMode(startMode);
       }}
       modal={false}
     >
-      <Popover.Trigger ref={anchor} className={className} aria-label={label} {...attrs}>
-        {children}
-      </Popover.Trigger>
+      {tip ? <Tip content={tip}>{trigger}</Tip> : trigger}
       <Popover.Portal container={container ?? undefined}>
-        <Popover.Positioner className="ib-ibx-pos" anchor={anchor} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
+        <Popover.Positioner className="ib-ibx-pos" anchor={hangFrom ?? anchor} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
           <Popover.Popup className="ib-menu ib-ibx-card" aria-label="Inboxes" data-ibx-card="" onKeyDown={onCardKeys}>
             <InboxCardBody mode={mode} setMode={setMode} onPick={pick} />
           </Popover.Popup>
@@ -258,14 +285,43 @@ function InboxCard({ className, label, attrs, children }: { className: string; l
 
 const shownName = (current: string, list: readonly InboxWithWaits[]) => list.find((inbox) => inbox.id === current);
 
-/** The sidebar's header block (the sprite and the current Inbox's name) and its card. */
+/**
+ * One Inbox (the owner's picks, 2026-11-30): the Plannotator Inbox wordmark as it always was, and a quiet + at the
+ * row's end that shows only on hover of the row and while focus is in it (inboxes.css; always in the DOM and in the
+ * tab order, so the keyboard reaches it). It opens the card at New Inbox. The one-time tip hangs under the row.
+ * Before the Inboxes are known (the first list read, or an older Inbox: the feature's gate), the wordmark alone.
+ */
+function OneInboxHeader({ known }: { known: boolean }) {
+  const row = useRef<HTMLDivElement>(null);
+  const phone = useIsMobile();
+  const tip = useNewInboxTip(row, known && !phone);
+  return (
+    <div ref={row} className="ib-brand" data-sidebar-item="logo" data-ibx-word="" data-ibx-tip={tip === 'open' ? '' : undefined}>
+      <TaterMark />
+      <b>Plannotator</b>
+      <span>Inbox</span>
+      {known && (
+        <InboxCard className="ib-ibx-plus" label="New Inbox" tip="New Inbox" where="side" startMode="new" anchorTo="[data-sidebar-item='logo']" attrs={{ 'data-ibx-plus': '' }}>
+          <Icon name="plus" size={16} />
+        </InboxCard>
+      )}
+      {tip !== 'none' && <NewInboxTipCard header={row} leaving={tip === 'leaving'} />}
+    </div>
+  );
+}
+
+/**
+ * The sidebar's header block and its card. With one Inbox: the wordmark and the + (OneInboxHeader). With more: the
+ * sprite and the current Inbox's name with the switch arrow, which open the card (New Inbox is in it); no +.
+ */
 export function InboxSwitcher() {
   const { current, wire } = useInboxes();
   const list = wire?.list ?? [];
   const shown = shownName(current, list);
   const name = shown?.name ?? 'Inbox';
+  if (list.length <= 1) return <OneInboxHeader known={wire !== null} />;
   return (
-    <InboxCard className="ib-brand ib-ibx-head" label={`Inboxes: ${name}`} attrs={{ 'data-sidebar-item': 'logo', 'data-ibx-head': '' }}>
+    <InboxCard className="ib-brand ib-ibx-head" label={`Inboxes: ${name}`} where="side" attrs={{ 'data-sidebar-item': 'logo', 'data-ibx-head': '' }}>
       <span className="ib-ibx-sprite">
         <TaterMark />
         {list.length > 1 && shown && <InboxMark inbox={shown} small />}
@@ -284,7 +340,7 @@ export function InboxChevron() {
   const { current, wire } = useInboxes();
   const name = shownName(current, wire?.list ?? [])?.name ?? 'Inbox';
   return (
-    <InboxCard className="ib-iconbtn ib-ibx-dchev" label={`Inboxes: ${name}`} attrs={{ 'data-ibx-chevron': '' }}>
+    <InboxCard className="ib-iconbtn ib-ibx-dchev" label={`Inboxes: ${name}`} where="desk" attrs={{ 'data-ibx-chevron': '' }}>
       <Icon name="chevD" size={16} />
     </InboxCard>
   );

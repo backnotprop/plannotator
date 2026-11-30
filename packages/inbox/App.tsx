@@ -39,7 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
-import { InboxEmpty, InboxPhoneTitle, useInboxWindow } from './inboxes/InboxSwitcher';
+import { InboxEmpty, InboxPhoneTitle, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
 import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -4534,7 +4534,6 @@ function Inbox() {
       clearTimeout(late);
     };
   }, [settingsMissing, refreshSettings]);
-
   // A file beside the thread takes the list's and the sidebar's room (record 2.2).
   const fileOpen = route.page === 'inbox' && !!route.thread && (!!route.file || !!route.ref);
   // A thread opened from a Board card (`#thread=…&card=crd_…`): it takes the list's place, led by
@@ -4565,8 +4564,9 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
+  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts); the New Inbox tip (inboxes/newInbox.ts) waits alike.
   useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy, showToast, say);
+  useNewInboxTipHost(settings?.reveal?.inboxes_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {

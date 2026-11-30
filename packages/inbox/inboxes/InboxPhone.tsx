@@ -11,6 +11,7 @@ import { BottomSheet } from '../components/BottomSheet';
 import { Icon } from '../icons';
 import { useSidebar } from '../shell/sidebar';
 import { switchInbox } from './current';
+import { inboxesCardOpened, useNewInboxOpener } from './newInbox';
 import { InboxCardBody, InboxChevron, InboxMark, useInboxes, type InboxCardMode } from './InboxSwitcher';
 
 /**
@@ -83,6 +84,16 @@ function PhoneTitle({ phone }: { phone: boolean }) {
   const here = useRef<HTMLSpanElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const known = wire !== null;
+  // The "?" menu's New Inbox on a phone: this sheet, at New Inbox.
+  useNewInboxOpener(
+    phone && known ? 'phone' : null,
+    () => {
+      setMode('new');
+      setOpen(true);
+      inboxesCardOpened();
+    },
+    () => here.current,
+  );
   useEffect(() => {
     if (!phone) return;
     const button = here.current?.closest<HTMLElement>('.ib-lhead-title');
@@ -92,6 +103,7 @@ function PhoneTitle({ phone }: { phone: boolean }) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(true);
+      inboxesCardOpened();
     };
     button.addEventListener('click', tap, true);
     button.setAttribute('aria-haspopup', 'dialog');
