@@ -11,13 +11,17 @@
  *
  * So a read that fails with no answer at all (`linkFailure`: a network
  * failure, or no byte within its time limit; never an Inbox answer, never an
- * abort), or the page shown again while its stream has missed a heartbeat,
- * starts the loop: the list is read again while the page is visible, after 1,
- * 2, 4 and 8 s, then every 8 s, until a read lands, the page is hidden, or
- * the stream brings a frame again (its own connect reads what it missed). A
- * read that lands after a failure opens the stream again at once (`reopen`).
- * Each failure also tells the stream (`down`): with no frame for a missed
- * heartbeat it says "Reconnecting…" at once (liveStream.ts).
+ * abort) while the stream has missed a heartbeat, or the page shown again
+ * while it has, starts the loop: the list is read again while the page is
+ * visible, after 1, 2, 4, 8, 8, 8, 8 and 15 s, then every 30 s, until a read
+ * lands, the page is hidden, or the stream brings a frame again (its own
+ * connect reads what it missed). A stream heard within a missed heartbeat
+ * proves the link works: a read that fails then is its reader's own to retry
+ * (a slow thread), and starting the loop would tear down a working stream (or
+ * take it from a healthy leader tab). A read that lands after a failure opens
+ * the stream again at once (`reopen`) if it is still silent. Each failure also
+ * tells the stream (`down`): with no frame for a missed heartbeat it says
+ * "Reconnecting…" at once (liveStream.ts).
  *
  * One loop per page: a read that fails while it runs (a pull, a tap, a
  * thread's read) joins it, so taps never add timers. It reads the list only,
@@ -25,8 +29,8 @@
  */
 import { MISSED_BEAT_MS, type LiveStreamTimers } from './liveStream';
 
-/** The waits before each read again; the last one repeats. */
-export const LINK_RETRY_MS = [1000, 2000, 4000, 8000] as const;
+/** The waits before each read again (fast for about a minute, the phone's case); the last one repeats. */
+export const LINK_RETRY_MS = [1000, 2000, 4000, 8000, 8000, 8000, 8000, 15000, 30000] as const;
 
 /** A read that got no answer at all: fetch's network failure (Safari "Load failed"), or no byte in its time (api.ts InboxReadTimeout). */
 export function linkFailure(cause: unknown): boolean {
@@ -109,7 +113,8 @@ export function createLinkRetry(hooks: LinkRetryHooks, env: LinkRetryEnv): LinkR
     }
     if (mine !== run || !running || stopped) return;
     if (result === true) {
-      const reopen = hadFailure && !hooks.heardSince(startedAt);
+      // Reopened only while still silent: no frame since the loop started, and none within a missed beat.
+      const reopen = hadFailure && !hooks.heardSince(Math.min(startedAt, Date.now() - MISSED_BEAT_MS));
       end();
       if (reopen) hooks.reopen();
       return;
@@ -133,6 +138,8 @@ export function createLinkRetry(hooks: LinkRetryHooks, env: LinkRetryEnv): LinkR
   return {
     failed: (cause) => {
       if (stopped || !linkFailure(cause) || !env.isVisible() || !active()) return;
+      // A stream heard within a missed beat: the link works; the reader retries its own read.
+      if (hooks.heardSince(Date.now() - MISSED_BEAT_MS)) return;
       hooks.down();
       if (running) {
         hadFailure = true;

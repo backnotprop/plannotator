@@ -1,7 +1,8 @@
 /**
  * The page's one retry loop for a link that fails fast (linkRetry.ts), on fake timers. What regresses: a link that
- * heals waits for the stream's 25 s window (no read again at 1, 2, 4, 8 s); the stream never reopened after the read
- * lands, or reopened once per tap; the loop running on while hidden or after the stream is heard; taps stacking loops;
+ * heals waits for the stream's 25 s window (no read again at 1, 2, 4, 8 s), or is read every 8 s for good; a failure
+ * while the stream is heard lately (the link works) starting the loop and reopening a working stream; the stream never
+ * reopened after the read lands, or reopened once per tap; the loop running on while hidden or after the stream is heard; taps stacking loops;
  * an Inbox answer (the link works) or a write's failure starting anything; "Reconnecting…" not asked for at once.
  */
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
@@ -74,12 +75,54 @@ test('a fast failure reads the list again at 1, 2, 4 and 8 s until it lands, the
   expect(reads(s.log)).toHaveLength(4);
 });
 
-test('the wait stays at 8 s while the link stays down', async () => {
+test('while the link stays down the wait stays at 8 s for about a minute, then 15 s, then every 30 s', async () => {
   const s = setup({ failures: 100 });
   s.loop.failed(loadFailed());
-  await pass(1000 + 2000 + 4000 + 8000 * 3);
-  expect(reads(s.log)).toEqual(['read@1000', 'read@3000', 'read@7000', 'read@15000', 'read@23000', 'read@31000']);
-  expect(LINK_RETRY_MS.at(-1)).toBe(8000);
+  await pass(114_000);
+  expect(reads(s.log)).toEqual([
+    'read@1000',
+    'read@3000',
+    'read@7000',
+    'read@15000',
+    'read@23000',
+    'read@31000',
+    'read@39000',
+    'read@54000',
+    'read@84000',
+    'read@114000',
+  ]);
+  expect(LINK_RETRY_MS.at(-1)).toBe(30_000);
+  expect(s.loop.running()).toBe(true);
+});
+
+test('a failure while the stream was heard 5 s ago starts nothing: no read, no reopen, no "Reconnecting…"', async () => {
+  const s = setup({ heard: Date.now() - 5000 });
+  s.loop.failed(loadFailed());
+  const timeout = Object.assign(new Error('no answer'), { name: 'InboxReadTimeout' });
+  s.loop.failed(timeout);
+  expect(s.loop.running()).toBe(false);
+  await pass(30_000);
+  expect(s.log).toEqual([]);
+});
+
+test('a failure on a silent stream whose read then lands reopens the stream exactly once', async () => {
+  const s = setup({ failures: 0, heard: Date.now() - 20_000 });
+  s.loop.failed(loadFailed());
+  expect(s.log).toEqual(['down']);
+  await pass(60_000);
+  expect(s.log).toEqual(['down', 'read@1000', 'reopen@1000']);
+  expect(s.loop.running()).toBe(false);
+});
+
+test('a stream heard while the loop waits for its first read ends it with no read and no reopen', async () => {
+  const s = setup({ failures: 100 });
+  s.loop.failed(loadFailed());
+  await pass(500);
+  s.state.heardAt = Date.now();
+  await pass(30_000);
+  expect(reads(s.log)).toEqual([]);
+  expect(s.log.some((line) => line.startsWith('reopen@'))).toBe(false);
+  expect(s.loop.running()).toBe(false);
 });
 
 test('hidden, it stops; shown again with the stream silent, it reads at once and goes on', async () => {
