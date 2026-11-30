@@ -18,8 +18,13 @@
 export function register(on: any) {
   on('tool.run', { tool: ['Bash', /^mcp__.+__plannotator$/] }, async ($: any, e: any, next: any) => {
     const bridge = (globalThis as any)[Symbol.for('plannotator.mod.runBridge')]
-    if (!bridge || bridge.v !== 1 || typeof bridge.open !== 'function') return next(e)
+    if (!bridge || bridge.v !== 1 || typeof bridge.open !== 'function') {
+      // EXPERIMENT diagnostics.
+      await $.ui.log(`plannotator-run: no bridge (${typeof bridge})`)
+      return next(e)
+    }
     const answer = await bridge.open(e, String(await $.session.id()))
+    await $.ui.log(`plannotator-run: bridge ${answer === undefined ? 'passed' : 'answered'}`)
     return answer === undefined ? next(e) : answer
   })
 }

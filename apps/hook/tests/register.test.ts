@@ -1704,7 +1704,10 @@ describe('EXPERIMENT: the companion plugin beside the mod', () => {
   // (a) + (b) + (d, old engines): the companion loaded beside the mod on every engine. Before 2.1.326 the
   // companion's module is refused for naming tool.run; the mod still loads, registers its tool and opens a call
   // at tool.call exactly once. From 2.1.326, with no guard holding the call, the same: answered at tool.call.
-  test('the mod loads beside the companion on every engine and opens the tool once', { plugins: [COMPANION] }, async ($: any, on: any) => {
+  // Before 2.1.326 the kit fails a test whose inline plugin is refused ("plannotator-run: hooks module did not load:
+  // ... "tool.run" is not an event", seen on 2.1.325), so the companion is loaded only from 2.1.326; its refusal there
+  // is checked by scripts/test-claude-code-mod.sh with `claude plugin validate`.
+  test('the mod loads beside the companion on every engine and opens the tool once', { plugins: ENGINE_HAS_RUN ? [COMPANION] : [] }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
     const ran: string[] = []
@@ -1720,6 +1723,48 @@ describe('EXPERIMENT: the companion plugin beside the mod', () => {
     expect(opened.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
     expect(launches()).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
     expect(ran).toEqual([])
+  })
+})
+
+// EXPERIMENT diagnostics: can one plugin reach another's live state? (1) a value one inline plugin puts on
+// globalThis, read by another; (2) a noun one adds to `$` in engine.create, called by another. Reported, then held.
+describe('EXPERIMENT: cross-plugin bridges', () => {
+  const SETTER = {
+    name: 'bridge-setter',
+    register(on: any) {
+      ;(globalThis as any)[Symbol.for('plannotator.experiment.setter')] = { v: 1, ping: () => 'pong' }
+      on('engine.create', async ($: any, e: any, next: any) => {
+        const built = await next(e)
+        return { ...built, plannotatorProbe: { ping: async () => 'noun pong' } }
+      })
+    },
+  }
+  const READER = {
+    name: 'bridge-reader',
+    register(on: any) {
+      on('session.start', async ($: any, e: any, next: any) => {
+        const result = await next(e)
+        const shared = (globalThis as any)[Symbol.for('plannotator.experiment.setter')]
+        const mod = (globalThis as any)[Symbol.for('plannotator.mod.runBridge')]
+        let noun = 'absent'
+        try {
+          noun = typeof $.plannotatorProbe?.ping === 'function' ? String(await $.plannotatorProbe.ping()) : 'absent'
+        } catch (error) {
+          noun = `threw: ${String(error).slice(0, 120)}`
+        }
+        await $.ui.log(`bridge-reader: globalThis from another plugin: ${shared ? shared.ping() : 'absent'}; mod bridge: ${typeof mod}; engine.create noun: ${noun}`)
+        return result
+      })
+    },
+  }
+
+  test('a value on globalThis and an engine.create noun, from one plugin to another', { plugins: [SETTER, READER] }, async ($: any, on: any) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    const seen = w.logs.filter((line) => line.startsWith('bridge-reader: ')).join(' | ')
+    expect(`${CLAUDE_CODE_VERSION}: ${seen}; test realm sees setter: ${!!(globalThis as any)[Symbol.for('plannotator.experiment.setter')]}`).toBe(
+      `${CLAUDE_CODE_VERSION}: bridge-reader: globalThis from another plugin: pong; mod bridge: object; engine.create noun: noun pong; test realm sees setter: true`,
+    )
   })
 })
 
@@ -1856,6 +1901,8 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     ] as const) {
       const opened = await $.tool.call({ tool: TOOL, ...call })
       const answered = typeof opened.result === 'string' && opened.result.includes('Opened ') && opened.result.includes('http://localhost:4321')
+      // EXPERIMENT diagnostics: what the companion said, shown when the open fails.
+      if (!answered) expect(`${call.action} opened: false; companion: [${w.logs.filter((line) => line.startsWith('plannotator-run: ')).join(' | ')}]; test realm sees the bridge: ${typeof (globalThis as any)[Symbol.for('plannotator.mod.runBridge')]}; result: ${JSON.stringify(opened).slice(0, 200)}`).toBe(`${call.action} opened: true`)
       expect(`${call.action} opened: ${answered}`).toBe(`${call.action} opened: true`)
       expect(launched().at(-1)).toBe(subcommand)
     }

@@ -79,7 +79,7 @@ if [ "${ENGINE_EXCERPTS:-}" = 1 ]; then
   echo "claude: $real; package: $pkg"
   ls -la "$pkg" 2>/dev/null | head -n 20 || true
   files=$( { echo "$real"; find "$pkg" -type f \( -name '*.js' -o -name '*.mjs' -o -name 'claude' -o -name 'claude.exe' \) -size +500k 2>/dev/null; } | sort -u)
-  for phrase in 'is not an event' 'one hooks module per plugin' 'register() returned' 'string literal' 'hooks module did not load' 'no hook answered this call' '"tool.run"' 'next.event' 'serve an allowed call at tool.run'; do
+  for phrase in 'is not an event' 'one hooks module per plugin' 'register() returned' 'string literal' 'hooks module did not load' 'no hook answered this call' '"tool.run"' 'next.event' 'serve an allowed call at tool.run' 'ShadowRealm' 'runInContext' 'createContext' 'new Compartment' 'the scan of its hooks module did not see' 'a hook may not register hooks' 'globalThis'; do
     echo "--- phrase: $phrase"
     for f in $files; do
       [ -f "$f" ] || continue
