@@ -51,11 +51,13 @@ export const DOM_LIST = 'tests/dom-test-list.txt';
  * time runs away, so the job fails like any failing test instead of being
  * cancelled with no summary. On 2026-11-30 one failing `toBe` on a DOM node
  * printed 2.9 million lines and ran a DOM lane past the job's 20 min limit.
- * A full lane prints about 6-18k lines and takes 7-14 min; the jobs' limit is
- * 20 min, setup included.
+ * A full lane prints about 6-18k lines and its test step takes up to 14 min;
+ * the jobs' limit is 20 min, setup included.
  */
 export const LANE_OUTPUT_LIMIT_LINES = 200_000;
-export const LANE_TIME_LIMIT_MS = 17 * 60_000;
+export const LANE_TIME_LIMIT_MS = 18 * 60_000;
+/** After the run exits, how long its output may still arrive (a process a test left behind can hold the pipes open). */
+export const PIPE_GRACE_MS = 5_000;
 
 /** The line Bun prints before a file's results: `path/to/x.test.ts:`. */
 const FILE_HEADING = /^(?:\.\/)?([\w@+.\-/]+\.(?:test|spec)\.[cm]?[jt]sx?):\s*$/;
@@ -66,14 +68,32 @@ export interface WatchedRun {
   stopped?: string;
 }
 
+export interface WatchOptions {
+  cwd: string;
+  env: Record<string, string | undefined>;
+  maxLines: number;
+  /** Epoch ms. */
+  deadline: number;
+  /** Names the run in the error line: `lane dom-2`. */
+  label: string;
+  graceMs?: number;
+  /** Where the run's output and the error line go; the lane's own stdout and stderr by default. */
+  write?: (stream: 'stdout' | 'stderr', chunk: Uint8Array | string) => void;
+}
+
+const writeThrough: NonNullable<WatchOptions['write']> = (stream, chunk) => {
+  (stream === 'stdout' ? process.stdout : process.stderr).write(chunk);
+};
+
 /**
  * Runs `cmd`, passing its output through as it comes, and stops it when it has
- * printed more than `maxLines` lines in all, or at `deadline` (epoch ms).
+ * printed more than `maxLines` lines in all, or at `deadline`. The error line
+ * is printed the moment it stops. It returns once the run has exited and its
+ * output has drained, or `graceMs` after the exit when something the run left
+ * behind still holds the pipes open.
  */
-export async function runWatched(
-  cmd: string[],
-  { cwd, env, maxLines, deadline }: { cwd: string; env: Record<string, string | undefined>; maxLines: number; deadline: number },
-): Promise<WatchedRun> {
+export async function runWatched(cmd: string[], options: WatchOptions): Promise<WatchedRun> {
+  const { cwd, env, maxLines, deadline, label, graceMs = PIPE_GRACE_MS, write = writeThrough } = options;
   const child = Bun.spawn(cmd, { cwd, env, stdin: 'inherit', stdout: 'pipe', stderr: 'pipe' });
   let lines = 0;
   let file: string | undefined;
@@ -81,17 +101,20 @@ export async function runWatched(
   const stop = (why: string) => {
     if (stopped) return;
     stopped = `${why} while running ${file ?? 'its first test file'}`;
+    write('stderr', `\n::error::${label}: stopped because ${stopped}\n`);
     child.kill('SIGTERM');
     setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
   };
   const timer = setTimeout(() => stop("it reached the lane's time limit"), Math.max(0, deadline - Date.now()));
-  const pump = async (stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream) => {
+  const readers = [child.stdout.getReader(), child.stderr.getReader()] as const;
+  const pump = async (reader: ReadableStreamDefaultReader<Uint8Array>, stream: 'stdout' | 'stderr') => {
     const decoder = new TextDecoder();
     let partial = '';
-    for await (const chunk of stream) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
       if (stopped) continue;
-      sink.write(chunk);
-      const text = partial + decoder.decode(chunk, { stream: true });
+      const text = partial + decoder.decode(value, { stream: true });
       const parts = text.split('\n');
       partial = (parts.pop() ?? '').slice(-500);
       lines += parts.length;
@@ -100,10 +123,16 @@ export async function runWatched(
         if (heading) file = heading[1];
       }
       if (lines > maxLines) stop(`it printed more than ${maxLines} lines (a failing expect printing a whole object?)`);
+      else write(stream, value);
     }
   };
-  await Promise.all([pump(child.stdout, process.stdout), pump(child.stderr, process.stderr), child.exited]);
+  const drained = Promise.all([pump(readers[0], 'stdout'), pump(readers[1], 'stderr')]).catch(() => {});
+  await child.exited;
   clearTimeout(timer);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([drained, new Promise<void>((resolve) => (grace = setTimeout(resolve, graceMs)))]);
+  clearTimeout(grace);
+  await Promise.all(readers.map((reader) => reader.cancel().catch(() => {})));
   return { exitCode: stopped ? 1 : (child.exitCode ?? 1), stopped };
 }
 
@@ -230,12 +259,10 @@ if (import.meta.main) {
       env: { ...process.env, ...run.env },
       maxLines: LANE_OUTPUT_LIMIT_LINES,
       deadline,
+      label: `lane ${lane}`,
     });
     if (result.exitCode !== 0) failed = true;
-    if (result.stopped) {
-      console.error(`::error::lane ${lane}: stopped because ${result.stopped}`);
-      break;
-    }
+    if (result.stopped) break;
   }
   process.exit(failed ? 1 : 0);
 }
