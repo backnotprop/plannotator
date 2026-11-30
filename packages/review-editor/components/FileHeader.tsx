@@ -172,7 +172,7 @@ const FileHeaderView: React.FC<FileHeaderProps> = ({
       role={viewedKeyHint ? 'toolbar' : undefined}
       aria-label={viewedKeyHint ? filePath : undefined}
     >
-      {/* On a phone it clips only sideways, so the collapse toggle's hit area reaches past the slim header. */}
+      {/* On a phone it clips only sideways, so the collapse toggle's hit area keeps the slim header's full height. */}
       <div className={`min-w-0 flex flex-1 items-center ${isCompactTouchLayout ? 'overflow-x-clip' : 'overflow-hidden'}`} onClick={onCollapseToggle} style={onCollapseToggle ? { cursor: 'pointer' } : undefined}>
         {collapseToggle}
         <span

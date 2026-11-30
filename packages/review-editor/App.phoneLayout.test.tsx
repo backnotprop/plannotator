@@ -65,6 +65,9 @@ class StubEventSource {
 
 /** Set: /api/diff serves a pull request, as `plannotator review <pr-url>` does. */
 let prSession = false;
+/** Set: the platform cut the PR's patch short, so the status strip offers "Load full diff". */
+let partialPatch = false;
+let scopeRequests = 0;
 const PR_METADATA = {
   platform: "github",
   host: "github.com",
@@ -112,7 +115,14 @@ function makeFetch(): typeof fetch {
         hideWhitespace: false,
         repoInfo: { display: "acme/payments-service", branch: "add-refund-flow" },
         ...(prSession ? { prMetadata: PR_METADATA, platformUser: "charlie-dunn" } : {}),
+        ...(partialPatch ? { prDiffScope: "layer", prPatchIncomplete: true, prPatchUpgradeAvailable: true } : {}),
       });
+    }
+    // The full diff, as the server's layer recompute answers: a PR response
+    // for the same PR (no prMetadata), applied in place.
+    if (url.pathname === "/api/pr-diff-scope") {
+      scopeRequests += 1;
+      return Response.json({ rawPatch: PATCH, gitRef: "uncommitted", snapshotId: "snap-2", prDiffScope: "layer" });
     }
     if (url.pathname === "/api/pr-context") return Response.json(PR_CONTEXT);
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
@@ -194,6 +204,8 @@ afterEach(async () => {
   if (hasDom && originalMatchMedia) window.matchMedia = originalMatchMedia;
   memory.clear();
   prSession = false;
+  partialPatch = false;
+  scopeRequests = 0;
   resetStorageBackend();
   if (hasDom) document.body.replaceChildren();
 });
@@ -266,6 +278,41 @@ describe.if(hasDom)("a pull request review opens on its description (#3667)", ()
     await mount(phoneMatchMedia, () => paneTabs().length === 2);
     for (let i = 0; i < 5; i += 1) await settle();
     expect(paneTabs()).toEqual(["PR Overview", "All changes*"]);
+  });
+
+  const loadFullDiffButton = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-review-status="partial-diff"] button')].find((button) => button.textContent?.includes("Load full diff"));
+  /** A later PR response for the same PR: the full diff arrives and is applied in place. */
+  async function loadFullDiff(): Promise<void> {
+    await waitFor(() => loadFullDiffButton() !== undefined, "the Load full diff action");
+    await act(async () => loadFullDiffButton()!.click());
+    await waitFor(() => scopeRequests === 1 && document.querySelector('[data-review-status="partial-diff"]') === null, "the full diff applied");
+    for (let i = 0; i < 5; i += 1) await settle();
+  }
+
+  test("on a phone a later PR response keeps All changes open instead of landing on the overview again", async () => {
+    prSession = true;
+    partialPatch = true;
+    await mount();
+    await waitFor(() => allChangesTab() !== null, "the All changes tab");
+    await act(async () => allChangesTab()!.click());
+    await waitFor(() => paneTabs()[1] === "All changes*", "All changes chosen");
+    await loadFullDiff();
+    expect(paneTabs()).toEqual(["PR Overview", "All changes*"]);
+    expect(descriptionShown()).toBe(false);
+  });
+
+  test("on a phone a PR Overview tab the reader closed stays closed after a later PR response", async () => {
+    prSession = true;
+    partialPatch = true;
+    await mount();
+    const closeOverview = () => document.querySelector<HTMLElement>('[data-pane="0"] [data-pane-tab-close="review-pr-overview"]');
+    await waitFor(() => closeOverview() !== null, "the PR Overview tab's close button");
+    await act(async () => closeOverview()!.click());
+    await waitFor(() => paneTabs().length === 1, "PR Overview closed");
+    expect(paneTabs()).toEqual(["All changes*"]);
+    await loadFullDiff();
+    expect(paneTabs()).toEqual(["All changes*"]);
   });
 
   test("on a wide screen it is the one landing tab, as before", async () => {

@@ -1171,6 +1171,10 @@ const ReviewApp: React.FC = () => {
   const filesRef = useRef(files);
   filesRef.current = files;
   const needsInitialDiffPanel = useRef(true);
+  // The PR url the dock last landed on, and the tab that was active when a
+  // PR response (refresh, scope switch, full diff) asked for a new landing.
+  const landedPrUrl = useRef<string | null>(null);
+  const activePanelBeforeLanding = useRef<string | null>(null);
   const semanticDiffAutoFallbackPending = useRef(false);
 
   // PR context (lifted from sidebar so center dock PR panels can access it)
@@ -2787,15 +2791,26 @@ const ReviewApp: React.FC = () => {
   useEffect(() => {
     if (!dockApi || !needsInitialDiffPanel.current || files.length === 0) return;
     needsInitialDiffPanel.current = false;
+    const keepId = activePanelBeforeLanding.current;
+    activePanelBeforeLanding.current = null;
+    const firstLanding = !!prMetadata && landedPrUrl.current !== prMetadata.url;
+    if (prMetadata) landedPrUrl.current = prMetadata.url;
     // A PR review lands on its overview, so the description is read first, on
     // a phone too (#3667). A phone shows one pane, so there All changes opens
-    // as the tab beside PR Overview: the diff is one visible tap away.
+    // as the tab beside PR Overview: the diff is one visible tap away. Only the
+    // first landing on a PR does that on a phone: a later PR response for the
+    // same PR (Refresh, Layer / Full stack, Load full diff) keeps the tab the
+    // reader was on, or opens All changes, and never brings back a closed tab.
     if (!prMetadata) openAllFilesPanel();
     else if (!isCompactTouchLayout) openPROverviewPanel();
-    else {
+    else if (firstLanding) {
       openPROverviewPanel();
       openAllFilesPanel();
       openPROverviewPanel();
+    } else {
+      const kept = keepId ? dockApi.getPanel(keepId) : undefined;
+      if (kept) kept.api.setActive();
+      else openAllFilesPanel();
     }
   }, [dockApi, files, isCompactTouchLayout, openAllFilesPanel, openPROverviewPanel, prMetadata]);
 
@@ -3787,6 +3802,7 @@ const ReviewApp: React.FC = () => {
     if (data.markdownPreviewSupported !== undefined) setMarkdownPreviewSupported(data.markdownPreviewSupported === true);
     if (data.repoFilesSupported !== undefined) setRepoFilesSupported(data.repoFilesSupported === true);
     const nextFiles = parseDiffToFiles(data.rawPatch);
+    activePanelBeforeLanding.current = dockApi?.activePanel?.id ?? null;
     dockApi?.getPanel(REVIEW_DIFF_PANEL_ID)?.api.close();
     needsInitialDiffPanel.current = true;
     setDiffData(prev => prev ? { ...prev, rawPatch: data.rawPatch, gitRef: data.gitRef, aiReviewContext: data.aiReviewContext } : prev);

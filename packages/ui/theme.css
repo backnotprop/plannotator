@@ -1085,24 +1085,22 @@ html:has([data-pn-compact-touch-layout='true'])
 
 /* A phone's file header is as slim as a desktop's (32 px,
  * COMPACT_FILE_HEADER_HEIGHT) so more of the diff fits. Its controls are
- * drawn 28px tall, centred, and keep a 44px hit area, as SemanticFileBadge's
- * REACH does. The area starts at the header's top edge (2px above the
- * control) and reaches 12px under the header: the file's diff container
- * clips anything above its top. */
+ * drawn 28px tall and centred, and each is at least 44px wide, so
+ * neighbours never share a hit area. The hit area is the header's full
+ * height and stops at its bottom edge: a tap on the row under a stuck
+ * header reaches that row. Centred above the header's 1px bottom border, a
+ * control sits 1.5px under its top and 2.5px over its bottom. */
 [data-file-header][data-file-header-compact] [data-pn-touch-target] {
   position: relative;
   min-block-size: 28px;
+  min-inline-size: var(--pn-touch-target);
   touch-action: manipulation;
 }
 
 [data-file-header][data-file-header-compact] [data-pn-touch-target]::after {
   content: '';
   position: absolute;
-  left: 50%;
-  top: -2px;
-  width: max(100%, var(--pn-touch-target));
-  height: var(--pn-touch-target);
-  transform: translateX(-50%);
+  inset: -1.5px 0 -2.5px;
 }
 
 html:has([data-pn-compact-touch-layout='true'])
