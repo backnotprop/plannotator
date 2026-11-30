@@ -7986,7 +7986,8 @@ export class InboxStore {
     // it (repairUnsentAnswers), so the take-back goes on and its words come back to the box.
     try {
       for (const record of carried) this.appendQuestion(this.unsentByTakeBack(record), at);
-    } catch {
+    } catch (error) {
+      process.stderr.write(`Inbox: a taken-back reply's answers were not all written (they read unsent all the same):${error instanceof Error ? error.message : String(error)}\n`);
       for (const record of carried) {
         const live = this.questions.get(record.id);
         if (live?.sent_reply_id === message.id) this.restoreQuestion(this.unsentByTakeBack(live));
@@ -8029,17 +8030,22 @@ export class InboxStore {
   }
 
   recordAgentRead(ids: Iterable<string>, reader: string | null): void {
-    const repeated: string[] = [];
-    for (const id of ids) {
+    // The replies read, and each earlier reply whose answers one of them repeats (`repliesRepeatedBy`), each visited
+    // and marked once.
+    const queue = [...ids];
+    const visited = new Set<string>();
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i]!;
+      if (visited.has(id)) continue;
+      visited.add(id);
       const message = this.messages.get(id);
       if (message?.author.kind !== "person" || isInboxNote(message) || message.taken_back_at) continue;
-      repeated.push(...this.repliesRepeatedBy(message));
+      for (const earlier of this.repliesRepeatedBy(message)) if (!visited.has(earlier)) queue.push(earlier);
       const owner = reader !== null && this.isOwner(message, reader);
       if (owner ? !!message.delivery || message.read_by_agent?.session === reader : !!message.read_by_agent || !!this.heldBy(message)) continue;
       const at = this.stamp();
       this.appendMessage({ ...message, read_by_agent: { session: reader, at } }, at);
     }
-    if (repeated.length > 0) this.recordAgentRead(repeated, reader);
   }
 
   /**

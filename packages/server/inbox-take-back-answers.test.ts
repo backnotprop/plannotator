@@ -282,6 +282,48 @@ describe("Take back a reply that sent answers", () => {
     expect(plain.store.takeBackable(first.id)).toBe(true);
   });
 
+  test("20 questions answered one per Send: one delivery and one read visit each reply once and mark each earlier reply once", () => {
+    const N = 20;
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-take-back-chain-"));
+    roots.push(dir);
+    const store = InboxStore.open(dir);
+    const project = store.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const body = Array.from({ length: N }, (_, i) => `:::question\nStep ${i + 1}?\n\n- [ ] Yes\n- [ ] No\n:::`).join("\n\n");
+    const asked = store.sendMessage({ project_id: project.id, author: AGENT, body, wakes: true }).message;
+    const replies = store.questionsOf(asked.id).map((q, i) => {
+      pick(store, asked.id, q.key, { selected: ["Yes"] });
+      return store.sendReply(asked.id, { idempotency_key: `k${i}`, words: "", questions: [{ key: q.key, revision: now(store, asked.id, q.key).revision }] }).reply.id;
+    });
+    const last = replies[N - 1]!;
+    expect(store.message(last)!.body.match(/Yes/g)!.length).toBeGreaterThanOrEqual(N);
+
+    const spy = store as unknown as { repliesRepeatedBy: (m: unknown) => string[]; appendMessage: (m: { id: string; read_by_agent?: unknown }, at: string) => void };
+    const repeatedBy = spy.repliesRepeatedBy.bind(store);
+    const append = spy.appendMessage.bind(store);
+    let visits = 0;
+    const marks = new Map<string, number>();
+    spy.repliesRepeatedBy = (m) => {
+      visits += 1;
+      return repeatedBy(m);
+    };
+    spy.appendMessage = (m, at) => {
+      if (m.read_by_agent) marks.set(m.id, (marks.get(m.id) ?? 0) + 1);
+      append(m, at);
+    };
+    store.recordDelivery(last, { host: AGENT.host, session: AGENT.session! });
+    // The delivered reply, then each earlier reply once.
+    expect(visits).toBeLessThanOrEqual(N);
+    expect([...marks.keys()].sort()).toEqual(replies.slice(0, N - 1).sort());
+    expect([...marks.values()].every((count) => count === 1)).toBe(true);
+
+    // A read that shows every reply after that: each visited once, nothing marked again.
+    visits = 0;
+    marks.clear();
+    store.recordAgentRead(replies, AGENT.session!);
+    expect(visits).toBeLessThanOrEqual(N);
+    expect(marks.size).toBe(0);
+  });
+
   test("after delivery: refused, the reply and its answers stay as they were", async () => {
     const { store, asked, format, takeBack } = setup();
     pick(store, asked.id, format.key, { selected: ["CSV"] });
