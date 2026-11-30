@@ -594,3 +594,54 @@ describe('registration', () => {
     expect(names.map(isServedAtRun)).toEqual(names.map(hears))
   })
 })
+
+// The companion's hook runs on every Bash call: nothing it meets may throw into the engine, and the call is passed
+// on exactly once.
+describe('the companion never throws into the engine', () => {
+  const run = (engine$: unknown, call: unknown) => {
+    const passed: unknown[] = []
+    const next = async (e: unknown) => {
+      passed.push(e)
+      return { ran: e }
+    }
+    return { answer: companionHooks().hook('tool.run')!(engine$, call, next), passed }
+  }
+
+  test('no named action: the call is passed on and $.session.id is never called', async () => {
+    let asked = 0
+    const session = { id: async () => (asked += 1, SESSION) }
+    for (const engine$ of [{ session }, { session, plannotatorRun: {} }, { session, plannotatorRun: { open: 'not a function' } }]) {
+      const { answer, passed } = run(engine$, BASH_CALL)
+      expect(await answer).toEqual({ ran: BASH_CALL })
+      expect(passed).toEqual([BASH_CALL])
+    }
+    expect(asked).toBe(0)
+  })
+
+  test('$.session.id rejects: the call is passed on, nothing thrown, never asked to open', async () => {
+    const asked: unknown[] = []
+    const engine$ = { session: { id: async () => { throw new Error('no session') } }, plannotatorRun: { open: async (input: { e?: unknown }) => (asked.push(input.e), input.e ? { ok: true } : undefined) } }
+    const { answer, passed } = run(engine$, TOOL_CALL)
+    expect(await answer).toEqual({ ran: TOOL_CALL })
+    expect(passed).toEqual([TOOL_CALL])
+    expect(asked.filter(Boolean)).toEqual([])
+  })
+
+  test("the mod's action, asked with no call (the companion's first step), answers nothing and opens nothing", async () => {
+    const setup = await started('empty-ask', true)
+    const engine$ = await setup.hook('engine.create')(setup.world.$, {}, async () => setup.world.$)
+    expect(await (engine$ as any).plannotatorRun.open({})).toBeUndefined()
+    expect(JSON.stringify(await companionHooks().hook('tool.run')!(engine$, TOOL_CALL, async (e: unknown) => ({ ran: e })))).toContain('Opened notes.md in Plannotator')
+    expect(setup.world.launched).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+  })
+
+  test('the action throws, or reading $ throws: the call is passed on once', async () => {
+    const throwsAtOnce = { session: { id: async () => SESSION }, plannotatorRun: { open: () => { throw new Error('boom') } } }
+    const throwsOnRead = { session: { id: async () => SESSION }, get plannotatorRun(): unknown { throw new Error('revoked') } }
+    for (const engine$ of [throwsAtOnce, throwsOnRead]) {
+      const { answer, passed } = run(engine$, BASH_CALL)
+      expect(await answer).toEqual({ ran: BASH_CALL })
+      expect(passed).toEqual([BASH_CALL])
+    }
+  })
+})
