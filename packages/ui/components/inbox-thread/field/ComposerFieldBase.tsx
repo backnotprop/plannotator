@@ -42,7 +42,7 @@ import { useSkillReferenceAutocomplete } from '../../../hooks/useSkillReferenceA
 import type { SkillCatalogEntry } from '../../../utils/skillReferences';
 import type { MentionPerson, MentionSource } from '../../../utils/mentions';
 import { holdsImeEscape, isImeCompositionKey } from '../../../utils/commentSubmitKey';
-import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldVoiceHandle, FieldVoiceParts, ReplyBoxWords, ReplyMentionsScope } from '../reply/types';
+import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
 import { REPLY_BOX_WORDS } from '../reply/words';
 import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from './caretMenu';
 import { isPhone } from './phone';
@@ -62,7 +62,8 @@ export interface CaretMenuOptions {
   maxListHeight?: number;
 }
 
-export interface ComposerFieldProps {
+/** `Scope`: the mentions scope `mentionScope` is and `parts.useThreadMentions` takes (`FieldParts`). */
+export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   value: string;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
@@ -99,7 +100,7 @@ export interface ComposerFieldProps {
    */
   mentionThread?: string;
   /** Where those mentions are kept (the Inbox's threadMentions.ts `createThreadMentions`). Absent: the part's own. Keep its identity stable. */
-  mentionScope?: ReplyMentionsScope;
+  mentionScope?: Scope;
   /**
    * Drawn at the start of the field's first line, the words flowing after it (`FieldLead`): the reply box's recipient
    * chip in a thread with several agents. Absent: the field as ever.
@@ -110,9 +111,9 @@ export interface ComposerFieldProps {
   /** The field's rows: 2 by default (the reply box); a file's one-line comment row passes 1. */
   rows?: number;
   /** The host's own pieces (`FieldParts`). Absent: none of them. Keep its identity stable: a hook part runs on every render. */
-  parts?: FieldParts;
+  parts?: FieldParts<Scope>;
   /** The field's words (its `@` status); the box hands its own. Absent: the Inbox's (`REPLY_BOX_WORDS`). */
-  words?: Partial<ReplyBoxWords>;
+  words?: Partial<FieldWords>;
 }
 
 const NO_PEOPLE: readonly MentionPerson[] = [];
@@ -128,7 +129,7 @@ const OUTSIDE_A_REVIEW = inboxSkillFilter(false);
  */
 export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boolean>(OUTSIDE_A_REVIEW);
 
-export function ComposerFieldBase({
+export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
   onChange,
   onKeyDown,
@@ -153,7 +154,7 @@ export function ComposerFieldBase({
   rows = 2,
   parts,
   words,
-}: ComposerFieldProps) {
+}: ComposerFieldProps<Scope>) {
   // Voice only with what draws it: without its parts the field neither shows nor takes dictation.
   const voice = voiceParts ? givenVoice : undefined;
   const threadSkillFilter = useContext(ThreadSkillFilter);
