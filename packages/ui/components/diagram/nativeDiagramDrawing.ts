@@ -236,14 +236,14 @@ export function placeCommentPins(comments: readonly NativeDiagramComment[], part
     // where the stack stands beside its part, not where the frame's edge holds it, so panning never changes it.
     const others = othersWords(part, parts, view);
     const box = (s: Point): ScreenRect => ({ left: s.x - PIN_SIZE / 2, top: s.y - PIN_SIZE / 2, width: PIN_SIZE, height: PIN_SIZE });
-    const covered = (stack: PinStack) => members.reduce((sum, _, i) => {
-      const pin = box(stackSpot(stack, i, members.length));
-      return sum + others.reduce((area, words) => area + overlapArea(pin, words), 0);
-    }, 0);
+    const covered = (run: Point[]) => Math.round(run.reduce((sum, s) => sum + others.reduce((area, words) => area + overlapArea(box(s), words), 0), 0));
     const stacks = pinStacks(part, view);
-    const ranked = stacks.map((stack, order) => ({ stack, order, cost: Math.round(covered(stack)) }))
+    const ranked = stacks.map((stack, order) => ({ stack, order, cost: covered(members.map((_, i) => stackSpot(stack, i, members.length))) }))
       .sort((a, b) => a.cost - b.cost || a.order - b.order).map(r => r.stack);
+    // The first stack that fits wins, unless the frame's edge pushed it onto a neighbour's words and a later one that
+    // fits stays clear of them.
     let spots: Point[] | undefined;
+    let fallback: Point[] | undefined;
     for (const stack of ranked) {
       let run = members.map((_, i) => stackSpot(stack, i, members.length));
       if (shows) {
@@ -260,8 +260,11 @@ export function placeCommentPins(comments: readonly NativeDiagramComment[], part
         return true;
       });
       placed.length = before;
-      if (ok) { spots = run; break; }
+      if (!ok) continue;
+      if (covered(run) === 0) { spots = run; break; }
+      fallback ??= run;
     }
+    spots ??= fallback;
     if (!spots) {
       // A crowded spot or a tight frame: pin by pin, the nearest spot of any stack, each held inside the frame.
       const reach = members.length + (shows ? Math.ceil(frame!.width / PIN_STEP) + Math.ceil(frame!.height / PIN_STEP) : 0) + 4;
