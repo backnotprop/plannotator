@@ -296,6 +296,8 @@ import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, STALE_NOT_SAVED_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { layerClosed, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
+import { useCookieSwitch } from './app/useCookieSwitch';
+import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
 import { closeByPerson, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
@@ -308,11 +310,7 @@ function Inbox() {
     return readRoute();
   });
   // Open or closed as the person left it (⌘B or the toggle): a cookie of the Inbox's own, open when absent.
-  const [sidebarOpen, setSidebarOpen] = useState(() => storage.getItem(SIDEBAR_OPEN_COOKIE) !== 'false');
-  const changeSidebar = useCallback((next: boolean) => {
-    setSidebarOpen(next);
-    storage.setItem(SIDEBAR_OPEN_COOKIE, String(next));
-  }, []);
+  const [sidebarOpen, changeSidebar] = useCookieSwitch(SIDEBAR_OPEN_COOKIE, (value) => value !== 'false');
   const queryClient = useQueryClient();
   /** The list as the cache holds it (data/queries/list.ts): its last read, with what records said since. */
   const latest = useListModel(queryClient);
@@ -324,11 +322,7 @@ function Inbox() {
   /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
   const [outbox, setOutbox] = useState<ReadonlyMap<string, OutboxView>>(() => new Map());
   /** The list's ⋯ menu "Hide offline machines": this browser's choice, like the sidebar's open sections. */
-  const [hideAway, setHideAwayState] = useState(() => storage.getItem(HIDE_AWAY_MACHINES_COOKIE) === 'true');
-  const setHideAway = useCallback((next: boolean) => {
-    setHideAwayState(next);
-    storage.setItem(HIDE_AWAY_MACHINES_COOKIE, String(next));
-  }, []);
+  const [hideAway, setHideAway] = useCookieSwitch(HIDE_AWAY_MACHINES_COOKIE, (value) => value === 'true');
   // Once a machine is linked: the writes this Inbox holds for one, and the notices about ones that did not land. The
   // `outbox` frames keep them; every `machines` snapshot (sent when the stream opens, so after each reconnect) reads
   // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
@@ -4594,6 +4588,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
+  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
+  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {

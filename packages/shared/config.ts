@@ -617,6 +617,12 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
+   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
+   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   */
+  inboxThreadTicks?: boolean;
+  /**
    * The "Star the repo" ask (approval "star-ask", 2026-11-06), once across
    * every surface (packages/shared/star-ask.ts reads and writes it, nothing
    * else does). `shownAt`: a surface showed it, so none shows it again.
@@ -821,6 +827,11 @@ export interface PlannotatorConfig {
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
+    /**
+     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
+     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     */
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string };
   };
   /** `enabled` / `volume` are settings (config.json); `dialogDueFor` / `dialogShownFor` are machine state (state.json). */
   inboxSound?: {

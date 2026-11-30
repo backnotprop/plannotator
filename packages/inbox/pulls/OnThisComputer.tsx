@@ -3,7 +3,7 @@
  * folded group at the foot of the list with this computer's work that is in no pull request, for every project (the
  * list's project filter keeps its own): each branch with work of its own, and each folder's uncommitted changes, with
  * its project and age. Read once the list is on screen, and again with each list read (the server keeps one answer
- * 20 s). A click opens that work's diff beside the list (localNav.ts); nothing goes to any agent. It takes the place of
+ * 20 s). A click opens that work's review page in the list's place (a folder's diff beside it; localNav.ts); nothing goes to any agent. It takes the place of
  * Branch reviews' "Branches nobody reported", which listed the same branches for one project, and keeps what it said: a
  * branch's commits not on the default branch (on the row where it fits, else for a screen reader and in its diff's
  * facts), all its branches behind the Agents view's "N more" fold, for a list filtered to one project with nothing
@@ -25,6 +25,7 @@ import { localWorkIn, localWorkUnread, readLocalWork } from './localWork';
 import { ReviewGroup, type ReviewGroupFold } from './ReviewGroup';
 import { keepLocal, keptShows, useKeptLocal } from './localKept';
 import { localOpenKey, type LocalOpen } from './localRoute';
+import { takeClosedLocal } from './localNav';
 import { OpenLocal } from './OpenLocalPicker';
 
 export interface OnThisComputerProps {
@@ -94,6 +95,17 @@ export function OnThisComputer({ project, projectNames, openKey, phone, readAgai
       if (lost) document.querySelector<HTMLElement>(`[data-pulls-group="local"] [data-local-row="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
     });
   }, [openKey]);
+  // Back from a row's review page, which took the list's place: the list is drawn again, and once its rows are read the
+  // row that was open gets the focus.
+  const focusBack = useRef<string | null | undefined>(undefined);
+  if (focusBack.current === undefined) focusBack.current = openKey ? null : takeClosedLocal();
+  useEffect(() => {
+    const key = focusBack.current;
+    const row = key ? document.querySelector<HTMLElement>(`[data-pulls-group="local"] [data-local-row="${CSS.escape(key)}"]`) : null;
+    if (!row) return;
+    focusBack.current = null;
+    if (!document.activeElement || document.activeElement === document.body) row.focus({ preventScroll: true });
+  }, [answer]);
   // "N more" (the Agents view's fold): every row, until the group is drawn again for another list.
   const [more, setMore] = useState(false);
   const firstHidden = useRef<string | null>(null);
