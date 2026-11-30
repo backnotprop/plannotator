@@ -77,7 +77,9 @@ import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
 import { machinesModel, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
-import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
+import { discardPreparedInboxEvents, nudgeInboxEvents, prepareInboxEvents } from './sharedEvents';
+import { refreshGate } from './app/refreshGate';
+import { linkFailed, useLinkRetry } from './app/useLinkRetry';
 import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
@@ -197,7 +199,7 @@ import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } from './settingsAtLoad';
 import { restartInbox } from './restartInbox';
-import { ackErrorToast, errorToast } from './toastError';
+import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
@@ -294,6 +296,8 @@ import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, STALE_NOT_SAVED_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { layerClosed, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
+import { useCookieSwitch } from './app/useCookieSwitch';
+import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
 import { closeByPerson, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
@@ -306,11 +310,7 @@ function Inbox() {
     return readRoute();
   });
   // Open or closed as the person left it (⌘B or the toggle): a cookie of the Inbox's own, open when absent.
-  const [sidebarOpen, setSidebarOpen] = useState(() => storage.getItem(SIDEBAR_OPEN_COOKIE) !== 'false');
-  const changeSidebar = useCallback((next: boolean) => {
-    setSidebarOpen(next);
-    storage.setItem(SIDEBAR_OPEN_COOKIE, String(next));
-  }, []);
+  const [sidebarOpen, changeSidebar] = useCookieSwitch(SIDEBAR_OPEN_COOKIE, (value) => value !== 'false');
   const queryClient = useQueryClient();
   /** The list as the cache holds it (data/queries/list.ts): its last read, with what records said since. */
   const latest = useListModel(queryClient);
@@ -322,11 +322,7 @@ function Inbox() {
   /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
   const [outbox, setOutbox] = useState<ReadonlyMap<string, OutboxView>>(() => new Map());
   /** The list's ⋯ menu "Hide offline machines": this browser's choice, like the sidebar's open sections. */
-  const [hideAway, setHideAwayState] = useState(() => storage.getItem(HIDE_AWAY_MACHINES_COOKIE) === 'true');
-  const setHideAway = useCallback((next: boolean) => {
-    setHideAwayState(next);
-    storage.setItem(HIDE_AWAY_MACHINES_COOKIE, String(next));
-  }, []);
+  const [hideAway, setHideAway] = useCookieSwitch(HIDE_AWAY_MACHINES_COOKIE, (value) => value === 'true');
   // Once a machine is linked: the writes this Inbox holds for one, and the notices about ones that did not land. The
   // `outbox` frames keep them; every `machines` snapshot (sent when the stream opens, so after each reconnect) reads
   // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
@@ -1023,10 +1019,13 @@ function Inbox() {
       return next;
     } catch (cause) {
       listReadFailure.current = cause;
-      setLoadError(cause instanceof Error ? cause.message : String(cause));
+      setLoadError(errorText(cause, INBOX_UNREACHABLE));
+      linkFailed(cause);
       return null;
     }
   }, [armSlide, sortedWhole, queryClient, settleHeldRead]);
+  // A link that fails fast (a phone back from the background): the list is read again on a short backoff (linkRetry.ts).
+  useLinkRetry(() => refreshList(false).then((next) => next !== null || listReadFailure.current));
   const settleChanged = useCallback(
     (next: ListModel | null, changed: (drawn: InboxListSection[], groups: InboxListSection[]) => string[]) => {
       const drawn = shownRef.current;
@@ -2503,23 +2502,15 @@ function Inbox() {
    * is recorded, so the tab's count and the rows' New stay as the server says).
    * `closeThread`: the sidebar's row with a thread open keeps today's behaviour
    * (the thread closes) and refreshes as well; the list adopts what it reads
-   * instead of settling the person's own reads a beat later.
+   * instead of settling the person's own reads a beat later. One reads at a
+   * time, each click nudging the stream first (app/refreshGate.ts).
    */
   const refreshSpinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (refreshSpinTimer.current) clearTimeout(refreshSpinTimer.current);
   }, []);
-  /** A refresh is reading: another click waits for it (a second read would light nothing and take the first one's light). */
-  const refreshing = useRef(false);
-  const refreshInbox = async (scope: string | null, closeThread: boolean) => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    try {
-      await refreshInboxNow(scope, closeThread);
-    } finally {
-      refreshing.current = false;
-    }
-  };
+  const refreshNowRef = useRef<(scope: string | null, closeThread: boolean) => Promise<void>>(async () => {});
+  const [refreshInbox] = useState(() => refreshGate(nudgeInboxEvents, (scope: string | null, closeThread: boolean) => refreshNowRef.current(scope, closeThread)));
   const refreshInboxNow = async (scope: string | null, closeThread: boolean) => {
     const label = scope ? (projects.find((p) => p.id === scope)?.name ?? 'Project') : 'Inbox';
     // The brief signal plays whether or not anything changed: the icon turns once.
@@ -2546,6 +2537,7 @@ function Inbox() {
     void shownReads.all();
     say(`${label} refreshed`);
   };
+  refreshNowRef.current = refreshInboxNow;
   const dismissToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = null;
@@ -4596,6 +4588,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
+  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
+  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {

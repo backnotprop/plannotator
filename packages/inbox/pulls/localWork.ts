@@ -35,8 +35,8 @@ export function localWorkUnread(answer: InboxLocalWorkAnswer, project: string | 
  * A row's diff (`GET /api/inbox/reviews/local/diff`): a branch's whole diff, with no branch the uncommitted changes, or a
  * folder's whole work (`folder`; a folder picked through "Another folder…" has no project).
  */
-export function readLocalDiff(project: string, branch: string | null, signal?: AbortSignal, folder: string | null = null): Promise<InboxLocalDiffAnswer> {
-  const query = folder !== null ? `${project ? `project=${encodeURIComponent(project)}&` : ''}folder=${encodeURIComponent(folder)}` : `project=${encodeURIComponent(project)}${branch ? `&branch=${encodeURIComponent(branch)}` : ''}`;
+export function readLocalDiff(project: string, branch: string | null, signal?: AbortSignal, folder: string | null = null, last = false): Promise<InboxLocalDiffAnswer> {
+  const query = folder !== null ? `${project ? `project=${encodeURIComponent(project)}&` : ''}folder=${encodeURIComponent(folder)}` : `project=${encodeURIComponent(project)}${branch ? `&branch=${encodeURIComponent(branch)}` : last ? '&changes=last' : ''}`;
   return get<InboxLocalDiffAnswer>(inboxUrl('/reviews/local/diff', query), signal);
 }
 

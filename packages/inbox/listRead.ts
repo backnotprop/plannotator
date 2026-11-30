@@ -39,6 +39,13 @@ export const setListGrid = (on: boolean): void => {
 };
 export const listGridAsked = (): boolean => gridAsked;
 
+/**
+ * A list read with nothing arriving for this long fails (api.ts `getWithin`): a held connection (a phone back from
+ * sleep over the tailnet, a proxy that keeps a dead socket) never answers, and a refresh waiting on it would swallow
+ * every pull to refresh and Inbox click after it (App.tsx `refreshInbox` waits for the read it started).
+ */
+export const LIST_READ_MS = 12_000;
+
 /** Lists kept to put a change together with: the newest few, for reads that were out at once. */
 const KEPT_LISTS = 4;
 

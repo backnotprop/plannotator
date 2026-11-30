@@ -45,7 +45,7 @@
 
 import { runEvents } from './data/runEvents';
 import { inboxUrl } from './inboxUrl';
-import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers } from './liveStream';
+import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
 /** The Web Lock the leader holds while it holds the stream. */
@@ -186,6 +186,34 @@ export function discardPreparedInboxEvents(): void {
 /** The leader whose stream serves this tab, for the window's report (`served_by`); null when this tab leads or knows none. */
 export function inboxEventsServedBy(): string | null {
   return active?.servedBy() ?? null;
+}
+
+/** The live watches of this page's subscriptions (shared or own stream), for `nudgeInboxEvents` and linkRetry.ts. */
+const watches = new Set<Pick<LiveStreamWatch, 'nudge' | 'down' | 'heardAt'>>();
+
+/**
+ * The person asked for what is new (a pull to refresh, Inbox clicked): a stream that has missed a heartbeat is opened
+ * again now (liveStream.ts `nudge`), besides the list read the refresh makes, so the rows that come after it arrive too.
+ * `force` (linkRetry.ts, a read landed after an outage): opened again now whatever was tried lately.
+ */
+export function nudgeInboxEvents(force = false): void {
+  for (const watch of watches) watch.nudge(force);
+}
+
+/** A read failed fast (linkRetry.ts): a stream with no frame for a missed heartbeat says "Reconnecting…" now. */
+export function inboxEventsDown(): void {
+  for (const watch of watches) watch.down();
+}
+
+/** Whether this page listens to the stream (it does once its first list landed). */
+export function inboxEventsWatched(): boolean {
+  return watches.size > 0;
+}
+
+/** Whether this page's stream brought a frame at or after `at`. */
+export function inboxEventsHeardSince(at: number): boolean {
+  for (const watch of watches) if (watch.heardAt() >= at) return true;
+  return false;
 }
 
 function defaultChannel(name: string): ChannelLike {
@@ -701,6 +729,7 @@ export function subscribeSharedInboxEvents(
       graceLate: () => !leading,
     },
   );
+  watches.add(liveness);
   trace({ type: 'subscribe', cursor, window: win.id });
   // Live before the backlog: a frame that reached the early channel names the
   // leader, and the report that follows (`onConnect`) reads `served_by` from
@@ -785,6 +814,7 @@ export function subscribeSharedInboxEvents(
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     cancelCheck();
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = null;
@@ -852,10 +882,12 @@ export function subscribeOwnInboxEvents(
     },
   );
   let close = env.open(lastSeq, onFrame, win);
+  watches.add(liveness);
   return () => {
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     close();
   };
 }

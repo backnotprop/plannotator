@@ -208,8 +208,8 @@ test('"On this computer" leaves the reported branch to its row; another branch\'
   await expect(group.locator(`[data-local-row="${id}:retry-jitter"]`)).toHaveCount(0);
   await shot(page, '3-on-this-computer');
   await idea.click();
-  await expect(page.locator('[data-local-diff="branch"]')).toBeVisible();
-  await page.locator('[data-local-review]').click();
+  await expect(page.locator('[data-local-page="branch"]')).toBeVisible();
+  await page.locator('[data-local-send]').click();
   await expect(page.locator('[data-review-box]')).toBeVisible();
   await page.keyboard.press('Escape');
 });

@@ -6,7 +6,7 @@
  * or back online while dead, catches up.
  */
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
-import { DEAD_NOTE_DELAY_MS, STREAM_STALE_MS, watchLiveStream } from './liveStream';
+import { DEAD_NOTE_DELAY_MS, MISSED_BEAT_MS, STREAM_STALE_MS, watchLiveStream } from './liveStream';
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -242,5 +242,42 @@ test('stopped: nothing more, and its listeners are gone', () => {
   show(false);
   show(true);
   online();
+  watch.nudge();
   expect(log).toEqual([]);
+});
+
+test('a pull to refresh after a missed heartbeat reconnects and catches up now, not at the end of the window', () => {
+  const { log, watch } = setup();
+  watch.heard();
+  // A half-open stream: the last frame came MISSED_BEAT_MS ago, the window (25 s) has not run out.
+  jest.advanceTimersByTime(MISSED_BEAT_MS);
+  watch.nudge();
+  expect(log).toEqual(['reconnect', 'catch-up']);
+  // The reopened stream's hello: live, and a second pull right after asks nothing more.
+  jest.advanceTimersByTime(80);
+  watch.heard();
+  watch.nudge();
+  run(60_000, watch, true);
+  expect(log).toEqual(['reconnect', 'catch-up']);
+  watch.stop();
+});
+
+test('a pull to refresh while the stream beats, or again right after a reconnect, opens nothing', () => {
+  const { log, watch } = setup();
+  run(30_000, watch, true);
+  // Inside a heartbeat and a half (the fake clock also moves with real time, hence the margins): nothing.
+  jest.advanceTimersByTime(MISSED_BEAT_MS - 1_000);
+  watch.nudge();
+  expect(log).toEqual([]);
+  jest.advanceTimersByTime(1_000);
+  watch.nudge();
+  // Pulled again and again while the new stream has not answered yet: one reconnect per missed beat.
+  watch.nudge();
+  jest.advanceTimersByTime(MISSED_BEAT_MS - 1_000);
+  watch.nudge();
+  expect(log.filter((entry) => entry === 'reconnect').length).toBe(1);
+  jest.advanceTimersByTime(1_000);
+  watch.nudge();
+  expect(log.filter((entry) => entry === 'reconnect').length).toBe(2);
+  watch.stop();
 });

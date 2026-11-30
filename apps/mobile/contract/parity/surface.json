@@ -392,6 +392,7 @@
       "/api/inbox/reviews/changes",
       "/api/inbox/reviews/link",
       "/api/inbox/reviews/local",
+      "/api/inbox/reviews/local/comments",
       "/api/inbox/reviews/local/diff",
       "/api/inbox/reviews/local/refs",
       "/api/inbox/rex/show",
@@ -1922,6 +1923,7 @@
       "tailscale",
       "text_size",
       "theme",
+      "thread_ticks",
       "tour",
       "update_check",
       "voice"
