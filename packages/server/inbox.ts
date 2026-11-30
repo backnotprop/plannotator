@@ -454,6 +454,7 @@ import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
+import { claimOldClaudeCode, oldClaudeCodeField } from "./inbox-old-claude-code";
 import { answerInboxCapabilities, capabilitiesFrame, capabilitiesWire, checkInboxCapabilities, inboxCapabilities, namesInboxCapability, routeInboxCapabilities, startInboxCapabilities, stopInboxCapabilities } from "./inbox-capability";
 import {
   agentSpec,
@@ -2815,6 +2816,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
       }),
       t3: await t3SettingsStatus(agentEnvironment, t3Local, t3Wake),
+      // The one-time "Update Claude Code" dialog (inbox-old-claude-code.ts): due while this read found it too old, never shown.
+      old_claude_code: oldClaudeCodeField(options, agents.find((row) => row.id === "claude-code")?.reach.state, loadConfig().inboxReveals?.old_claude_code),
     };
   };
 
@@ -4029,8 +4032,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // The star ask's show (aside): the grill-me tip (`lastResort`) never goes on its day.
       // The grill-me tip's too: the gap counts from either (`revealGapFree`).
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
-      // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip) and the launch dialog: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip), the launch dialog and the "Update
+      // Claude Code" alert: they start the gap too.
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };
@@ -8086,8 +8090,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -8118,6 +8122,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The Search tip: outside the line, its own stamp only (packages/shared/inbox/search-tip.ts).
         if (id === "search_tip") {
           return json({ show: claimSearchTip(key ?? null), reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+        }
+        // The "Update Claude Code" dialog: an alert outside the line, with no gap before it; shown once, only while
+        // Claude Code is too old for the mod now (inbox-old-claude-code.ts). Its stamp starts the gap for what follows.
+        if (id === "old_claude_code") {
+          const show = await claimOldClaudeCode(
+            {
+              read: agentReadOptions,
+              load: () => loadConfig().inboxReveals?.old_claude_code,
+              save: (saved) => saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, old_claude_code: saved } }),
+            },
+            key ?? null,
+          );
+          return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The star ask: its claim waits on the already-starred check (gh, up to 3 s) and says how the button works.
         if (id === "star") {

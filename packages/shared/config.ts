@@ -821,6 +821,8 @@ export interface PlannotatorConfig {
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
+    /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
+    old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
   /** `enabled` / `volume` are settings (config.json); `dialogDueFor` / `dialogShownFor` are machine state (state.json). */
   inboxSound?: {

@@ -259,7 +259,7 @@ import { PersonalAgentsIntro, usePersonalAgentsBanner } from './components/Perso
 import { usePriorityReveal } from './components/usePriorityReveal';
 import { rulesSet, wantRulesEditor } from './agentRules';
 import { StarAskCard } from '@plannotator/ui/components/StarAskCard';
-import { InboxLaunchDialog } from './launchDialog';
+import { InboxLaunchDialog } from './launchDialog'; import { OldClaudeCodeAlert } from './oldClaudeCodeAlert';
 import { CodeReviewOfferOpen } from './components/CodeReviewOffer';
 import { useCodeReviewOffer } from './codeReviewOffer';
 import { TabIconChoice } from './components/TabIconChoice';
@@ -5859,8 +5859,8 @@ function Inbox() {
           onAnswer={(answer) => void inboxApi.starAskAnswer(answer)}
         />
       )}
-      {/* The launch dialog (launchDialog.tsx): ahead of every other one-time dialog, once per computer, but after the welcome to the code review Inbox (on its load, only once the line's gap after it has passed). */}
-      <InboxLaunchDialog due={settings?.reveal?.launch === true} ready={latest !== null && !firstRun && !tourOn && soonClear && reviewWelcome.launchMay} heldBack={oneTimeHeldBack} />
+      {/* The launch dialog (launchDialog.tsx): ahead of every other one-time dialog, once per computer, but after the welcome to the code review Inbox (on its load, only once the line's gap after it has passed). Then the "Update Claude Code" alert (oldClaudeCodeAlert.tsx): once, while Claude Code is too old for the mod, never over another dialog. */}
+      <InboxLaunchDialog due={settings?.reveal?.launch === true} ready={latest !== null && !firstRun && !tourOn && soonClear && reviewWelcome.launchMay} heldBack={oneTimeHeldBack} /><OldClaudeCodeAlert due={agents?.old_claude_code} ready={latest !== null && !firstRun && !tourOn && soonClear} heldBack={oneTimeHeldBack} plannotatorVersion={latest?.version ?? settings?.version} />
       {sidebarTip.stage === 'open' && <SidebarTipCard gone={!sidebarDocked || !listIntroClear || sidebarCustomizing} onSay={say} onLeave={sidebarTip.close} />}
       {listViewChoiceOpen && (
         <ListViewIntro
