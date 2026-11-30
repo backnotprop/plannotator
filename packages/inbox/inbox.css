@@ -2107,6 +2107,8 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-spg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ib-spg-h > h1 { font-size: var(--ib-fs-20, 20px); font-weight: 650; margin: 2px 0 4px; letter-spacing: -0.01em; }
 .pn-inbox .ib-spg-h > h1:focus, .pn-inbox .ib-spg-h > h1:focus-visible { outline: none; }
+/* Settings → Agents' Connect agent pill on the title row: no margin of its own, so the row is no taller than the pill. */
+.pn-inbox .ib-spg-h > .ib-cpill { margin: 0; }
 .pn-inbox .ib-acct-refresh { margin-right: -10px; }
 .ib-accts {
   --ib-acct-hot: color-mix(in oklab, var(--warning) 72%, var(--foreground));
