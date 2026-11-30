@@ -52,9 +52,12 @@ export interface Tick {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** Light Markdown off one line: pictures dropped, links kept as their words, bold, code and leading marks gone. */
-function plainLine(line: string): string {
-  return line
+/**
+ * Light Markdown off one line: pictures dropped, links kept as their words, bold, code and leading marks gone.
+ * A record with no prompt (an old or partial one) reads as nothing; the rail must never take the thread down.
+ */
+function plainLine(line: string | undefined): string {
+  return (line ?? '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\*\*|__|`/g, '')
