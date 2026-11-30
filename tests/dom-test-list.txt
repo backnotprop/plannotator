@@ -951,6 +951,7 @@ packages/inbox/scheduled/rowRunEnds.test.tsx
 packages/inbox/scheduled/runEntersHeld.test.tsx
 packages/inbox/scheduled/scheduledActions.test.tsx
 packages/inbox/scheduled/routineAutosave.test.tsx
+packages/inbox/scheduled/routineClearChoice.test.tsx
 packages/inbox/scheduled/routineTabs.test.tsx
 packages/inbox/createRoutineWindow.test.tsx
 packages/inbox/plans/plansSidebar.test.tsx
