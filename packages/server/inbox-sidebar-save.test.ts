@@ -27,11 +27,13 @@ const stored = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8
 const names = (layout: { top: readonly string[]; bottom: readonly string[]; hidden: readonly string[] }) => [...layout.top, ...layout.bottom, ...layout.hidden];
 
 test("off, Plans is never written: a layout the window sends without it is stored without it, and the save is not reported as failed", () => {
-  // The window hides Feedback while Plans has never been on; it sends no `plans`.
-  const layout = { top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== "plans"), bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["feedback"] };
+  // The window hides Help while Plans has never been on; it sends no `plans`.
+  const layout = { top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== "plans"), bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["help"] };
   const answer = saveInboxSidebar(layout, { off: ["plans"] });
   expect(names(stored())).not.toContain("plans");
-  expect(stored().hidden).toEqual(["feedback"]);
+  // Help hidden is stored with Feedback and Keyboard shortcuts hidden too, so an older Inbox reading config.json hides both.
+  expect(stored().hidden).toEqual(["help", "feedback", "shortcuts"]);
+  expect(answer.sidebar.hidden).toEqual(["help"]);
   expect(answer.rev).toBe(1);
   // Read back as every window reads it: the item takes its default place, as for any item a layout does not name.
   expect(inboxSidebarState().sidebar).toEqual(answer.sidebar);

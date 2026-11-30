@@ -4,27 +4,28 @@
  * `maxRecipients`; with 1 there are no ticks and the list picks one. The control is ReplyRecipientControl.tsx: a
  * phone's is the host's part in the box's row, a computer's the chip leading the words.
  *
- * One row, chosen, and nothing else to pick (no "Tag another agent", no Remove): the chip is only words, with no
+ * One row, chosen, and nothing else to pick (no "Tag another agent", no Remove, no Rename…): the chip is only words, with no
  * chevron and no list. The Inbox never passes such a list (its threads with one agent have no control).
  */
 import type { RecipientRow, ReplyBoxRecipients, SessionLabels } from '../types';
 import { RECIPIENTS_MAX, toggleRecipient } from './recipientRules';
 import { ReplyRecipientControl, type RecipientParts } from './ReplyRecipientControl';
+import { renameOffers } from './useRowRename';
 import type { RecipientWords } from './words';
 
 const NO_LABELS: SessionLabels = {};
 const NO_FOLDER = () => '';
 
 /** Nothing to pick but what is chosen: one row, it is the one chosen, and the list would offer nothing more. */
-function onlyRecipient({ rows, chosen, onTagAnother, onRemove }: Pick<ReplyBoxRecipients, 'rows' | 'chosen' | 'onTagAnother' | 'onRemove'>): RecipientRow | null {
+function onlyRecipient({ rows, chosen, onTagAnother, onRemove, rename }: Pick<ReplyBoxRecipients, 'rows' | 'chosen' | 'onTagAnother' | 'onRemove' | 'rename'>): RecipientRow | null {
   const row = rows.length === 1 ? rows[0]! : null;
   if (!row || chosen.length !== 1 || chosen[0]!.session !== row.session) return null;
-  if (onTagAnother || (onRemove && row.removable)) return null;
+  if (onTagAnother || (onRemove && row.removable) || renameOffers(rename, row)) return null;
   return row;
 }
 
 export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { phone: boolean; recipients: ReplyBoxRecipients; parts?: RecipientParts; words?: Partial<RecipientWords> }) {
-  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, labels = NO_LABELS, folderOf = NO_FOLDER, section = null } = recipients;
+  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, rename, labels = NO_LABELS, folderOf = NO_FOLDER, section = null } = recipients;
   const max = maxRecipients ?? RECIPIENTS_MAX;
   const alone = (id: string) => rows.find((row) => row.session === id)?.alone !== false;
   return (
@@ -44,6 +45,7 @@ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { 
       onToggle={max <= 1 ? undefined : (row) => onChange(toggle ? toggle(row) : toggleRecipient(chosen.map((one) => one.session), row.session, max, alone))}
       onTagAnother={onTagAnother}
       onRemove={onRemove}
+      rename={rename}
       section={section}
       labels={labels}
       folderOf={folderOf}

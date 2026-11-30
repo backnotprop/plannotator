@@ -103,7 +103,7 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toBeVisible();
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="pi"]').click();
-  await expect(d.locator('[data-compose-to="start"]')).toHaveText(/New Pi session/);
+  await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Pi session');
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
   const answer = await nextPostAnswer<{ thread_id: string; launch: { id: string; state: string } }>(page, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();

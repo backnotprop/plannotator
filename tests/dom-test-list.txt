@@ -146,6 +146,7 @@ packages/inbox/snoozeBackLine.test.tsx
 packages/inbox/launchMenuTailnet.test.tsx
 packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
+packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
@@ -204,6 +205,7 @@ packages/inbox/movedTo.test.tsx
 packages/inbox/archivedQuestionCard.test.tsx
 packages/inbox/replyRecipient.test.tsx
 packages/inbox/removeAgent.test.tsx
+packages/inbox/renameInToList.test.tsx
 packages/inbox/replyFollow.test.tsx
 packages/inbox/replyFollowVoice.test.tsx
 packages/inbox/replyQuote.test.tsx
@@ -888,6 +890,7 @@ packages/inbox/agents/faceFan.test.tsx
 packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
 packages/inbox/phoneSidebarSheet.test.tsx
+packages/inbox/helpMenu.test.tsx
 packages/inbox/composerDrag.test.tsx
 packages/inbox/agents/ownAgentIcons.test.tsx
 packages/inbox/agents/setAgentIcons.test.tsx

@@ -50,11 +50,13 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
-  { id: 'copy-prompt', label: 'Copy prompt', place: 'stack', stack: 'bottom', hideable: true },
-  { id: 'feedback', label: 'Feedback', place: 'stack', stack: 'bottom', hideable: true },
+  { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'settings', label: 'Settings', place: 'stack', stack: 'bottom', hideable: false },
-  { id: 'shortcuts', label: 'Keyboard shortcuts', place: 'settings-row', hideable: true },
+  // The "?" menu (the owner's pick, 2026-11-30, option A): What's new, Keyboard shortcuts, the tour, Docs, Feedback and
+  // Common questions in one menu where the keyboard button was. It took the place of two items, Feedback (a row of
+  // the bottom stack) and Keyboard shortcuts (a Settings-row button): see `FOLDED_INTO_HELP`.
+  { id: 'help', label: 'Help', place: 'settings-row', hideable: true },
   { id: 'theme', label: 'Light and dark', place: 'settings-row', hideable: true },
 ] as const satisfies readonly InboxSidebarItemSpec[];
 
@@ -90,6 +92,23 @@ export const INBOX_SIDEBAR_DEFAULT: InboxSidebarLayout = Object.freeze({
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
 /**
+ * The two items Help took the place of (2026-11-30). A layout saved before then that hid both hides Help; one that hid
+ * either alone, or neither, shows it. The other way round, a layout with Help hidden is stored with both names hidden
+ * too (`inboxSidebarForStore`), so an older Inbox reading this config.json (a downgrade, or the same file read by an
+ * older build) hides its Feedback row and keyboard button, as the person chose here. An older Inbox drops the name
+ * `help`, which it does not know, and puts both back in their default places, so nothing breaks either way.
+ */
+export const FOLDED_INTO_HELP = ['feedback', 'shortcuts'] as const;
+const foldedIntoHelp = (name: string) => (FOLDED_INTO_HELP as readonly string[]).includes(name);
+
+/** The layout as config.json keeps it: with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
+export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[] } {
+  const hidden: string[] = [...layout.hidden];
+  if (hidden.includes('help')) hidden.push(...FOLDED_INTO_HELP);
+  return { top: [...layout.top], bottom: [...layout.bottom], hidden };
+}
+
+/**
  * A saved layout, read leniently: a name this build does not know (a newer build's item, a hand edit) is dropped, a
  * repeated one counts once, a locked item is never hidden, and an item the layout does not name (one this build
  * added) takes its default place: after the item before it by default, if that is in the same stack. Null when
@@ -116,6 +135,7 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
     seen.add(id);
   }
   const named = new Set(strings(raw.hidden));
+  if (FOLDED_INTO_HELP.every((name) => named.has(name))) named.add('help');
   const hidden = IDS.filter((id) => named.has(id) && inboxSidebarHideable(id));
   return { top, bottom, hidden };
 }
@@ -124,8 +144,9 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
 const MAX_NAMES = 64;
 
 /**
- * A layout sent to be saved, read strictly: `{ top, bottom, hidden }`, each a list of item names this build knows.
- * Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
+ * A layout sent to be saved, read strictly: `{ top, bottom, hidden }`, each a list of item names this build knows
+ * (Feedback and Keyboard shortcuts too, from a page an older build drew: read as `inboxSidebarRead` reads a saved
+ * layout). Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
  */
 export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -133,7 +154,7 @@ export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (Object.keys(raw).some((key) => key !== 'top' && key !== 'bottom' && key !== 'hidden')) return null;
   for (const key of ['top', 'bottom', 'hidden'] as const) {
     const list = raw[key];
-    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every(isInboxSidebarItem)) return null;
+    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every((name) => isInboxSidebarItem(name) || (typeof name === 'string' && foldedIntoHelp(name)))) return null;
   }
   return inboxSidebarRead(raw);
 }
@@ -200,7 +221,7 @@ export const INBOX_SIDEBAR_PRESETS: Readonly<Record<InboxSidebarPreset, { label:
   'all-top': { label: 'All at top', layout: { top: [...INBOX_SIDEBAR_DEFAULT.top, ...INBOX_SIDEBAR_DEFAULT.bottom], bottom: [], hidden: [] } },
   minimal: {
     label: 'Minimal',
-    layout: { top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['new-message', 'copy-prompt', 'feedback', 'usage', 'shortcuts'] },
+    layout: { top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['new-message', 'copy-prompt', 'usage', 'help'] },
   },
 };
 export const INBOX_SIDEBAR_PRESET_ORDER: readonly InboxSidebarPreset[] = ['default', 'all-top', 'minimal'];

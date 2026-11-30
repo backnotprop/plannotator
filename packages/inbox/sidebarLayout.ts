@@ -20,7 +20,7 @@
  * Also here: whether the Customize panel is open, and what opened it (focus goes back there when it closes).
  */
 import { useSyncExternalStore } from 'react';
-import { INBOX_SIDEBAR_DEFAULT, inboxSidebarRead, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarForStore, inboxSidebarRead, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { storage } from '@plannotator/ui/utils/storage';
 import { inboxApi } from './api';
 
@@ -28,7 +28,9 @@ export const SIDEBAR_LAYOUT_COOKIE = 'plannotator-inbox-sidebar-layout';
 
 /** The cookie's form: `top;bottom;hidden`, each a comma list of item names. Short, and a cookie's characters only. */
 export function sidebarLayoutCookie(layout: InboxSidebarLayout): string {
-  return [layout.top, layout.bottom, layout.hidden].map((list) => list.join(',')).join(';');
+  // Help hidden also names Feedback and Keyboard shortcuts, as config.json does, for a page an older build draws.
+  const stored = inboxSidebarForStore(layout);
+  return [stored.top, stored.bottom, stored.hidden].map((list) => list.join(',')).join(';');
 }
 export function parseSidebarLayoutCookie(raw: string | null): InboxSidebarLayout | null {
   if (!raw) return null;

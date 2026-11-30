@@ -275,8 +275,7 @@ import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
 import { runFeedbackCommand } from "./feedback-command";
-import { formatInboxHelp } from "./inbox-help";
-import { inboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -941,15 +940,11 @@ if (isVersionInvocation(args)) {
   process.exit(0);
 }
 
-/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does either help mention cards. */
+/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-// Thread steps (approval "inbox-thread-steps"): the guide says nothing of them while the person has them off.
-const stepsOnForHelp = () => loadConfig().inboxSteps === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does either help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
 const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
-/** The person turned code review on (config.json `inboxCodeReview`): only then does the guide name submit_guide's `review`. */
-const codeReviewOnForHelp = () => loadConfig().inboxCodeReview === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));
@@ -971,7 +966,7 @@ if (helpSubcommand) {
   // `inbox --help` is the Plannotator Inbox guide for agents (inbox-help.ts).
   const help =
     helpSubcommand === "inbox"
-      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true, words: inboxAgentWords(loadConfig({ quiet: true })) })
+      ? inboxHelpText(inboxSelfCommand())!
       : formatSubcommandHelp(helpSubcommand);
   await writeWholeToStdout(`${help}\n`);
   process.exit(0);
