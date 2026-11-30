@@ -22,6 +22,8 @@ import { join } from 'node:path';
 import {
   DOM_SHARDS,
   HEAVY_LANES,
+  LANE_OUTPUT_LIMIT_LINES,
+  LANE_TIME_LIMIT_MS,
   UNIT_SHARDS,
   affectedFromEnv,
   bunfigIgnorePatterns,
@@ -30,6 +32,7 @@ import {
   laneNames,
   laneRuns,
   repoRoot,
+  runWatched,
 } from './ci-test-lane';
 
 const workflow = readFileSync(join(repoRoot, '.github/workflows/test.yml'), 'utf8');
@@ -129,5 +132,38 @@ describe('Test workflow lanes', () => {
   test('an unknown lane is refused', () => {
     expect(() => laneRuns('unit-0')).toThrow(/unknown lane/);
     expect(() => laneRuns(`dom-${DOM_SHARDS + 1}`)).toThrow(/unknown lane/);
+  });
+});
+
+describe('a runaway lane fails like a test, naming its file', () => {
+  const child = (script: string) => [process.execPath, '-e', script];
+  const opts = { cwd: repoRoot, env: { ...process.env }, maxLines: 200, deadline: Date.now() + 60_000 };
+
+  test('a run that prints past the limit is stopped and named', async () => {
+    const script = "console.error('packages/a/one.test.ts:'); console.error('packages/b/two.test.tsx:'); for (;;) console.error('x'.repeat(10));";
+    const result = await runWatched(child(script), opts);
+    expect(result.exitCode).toBe(1);
+    expect(result.stopped).toContain('more than 200 lines');
+    expect(result.stopped).toContain('packages/b/two.test.tsx');
+  });
+
+  test('a run past the deadline is stopped and named', async () => {
+    const script = "console.error('packages/a/slow.test.ts:'); setTimeout(() => {}, 60_000);";
+    const result = await runWatched(child(script), { ...opts, deadline: Date.now() + 1_000 });
+    expect(result.exitCode).toBe(1);
+    expect(result.stopped).toContain("time limit while running packages/a/slow.test.ts");
+  });
+
+  test("a run within its limits keeps its own exit code", async () => {
+    expect(await runWatched(child("console.log('ok'); process.exit(0)"), opts)).toEqual({ exitCode: 0, stopped: undefined });
+    expect(await runWatched(child('process.exit(3)'), opts)).toEqual({ exitCode: 3, stopped: undefined });
+  });
+
+  test('the limits leave a full lane room (about 18k lines, 14 min) inside the job limit', () => {
+    expect(LANE_OUTPUT_LIMIT_LINES).toBeGreaterThanOrEqual(10 * 18_000);
+    const jobMinutes = [...workflow.matchAll(/^  (unit|dom):[\s\S]*?timeout-minutes: (\d+)/gm)].map((m) => Number(m[2]));
+    expect(jobMinutes).toHaveLength(2);
+    for (const minutes of jobMinutes) expect(LANE_TIME_LIMIT_MS).toBeLessThan(minutes * 60_000);
+    expect(LANE_TIME_LIMIT_MS).toBeGreaterThan(14 * 60_000);
   });
 });
