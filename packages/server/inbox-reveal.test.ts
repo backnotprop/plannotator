@@ -1607,3 +1607,59 @@ describe("the Search tip: outside the line, stamped once when shown, never for s
     expect(quoted.saved().inboxReveals?.search_tip).toBeUndefined();
   });
 });
+
+describe("the message rail tip: outside the line, stamped once when shown, never for someone who hid the rail", () => {
+  const KEY = "ticks-tip-key-1";
+
+  test("due a day or more after first use; the claim stamps only inboxReveals.ticks_tip and starts the gap; another window gets no; the same key again yes", async () => {
+    const w = await world();
+    expect((await w.settings()).reveal.ticks_tip).toBe(true);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
+    const saved = w.saved().inboxReveals;
+    expect(saved.ticks_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect(saved.lastShownAt).toBeUndefined();
+    const after = (await w.settings()).reveal;
+    expect(after).toMatchObject({ next: null, ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect((await w.claim("board")).show).toBe(false);
+    expect((await w.claim("ticks_tip", "another-key-22")).show).toBe(false);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBe(saved.ticks_tip.shownAt);
+  });
+
+  test("not on a first-run day, nor within a dialog's gap (unspent), nor once the person hid the rail", async () => {
+    const fresh = await world({ days: 0 });
+    expect((await fresh.settings()).reveal.ticks_tip).toBe(false);
+    expect((await fresh.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(fresh.saved().inboxReveals?.ticks_tip).toBeUndefined();
+
+    const dialogFirst = await world();
+    expect((await dialogFirst.claim("board")).show).toBe(true);
+    expect((await dialogFirst.settings()).reveal.ticks_tip).toBe(false);
+    expect((await dialogFirst.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(dialogFirst.saved().inboxReveals?.ticks_tip).toBeUndefined();
+
+    const hid = await world();
+    const before = (await hid.settings()).reveal;
+    expect(before.ticks_tip).toBe(true);
+    expect((await hid.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
+    expect((await hid.settings()).reveal.ticks_tip).toBe(false);
+    expect((await hid.claim("ticks_tip", KEY)).show).toBe(false);
+    // The hide is kept as its own mark, never as a show (a show would start every other tip's gap).
+    expect(hid.saved().inboxReveals?.ticks_tip).toEqual({ hiddenAt: expect.stringMatching(/^\d{4}-/) });
+  });
+
+  test("a rail hidden before the tip came, then shown again, never brings the tip; the other tips keep their turn", async () => {
+    const w = await world();
+    const before = (await w.settings()).reveal;
+    expect(before.ticks_tip).toBe(true);
+    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
+    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: true } })).status).toBe(200);
+    expect(w.saved().inboxThreadTicks).toBe(true);
+    const after = (await w.settings()).reveal;
+    expect(after.ticks_tip).toBe(false);
+    expect(after.search_tip).toBe(before.search_tip);
+    expect(after.sidebar_tip).toBe(before.sidebar_tip);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBeUndefined();
+  });
+});
