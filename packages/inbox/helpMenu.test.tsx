@@ -116,6 +116,14 @@ test.skipIf(!hasDom)('each row opens what it opened before: What\'s new, the map
   expect(calls).toEqual(['whats-new 0.29.8', 'shortcuts', 'tour', 'feedback message', 'feedback questions']);
 });
 
+test.skipIf(!hasDom)('a dialog opened from the menu opens with focus on "?", so closing it lands there (the dialog gives focus back to its opener)', async () => {
+  const where: string[] = [];
+  const at = (name: string) => () => where.push(`${name}: ${document.activeElement?.hasAttribute('data-help-button') ? '?' : (document.activeElement?.tagName ?? 'none')}`);
+  draw({ onShortcuts: at('shortcuts'), onFeedback: (tab) => at(`feedback ${tab}`)() });
+  for (const item of ['shortcuts', 'feedback', 'questions']) await pick(item);
+  expect(where).toEqual(['shortcuts: ?', 'feedback message: ?', 'feedback questions: ?']);
+});
+
 test.skipIf(!hasDom)('no tour on this Inbox, or a development build: those rows are not offered', async () => {
   draw({ onTour: undefined, version: 'dev' });
   await openMenu();

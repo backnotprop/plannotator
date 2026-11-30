@@ -61,8 +61,8 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
   const dot = unread && whatsNew !== null;
   // A dialog (Feedback, the shortcut map: Updates.tsx `Modal`) gives focus back to what had it when it opened. Opened
   // from the row at once, that is the row, gone when the menu closes. So on a computer the dialog opens once the menu
-  // has closed and put focus back on "?", and closing the dialog lands there. A phone's sheet closes with the pick
-  // (no "?" to come back to): at once, as the Feedback row did.
+  // has finished closing, with focus put on "?" first (the menu, still open, would take it back), and closing the
+  // dialog lands there. A phone's sheet closes with the pick (no "?" to come back to): at once, as the Feedback row did.
   const pending = useRef<(() => void) | null>(null);
   const fromHelp = (open: () => void) => () => {
     if (phone) open();
@@ -72,7 +72,9 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
     if (open) return;
     const next = pending.current;
     pending.current = null;
-    next?.();
+    if (!next) return;
+    trigger.current?.focus();
+    next();
   };
   const shortcuts = !phone && onShortcuts;
   const button = (
