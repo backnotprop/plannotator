@@ -6,10 +6,11 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
+import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 
 /** One live session with the project it works in: what To names. */
 export interface ComposeTarget extends InboxComposeSession {
@@ -131,7 +132,8 @@ export function startedLine(target: Pick<ComposeTarget, 'started_at'>): string {
  * T3 Code, Antigravity): no word, never "Idle" (the owner's truth rules, 2026-11-18). Every place that names a live
  * session's state goes through this.
  */
-export const busyWord = (target: Pick<ComposeTarget, 'busy'>): 'Working' | 'Idle' | null => (target.busy === true ? 'Working' : target.busy === false ? 'Idle' : null);
+export const busyWord = (target: Pick<ComposeTarget, 'busy'> & { inbox_off?: true }): 'Working' | 'Idle' | typeof INBOX_OFF_LABEL | null =>
+  target.inbox_off === true ? INBOX_OFF_LABEL : target.busy === true ? 'Working' : target.busy === false ? 'Idle' : null;
 
 /** The subject a message starts its thread with: the store's own rule for a thread the person starts (core), so the preview never differs. */
 export function subjectPreview(body: string, files: readonly string[] = []): string | null {
@@ -479,7 +481,9 @@ export function filterLaunchProjects(projects: readonly LaunchProject[], query: 
 }
 
 /** The status line beside Send for a start: none, as for a message to a live session, unless the folder is gone (screen 13). */
-export function startStatusLine(start: ComposeStart): string {
+export function startStatusLine(start: ComposeStart, held: InboxLaunchHeld | null = null): string {
+  // Too old for Plannotator's plugin (heldStart.ts): Start is held, and the note above says why.
+  if (held) return `Update ${start.name} to start it.`;
   if (!start.project.exists) return 'Pick a folder to start in.';
   // C13, decision 11a: what the Send does first.
   return start.clone ? `Clones ${start.clone.slug}, then starts ${start.name}.` : '';

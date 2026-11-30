@@ -1,9 +1,9 @@
 /**
- * Grid's groups, bars and decay (approval "inbox-agent-grid", round 3: `.product/approved/inbox-agent-grid/NOTES.md`,
+ * Grid's groups, words, Hide and decay (approval "inbox-agent-grid", round 3: `.product/approved/inbox-agent-grid/NOTES.md`,
  * "Final decay rules"). Each case is a thread as the window passes it and the time.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { createGridModel, GRID_DAY, GRID_HOUR, GRID_MIN, gridExact, gridHourTicks, gridLandedWord, gridModel, gridPlace, gridRounded, gridSaid, gridSpoken, type GridPullIn, type GridThreadIn } from "./grid";
+import { describe, expect, test } from "bun:test";
+import { createGridModel, GRID_DAY, GRID_HOUR, GRID_MIN, gridExact, gridLandedWord, gridModel, gridPlace, gridRounded, gridSpoken, gridWaited, gridWaitedWords, type GridPullIn, type GridThreadIn } from "./grid";
 
 const NOW = Date.parse("2026-11-23T23:42:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * GRID_MIN).toISOString();
@@ -29,8 +29,10 @@ function thread(over: Partial<GridThreadIn> = {}): GridThreadIn {
     sent: { at: ago(10), checked_at: ago(9) },
     session_ended: false,
     pulls: [],
+    rowPull: null,
     steps: null,
     seen: null,
+    hidden: false,
     ...over,
   };
 }
@@ -129,7 +131,7 @@ describe("groups", () => {
     expect(closed.line.dropped).toEqual({ at: NOW - 40 * GRID_MIN, why: "PR closed" });
     const ended = gridPlace(thread({ session_ended: true, created_at: ago(300), last_agent_at: ago(230), sent: { at: ago(240), checked_at: ago(230) }, agentEndedAt: ago(110) }), NOW)!;
     expect(ended.line.dropped).toEqual({ at: NOW - 110 * GRID_MIN, why: "agent ended" });
-    // The bar stops where it was dropped: Working, then Not moving up to the end.
+    // Its pieces (the readout's) stop where it was dropped: Working, then Not moving up to the end.
     expect(ended.line.pieces.map((p) => p.kind)).toEqual(["work", "idle"]);
     expect(ended.line.pieces.at(-1)!.to).toBe(NOW - 110 * GRID_MIN);
     const quiet = gridPlace(thread({ created_at: ago(5000), last_agent_at: ago(4400), sent: { at: ago(4410), checked_at: ago(4400) }, pulls: [pull({ added_at: ago(4405) })] }), NOW)!;
@@ -185,8 +187,48 @@ describe("the page", () => {
     expect(model.counts).toEqual({ you: 1, move: 1, quiet: 0, land: 1, plan: 0, drop: 0 });
     expect(model.since).toEqual({ at: look.at, merged: 1, dropped: 0 });
     expect(model.earlier.map((l) => l.id)).toEqual(["e", "d"]);
-    // The clock reaches back past the last look, six hours at least.
-    expect(model.span).toEqual({ from: NOW - 6 * GRID_HOUR, to: NOW });
+  });
+
+  test("a hidden line is in no group, count, Since line or Earlier, only in Hidden, and new movement does not bring it back", () => {
+    const look = lookAt(52);
+    const asks = thread({ id: "a", section: "stopped", waiting_since: ago(32), open: 1, prompt: "Keep the old page param?", seen: look, hidden: true });
+    const landed = thread({ id: "c", section: "quiet", sent: null, pulls: [pull({ state: "merged", read_at: ago(11) })], seen: look, hidden: true });
+    const old = thread({ id: "e", pulls: [pull({ state: "closed", read_at: ago(5 * 60) })], seen: lookAt(4 * 60), hidden: true });
+    const model = gridModel([asks, landed, old, thread({ id: "b", seen: look })], NOW);
+    expect(model.groups.map((g) => [g.id, g.lines.map((l) => l.id)])).toEqual([["move", ["b"]]]);
+    expect(model.counts).toEqual({ you: 0, move: 1, quiet: 0, land: 0, plan: 0, drop: 0 });
+    expect(model.since).toBeNull();
+    expect(model.earlier).toEqual([]);
+    expect(model.hidden.map((l) => l.id).sort()).toEqual(["a", "c", "e"]);
+    // A new message from its agent: still hidden.
+    const again = gridModel([{ ...asks, last_agent_at: ago(0), waiting_since: ago(0) }], NOW);
+    expect(again.groups).toEqual([]);
+    expect(again.hidden.map((l) => l.id)).toEqual(["a"]);
+    // Unhide: back in its group.
+    expect(gridModel([{ ...asks, hidden: false }], NOW).groups.map((g) => g.id)).toEqual(["you"]);
+  });
+
+  test("Hidden lists open work while it is open, and ended work for 7 days after it ended; it stays hidden after", () => {
+    const derive = createGridModel();
+    // Seen just now, so neither would leave Earlier on its own clock before the week from the look runs out.
+    const seen = { through: NOW, at: NOW };
+    const landed = thread({ id: "land", hidden: true, seen, pulls: [pull({ state: "merged", added_at: ago(90), read_at: ago(60) })] });
+    const asks = thread({ id: "asks", hidden: true, section: "stopped", waiting_since: ago(30), open: 1 });
+    const ids = (m: ReturnType<typeof derive>) => m.hidden.map((l) => l.id).sort();
+    expect(ids(derive([landed, asks], NOW))).toEqual(["asks", "land"]);
+    // Six days on: still listed. Seven days after it merged: no longer listed, and in no group either.
+    expect(ids(derive([landed, asks], NOW + 6 * GRID_DAY))).toEqual(["asks", "land"]);
+    const week = derive([landed, { ...asks }], NOW - 60 * GRID_MIN + 7 * GRID_DAY);
+    expect(ids(week)).toEqual(["asks"]);
+    expect([...week.groups.flatMap((g) => g.lines), ...week.earlier].map((l) => l.id)).toEqual([]);
+  });
+
+  test("Hide and Unhide are seen between reads: a kept model places the thread again", () => {
+    const derive = createGridModel();
+    const a = thread({ id: "a" });
+    expect(derive([a], NOW).groups.length).toBe(1);
+    expect(derive([{ ...a, hidden: true }], NOW).hidden.map((l) => l.id)).toEqual(["a"]);
+    expect(derive([{ ...a, hidden: false }], NOW).groups.flatMap((g) => g.lines).map((l) => l.id)).toEqual(["a"]);
   });
 
   test("a landed line only counted is in the Since count until seen", () => {
@@ -248,17 +290,34 @@ describe("words", () => {
     expect([gridRounded(32 * GRID_MIN), gridRounded(95 * GRID_MIN), gridRounded(130 * GRID_MIN), gridRounded(30 * GRID_HOUR), gridRounded(3 * GRID_DAY)]).toEqual(["32 min", "1.5 h", "2 h", "1 d", "3 d"]);
     expect([gridExact(40 * GRID_MIN), gridExact(130 * GRID_MIN), gridExact(4 * GRID_HOUR + 5 * GRID_MIN)]).toEqual(["40 min", "2 h 10 min", "4 h"]);
     expect([gridSpoken("1.5 h"), gridSpoken("1 h"), gridSpoken("32 min"), gridSpoken("3 d")]).toEqual(["1.5 hours", "1 hour", "32 minutes", "3 days"]);
+    // The whole number decides: "11 h" and "21 d" are plural, only exactly 1 is singular, minutes too.
+    const spoken = ["11 h", "21 d", "1 min", "1 d", "31 min", "0 min", "23.5 h", "2 h 1 min", "1 h 10 min"].map(gridSpoken);
+    expect(spoken).toEqual(["11 hours", "21 days", "1 minute", "1 day", "31 minutes", "0 minutes", "23.5 hours", "2 hours 1 minute", "1 hour 10 minutes"]);
+    // What a line actually says, spoken: every length gridRounded can make.
+    expect([gridRounded(11 * GRID_HOUR), gridRounded(21 * GRID_DAY), gridRounded(GRID_MIN)].map(gridSpoken)).toEqual(["11 hours", "21 days", "1 minute"]);
   });
 
-  test("the bar in words: the last piece is where the work is, at most three, the oldest cut first", () => {
-    const line = gridPlace(thread({ section: "stopped", waiting_since: ago(32), open: 1, pulls: [pull()] }), NOW)!.line;
-    const said = gridSaid(line);
-    expect(said.cut).toBe(false);
-    expect(said.pieces.map((p) => `${p.name} ${p.length}${p.on ? " (now)" : ""}`)).toEqual(["Working 2 h", "PR 40 min", "Needs you 32 min (now)"]);
-    expect(gridSaid(line, { phone: false, room: 20 }).cut).toBe(true);
-    // A merged line ends at Merged: none of its pieces is "now".
-    const landed = gridPlace(thread({ pulls: [pull({ state: "merged", read_at: ago(11) })] }), NOW)!.line;
-    expect(gridSaid(landed).pieces.some((p) => p.on)).toBe(false);
+  test("each line says how long it has been where it is: waiting, working, quiet, or since it ended", () => {
+    const words = (t: GridThreadIn) => gridWaitedWords(gridWaited(gridPlace(t, NOW)!.line, NOW));
+    expect(words(thread({ section: "stopped", waiting_since: ago(32), open: 1, pulls: [pull()] }))).toBe("Needs you 32 min");
+    expect(words(thread({ created_at: ago(130), running: true }))).toBe("Working 2 h");
+    // The group's own words: a line under Not moving says "Not moving", never another word for it.
+    expect(words(thread({ last_agent_at: ago(185), sent: { at: ago(190), checked_at: ago(185) } }))).toBe("Not moving 3 h");
+    expect(words(thread({ last_agent_at: null, sent: { at: ago(95), checked_at: null } }))).toBe("Planned 1.5 h ago");
+    expect(words(thread({ pulls: [pull({ state: "merged", read_at: ago(11) })] }))).toBe("Merged 11 min ago");
+    expect(words(thread({ pulls: [pull({ state: "closed", read_at: ago(40) })] }))).toBe("Dropped 40 min ago");
+    // The length moves with the clock, the line the same.
+    const asks = gridPlace(thread({ section: "stopped", waiting_since: ago(32), open: 1 }), NOW)!.line;
+    expect(gridWaitedWords(gridWaited(asks, NOW + 60 * GRID_MIN))).toBe("Needs you 1.5 h");
+  });
+
+  test("a line's PR mark: the PR still in play (draft or open), else merged or closed, with how many; none without a PR", () => {
+    const mark = (pulls: GridPullIn[]) => gridPlace(thread({ pulls }), NOW)!.line.pull;
+    expect(mark([])).toBeNull();
+    expect(mark([pull({ state: "draft" })])).toEqual({ state: "draft", count: 1 });
+    expect(mark([pull({ key: "k1", state: "merged", read_at: ago(30) }), pull({ key: "k2", state: "open" })])).toEqual({ state: "open", count: 2 });
+    expect(mark([pull({ state: "merged", read_at: ago(30) })])).toEqual({ state: "merged", count: 1 });
+    expect(mark([pull({ state: "closed", read_at: ago(30) })])).toEqual({ state: "closed", count: 1 });
   });
 
   test("checks and the review follow the last piece; a closed or merged PR has none", () => {
@@ -281,23 +340,5 @@ describe("words", () => {
     expect(gridLandedWord([at("2026-11-21T10:00:00Z")], tue, 0)).toBeNull();
     // The same instant in a zone five and a half hours east is another time of day.
     expect(gridLandedWord([at("2026-11-23T13:00:00Z")], at("2026-11-23T14:00:00Z"), 330)).toBe("tonight");
-  });
-});
-
-describe("the clock", () => {
-  const zone = process.env.TZ;
-  afterEach(() => {
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
-  });
-
-  test("ticks fall on local whole hours, in a zone half an hour off UTC too", () => {
-    process.env.TZ = "Asia/Kolkata";
-    const from = Date.parse("2026-11-23T10:10:00Z");
-    const ticks = gridHourTicks(from, from + 6 * GRID_HOUR);
-    expect(ticks.length).toBe(6);
-    for (const at of ticks) expect(new Date(at).getMinutes()).toBe(0);
-    // 10:30 UTC is 4 PM there: the first tick.
-    expect(ticks[0]).toBe(Date.parse("2026-11-23T10:30:00Z"));
   });
 });

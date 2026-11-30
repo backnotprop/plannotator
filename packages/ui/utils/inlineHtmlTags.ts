@@ -97,10 +97,12 @@ function closeAfter(text: string, from: number, name: string): { at: number; len
   return null;
 }
 
-/** What the raw HTML at the start of `text` draws as, or null when it is text. */
-export function matchInlineHtml(text: string): InlineHtmlMatch | null {
+/**
+ * What the raw HTML at the start of `text` draws as, or null when it is text. `tag` is TAG_RE's match at the start of
+ * `text` when the caller already has it (InlineMarkdown reads every tag of a text in one pass, utils/inlineScan).
+ */
+export function matchInlineHtml(text: string, tag: RegExpMatchArray | null = TAG_RE.exec(text)): InlineHtmlMatch | null {
   if (text[0] !== '<') return null;
-  const tag = TAG_RE.exec(text);
   if (!tag) return null;
   const [whole, slash, rawName, attributes, selfClosing] = tag;
   const name = rawName!.toLowerCase();

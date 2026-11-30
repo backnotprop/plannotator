@@ -6,6 +6,7 @@
 
 import type React from 'react';
 import { ClaudeIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon } from '../icons/AgentIcons';
+import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
 
 const PATHS = {
@@ -308,6 +309,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <CursorIcon />;
     case 't3':
       return <T3Icon />;
+    case 'antigravity':
+      // Its own colours in every theme, an image like Codex's (the artwork's mask and filters keep their ids to itself).
+      return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;
     case 'cloud':
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">

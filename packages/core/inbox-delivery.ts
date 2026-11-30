@@ -49,7 +49,9 @@ export type InboxDeliveryState = "delivered" | "undelivered" | "saved" | "queued
  * not poll now), `next_turn` (queued: the Inbox does not know the session's
  * state), `ack_pending` (a 👍 inside its Undo window), `stopped` (queued:
  * Claude Code refused it after the person stopped that session, and holds it
- * until they type there; #2780, approval "inbox-stopped-reply").
+ * until they type there; #2780, approval "inbox-stopped-reply"), `link`
+ * (saved: an agy CLI conversation that has not handed its agent API over yet,
+ * so nothing wakes it until its agent runs the connection's `link_command`).
  */
 export type InboxDeliveryReason =
   | "delivered"
@@ -64,7 +66,9 @@ export type InboxDeliveryReason =
   | "next_turn"
   | "ack_pending"
   | "stopped"
-  | "handed";
+  | "inbox_off"
+  | "handed"
+  | "link";
 
 /** How the session the item goes to is connected now: the fields the rule reads. */
 export interface InboxDeliveryConnection {
@@ -74,7 +78,10 @@ export interface InboxDeliveryConnection {
   send_now: boolean;
   /** Claude Code refused a reply and holds the session's replies until the person types there (`held`). Absent: no. */
   held?: boolean;
+  inbox_off?: boolean;
   polls?: boolean;
+  /** An agy CLI conversation not handed over yet: the command its agent runs once (`plannotator inbox antigravity`). Absent: none. */
+  link_command?: string;
 }
 
 export interface InboxDeliveryInput {
@@ -155,6 +162,8 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   // Queued, never "Sending": the thread's line and the row then say it waits on T3 (approval "inbox-t3-reply-waiting-line").
   if (input.waitsOnT3) return { state: "queued", reason: "next_turn", ...no };
   if (input.askerEnded) return { state: "saved", reason: "ended", ...no };
+  // Nothing wakes it until its agent hands over, whatever the item said when it was sent: it waits, saved.
+  if (input.connection?.link_command) return { state: "saved", reason: "link", ...no };
   if (!input.wakes || input.connection?.polls === true) return { state: "saved", reason: "reads", ...no };
   const connection = input.connection;
   // Its session does not poll now: it waits for the session to come back, whatever was pressed before.
@@ -162,6 +171,7 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   // Claude Code holds this session's replies until the person types there (they stopped it): nothing goes in
   // before that, Send now included, so the line says so instead of Queued or Sending.
   if (connection?.held === true) return { state: "queued", reason: "stopped", ...no };
+  if (connection?.inbox_off === true) return { state: "queued", reason: "inbox_off", ...no };
   // Pressed, and the session can take it now. While it cannot (its own Ask this session question holds
   // it), the item waits for the turn to end: it reads as queued.
   if (input.sendingNow && !(connection?.busy === true && !connection.send_now)) return { state: "sending", reason: "sending_now", ...no, ...auto };
@@ -215,7 +225,7 @@ export function inboxAutoSendInMinutes(autoSendAt: string, now: number): number 
 }
 
 /** The question states a message holds, as the asking rule reads them. */
-type AskingQuestionState = "open" | "picked" | "sent" | "closed" | "superseded";
+type AskingQuestionState = "open" | "picked" | "sent" | "closed" | "superseded" | "answered_in_reply";
 
 /**
  * Whether a Send skips the questions it leaves unanswered, by default (no

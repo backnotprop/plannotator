@@ -25,6 +25,7 @@
 
 import { resolveReferenceLinks } from "./markdown-structure";
 import { cutText } from "./text-cut";
+import { inboxInlineMediaKind } from "./inbox-inline-media";
 // The grapheme-safe cuts, re-exported here: core's export map is checked against the published package, and the Inbox is what uses them.
 export { cutText, sliceText } from "./text-cut";
 // The subject of a thread the person starts: beside deriveInboxSubject, so the store and compose's preview share it.
@@ -55,6 +56,7 @@ import {
   type QuestionExportItem,
   type QuestionKind,
   type ParsedQuestion,
+  type QuestionChangeValue,
   questionLabelWithoutImage,
   questionChoiceWithoutRecommendedMarker,
   parseQuestionChoiceText,
@@ -152,8 +154,28 @@ export function prototypeTargets(markdown: string): PrototypeTarget[] {
   return out;
 }
 
+/**
+ * The sounds and videos a body's questions show where the card draws only pictures (a picture choice, `Shows:`,
+ * `Before:` / `After:`), each with the question it is in, in block order. The card draws them as text, so the send
+ * result says so. Pure; never throws.
+ */
+export function inboxQuestionMedia(markdown: string): { key: string; prompt: string; src: string }[] {
+  const out: { key: string; prompt: string; src: string }[] = [];
+  const side = (value: QuestionChangeValue | undefined) => (value?.kind === "image" ? [value.src] : []);
+  const sides = (group: { before?: QuestionChangeValue; after?: QuestionChangeValue }) => [...side(group.before), ...side(group.after)];
+  for (const { key, parsed } of questionBlocksOf(markdown, false, true)) {
+    const sources = [
+      ...(parsed.shows?.kind === "image" ? [parsed.shows.src] : []),
+      ...(parsed.change?.groups ?? []).flatMap(sides),
+      ...parsed.choices.flatMap((choice) => [...(choice.image ? [choice.image.src] : []), ...sides(choice), ...(choice.places ?? []).flatMap(sides)]),
+    ];
+    for (const src of new Set(sources)) if (inboxInlineMediaKind(src.replace(/[?#].*$/s, ""))) out.push({ key, prompt: parsed.prompt, src });
+  }
+  return out;
+}
+
 /** Each question block of a body (or an attached file, `frontmatter` as its viewer reads it), parsed as the Inbox reads it. */
-function questionBlocksOf(markdown: string, frontmatter = false): { key: string; startLine: number; parsed: ParsedQuestion }[] {
+function questionBlocksOf(markdown: string, frontmatter = false, changeLines = false): { key: string; startLine: number; parsed: ParsedQuestion }[] {
   if (typeof markdown !== "string" || !markdown.includes(":::question")) return [];
   // Each block is read over the markdown with reference links resolved, as
   // the renderer reads it, so a prompt written with a reference link keeps
@@ -169,7 +191,7 @@ function questionBlocksOf(markdown: string, frontmatter = false): { key: string;
     const inner = lines.slice(1, CLOSE_RE.test(lines.at(-1) ?? "") && lines.length > 1 ? -1 : undefined);
     // The Inbox records no decisions: a `Decision:` line is context. It reads the option lines
     // (`Pros:`, `Cons:`, `Prototype:`; approval "inbox-question-tradeoffs").
-    const parsed = parseQuestionBlock(location.directiveKind, inner.join("\n"), { decisionLines: false, optionLines: true });
+    const parsed = parseQuestionBlock(location.directiveKind, inner.join("\n"), { decisionLines: false, optionLines: true, ...(changeLines ? { changeLines: true } : {}) });
     if (parsed !== null) out.push({ key: location.key, startLine: location.startLine, parsed });
   }
   return out;
@@ -325,10 +347,11 @@ function waitsOf(context: string): { stopped: string | null; holds_up: string[] 
  */
 export function inboxQuestionState(
   record: Pick<InboxQuestionRecord, "answer" | "revision" | "sent_revision" | "superseded_by" | "set_aside"> &
-    Partial<Pick<InboxQuestionRecord, "kind" | "action_result">>,
+    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply">>,
   threadResolved: boolean,
 ): InboxQuestionState {
   if (record.superseded_by) return "superseded";
+  if (record.answered_in_reply) return "answered_in_reply";
   // An action item the agent saw done itself is closed: nothing waits on the person, nothing is sent.
   if (record.kind === "action" && record.action_result?.by === "agent") return "closed";
   if (threadResolved || record.set_aside) return "closed";
@@ -469,6 +492,7 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
     message_id: record.message_id,
     superseded_by: record.superseded_by ? { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null } : null,
     set_aside_at: record.set_aside?.at ?? null,
+    ...(record.answered_in_reply ? { answered_in_reply: { ...record.answered_in_reply } } : {}),
     ...wireContract(record.parsed),
     ...(record.kind === "action"
       ? {
@@ -954,10 +978,19 @@ export function inboxStillOpenLine(questions: readonly InboxQuestionRecord[]): s
   if (open === 0) return "";
   // Some were answered in an earlier reply: "No questions answered yet" would not be true.
   if (states.includes("sent")) {
-    return `No new answers in this reply; ${questionsWord(open)} ${open === 1 ? "is" : "are"} still open. Don't re-ask ${open === 1 ? "it" : "them"}; the person will answer in the Inbox.`;
+    return `No new answers in this reply; ${questionsWord(open)} ${open === 1 ? "is" : "are"} still open. Don't re-ask ${open === 1 ? "it" : "them"}; the person will answer in the Inbox. ${inboxStillOpenRevise(open)}`;
   }
-  if (open === 1) return "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.";
-  return `No questions answered yet; all ${open} are still open. Don't re-ask them; the person will answer in the Inbox.`;
+  if (open === 1) return `No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`;
+  return `No questions answered yet; all ${open} are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(open)}`;
+}
+
+/**
+ * The still-open line's last sentence (words approved by the owner, 2026-11-29):"Don't re-ask" means the same question
+ * again, not a changed one. An agent that read only "Don't re-ask them" sent its revised designs with no question and
+ * left the old picture cards open above them, pointing at the old pictures. A changed question replaces the old one.
+ */
+export function inboxStillOpenRevise(open: number): string {
+  return `If your work changed ${open === 1 ? "it" : "one"} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`;
 }
 
 /**
@@ -972,13 +1005,17 @@ export function inboxOtherStillOpenLine(questions: readonly InboxQuestionRecord[
     return state === "open" || state === "picked";
   }).length;
   if (open === 0) return "";
-  if (open === 1) return "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.";
-  return `You have ${open} other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.`;
+  if (open === 1) return `You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. ${inboxStillOpenRevise(1)}`;
+  return `You have ${open} other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(open)}`;
 }
 
-/** Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body). */
+/**
+ * Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body), with or without its
+ * last sentence (`inboxStillOpenRevise`): replies stored before it came have none. The phone keeps a copy
+ * (the iOS app's InboxCore, ReplyQuoteExcerpt.swift `stillOpen`).
+ */
 export const INBOX_STILL_OPEN_LINE =
-  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)$/;
+  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.)?$/;
 
 const questionsWord = (n: number): string => `${n} question${n === 1 ? "" : "s"}`;
 

@@ -314,6 +314,15 @@
       "updated_at",
       "version"
     ],
+    "InboxAnsweredInReply": [
+      "at",
+      "message_id",
+      "quote",
+      "reply_id"
+    ],
+    "InboxAnsweredInReplyRequest": [
+      "question"
+    ],
     "InboxAttachment": [
       "id",
       "kind",
@@ -517,6 +526,11 @@
     "InboxLaunchFrom": [
       "machine",
       "name"
+    ],
+    "InboxLaunchInner": [
+      "agent",
+      "model",
+      "provider"
     ],
     "InboxLaunchRecord": [
       "agent",
@@ -762,6 +776,12 @@
     ],
     "InboxReplyQuote": [
       "of"
+    ],
+    "InboxReplySketch": [
+      "kind",
+      "reading",
+      "rev",
+      "things"
     ],
     "InboxReplyViewing": [
       "message_id",

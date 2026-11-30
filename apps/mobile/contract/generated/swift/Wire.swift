@@ -2483,6 +2483,7 @@ public struct InboxAgent: Codable, Hashable, Sendable {
   public var firstThread: InboxAgentFirstThread?
   public var project: InboxAgentProject?
   public var state: InboxAgentState
+  public var inboxOff: Bool?
   public var waiting: Double
   public var live: Bool
   public var startedAt: String?
@@ -2498,9 +2499,9 @@ public struct InboxAgent: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "session", "continues", "launch", "host", "runtime", "label", "title", "first_thread", "project", "state", "waiting", "live", "started_at", "last_seen_at", "model", "effort", "context", "place", "rex_status", "rex_mark", "status_mark", "turns_unknown"]
+  static let knownKeys: Set<String> = ["id", "session", "continues", "launch", "host", "runtime", "label", "title", "first_thread", "project", "state", "inbox_off", "waiting", "live", "started_at", "last_seen_at", "model", "effort", "context", "place", "rex_status", "rex_mark", "status_mark", "turns_unknown"]
 
-  public init(id: String, session: String, continues: [String]? = nil, launch: InboxAgentLaunch? = nil, host: String? = nil, runtime: InboxAgentRuntime? = nil, label: String? = nil, title: String? = nil, firstThread: InboxAgentFirstThread? = nil, project: InboxAgentProject? = nil, state: InboxAgentState, waiting: Double, live: Bool, startedAt: String? = nil, lastSeenAt: String? = nil, model: String? = nil, effort: String? = nil, context: Double? = nil, place: InboxAgentPlace? = nil, rexStatus: InboxAgentRexStatus? = nil, rexMark: InboxRexMark? = nil, statusMark: InboxAgentMark? = nil, turnsUnknown: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, session: String, continues: [String]? = nil, launch: InboxAgentLaunch? = nil, host: String? = nil, runtime: InboxAgentRuntime? = nil, label: String? = nil, title: String? = nil, firstThread: InboxAgentFirstThread? = nil, project: InboxAgentProject? = nil, state: InboxAgentState, inboxOff: Bool? = nil, waiting: Double, live: Bool, startedAt: String? = nil, lastSeenAt: String? = nil, model: String? = nil, effort: String? = nil, context: Double? = nil, place: InboxAgentPlace? = nil, rexStatus: InboxAgentRexStatus? = nil, rexMark: InboxRexMark? = nil, statusMark: InboxAgentMark? = nil, turnsUnknown: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.session = session
     self.continues = continues
@@ -2512,6 +2513,7 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     self.firstThread = firstThread
     self.project = project
     self.state = state
+    self.inboxOff = inboxOff
     self.waiting = waiting
     self.live = live
     self.startedAt = startedAt
@@ -2540,6 +2542,7 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     self.firstThread = try c.decodeIfPresent(InboxAgentFirstThread.self, forKey: WireKey("first_thread"))
     self.project = try c.decodeIfPresent(InboxAgentProject.self, forKey: WireKey("project"))
     self.state = try c.decode(InboxAgentState.self, forKey: WireKey("state"))
+    self.inboxOff = try c.decodeIfPresent(Bool.self, forKey: WireKey("inbox_off"))
     self.waiting = try c.decode(Double.self, forKey: WireKey("waiting"))
     self.live = try c.decode(Bool.self, forKey: WireKey("live"))
     self.startedAt = try c.decodeIfPresent(String.self, forKey: WireKey("started_at"))
@@ -2568,6 +2571,7 @@ public struct InboxAgent: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.firstThread, forKey: WireKey("first_thread"))
     try c.encode(self.project, forKey: WireKey("project"))
     try c.encode(self.state, forKey: WireKey("state"))
+    try c.encodeIfPresent(self.inboxOff, forKey: WireKey("inbox_off"))
     try c.encode(self.waiting, forKey: WireKey("waiting"))
     try c.encode(self.live, forKey: WireKey("live"))
     try c.encode(self.startedAt, forKey: WireKey("started_at"))
@@ -2687,19 +2691,27 @@ public struct InboxAgentLaunch: Codable, Hashable, Sendable {
   public var started: Bool?
   public var run: InboxAgentLaunchRun?
   public var scratch: String?
+  public var inner: InboxLaunchInner?
   public var rex: Bool?
+  public var t3: Bool?
+  public var orca: Bool?
+  public var adopted: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "thread_id", "started", "run", "scratch", "rex"]
+  static let knownKeys: Set<String> = ["id", "thread_id", "started", "run", "scratch", "inner", "rex", "t3", "orca", "adopted"]
 
-  public init(id: String, threadId: ThreadID, started: Bool? = nil, run: InboxAgentLaunchRun? = nil, scratch: String? = nil, rex: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, threadId: ThreadID, started: Bool? = nil, run: InboxAgentLaunchRun? = nil, scratch: String? = nil, inner: InboxLaunchInner? = nil, rex: Bool? = nil, t3: Bool? = nil, orca: Bool? = nil, adopted: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.threadId = threadId
     self.started = started
     self.run = run
     self.scratch = scratch
+    self.inner = inner
     self.rex = rex
+    self.t3 = t3
+    self.orca = orca
+    self.adopted = adopted
     self.unknownFields = unknownFields
   }
 
@@ -2710,7 +2722,11 @@ public struct InboxAgentLaunch: Codable, Hashable, Sendable {
     self.started = try c.decodeIfPresent(Bool.self, forKey: WireKey("started"))
     self.run = try c.decodeIfPresent(InboxAgentLaunchRun.self, forKey: WireKey("run"))
     self.scratch = try c.decodeIfPresent(String.self, forKey: WireKey("scratch"))
+    self.inner = try c.decodeIfPresent(InboxLaunchInner.self, forKey: WireKey("inner"))
     self.rex = try c.decodeIfPresent(Bool.self, forKey: WireKey("rex"))
+    self.t3 = try c.decodeIfPresent(Bool.self, forKey: WireKey("t3"))
+    self.orca = try c.decodeIfPresent(Bool.self, forKey: WireKey("orca"))
+    self.adopted = try c.decodeIfPresent(Bool.self, forKey: WireKey("adopted"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -2721,7 +2737,11 @@ public struct InboxAgentLaunch: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.started, forKey: WireKey("started"))
     try c.encodeIfPresent(self.run, forKey: WireKey("run"))
     try c.encodeIfPresent(self.scratch, forKey: WireKey("scratch"))
+    try c.encodeIfPresent(self.inner, forKey: WireKey("inner"))
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))
+    try c.encodeIfPresent(self.t3, forKey: WireKey("t3"))
+    try c.encodeIfPresent(self.orca, forKey: WireKey("orca"))
+    try c.encodeIfPresent(self.adopted, forKey: WireKey("adopted"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -3245,6 +3265,78 @@ public struct InboxAnnotationRecord: Codable, Hashable, Sendable {
   }
 }
 
+/// From `packages/core/inbox-types.ts`.
+public struct InboxAnsweredInReply: Codable, Hashable, Sendable {
+  public var replyId: String
+  public var quote: String
+  public var messageId: MessageID
+  public var at: String
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["reply_id", "quote", "message_id", "at"]
+
+  public init(replyId: String, quote: String, messageId: MessageID, at: String, unknownFields: [String: JSONValue] = [:]) {
+    self.replyId = replyId
+    self.quote = quote
+    self.messageId = messageId
+    self.at = at
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.replyId = try c.decode(String.self, forKey: WireKey("reply_id"))
+    self.quote = try c.decode(String.self, forKey: WireKey("quote"))
+    self.messageId = try c.decode(MessageID.self, forKey: WireKey("message_id"))
+    self.at = try c.decode(String.self, forKey: WireKey("at"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encode(self.replyId, forKey: WireKey("reply_id"))
+    try c.encode(self.quote, forKey: WireKey("quote"))
+    try c.encode(self.messageId, forKey: WireKey("message_id"))
+    try c.encode(self.at, forKey: WireKey("at"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+/// From `packages/core/inbox-types.ts`.
+public struct InboxAnsweredInReplyRequest: Codable, Hashable, Sendable {
+  public var question: String
+  public var reply: String?
+  public var quote: String?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["question", "reply", "quote"]
+
+  public init(question: String, reply: String? = nil, quote: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.question = question
+    self.reply = reply
+    self.quote = quote
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.question = try c.decode(String.self, forKey: WireKey("question"))
+    self.reply = try c.decodeIfPresent(String.self, forKey: WireKey("reply"))
+    self.quote = try c.decodeIfPresent(String.self, forKey: WireKey("quote"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encode(self.question, forKey: WireKey("question"))
+    try c.encodeIfPresent(self.reply, forKey: WireKey("reply"))
+    try c.encodeIfPresent(self.quote, forKey: WireKey("quote"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
 /// From `packages/core/inbox-attachments.ts`.
 public struct InboxAttachment: Codable, Hashable, Sendable {
   public var id: String
@@ -3252,6 +3344,8 @@ public struct InboxAttachment: Codable, Hashable, Sendable {
   public var namedPath: String?
   public var name: String
   public var kind: InboxAttachmentKind
+  public var diagramId: String?
+  public var diagramFileId: String?
   public var sentSha256: String
   public var size: Int64
   public var sentAt: String
@@ -3263,14 +3357,16 @@ public struct InboxAttachment: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "path", "named_path", "name", "kind", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
+  static let knownKeys: Set<String> = ["id", "path", "named_path", "name", "kind", "diagram_id", "diagram_file_id", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
 
-  public init(id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, diagramId: String? = nil, diagramFileId: String? = nil, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.path = path
     self.namedPath = namedPath
     self.name = name
     self.kind = kind
+    self.diagramId = diagramId
+    self.diagramFileId = diagramFileId
     self.sentSha256 = sentSha256
     self.size = size
     self.sentAt = sentAt
@@ -3289,6 +3385,8 @@ public struct InboxAttachment: Codable, Hashable, Sendable {
     self.namedPath = try c.decodeIfPresent(String.self, forKey: WireKey("named_path"))
     self.name = try c.decode(String.self, forKey: WireKey("name"))
     self.kind = try c.decode(InboxAttachmentKind.self, forKey: WireKey("kind"))
+    self.diagramId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_id"))
+    self.diagramFileId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_file_id"))
     self.sentSha256 = try c.decode(String.self, forKey: WireKey("sent_sha256"))
     self.size = try c.decode(Int64.self, forKey: WireKey("size"))
     self.sentAt = try c.decode(String.self, forKey: WireKey("sent_at"))
@@ -3307,6 +3405,8 @@ public struct InboxAttachment: Codable, Hashable, Sendable {
     try c.encode(self.namedPath, forKey: WireKey("named_path"))
     try c.encode(self.name, forKey: WireKey("name"))
     try c.encode(self.kind, forKey: WireKey("kind"))
+    try c.encodeIfPresent(self.diagramId, forKey: WireKey("diagram_id"))
+    try c.encodeIfPresent(self.diagramFileId, forKey: WireKey("diagram_file_id"))
     try c.encode(self.sentSha256, forKey: WireKey("sent_sha256"))
     try c.encode(self.size, forKey: WireKey("size"))
     try c.encode(self.sentAt, forKey: WireKey("sent_at"))
@@ -3330,12 +3430,13 @@ public enum InboxAttachmentKind: Codable, Hashable, Sendable, RawRepresentable {
   case markdown
   case mermaid
   case pdf
+  case plannotatorDiagram
   case text
   case video
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxAttachmentKind] = [.audio, .code, .file, .graphviz, .html, .image, .markdown, .mermaid, .pdf, .text, .video]
+  public static let known: [InboxAttachmentKind] = [.audio, .code, .file, .graphviz, .html, .image, .markdown, .mermaid, .pdf, .plannotatorDiagram, .text, .video]
 
   public init(rawValue: String) {
     switch rawValue {
@@ -3348,6 +3449,7 @@ public enum InboxAttachmentKind: Codable, Hashable, Sendable, RawRepresentable {
     case "markdown": self = .markdown
     case "mermaid": self = .mermaid
     case "pdf": self = .pdf
+    case "plannotator-diagram": self = .plannotatorDiagram
     case "text": self = .text
     case "video": self = .video
     default: self = .unknown(rawValue)
@@ -3365,6 +3467,7 @@ public enum InboxAttachmentKind: Codable, Hashable, Sendable, RawRepresentable {
     case .markdown: return "markdown"
     case .mermaid: return "mermaid"
     case .pdf: return "pdf"
+    case .plannotatorDiagram: return "plannotator-diagram"
     case .text: return "text"
     case .video: return "video"
     case .unknown(let value): return value
@@ -3389,6 +3492,8 @@ public struct InboxAttachmentState: Codable, Hashable, Sendable {
   public var namedPath: String?
   public var name: String
   public var kind: InboxAttachmentKind
+  public var diagramId: String?
+  public var diagramFileId: String?
   public var sentSha256: String
   public var size: Int64
   public var sentAt: String
@@ -3400,9 +3505,9 @@ public struct InboxAttachmentState: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["message_id", "ref", "captured", "captured_at", "current", "changed_since_sent", "unavailable", "id", "path", "named_path", "name", "kind", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
+  static let knownKeys: Set<String> = ["message_id", "ref", "captured", "captured_at", "current", "changed_since_sent", "unavailable", "id", "path", "named_path", "name", "kind", "diagram_id", "diagram_file_id", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
 
-  public init(messageId: MessageID, ref: String? = nil, captured: InboxAttachmentStateCaptured? = nil, capturedAt: String? = nil, current: InboxAttachmentStateCurrent? = nil, changedSinceSent: Bool, unavailable: InboxAttachmentStateUnavailable? = nil, id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(messageId: MessageID, ref: String? = nil, captured: InboxAttachmentStateCaptured? = nil, capturedAt: String? = nil, current: InboxAttachmentStateCurrent? = nil, changedSinceSent: Bool, unavailable: InboxAttachmentStateUnavailable? = nil, id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, diagramId: String? = nil, diagramFileId: String? = nil, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.messageId = messageId
     self.ref = ref
     self.captured = captured
@@ -3415,6 +3520,8 @@ public struct InboxAttachmentState: Codable, Hashable, Sendable {
     self.namedPath = namedPath
     self.name = name
     self.kind = kind
+    self.diagramId = diagramId
+    self.diagramFileId = diagramFileId
     self.sentSha256 = sentSha256
     self.size = size
     self.sentAt = sentAt
@@ -3440,6 +3547,8 @@ public struct InboxAttachmentState: Codable, Hashable, Sendable {
     self.namedPath = try c.decodeIfPresent(String.self, forKey: WireKey("named_path"))
     self.name = try c.decode(String.self, forKey: WireKey("name"))
     self.kind = try c.decode(InboxAttachmentKind.self, forKey: WireKey("kind"))
+    self.diagramId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_id"))
+    self.diagramFileId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_file_id"))
     self.sentSha256 = try c.decode(String.self, forKey: WireKey("sent_sha256"))
     self.size = try c.decode(Int64.self, forKey: WireKey("size"))
     self.sentAt = try c.decode(String.self, forKey: WireKey("sent_at"))
@@ -3465,6 +3574,8 @@ public struct InboxAttachmentState: Codable, Hashable, Sendable {
     try c.encode(self.namedPath, forKey: WireKey("named_path"))
     try c.encode(self.name, forKey: WireKey("name"))
     try c.encode(self.kind, forKey: WireKey("kind"))
+    try c.encodeIfPresent(self.diagramId, forKey: WireKey("diagram_id"))
+    try c.encodeIfPresent(self.diagramFileId, forKey: WireKey("diagram_file_id"))
     try c.encode(self.sentSha256, forKey: WireKey("sent_sha256"))
     try c.encode(self.size, forKey: WireKey("size"))
     try c.encode(self.sentAt, forKey: WireKey("sent_at"))
@@ -3940,12 +4051,13 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
   public var label: String?
   public var runtime: InboxComposeSessionRuntime?
   public var place: InboxAgentPlace?
+  public var inboxOff: Bool?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["session", "host", "started_at", "last_seen_at", "busy", "idle_since", "last_thread", "root", "label", "runtime", "place"]
+  static let knownKeys: Set<String> = ["session", "host", "started_at", "last_seen_at", "busy", "idle_since", "last_thread", "root", "label", "runtime", "place", "inbox_off"]
 
-  public init(session: String, host: String, startedAt: String, lastSeenAt: String, busy: Bool? = nil, idleSince: String? = nil, lastThread: InboxComposeSessionLastThread? = nil, root: String? = nil, label: String? = nil, runtime: InboxComposeSessionRuntime? = nil, place: InboxAgentPlace? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(session: String, host: String, startedAt: String, lastSeenAt: String, busy: Bool? = nil, idleSince: String? = nil, lastThread: InboxComposeSessionLastThread? = nil, root: String? = nil, label: String? = nil, runtime: InboxComposeSessionRuntime? = nil, place: InboxAgentPlace? = nil, inboxOff: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.session = session
     self.host = host
     self.startedAt = startedAt
@@ -3957,6 +4069,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     self.label = label
     self.runtime = runtime
     self.place = place
+    self.inboxOff = inboxOff
     self.unknownFields = unknownFields
   }
 
@@ -3973,6 +4086,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     self.label = try c.decodeIfPresent(String.self, forKey: WireKey("label"))
     self.runtime = try c.decodeIfPresent(InboxComposeSessionRuntime.self, forKey: WireKey("runtime"))
     self.place = try c.decodeIfPresent(InboxAgentPlace.self, forKey: WireKey("place"))
+    self.inboxOff = try c.decodeIfPresent(Bool.self, forKey: WireKey("inbox_off"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -3989,6 +4103,7 @@ public struct InboxComposeSession: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.label, forKey: WireKey("label"))
     try c.encodeIfPresent(self.runtime, forKey: WireKey("runtime"))
     try c.encodeIfPresent(self.place, forKey: WireKey("place"))
+    try c.encodeIfPresent(self.inboxOff, forKey: WireKey("inbox_off"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -4105,6 +4220,8 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
   case ended
   case handed
   case idle
+  case inboxOff
+  case link
   case nextTurn
   case reads
   case sendingNow
@@ -4115,7 +4232,7 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxDeliveryReason] = [.ackPending, .away, .delivered, .ended, .handed, .idle, .nextTurn, .reads, .sendingNow, .stopped, .stuck, .undelivered, .working]
+  public static let known: [InboxDeliveryReason] = [.ackPending, .away, .delivered, .ended, .handed, .idle, .inboxOff, .link, .nextTurn, .reads, .sendingNow, .stopped, .stuck, .undelivered, .working]
 
   public init(rawValue: String) {
     switch rawValue {
@@ -4125,6 +4242,8 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
     case "ended": self = .ended
     case "handed": self = .handed
     case "idle": self = .idle
+    case "inbox_off": self = .inboxOff
+    case "link": self = .link
     case "next_turn": self = .nextTurn
     case "reads": self = .reads
     case "sending_now": self = .sendingNow
@@ -4144,6 +4263,8 @@ public enum InboxDeliveryReason: Codable, Hashable, Sendable, RawRepresentable {
     case .ended: return "ended"
     case .handed: return "handed"
     case .idle: return "idle"
+    case .inboxOff: return "inbox_off"
+    case .link: return "link"
     case .nextTurn: return "next_turn"
     case .reads: return "reads"
     case .sendingNow: return "sending_now"
@@ -5027,6 +5148,8 @@ public struct InboxInlineImage: Codable, Hashable, Sendable {
   public var namedPath: String?
   public var name: String
   public var kind: InboxAttachmentKind
+  public var diagramId: String?
+  public var diagramFileId: String?
   public var sentSha256: String
   public var size: Int64
   public var sentAt: String
@@ -5038,9 +5161,9 @@ public struct InboxInlineImage: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["ref", "captured", "captured_at", "id", "path", "named_path", "name", "kind", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
+  static let knownKeys: Set<String> = ["ref", "captured", "captured_at", "id", "path", "named_path", "name", "kind", "diagram_id", "diagram_file_id", "sent_sha256", "size", "sent_at", "sent_mtime", "media_type", "width", "height", "duration_ms"]
 
-  public init(ref: String, captured: InboxInlineImageCaptured? = nil, capturedAt: String? = nil, id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(ref: String, captured: InboxInlineImageCaptured? = nil, capturedAt: String? = nil, id: String, path: String, namedPath: String? = nil, name: String, kind: InboxAttachmentKind, diagramId: String? = nil, diagramFileId: String? = nil, sentSha256: String, size: Int64, sentAt: String, sentMtime: String, mediaType: String? = nil, width: Double? = nil, height: Double? = nil, durationMs: Int64? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.ref = ref
     self.captured = captured
     self.capturedAt = capturedAt
@@ -5049,6 +5172,8 @@ public struct InboxInlineImage: Codable, Hashable, Sendable {
     self.namedPath = namedPath
     self.name = name
     self.kind = kind
+    self.diagramId = diagramId
+    self.diagramFileId = diagramFileId
     self.sentSha256 = sentSha256
     self.size = size
     self.sentAt = sentAt
@@ -5070,6 +5195,8 @@ public struct InboxInlineImage: Codable, Hashable, Sendable {
     self.namedPath = try c.decodeIfPresent(String.self, forKey: WireKey("named_path"))
     self.name = try c.decode(String.self, forKey: WireKey("name"))
     self.kind = try c.decode(InboxAttachmentKind.self, forKey: WireKey("kind"))
+    self.diagramId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_id"))
+    self.diagramFileId = try c.decodeIfPresent(String.self, forKey: WireKey("diagram_file_id"))
     self.sentSha256 = try c.decode(String.self, forKey: WireKey("sent_sha256"))
     self.size = try c.decode(Int64.self, forKey: WireKey("size"))
     self.sentAt = try c.decode(String.self, forKey: WireKey("sent_at"))
@@ -5091,6 +5218,8 @@ public struct InboxInlineImage: Codable, Hashable, Sendable {
     try c.encode(self.namedPath, forKey: WireKey("named_path"))
     try c.encode(self.name, forKey: WireKey("name"))
     try c.encode(self.kind, forKey: WireKey("kind"))
+    try c.encodeIfPresent(self.diagramId, forKey: WireKey("diagram_id"))
+    try c.encodeIfPresent(self.diagramFileId, forKey: WireKey("diagram_file_id"))
     try c.encode(self.sentSha256, forKey: WireKey("sent_sha256"))
     try c.encode(self.size, forKey: WireKey("size"))
     try c.encode(self.sentAt, forKey: WireKey("sent_at"))
@@ -5389,6 +5518,74 @@ public struct InboxLaunchFrom: Codable, Hashable, Sendable {
 }
 
 /// From `packages/core/inbox-types.ts`.
+public struct InboxLaunchInner: Codable, Hashable, Sendable {
+  public var provider: String
+  public var model: String
+  public var agent: String
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["provider", "model", "agent"]
+
+  public init(provider: String, model: String, agent: String, unknownFields: [String: JSONValue] = [:]) {
+    self.provider = provider
+    self.model = model
+    self.agent = agent
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.provider = try c.decode(String.self, forKey: WireKey("provider"))
+    self.model = try c.decode(String.self, forKey: WireKey("model"))
+    self.agent = try c.decode(String.self, forKey: WireKey("agent"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encode(self.provider, forKey: WireKey("provider"))
+    try c.encode(self.model, forKey: WireKey("model"))
+    try c.encode(self.agent, forKey: WireKey("agent"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+/// From `packages/core/inbox-types.ts`.
+public struct InboxLaunchOrca: Codable, Hashable, Sendable {
+  public var unavailable: Bool?
+  public var refused: Bool?
+  public var missing: Bool?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["unavailable", "refused", "missing"]
+
+  public init(unavailable: Bool? = nil, refused: Bool? = nil, missing: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.unavailable = unavailable
+    self.refused = refused
+    self.missing = missing
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+/// From `packages/core/inbox-types.ts`.
 public struct InboxLaunchRecord: Codable, Hashable, Sendable {
   public var id: String
   public var agent: InboxLaunchAgent
@@ -5406,17 +5603,21 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
   public var bypassAvailable: Bool?
   public var model: String?
   public var effort: String?
+  public var inner: InboxLaunchInner?
   public var primaryAgent: String?
+  public var adoptedSession: String?
   public var error: InboxLaunchError?
   public var deletedAt: String?
   public var from: InboxLaunchFrom?
   public var rex: InboxLaunchRex?
+  public var t3: InboxLaunchT3?
+  public var orca: InboxLaunchOrca?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "primary_agent", "error", "deleted_at", "from", "rex"]
+  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "inner", "primary_agent", "adopted_session", "error", "deleted_at", "from", "rex", "t3", "orca"]
 
-  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, primaryAgent: String? = nil, error: InboxLaunchError? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, inner: InboxLaunchInner? = nil, primaryAgent: String? = nil, adoptedSession: String? = nil, error: InboxLaunchError? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, t3: InboxLaunchT3? = nil, orca: InboxLaunchOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.agent = agent
     self.sessionRef = sessionRef
@@ -5433,11 +5634,15 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.bypassAvailable = bypassAvailable
     self.model = model
     self.effort = effort
+    self.inner = inner
     self.primaryAgent = primaryAgent
+    self.adoptedSession = adoptedSession
     self.error = error
     self.deletedAt = deletedAt
     self.from = from
     self.rex = rex
+    self.t3 = t3
+    self.orca = orca
     self.unknownFields = unknownFields
   }
 
@@ -5459,11 +5664,15 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.bypassAvailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("bypass_available"))
     self.model = try c.decodeIfPresent(String.self, forKey: WireKey("model"))
     self.effort = try c.decodeIfPresent(String.self, forKey: WireKey("effort"))
+    self.inner = try c.decodeIfPresent(InboxLaunchInner.self, forKey: WireKey("inner"))
     self.primaryAgent = try c.decodeIfPresent(String.self, forKey: WireKey("primary_agent"))
+    self.adoptedSession = try c.decodeIfPresent(String.self, forKey: WireKey("adopted_session"))
     self.error = try c.decodeIfPresent(InboxLaunchError.self, forKey: WireKey("error"))
     self.deletedAt = try c.decodeIfPresent(String.self, forKey: WireKey("deleted_at"))
     self.from = try c.decodeIfPresent(InboxLaunchFrom.self, forKey: WireKey("from"))
     self.rex = try c.decodeIfPresent(InboxLaunchRex.self, forKey: WireKey("rex"))
+    self.t3 = try c.decodeIfPresent(InboxLaunchT3.self, forKey: WireKey("t3"))
+    self.orca = try c.decodeIfPresent(InboxLaunchOrca.self, forKey: WireKey("orca"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -5485,11 +5694,15 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.bypassAvailable, forKey: WireKey("bypass_available"))
     try c.encodeIfPresent(self.model, forKey: WireKey("model"))
     try c.encodeIfPresent(self.effort, forKey: WireKey("effort"))
+    try c.encodeIfPresent(self.inner, forKey: WireKey("inner"))
     try c.encodeIfPresent(self.primaryAgent, forKey: WireKey("primary_agent"))
+    try c.encodeIfPresent(self.adoptedSession, forKey: WireKey("adopted_session"))
     try c.encodeIfPresent(self.error, forKey: WireKey("error"))
     try c.encodeIfPresent(self.deletedAt, forKey: WireKey("deleted_at"))
     try c.encodeIfPresent(self.from, forKey: WireKey("from"))
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))
+    try c.encodeIfPresent(self.t3, forKey: WireKey("t3"))
+    try c.encodeIfPresent(self.orca, forKey: WireKey("orca"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -5560,6 +5773,76 @@ public enum InboxLaunchRexWhy: Codable, Hashable, Sendable, RawRepresentable {
     switch self {
     case .server: return "server"
     case .shared: return "shared"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+
+/// From `packages/core/inbox-types.ts`.
+public struct InboxLaunchT3: Codable, Hashable, Sendable {
+  public var unavailable: Bool?
+  public var refused: Bool?
+  public var why: InboxLaunchT3Why?
+  public var declined: String?
+  public var declinedEffort: String?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["unavailable", "refused", "why", "declined", "declined_effort"]
+
+  public init(unavailable: Bool? = nil, refused: Bool? = nil, why: InboxLaunchT3Why? = nil, declined: String? = nil, declinedEffort: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.unavailable = unavailable
+    self.refused = refused
+    self.why = why
+    self.declined = declined
+    self.declinedEffort = declinedEffort
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.why = try c.decodeIfPresent(InboxLaunchT3Why.self, forKey: WireKey("why"))
+    self.declined = try c.decodeIfPresent(String.self, forKey: WireKey("declined"))
+    self.declinedEffort = try c.decodeIfPresent(String.self, forKey: WireKey("declined_effort"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.why, forKey: WireKey("why"))
+    try c.encodeIfPresent(self.declined, forKey: WireKey("declined"))
+    try c.encodeIfPresent(self.declinedEffort, forKey: WireKey("declined_effort"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+public enum InboxLaunchT3Why: Codable, Hashable, Sendable, RawRepresentable {
+  case noModel
+  case project
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxLaunchT3Why] = [.noModel, .project]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "no_model": self = .noModel
+    case "project": self = .project
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .noModel: return "no_model"
+    case .project: return "project"
     case .unknown(let value): return value
     }
   }
@@ -5642,6 +5925,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
   public var stepsWaiting: Bool?
   public var pulls: InboxThreadPullsSummary?
   public var gridSeen: InboxListRowGridSeen?
+  public var gridHidden: Bool?
   public var stepsProgress: InboxListRowStepsProgress?
   public var hidePulls: [String]?
   public var unseen: Double
@@ -5676,9 +5960,9 @@ public struct InboxListRow: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["project", "machine", "thread_name", "latest_preview", "section", "session_ended", "unread", "answered_not_sent", "unsent", "waiting_since", "pinned_at", "acted_at", "tags", "snoozed", "priority", "snooze_back", "steps_waiting", "pulls", "grid_seen", "steps_progress", "hide_pulls", "unseen", "sent", "participants", "last_agent_at", "last_agent", "guide", "guide_walkthrough", "addressee", "run", "scheduled_running", "combining", "read_at", "ack", "agent_after_archive", "back_from_archive", "reask_pending", "delivery", "waits", "thread_id", "project_id", "subject", "author", "created_at", "last_at", "last_author", "message_count", "resolved_at", "questions", "waiting_on_person"]
+  static let knownKeys: Set<String> = ["project", "machine", "thread_name", "latest_preview", "section", "session_ended", "unread", "answered_not_sent", "unsent", "waiting_since", "pinned_at", "acted_at", "tags", "snoozed", "priority", "snooze_back", "steps_waiting", "pulls", "grid_seen", "grid_hidden", "steps_progress", "hide_pulls", "unseen", "sent", "participants", "last_agent_at", "last_agent", "guide", "guide_walkthrough", "addressee", "run", "scheduled_running", "combining", "read_at", "ack", "agent_after_archive", "back_from_archive", "reask_pending", "delivery", "waits", "thread_id", "project_id", "subject", "author", "created_at", "last_at", "last_author", "message_count", "resolved_at", "questions", "waiting_on_person"]
 
-  public init(project: InboxListRowProject, machine: String? = nil, threadName: String? = nil, latestPreview: String? = nil, section: InboxSectionId, sessionEnded: Bool? = nil, unread: Bool, answeredNotSent: Bool, unsent: InboxRowUnsent? = nil, waitingSince: String? = nil, pinnedAt: String? = nil, actedAt: String? = nil, tags: [String]? = nil, snoozed: InboxRowSnooze? = nil, priority: InboxRowPriority? = nil, snoozeBack: String? = nil, stepsWaiting: Bool? = nil, pulls: InboxThreadPullsSummary? = nil, gridSeen: InboxListRowGridSeen? = nil, stepsProgress: InboxListRowStepsProgress? = nil, hidePulls: [String]? = nil, unseen: Double, sent: InboxListRowSent? = nil, participants: [InboxParticipant]? = nil, lastAgentAt: String? = nil, lastAgent: InboxListRowLastAgent? = nil, guide: Bool, guideWalkthrough: Bool? = nil, addressee: InboxAddressee? = nil, run: InboxListRowRun? = nil, scheduledRunning: Bool? = nil, combining: Bool? = nil, readAt: String? = nil, ack: InboxListRowAck? = nil, agentAfterArchive: Bool? = nil, backFromArchive: Bool? = nil, reaskPending: Bool? = nil, delivery: InboxRowDelivery? = nil, waits: [InboxRowWait]? = nil, threadId: ThreadID, projectId: ProjectID, subject: String? = nil, author: InboxAuthor, createdAt: String, lastAt: String, lastAuthor: InboxListRowLastAuthor, messageCount: Int64, resolvedAt: String? = nil, questions: InboxQuestionSummary, waitingOnPerson: Bool, unknownFields: [String: JSONValue] = [:]) {
+  public init(project: InboxListRowProject, machine: String? = nil, threadName: String? = nil, latestPreview: String? = nil, section: InboxSectionId, sessionEnded: Bool? = nil, unread: Bool, answeredNotSent: Bool, unsent: InboxRowUnsent? = nil, waitingSince: String? = nil, pinnedAt: String? = nil, actedAt: String? = nil, tags: [String]? = nil, snoozed: InboxRowSnooze? = nil, priority: InboxRowPriority? = nil, snoozeBack: String? = nil, stepsWaiting: Bool? = nil, pulls: InboxThreadPullsSummary? = nil, gridSeen: InboxListRowGridSeen? = nil, gridHidden: Bool? = nil, stepsProgress: InboxListRowStepsProgress? = nil, hidePulls: [String]? = nil, unseen: Double, sent: InboxListRowSent? = nil, participants: [InboxParticipant]? = nil, lastAgentAt: String? = nil, lastAgent: InboxListRowLastAgent? = nil, guide: Bool, guideWalkthrough: Bool? = nil, addressee: InboxAddressee? = nil, run: InboxListRowRun? = nil, scheduledRunning: Bool? = nil, combining: Bool? = nil, readAt: String? = nil, ack: InboxListRowAck? = nil, agentAfterArchive: Bool? = nil, backFromArchive: Bool? = nil, reaskPending: Bool? = nil, delivery: InboxRowDelivery? = nil, waits: [InboxRowWait]? = nil, threadId: ThreadID, projectId: ProjectID, subject: String? = nil, author: InboxAuthor, createdAt: String, lastAt: String, lastAuthor: InboxListRowLastAuthor, messageCount: Int64, resolvedAt: String? = nil, questions: InboxQuestionSummary, waitingOnPerson: Bool, unknownFields: [String: JSONValue] = [:]) {
     self.project = project
     self.machine = machine
     self.threadName = threadName
@@ -5698,6 +5982,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     self.stepsWaiting = stepsWaiting
     self.pulls = pulls
     self.gridSeen = gridSeen
+    self.gridHidden = gridHidden
     self.stepsProgress = stepsProgress
     self.hidePulls = hidePulls
     self.unseen = unseen
@@ -5753,6 +6038,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     self.stepsWaiting = try c.decodeIfPresent(Bool.self, forKey: WireKey("steps_waiting"))
     self.pulls = try c.decodeIfPresent(InboxThreadPullsSummary.self, forKey: WireKey("pulls"))
     self.gridSeen = try c.decodeIfPresent(InboxListRowGridSeen.self, forKey: WireKey("grid_seen"))
+    self.gridHidden = try c.decodeIfPresent(Bool.self, forKey: WireKey("grid_hidden"))
     self.stepsProgress = try c.decodeIfPresent(InboxListRowStepsProgress.self, forKey: WireKey("steps_progress"))
     self.hidePulls = try c.decodeIfPresent([String].self, forKey: WireKey("hide_pulls"))
     self.unseen = try c.decode(Double.self, forKey: WireKey("unseen"))
@@ -5808,6 +6094,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.stepsWaiting, forKey: WireKey("steps_waiting"))
     try c.encodeIfPresent(self.pulls, forKey: WireKey("pulls"))
     try c.encodeIfPresent(self.gridSeen, forKey: WireKey("grid_seen"))
+    try c.encodeIfPresent(self.gridHidden, forKey: WireKey("grid_hidden"))
     try c.encodeIfPresent(self.stepsProgress, forKey: WireKey("steps_progress"))
     try c.encodeIfPresent(self.hidePulls, forKey: WireKey("hide_pulls"))
     try c.encode(self.unseen, forKey: WireKey("unseen"))
@@ -6291,6 +6578,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
   public var shipNote: InboxMessageWireShipNote?
   public var movedNote: InboxMovedNote?
   public var reopened: [String]?
+  public var notMarked: [String]?
   public var ackOf: String?
   public var ackReaction: InboxReaction?
   public var reask: [String]?
@@ -6326,6 +6614,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
   public var wakes: Bool?
   public var supersedes: [String]?
   public var done: [String]?
+  public var answeredInReply: [InboxAnsweredInReplyRequest]?
   public var actionReport: [String]?
   public var subjectQuestion: String?
   public var startedByPerson: Bool?
@@ -6333,6 +6622,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
   public var decisionAsk: Bool?
   public var rowsAsk: Bool?
   public var viewing: InboxReplyViewing?
+  public var sketch: InboxReplySketch?
   public var sentFrom: InboxMessageWireSentFrom?
   public var launch: InboxLaunchRecord?
   public var scheduledRun: InboxScheduledRun?
@@ -6352,9 +6642,9 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["questions", "actions", "seq", "sent_annotations", "id", "project_id", "thread_id", "reply_to", "author", "subject", "body", "created_at", "resolved_at", "moved_to", "removed", "idempotency_key", "thread_name", "person_seen_seq", "person_read_seq", "person_read_at", "person_seen_before_read", "set_aside", "ship_note", "moved_note", "reopened", "ack_of", "ack_reaction", "reask", "tidy", "agent_checked_seq", "agent_checked_at", "agent_checked_by", "attachments", "inline_images", "combine_left", "live_sites", "picture_it", "delivery", "taken_back_at", "read_by_agent", "cloud_wake", "t3_wait", "deliver_now_at", "deliver_now_by", "wait_started_at", "sent_again_to", "turn_error", "launch_note", "guide", "guide_reviewed", "guide_viewed", "review_verdict", "review_comments_of", "quote", "to", "base_path", "from_project", "wakes", "supersedes", "done", "action_report", "subject_question", "started_by_person", "board_request", "decision_ask", "rows_ask", "viewing", "sent_from", "launch", "scheduled_run", "scheduled_change", "named_by", "reply_thread", "thread_naming", "ack", "tags", "handoff", "took_over", "review_live", "review_anchor", "review_batch", "review_resolved", "skill_reaction"]
+  static let knownKeys: Set<String> = ["questions", "actions", "seq", "sent_annotations", "id", "project_id", "thread_id", "reply_to", "author", "subject", "body", "created_at", "resolved_at", "moved_to", "removed", "idempotency_key", "thread_name", "person_seen_seq", "person_read_seq", "person_read_at", "person_seen_before_read", "set_aside", "ship_note", "moved_note", "reopened", "not_marked", "ack_of", "ack_reaction", "reask", "tidy", "agent_checked_seq", "agent_checked_at", "agent_checked_by", "attachments", "inline_images", "combine_left", "live_sites", "picture_it", "delivery", "taken_back_at", "read_by_agent", "cloud_wake", "t3_wait", "deliver_now_at", "deliver_now_by", "wait_started_at", "sent_again_to", "turn_error", "launch_note", "guide", "guide_reviewed", "guide_viewed", "review_verdict", "review_comments_of", "quote", "to", "base_path", "from_project", "wakes", "supersedes", "done", "answered_in_reply", "action_report", "subject_question", "started_by_person", "board_request", "decision_ask", "rows_ask", "viewing", "sketch", "sent_from", "launch", "scheduled_run", "scheduled_change", "named_by", "reply_thread", "thread_naming", "ack", "tags", "handoff", "took_over", "review_live", "review_anchor", "review_batch", "review_resolved", "skill_reaction"]
 
-  public init(questions: [InboxQuestion]? = nil, actions: [InboxQuestion]? = nil, seq: Int64? = nil, sentAnnotations: Double? = nil, id: MessageID, projectId: ProjectID, threadId: ThreadID, replyTo: String? = nil, author: InboxAuthor, subject: String? = nil, body: String, createdAt: String, resolvedAt: String? = nil, movedTo: InboxMovedTo? = nil, removed: [InboxRemoval]? = nil, idempotencyKey: String? = nil, threadName: String? = nil, personSeenSeq: Int64? = nil, personReadSeq: Int64? = nil, personReadAt: String? = nil, personSeenBeforeRead: Double? = nil, setAside: [String]? = nil, shipNote: InboxMessageWireShipNote? = nil, movedNote: InboxMovedNote? = nil, reopened: [String]? = nil, ackOf: String? = nil, ackReaction: InboxReaction? = nil, reask: [String]? = nil, tidy: InboxTidyMark? = nil, agentCheckedSeq: Int64? = nil, agentCheckedAt: String? = nil, agentCheckedBy: String? = nil, attachments: [InboxAttachment]? = nil, inlineImages: [InboxInlineImage]? = nil, combineLeft: InboxCombineLeft? = nil, liveSites: [InboxLiveSiteRef]? = nil, pictureIt: InboxPictureItPage? = nil, delivery: InboxDelivery? = nil, takenBackAt: String? = nil, readByAgent: InboxMessageWireReadByAgent? = nil, cloudWake: InboxCloudWake? = nil, t3Wait: InboxMessageWireT3Wait? = nil, deliverNowAt: String? = nil, deliverNowBy: InboxMessageWireDeliverNowBy? = nil, waitStartedAt: String? = nil, sentAgainTo: String? = nil, turnError: Bool? = nil, launchNote: Bool? = nil, guide: InboxGuideRef? = nil, guideReviewed: [Bool]? = nil, guideViewed: [String]? = nil, reviewVerdict: InboxReviewVerdictRecord? = nil, reviewCommentsOf: [String]? = nil, quote: InboxReplyQuote? = nil, to: InboxAddressee? = nil, basePath: String? = nil, fromProject: InboxMessageWireFromProject? = nil, wakes: Bool? = nil, supersedes: [String]? = nil, done: [String]? = nil, actionReport: [String]? = nil, subjectQuestion: String? = nil, startedByPerson: Bool? = nil, boardRequest: Bool? = nil, decisionAsk: Bool? = nil, rowsAsk: Bool? = nil, viewing: InboxReplyViewing? = nil, sentFrom: InboxMessageWireSentFrom? = nil, launch: InboxLaunchRecord? = nil, scheduledRun: InboxScheduledRun? = nil, scheduledChange: InboxScheduledChange? = nil, namedBy: InboxMessageWireNamedBy? = nil, replyThread: String? = nil, threadNaming: InboxMessageWireThreadNaming? = nil, ack: InboxAck? = nil, tags: [InboxTag]? = nil, handoff: InboxHandoff? = nil, tookOver: Bool? = nil, reviewLive: InboxReviewLive? = nil, reviewAnchor: InboxReviewAnchor? = nil, reviewBatch: InboxReviewBatch? = nil, reviewResolved: InboxReviewResolved? = nil, skillReaction: InboxSkillReaction? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(questions: [InboxQuestion]? = nil, actions: [InboxQuestion]? = nil, seq: Int64? = nil, sentAnnotations: Double? = nil, id: MessageID, projectId: ProjectID, threadId: ThreadID, replyTo: String? = nil, author: InboxAuthor, subject: String? = nil, body: String, createdAt: String, resolvedAt: String? = nil, movedTo: InboxMovedTo? = nil, removed: [InboxRemoval]? = nil, idempotencyKey: String? = nil, threadName: String? = nil, personSeenSeq: Int64? = nil, personReadSeq: Int64? = nil, personReadAt: String? = nil, personSeenBeforeRead: Double? = nil, setAside: [String]? = nil, shipNote: InboxMessageWireShipNote? = nil, movedNote: InboxMovedNote? = nil, reopened: [String]? = nil, notMarked: [String]? = nil, ackOf: String? = nil, ackReaction: InboxReaction? = nil, reask: [String]? = nil, tidy: InboxTidyMark? = nil, agentCheckedSeq: Int64? = nil, agentCheckedAt: String? = nil, agentCheckedBy: String? = nil, attachments: [InboxAttachment]? = nil, inlineImages: [InboxInlineImage]? = nil, combineLeft: InboxCombineLeft? = nil, liveSites: [InboxLiveSiteRef]? = nil, pictureIt: InboxPictureItPage? = nil, delivery: InboxDelivery? = nil, takenBackAt: String? = nil, readByAgent: InboxMessageWireReadByAgent? = nil, cloudWake: InboxCloudWake? = nil, t3Wait: InboxMessageWireT3Wait? = nil, deliverNowAt: String? = nil, deliverNowBy: InboxMessageWireDeliverNowBy? = nil, waitStartedAt: String? = nil, sentAgainTo: String? = nil, turnError: Bool? = nil, launchNote: Bool? = nil, guide: InboxGuideRef? = nil, guideReviewed: [Bool]? = nil, guideViewed: [String]? = nil, reviewVerdict: InboxReviewVerdictRecord? = nil, reviewCommentsOf: [String]? = nil, quote: InboxReplyQuote? = nil, to: InboxAddressee? = nil, basePath: String? = nil, fromProject: InboxMessageWireFromProject? = nil, wakes: Bool? = nil, supersedes: [String]? = nil, done: [String]? = nil, answeredInReply: [InboxAnsweredInReplyRequest]? = nil, actionReport: [String]? = nil, subjectQuestion: String? = nil, startedByPerson: Bool? = nil, boardRequest: Bool? = nil, decisionAsk: Bool? = nil, rowsAsk: Bool? = nil, viewing: InboxReplyViewing? = nil, sketch: InboxReplySketch? = nil, sentFrom: InboxMessageWireSentFrom? = nil, launch: InboxLaunchRecord? = nil, scheduledRun: InboxScheduledRun? = nil, scheduledChange: InboxScheduledChange? = nil, namedBy: InboxMessageWireNamedBy? = nil, replyThread: String? = nil, threadNaming: InboxMessageWireThreadNaming? = nil, ack: InboxAck? = nil, tags: [InboxTag]? = nil, handoff: InboxHandoff? = nil, tookOver: Bool? = nil, reviewLive: InboxReviewLive? = nil, reviewAnchor: InboxReviewAnchor? = nil, reviewBatch: InboxReviewBatch? = nil, reviewResolved: InboxReviewResolved? = nil, skillReaction: InboxSkillReaction? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.questions = questions
     self.actions = actions
     self.seq = seq
@@ -6380,6 +6670,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.shipNote = shipNote
     self.movedNote = movedNote
     self.reopened = reopened
+    self.notMarked = notMarked
     self.ackOf = ackOf
     self.ackReaction = ackReaction
     self.reask = reask
@@ -6415,6 +6706,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.wakes = wakes
     self.supersedes = supersedes
     self.done = done
+    self.answeredInReply = answeredInReply
     self.actionReport = actionReport
     self.subjectQuestion = subjectQuestion
     self.startedByPerson = startedByPerson
@@ -6422,6 +6714,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.decisionAsk = decisionAsk
     self.rowsAsk = rowsAsk
     self.viewing = viewing
+    self.sketch = sketch
     self.sentFrom = sentFrom
     self.launch = launch
     self.scheduledRun = scheduledRun
@@ -6468,6 +6761,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.shipNote = try c.decodeIfPresent(InboxMessageWireShipNote.self, forKey: WireKey("ship_note"))
     self.movedNote = try c.decodeIfPresent(InboxMovedNote.self, forKey: WireKey("moved_note"))
     self.reopened = try c.decodeIfPresent([String].self, forKey: WireKey("reopened"))
+    self.notMarked = try c.decodeIfPresent([String].self, forKey: WireKey("not_marked"))
     self.ackOf = try c.decodeIfPresent(String.self, forKey: WireKey("ack_of"))
     self.ackReaction = try c.decodeIfPresent(InboxReaction.self, forKey: WireKey("ack_reaction"))
     self.reask = try c.decodeIfPresent([String].self, forKey: WireKey("reask"))
@@ -6503,6 +6797,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.wakes = try c.decodeIfPresent(Bool.self, forKey: WireKey("wakes"))
     self.supersedes = try c.decodeIfPresent([String].self, forKey: WireKey("supersedes"))
     self.done = try c.decodeIfPresent([String].self, forKey: WireKey("done"))
+    self.answeredInReply = try c.decodeIfPresent([InboxAnsweredInReplyRequest].self, forKey: WireKey("answered_in_reply"))
     self.actionReport = try c.decodeIfPresent([String].self, forKey: WireKey("action_report"))
     self.subjectQuestion = try c.decodeIfPresent(String.self, forKey: WireKey("subject_question"))
     self.startedByPerson = try c.decodeIfPresent(Bool.self, forKey: WireKey("started_by_person"))
@@ -6510,6 +6805,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     self.decisionAsk = try c.decodeIfPresent(Bool.self, forKey: WireKey("decision_ask"))
     self.rowsAsk = try c.decodeIfPresent(Bool.self, forKey: WireKey("rows_ask"))
     self.viewing = try c.decodeIfPresent(InboxReplyViewing.self, forKey: WireKey("viewing"))
+    self.sketch = try c.decodeIfPresent(InboxReplySketch.self, forKey: WireKey("sketch"))
     self.sentFrom = try c.decodeIfPresent(InboxMessageWireSentFrom.self, forKey: WireKey("sent_from"))
     self.launch = try c.decodeIfPresent(InboxLaunchRecord.self, forKey: WireKey("launch"))
     self.scheduledRun = try c.decodeIfPresent(InboxScheduledRun.self, forKey: WireKey("scheduled_run"))
@@ -6556,6 +6852,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.shipNote, forKey: WireKey("ship_note"))
     try c.encodeIfPresent(self.movedNote, forKey: WireKey("moved_note"))
     try c.encodeIfPresent(self.reopened, forKey: WireKey("reopened"))
+    try c.encodeIfPresent(self.notMarked, forKey: WireKey("not_marked"))
     try c.encodeIfPresent(self.ackOf, forKey: WireKey("ack_of"))
     try c.encodeIfPresent(self.ackReaction, forKey: WireKey("ack_reaction"))
     try c.encodeIfPresent(self.reask, forKey: WireKey("reask"))
@@ -6591,6 +6888,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.wakes, forKey: WireKey("wakes"))
     try c.encodeIfPresent(self.supersedes, forKey: WireKey("supersedes"))
     try c.encodeIfPresent(self.done, forKey: WireKey("done"))
+    try c.encodeIfPresent(self.answeredInReply, forKey: WireKey("answered_in_reply"))
     try c.encodeIfPresent(self.actionReport, forKey: WireKey("action_report"))
     try c.encodeIfPresent(self.subjectQuestion, forKey: WireKey("subject_question"))
     try c.encodeIfPresent(self.startedByPerson, forKey: WireKey("started_by_person"))
@@ -6598,6 +6896,7 @@ public struct InboxMessageWire: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.decisionAsk, forKey: WireKey("decision_ask"))
     try c.encodeIfPresent(self.rowsAsk, forKey: WireKey("rows_ask"))
     try c.encodeIfPresent(self.viewing, forKey: WireKey("viewing"))
+    try c.encodeIfPresent(self.sketch, forKey: WireKey("sketch"))
     try c.encodeIfPresent(self.sentFrom, forKey: WireKey("sent_from"))
     try c.encodeIfPresent(self.launch, forKey: WireKey("launch"))
     try c.encodeIfPresent(self.scheduledRun, forKey: WireKey("scheduled_run"))
@@ -7338,6 +7637,7 @@ public struct InboxQuestion: Codable, Hashable, Sendable {
   public var sentReplyId: String?
   public var messageId: MessageID
   public var supersededBy: InboxSupersededBy?
+  public var answeredInReply: InboxAnsweredInReply?
   public var setAsideAt: String?
   public var action: InboxActionFacts?
   public var actionResult: InboxActionResult?
@@ -7351,9 +7651,9 @@ public struct InboxQuestion: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["key", "position", "kind", "prompt", "context", "choices", "recommendation", "suggested_text", "stopped", "holds_up", "asked_by_agent_id", "orphaned", "state", "answer", "revision", "sent_revision", "picked_by", "picked_at", "sent_reply_id", "message_id", "superseded_by", "set_aside_at", "action", "action_result", "attachment", "stakes", "shows", "why", "reversible", "prototype", "scenarios"]
+  static let knownKeys: Set<String> = ["key", "position", "kind", "prompt", "context", "choices", "recommendation", "suggested_text", "stopped", "holds_up", "asked_by_agent_id", "orphaned", "state", "answer", "revision", "sent_revision", "picked_by", "picked_at", "sent_reply_id", "message_id", "superseded_by", "answered_in_reply", "set_aside_at", "action", "action_result", "attachment", "stakes", "shows", "why", "reversible", "prototype", "scenarios"]
 
-  public init(key: String, position: Int64, kind: InboxQuestionKind, prompt: String, context: String? = nil, choices: [InboxQuestionChoice], recommendation: String? = nil, suggestedText: String? = nil, stopped: String? = nil, holdsUp: [String], askedByAgentId: String? = nil, orphaned: Bool, state: InboxQuestionState, answer: QuestionAnswer? = nil, revision: Int64, sentRevision: Int64, pickedBy: InboxPicker? = nil, pickedAt: String? = nil, sentReplyId: String? = nil, messageId: MessageID, supersededBy: InboxSupersededBy? = nil, setAsideAt: String? = nil, action: InboxActionFacts? = nil, actionResult: InboxActionResult? = nil, attachment: InboxQuestionAttachment? = nil, stakes: String? = nil, shows: InboxQuestionShows? = nil, why: String? = nil, reversible: InboxQuestionReversible? = nil, prototype: InboxQuestionPrototype? = nil, scenarios: InboxQuestionScenarios? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(key: String, position: Int64, kind: InboxQuestionKind, prompt: String, context: String? = nil, choices: [InboxQuestionChoice], recommendation: String? = nil, suggestedText: String? = nil, stopped: String? = nil, holdsUp: [String], askedByAgentId: String? = nil, orphaned: Bool, state: InboxQuestionState, answer: QuestionAnswer? = nil, revision: Int64, sentRevision: Int64, pickedBy: InboxPicker? = nil, pickedAt: String? = nil, sentReplyId: String? = nil, messageId: MessageID, supersededBy: InboxSupersededBy? = nil, answeredInReply: InboxAnsweredInReply? = nil, setAsideAt: String? = nil, action: InboxActionFacts? = nil, actionResult: InboxActionResult? = nil, attachment: InboxQuestionAttachment? = nil, stakes: String? = nil, shows: InboxQuestionShows? = nil, why: String? = nil, reversible: InboxQuestionReversible? = nil, prototype: InboxQuestionPrototype? = nil, scenarios: InboxQuestionScenarios? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.key = key
     self.position = position
     self.kind = kind
@@ -7375,6 +7675,7 @@ public struct InboxQuestion: Codable, Hashable, Sendable {
     self.sentReplyId = sentReplyId
     self.messageId = messageId
     self.supersededBy = supersededBy
+    self.answeredInReply = answeredInReply
     self.setAsideAt = setAsideAt
     self.action = action
     self.actionResult = actionResult
@@ -7411,6 +7712,7 @@ public struct InboxQuestion: Codable, Hashable, Sendable {
     self.sentReplyId = try c.decodeIfPresent(String.self, forKey: WireKey("sent_reply_id"))
     self.messageId = try c.decode(MessageID.self, forKey: WireKey("message_id"))
     self.supersededBy = try c.decodeIfPresent(InboxSupersededBy.self, forKey: WireKey("superseded_by"))
+    self.answeredInReply = try c.decodeIfPresent(InboxAnsweredInReply.self, forKey: WireKey("answered_in_reply"))
     self.setAsideAt = try c.decodeIfPresent(String.self, forKey: WireKey("set_aside_at"))
     self.action = try c.decodeIfPresent(InboxActionFacts.self, forKey: WireKey("action"))
     self.actionResult = try c.decodeIfPresent(InboxActionResult.self, forKey: WireKey("action_result"))
@@ -7447,6 +7749,7 @@ public struct InboxQuestion: Codable, Hashable, Sendable {
     try c.encode(self.sentReplyId, forKey: WireKey("sent_reply_id"))
     try c.encode(self.messageId, forKey: WireKey("message_id"))
     try c.encode(self.supersededBy, forKey: WireKey("superseded_by"))
+    try c.encodeIfPresent(self.answeredInReply, forKey: WireKey("answered_in_reply"))
     try c.encodeIfPresent(self.setAsideAt, forKey: WireKey("set_aside_at"))
     try c.encodeIfPresent(self.action, forKey: WireKey("action"))
     try c.encodeIfPresent(self.actionResult, forKey: WireKey("action_result"))
@@ -7880,6 +8183,7 @@ public enum InboxQuestionShowsKind: Codable, Hashable, Sendable, RawRepresentabl
 
 /// From `packages/core/inbox-types.ts`.
 public enum InboxQuestionState: Codable, Hashable, Sendable, RawRepresentable {
+  case answeredInReply
   case closed
   case openValue
   case picked
@@ -7888,10 +8192,11 @@ public enum InboxQuestionState: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxQuestionState] = [.closed, .openValue, .picked, .sent, .superseded]
+  public static let known: [InboxQuestionState] = [.answeredInReply, .closed, .openValue, .picked, .sent, .superseded]
 
   public init(rawValue: String) {
     switch rawValue {
+    case "answered_in_reply": self = .answeredInReply
     case "closed": self = .closed
     case "open": self = .openValue
     case "picked": self = .picked
@@ -7903,6 +8208,7 @@ public enum InboxQuestionState: Codable, Hashable, Sendable, RawRepresentable {
 
   public var rawValue: String {
     switch self {
+    case .answeredInReply: return "answered_in_reply"
     case .closed: return "closed"
     case .openValue: return "open"
     case .picked: return "picked"
@@ -8228,6 +8534,72 @@ public struct InboxReplyQuote: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.words, forKey: WireKey("words"))
     try WireKey.write(unknownFields, to: &c)
   }
+}
+
+/// From `packages/core/inbox-types.ts`.
+public struct InboxReplySketch: Codable, Hashable, Sendable {
+  public var kind: InboxReplySketchKind
+  public var rev: Int64
+  public var things: [String]
+  public var reading: String
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["kind", "rev", "things", "reading"]
+
+  public init(kind: InboxReplySketchKind, rev: Int64, things: [String], reading: String, unknownFields: [String: JSONValue] = [:]) {
+    self.kind = kind
+    self.rev = rev
+    self.things = things
+    self.reading = reading
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.kind = try c.decode(InboxReplySketchKind.self, forKey: WireKey("kind"))
+    self.rev = try c.decode(Int64.self, forKey: WireKey("rev"))
+    self.things = try c.decode([String].self, forKey: WireKey("things"))
+    self.reading = try c.decode(String.self, forKey: WireKey("reading"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encode(self.kind, forKey: WireKey("kind"))
+    try c.encode(self.rev, forKey: WireKey("rev"))
+    try c.encode(self.things, forKey: WireKey("things"))
+    try c.encode(self.reading, forKey: WireKey("reading"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+public enum InboxReplySketchKind: Codable, Hashable, Sendable, RawRepresentable {
+  case selection
+  case sketch
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxReplySketchKind] = [.selection, .sketch]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "selection": self = .selection
+    case "sketch": self = .sketch
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .selection: return "selection"
+    case .sketch: return "sketch"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
 
 /// From `packages/core/inbox-types.ts`.
@@ -9174,6 +9546,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
   public var cause: String?
   public var untrusted: Bool
   public var turnError: Bool?
+  public var noRetry: Bool?
   public var homeFolder: Bool?
   public var trustCoversHome: Bool?
   public var trust: InboxRunTrust?
@@ -9181,12 +9554,14 @@ public struct InboxRun: Codable, Hashable, Sendable {
   public var madeFolder: String?
   public var clone: InboxRunClone?
   public var rex: InboxRunRex?
+  public var t3: InboxRunT3?
+  public var orca: InboxRunOrca?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["state", "launch_id", "agent", "project", "folder", "since", "again", "stopped_by_person", "cause", "untrusted", "turn_error", "home_folder", "trust_covers_home", "trust", "attach_command", "made_folder", "clone", "rex"]
+  static let knownKeys: Set<String> = ["state", "launch_id", "agent", "project", "folder", "since", "again", "stopped_by_person", "cause", "untrusted", "turn_error", "no_retry", "home_folder", "trust_covers_home", "trust", "attach_command", "made_folder", "clone", "rex", "t3", "orca"]
 
-  public init(state: InboxRunState, launchId: String, agent: InboxLaunchAgent, project: String, folder: String, since: String? = nil, again: Bool, stoppedByPerson: Bool, cause: String? = nil, untrusted: Bool, turnError: Bool? = nil, homeFolder: Bool? = nil, trustCoversHome: Bool? = nil, trust: InboxRunTrust? = nil, attachCommand: String? = nil, madeFolder: String? = nil, clone: InboxRunClone? = nil, rex: InboxRunRex? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(state: InboxRunState, launchId: String, agent: InboxLaunchAgent, project: String, folder: String, since: String? = nil, again: Bool, stoppedByPerson: Bool, cause: String? = nil, untrusted: Bool, turnError: Bool? = nil, noRetry: Bool? = nil, homeFolder: Bool? = nil, trustCoversHome: Bool? = nil, trust: InboxRunTrust? = nil, attachCommand: String? = nil, madeFolder: String? = nil, clone: InboxRunClone? = nil, rex: InboxRunRex? = nil, t3: InboxRunT3? = nil, orca: InboxRunOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.state = state
     self.launchId = launchId
     self.agent = agent
@@ -9198,6 +9573,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.cause = cause
     self.untrusted = untrusted
     self.turnError = turnError
+    self.noRetry = noRetry
     self.homeFolder = homeFolder
     self.trustCoversHome = trustCoversHome
     self.trust = trust
@@ -9205,6 +9581,8 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.madeFolder = madeFolder
     self.clone = clone
     self.rex = rex
+    self.t3 = t3
+    self.orca = orca
     self.unknownFields = unknownFields
   }
 
@@ -9221,6 +9599,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.cause = try c.decodeIfPresent(String.self, forKey: WireKey("cause"))
     self.untrusted = try c.decode(Bool.self, forKey: WireKey("untrusted"))
     self.turnError = try c.decodeIfPresent(Bool.self, forKey: WireKey("turn_error"))
+    self.noRetry = try c.decodeIfPresent(Bool.self, forKey: WireKey("no_retry"))
     self.homeFolder = try c.decodeIfPresent(Bool.self, forKey: WireKey("home_folder"))
     self.trustCoversHome = try c.decodeIfPresent(Bool.self, forKey: WireKey("trust_covers_home"))
     self.trust = try c.decodeIfPresent(InboxRunTrust.self, forKey: WireKey("trust"))
@@ -9228,6 +9607,8 @@ public struct InboxRun: Codable, Hashable, Sendable {
     self.madeFolder = try c.decodeIfPresent(String.self, forKey: WireKey("made_folder"))
     self.clone = try c.decodeIfPresent(InboxRunClone.self, forKey: WireKey("clone"))
     self.rex = try c.decodeIfPresent(InboxRunRex.self, forKey: WireKey("rex"))
+    self.t3 = try c.decodeIfPresent(InboxRunT3.self, forKey: WireKey("t3"))
+    self.orca = try c.decodeIfPresent(InboxRunOrca.self, forKey: WireKey("orca"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -9244,6 +9625,7 @@ public struct InboxRun: Codable, Hashable, Sendable {
     try c.encode(self.cause, forKey: WireKey("cause"))
     try c.encode(self.untrusted, forKey: WireKey("untrusted"))
     try c.encodeIfPresent(self.turnError, forKey: WireKey("turn_error"))
+    try c.encodeIfPresent(self.noRetry, forKey: WireKey("no_retry"))
     try c.encodeIfPresent(self.homeFolder, forKey: WireKey("home_folder"))
     try c.encodeIfPresent(self.trustCoversHome, forKey: WireKey("trust_covers_home"))
     try c.encodeIfPresent(self.trust, forKey: WireKey("trust"))
@@ -9251,6 +9633,8 @@ public struct InboxRun: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.madeFolder, forKey: WireKey("made_folder"))
     try c.encodeIfPresent(self.clone, forKey: WireKey("clone"))
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))
+    try c.encodeIfPresent(self.t3, forKey: WireKey("t3"))
+    try c.encodeIfPresent(self.orca, forKey: WireKey("orca"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -9348,6 +9732,43 @@ public enum InboxRunCloneError: Codable, Hashable, Sendable, RawRepresentable {
 
   public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
   public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+
+public struct InboxRunOrca: Codable, Hashable, Sendable {
+  public var started: Bool?
+  public var unavailable: Bool?
+  public var refused: Bool?
+  public var missing: Bool?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["started", "unavailable", "refused", "missing"]
+
+  public init(started: Bool? = nil, unavailable: Bool? = nil, refused: Bool? = nil, missing: Bool? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.started = started
+    self.unavailable = unavailable
+    self.refused = refused
+    self.missing = missing
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.started = try c.decodeIfPresent(Bool.self, forKey: WireKey("started"))
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.missing = try c.decodeIfPresent(Bool.self, forKey: WireKey("missing"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.started, forKey: WireKey("started"))
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.missing, forKey: WireKey("missing"))
+    try WireKey.write(unknownFields, to: &c)
+  }
 }
 
 public struct InboxRunRex: Codable, Hashable, Sendable {
@@ -9534,6 +9955,79 @@ public enum InboxRunState: Codable, Hashable, Sendable, RawRepresentable {
     case .waitingAnswer: return "waiting_answer"
     case .waitingTerminal: return "waiting_terminal"
     case .working: return "working"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+
+public struct InboxRunT3: Codable, Hashable, Sendable {
+  public var started: Bool?
+  public var unavailable: Bool?
+  public var refused: Bool?
+  public var why: InboxRunT3Why?
+  public var declined: String?
+  public var declinedEffort: String?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["started", "unavailable", "refused", "why", "declined", "declined_effort"]
+
+  public init(started: Bool? = nil, unavailable: Bool? = nil, refused: Bool? = nil, why: InboxRunT3Why? = nil, declined: String? = nil, declinedEffort: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.started = started
+    self.unavailable = unavailable
+    self.refused = refused
+    self.why = why
+    self.declined = declined
+    self.declinedEffort = declinedEffort
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.started = try c.decodeIfPresent(Bool.self, forKey: WireKey("started"))
+    self.unavailable = try c.decodeIfPresent(Bool.self, forKey: WireKey("unavailable"))
+    self.refused = try c.decodeIfPresent(Bool.self, forKey: WireKey("refused"))
+    self.why = try c.decodeIfPresent(InboxRunT3Why.self, forKey: WireKey("why"))
+    self.declined = try c.decodeIfPresent(String.self, forKey: WireKey("declined"))
+    self.declinedEffort = try c.decodeIfPresent(String.self, forKey: WireKey("declined_effort"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encodeIfPresent(self.started, forKey: WireKey("started"))
+    try c.encodeIfPresent(self.unavailable, forKey: WireKey("unavailable"))
+    try c.encodeIfPresent(self.refused, forKey: WireKey("refused"))
+    try c.encodeIfPresent(self.why, forKey: WireKey("why"))
+    try c.encodeIfPresent(self.declined, forKey: WireKey("declined"))
+    try c.encodeIfPresent(self.declinedEffort, forKey: WireKey("declined_effort"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+public enum InboxRunT3Why: Codable, Hashable, Sendable, RawRepresentable {
+  case noModel
+  case project
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxRunT3Why] = [.noModel, .project]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "no_model": self = .noModel
+    case "project": self = .project
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .noModel: return "no_model"
+    case .project: return "project"
     case .unknown(let value): return value
     }
   }
@@ -12126,11 +12620,13 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
   case initiativePersonOnly
   case internalError
   case introductionPending
+  case invalidAnsweredInReply
   case invalidDone
   case invalidSupersedes
   case lanUnavailable
   case lastAgent
   case launchInRex
+  case launchInT3
   case launchNotFound
   case launchOff
   case linkFailed
@@ -12169,6 +12665,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
   case projectNotFound
   case projectUnresolved
   case questionAlreadySent
+  case questionAnsweredInReply
   case questionNotFound
   case questionOpen
   case questionRevisionConflict
@@ -12204,7 +12701,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [WireErrorCode] = [.ackAfterReply, .ackNotAllowed, .ackSent, .ackStale, .actionAlreadySent, .actionClosed, .agentHasIt, .agentNotAcceptedHere, .agentUnavailable, .alreadyCombined, .alreadyDelivered, .alreadyOwner, .annotationClosed, .annotationNotAllowed, .annotationNotFound, .appNotAvailable, .artifactNotFound, .artifactPinsNewer, .askBusy, .askDamaged, .askFull, .askNoBridge, .askNoLivePath, .askNoOwner, .askUnreadable, .attachmentChangedType, .attachmentMissing, .attachmentNotAudio, .attachmentNotFound, .attachmentNotHtml, .attachmentNotImage, .attachmentNotText, .attachmentNotVideo, .attachmentTooLarge, .batchIdReused, .cannotTakeBack, .cardBacklogPersonOnly, .cardDroppedByPerson, .cardNoProject, .cardNotFound, .cardOtherProject, .cardPersonOnly, .codeNotAcceptedHere, .codeReviewOff, .configNotSaved, .cookieHostEnvDecides, .cookieHostUrlHostInUse, .crossOrigin, .deviceNotFound, .deviceRevoked, .deviceRouteNotFound, .deviceTokenInvalid, .deviceTokenMissing, .draftConflict, .experimentalEnvDecides, .folderMissing, .folderUnavailable, .guideNotFound, .handoffSettled, .idempotencyKeyReused, .initiativeExists, .initiativeNotFound, .initiativePersonOnly, .internalError, .introductionPending, .invalidDone, .invalidSupersedes, .lanUnavailable, .lastAgent, .launchInRex, .launchNotFound, .launchOff, .linkFailed, .linkToSelf, .linkedPageMissing, .linkedPageNotHtml, .linkedPageOutside, .linkedPageRefused, .linkedPageTooLarge, .liveNotAnswering, .liveSiteNotFound, .liveUnavailable, .localOnly, .machineMismatch, .machineNeedsUpdate, .machineNotAcceptedHere, .machineNotLinked, .machineUnreachable, .machinesViewRefused, .markupTooLarge, .messageNotFound, .modeNeedsLive, .noWayBack, .notAddressed, .notInThread, .nothingToReask, .nothingToTidy, .offerExpired, .openNotAllowed, .openUnavailable, .originNotAllowed, .ownerOnly, .pairingCodeWrong, .pinsNewer, .priorityNewer, .projectNotFound, .projectUnresolved, .questionAlreadySent, .questionNotFound, .questionOpen, .questionRevisionConflict, .questionSetAside, .questionSuperseded, .relayUploadUnavailable, .scratchUnavailable, .sendNowUnavailable, .sessionNotLive, .sessionStillLive, .snoozePast, .snoozesNewer, .systemOff, .tagHostMismatch, .tagNeedsUpdate, .tagsNewer, .tailnetUnavailable, .tailscaleEnvDecides, .tailscaleUnavailable, .takenBack, .threadMovedOn, .threadNameTaken, .threadNotFound, .threadResolved, .trustFailed, .trustWarningChanged, .uploadNoSpace, .uploadNotFound, .uploadRefused, .uploadTooLarge, .validationError, .windowOnly]
+  public static let known: [WireErrorCode] = [.ackAfterReply, .ackNotAllowed, .ackSent, .ackStale, .actionAlreadySent, .actionClosed, .agentHasIt, .agentNotAcceptedHere, .agentUnavailable, .alreadyCombined, .alreadyDelivered, .alreadyOwner, .annotationClosed, .annotationNotAllowed, .annotationNotFound, .appNotAvailable, .artifactNotFound, .artifactPinsNewer, .askBusy, .askDamaged, .askFull, .askNoBridge, .askNoLivePath, .askNoOwner, .askUnreadable, .attachmentChangedType, .attachmentMissing, .attachmentNotAudio, .attachmentNotFound, .attachmentNotHtml, .attachmentNotImage, .attachmentNotText, .attachmentNotVideo, .attachmentTooLarge, .batchIdReused, .cannotTakeBack, .cardBacklogPersonOnly, .cardDroppedByPerson, .cardNoProject, .cardNotFound, .cardOtherProject, .cardPersonOnly, .codeNotAcceptedHere, .codeReviewOff, .configNotSaved, .cookieHostEnvDecides, .cookieHostUrlHostInUse, .crossOrigin, .deviceNotFound, .deviceRevoked, .deviceRouteNotFound, .deviceTokenInvalid, .deviceTokenMissing, .draftConflict, .experimentalEnvDecides, .folderMissing, .folderUnavailable, .guideNotFound, .handoffSettled, .idempotencyKeyReused, .initiativeExists, .initiativeNotFound, .initiativePersonOnly, .internalError, .introductionPending, .invalidAnsweredInReply, .invalidDone, .invalidSupersedes, .lanUnavailable, .lastAgent, .launchInRex, .launchInT3, .launchNotFound, .launchOff, .linkFailed, .linkToSelf, .linkedPageMissing, .linkedPageNotHtml, .linkedPageOutside, .linkedPageRefused, .linkedPageTooLarge, .liveNotAnswering, .liveSiteNotFound, .liveUnavailable, .localOnly, .machineMismatch, .machineNeedsUpdate, .machineNotAcceptedHere, .machineNotLinked, .machineUnreachable, .machinesViewRefused, .markupTooLarge, .messageNotFound, .modeNeedsLive, .noWayBack, .notAddressed, .notInThread, .nothingToReask, .nothingToTidy, .offerExpired, .openNotAllowed, .openUnavailable, .originNotAllowed, .ownerOnly, .pairingCodeWrong, .pinsNewer, .priorityNewer, .projectNotFound, .projectUnresolved, .questionAlreadySent, .questionAnsweredInReply, .questionNotFound, .questionOpen, .questionRevisionConflict, .questionSetAside, .questionSuperseded, .relayUploadUnavailable, .scratchUnavailable, .sendNowUnavailable, .sessionNotLive, .sessionStillLive, .snoozePast, .snoozesNewer, .systemOff, .tagHostMismatch, .tagNeedsUpdate, .tagsNewer, .tailnetUnavailable, .tailscaleEnvDecides, .tailscaleUnavailable, .takenBack, .threadMovedOn, .threadNameTaken, .threadNotFound, .threadResolved, .trustFailed, .trustWarningChanged, .uploadNoSpace, .uploadNotFound, .uploadRefused, .uploadTooLarge, .validationError, .windowOnly]
 
   public init(rawValue: String) {
     switch rawValue {
@@ -12273,11 +12770,13 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case "initiative_person_only": self = .initiativePersonOnly
     case "internal_error": self = .internalError
     case "introduction_pending": self = .introductionPending
+    case "invalid_answered_in_reply": self = .invalidAnsweredInReply
     case "invalid_done": self = .invalidDone
     case "invalid_supersedes": self = .invalidSupersedes
     case "lan_unavailable": self = .lanUnavailable
     case "last_agent": self = .lastAgent
     case "launch_in_rex": self = .launchInRex
+    case "launch_in_t3": self = .launchInT3
     case "launch_not_found": self = .launchNotFound
     case "launch_off": self = .launchOff
     case "link_failed": self = .linkFailed
@@ -12316,6 +12815,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case "project_not_found": self = .projectNotFound
     case "project_unresolved": self = .projectUnresolved
     case "question_already_sent": self = .questionAlreadySent
+    case "question_answered_in_reply": self = .questionAnsweredInReply
     case "question_not_found": self = .questionNotFound
     case "question_open": self = .questionOpen
     case "question_revision_conflict": self = .questionRevisionConflict
@@ -12419,11 +12919,13 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case .initiativePersonOnly: return "initiative_person_only"
     case .internalError: return "internal_error"
     case .introductionPending: return "introduction_pending"
+    case .invalidAnsweredInReply: return "invalid_answered_in_reply"
     case .invalidDone: return "invalid_done"
     case .invalidSupersedes: return "invalid_supersedes"
     case .lanUnavailable: return "lan_unavailable"
     case .lastAgent: return "last_agent"
     case .launchInRex: return "launch_in_rex"
+    case .launchInT3: return "launch_in_t3"
     case .launchNotFound: return "launch_not_found"
     case .launchOff: return "launch_off"
     case .linkFailed: return "link_failed"
@@ -12462,6 +12964,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case .projectNotFound: return "project_not_found"
     case .projectUnresolved: return "project_unresolved"
     case .questionAlreadySent: return "question_already_sent"
+    case .questionAnsweredInReply: return "question_answered_in_reply"
     case .questionNotFound: return "question_not_found"
     case .questionOpen: return "question_open"
     case .questionRevisionConflict: return "question_revision_conflict"
@@ -12570,11 +13073,13 @@ extension WireErrorCode {
     "initiative_person_only": 403,
     "internal_error": 500,
     "introduction_pending": 403,
+    "invalid_answered_in_reply": 422,
     "invalid_done": 422,
     "invalid_supersedes": 422,
     "lan_unavailable": 409,
     "last_agent": 409,
     "launch_in_rex": 409,
+    "launch_in_t3": 409,
     "launch_not_found": 404,
     "launch_off": 404,
     "link_failed": 502,
@@ -12613,6 +13118,7 @@ extension WireErrorCode {
     "project_not_found": 404,
     "project_unresolved": 503,
     "question_already_sent": 409,
+    "question_answered_in_reply": 409,
     "question_not_found": 404,
     "question_open": 409,
     "question_revision_conflict": 409,
@@ -12731,6 +13237,8 @@ public enum DoorRoutes {
   public static let postThreadSeen = DoorRoute(name: "POST threads/:id/seen", method: .post, path: "threads/{thread}/seen", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST grid/seen`: the window's `/api/inbox/grid/seen`.
   public static let postGridSeen = DoorRoute(name: "POST grid/seen", method: .post, path: "grid/seen", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST grid/hidden`: the window's `/api/inbox/grid/hidden`.
+  public static let postGridHidden = DoorRoute(name: "POST grid/hidden", method: .post, path: "grid/hidden", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST threads/:id/read`: the window's `/api/inbox/threads/{thread}/read`.
   public static let postThreadRead = DoorRoute(name: "POST threads/:id/read", method: .post, path: "threads/{thread}/read", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST threads/:id/unread`: the window's `/api/inbox/threads/{thread}/unread`.
@@ -12771,6 +13279,22 @@ public enum DoorRoutes {
   public static let getPulls = DoorRoute(name: "GET pulls", method: .get, path: "pulls", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `GET reviews/branches`: the window's `/api/inbox/reviews/branches`.
   public static let getReviewsBranches = DoorRoute(name: "GET reviews/branches", method: .get, path: "reviews/branches", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
+  /// `GET threads/:id/canvas`: the window's `/api/inbox/threads/{thread}/canvas`.
+  public static let getThreadCanvas = DoorRoute(name: "GET threads/:id/canvas", method: .get, path: "threads/{thread}/canvas", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
+  /// `GET threads/:id/canvas/files/:id`: the window's `/api/inbox/threads/{thread}/canvas/files/{file}`.
+  public static let getThreadCanvasFile = DoorRoute(name: "GET threads/:id/canvas/files/:id", method: .get, path: "threads/{thread}/canvas/files/{file}", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
+  /// `GET canvases`: the window's `/api/inbox/canvases`.
+  public static let getCanvases = DoorRoute(name: "GET canvases", method: .get, path: "canvases", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
+  /// `POST threads/:id/canvas`: the window's `/api/inbox/threads/{thread}/canvas`.
+  public static let postThreadCanvas = DoorRoute(name: "POST threads/:id/canvas", method: .post, path: "threads/{thread}/canvas", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST threads/:id/canvas/undo`: the window's `/api/inbox/threads/{thread}/canvas/undo`.
+  public static let postThreadCanvasUndo = DoorRoute(name: "POST threads/:id/canvas/undo", method: .post, path: "threads/{thread}/canvas/undo", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST threads/:id/canvas/files`: the window's `/api/inbox/threads/{thread}/canvas/files`.
+  public static let postThreadCanvasFiles = DoorRoute(name: "POST threads/:id/canvas/files", method: .post, path: "threads/{thread}/canvas/files", grant: .machine, needsToken: true, kind: .bytes, key: .query, answer: .json, range: false, relay: false)
+  /// `POST threads/:id/canvas/picture`: the window's `/api/inbox/threads/{thread}/canvas/picture`.
+  public static let postThreadCanvasPicture = DoorRoute(name: "POST threads/:id/canvas/picture", method: .post, path: "threads/{thread}/canvas/picture", grant: .machine, needsToken: true, kind: .bytes, key: .query, answer: .json, range: false, relay: false)
+  /// `POST canvas/jobs/:id`: the window's `/api/inbox/canvas/jobs/{job}`.
+  public static let postCanvasJob = DoorRoute(name: "POST canvas/jobs/:id", method: .post, path: "canvas/jobs/{job}", grant: .machine, needsToken: true, kind: .bytes, key: .query, answer: .json, range: false, relay: false)
   /// `GET pulls/risk`: the window's `/api/inbox/pulls/risk`.
   public static let getPullsRisk = DoorRoute(name: "GET pulls/risk", method: .get, path: "pulls/risk", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `GET pulls/pull`: the window's `/api/inbox/pulls/pull`.
@@ -12837,8 +13361,12 @@ public enum DoorRoutes {
   public static let postMessageTakeBack = DoorRoute(name: "POST messages/:id/take-back", method: .post, path: "messages/{message}/take-back", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST messages/:id/reask`: the window's `/api/inbox/messages/{message}/reask`.
   public static let postMessageReask = DoorRoute(name: "POST messages/:id/reask", method: .post, path: "messages/{message}/reask", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST messages/:id/reopen`: the window's `/api/inbox/messages/{message}/reopen`.
+  public static let postMessageReopen = DoorRoute(name: "POST messages/:id/reopen", method: .post, path: "messages/{message}/reopen", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST messages/:id/handoff/undo`: the window's `/api/inbox/messages/{message}/handoff/undo`.
   public static let postMessageHandoffUndo = DoorRoute(name: "POST messages/:id/handoff/undo", method: .post, path: "messages/{message}/handoff/undo", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST threads/:id/name`: the window's `/api/inbox/threads/{thread}/name`.
+  public static let postThreadName = DoorRoute(name: "POST threads/:id/name", method: .post, path: "threads/{thread}/name", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST threads/:id/remove-agent`: the window's `/api/inbox/threads/{thread}/remove-agent`.
   public static let postThreadRemoveAgent = DoorRoute(name: "POST threads/:id/remove-agent", method: .post, path: "threads/{thread}/remove-agent", grant: .phone, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST threads/:id/remove-agent/undo`: the window's `/api/inbox/threads/{thread}/remove-agent/undo`.
@@ -12863,6 +13391,8 @@ public enum DoorRoutes {
   public static let getThreadAttachments = DoorRoute(name: "GET threads/:id/attachments", method: .get, path: "threads/{thread}/attachments", grant: .phone, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `GET threads/:id/decisions`: the window's `/api/inbox/threads/{thread}/decisions`.
   public static let getThreadDecisions = DoorRoute(name: "GET threads/:id/decisions", method: .get, path: "threads/{thread}/decisions", grant: .phone, needsToken: true, kind: .read, key: nil, answer: .bytes, range: false, relay: true)
+  /// `GET decisions`: the window's `/api/inbox/decisions`.
+  public static let getDecisions = DoorRoute(name: "GET decisions", method: .get, path: "decisions", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `GET attachments/:id/view`: the window's `/api/inbox/attachments/{attachment}/view`.
   public static let getAttachmentView = DoorRoute(name: "GET attachments/:id/view", method: .get, path: "attachments/{attachment}/view", grant: .phone, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `GET attachments/:id/image`: the window's `/api/inbox/attachments/{attachment}/image`.
@@ -12961,6 +13491,8 @@ public enum DoorRoutes {
   public static let postLaunchTrust = DoorRoute(name: "POST launch/:id/trust", method: .post, path: "launch/{launch}/trust", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST launch/:id/delete`: the window's `/api/inbox/launch/{launch}/delete`.
   public static let postLaunchDelete = DoorRoute(name: "POST launch/:id/delete", method: .post, path: "launch/{launch}/delete", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST messages/:id/resume`: the window's `/api/inbox/messages/{message}/resume`.
+  public static let postMessageResume = DoorRoute(name: "POST messages/:id/resume", method: .post, path: "messages/{message}/resume", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST rex/show`: the window's `/api/inbox/rex/show`.
   public static let postRexShow = DoorRoute(name: "POST rex/show", method: .post, path: "rex/show", grant: .machine, needsToken: true, kind: .now, key: .body, answer: .json, range: false, relay: true)
   /// `GET open-in/file/view`: the window's `/api/inbox/open-in/file/view`.
@@ -13041,7 +13573,7 @@ public enum DoorRoutes {
   public static let getUpdate = DoorRoute(name: "GET update", method: .get, path: "update", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `POST update`.
   public static let postUpdate = DoorRoute(name: "POST update", method: .post, path: "update", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
-  public static let all: [DoorRoute] = [getHealth, getThreads, getProjects, getWhatsNew, getWhatsNewReleases, getWhatsNewImage, getProjectPicture, getThreadsArchived, getThread, postThreadSeen, postGridSeen, postThreadRead, postThreadUnread, postThreadMarkUnread, postThreadSnooze, postThreadPin, postPins, postThreadPriority, postAgentFaces, postThreadTags, postInitiative, postProjectTags, postTagColours, getCards, getCard, getCardRefs, postCard, postCardsSeen, postCardsDroppedSeen, getPulls, getReviewsBranches, getPullsRisk, getPullsPull, getPullsDetails, getPullsDiff, getPullsFile, getPullsRepoFiles, getPullsRepoFile, getPullsAvatar, getPullsMedia, getPullsMediaSizes, postPullsClose, postPullsReopen, postPullsMerge, postPullsOwner, getShips, getShipsLog, postShips, postShipsStop, postShipsNewer, postPullsLooked, getThreadPulls, postThreadPulls, postArtifactPins, getArtifacts, getEvents, postMessagePicks, postMessageReply, postMessageResolve, postMessageTo, postMessageAck, postMessageSendNow, postMessageTakeBack, postMessageReask, postMessageHandoffUndo, postThreadRemoveAgent, postThreadRemoveAgentUndo, postMessageAction, getMessageRun, postMessageRun, postMessageSecret, postThreadDelete, getThreadDraft, postThreadDraft, postThreadDraftDelete, getThreadAttachments, getThreadDecisions, getAttachmentView, getAttachmentImage, getAttachmentVideo, getAttachmentAudio, getAttachmentDownload, getAttachmentMarkdownImage, getAttachmentLinkedPage, getMarkup, getMessageImage, getHtmlAsset, postAnnotations, postAnnotationRemove, getMessageGuide, postMessageGuideReviewed, postMessageGuideAnnotations, getMessageGuideFile, getMessageGuideReviewImage, getMessageGuideReviewMarkdownImage, getMessageGuidePackageChanges, postMessageGuideViewed, getThreadSteps, postMessageAnnotations, getThreadSessions, getThreadTaggable, postThreadMessage, getSessions, postMessages, getSearch, postProjectRead, postProjectUnread, postProjectResolve, getSkills, getSkillsContent, postUploadsReuse, postUploads, postMarkups, getUploadText, getUploadImage, getTidy, postTidy, getCombine, postCombine, postCombineCancel, postCombineUndo, postCombineHold, postLaunchStop, postLaunchRetry, postLaunchTrust, postLaunchDelete, postRexShow, getOpenInFileView, getOpenInFileRaw, getOpenInFileCode, getOpenInFile, postOpenInFileAttach, getLaunchFolders, getLaunchClone, getLaunchCloneCheck, getScheduled, getRoutine, postScheduled, postScheduledPreview, postRoutine, postRoutineOn, postRoutineOff, postRoutineRun, postRoutineStop, postRoutineDelete, postRoutineRestore, getCapabilities, postCapabilities, postPair, postRevoke, getAccounts, getAgentRead, getAgentFile, getAgentSearch, getAgentThreads, getTaggableAgents, postFarWake, postAgentReply, postFarDelivered, postLinkBack, postUnlink, postLinkThroughAsk, postLinkThroughOffer, postLinkThroughIntroduce, getUpdate, postUpdate]
+  public static let all: [DoorRoute] = [getHealth, getThreads, getProjects, getWhatsNew, getWhatsNewReleases, getWhatsNewImage, getProjectPicture, getThreadsArchived, getThread, postThreadSeen, postGridSeen, postGridHidden, postThreadRead, postThreadUnread, postThreadMarkUnread, postThreadSnooze, postThreadPin, postPins, postThreadPriority, postAgentFaces, postThreadTags, postInitiative, postProjectTags, postTagColours, getCards, getCard, getCardRefs, postCard, postCardsSeen, postCardsDroppedSeen, getPulls, getReviewsBranches, getThreadCanvas, getThreadCanvasFile, getCanvases, postThreadCanvas, postThreadCanvasUndo, postThreadCanvasFiles, postThreadCanvasPicture, postCanvasJob, getPullsRisk, getPullsPull, getPullsDetails, getPullsDiff, getPullsFile, getPullsRepoFiles, getPullsRepoFile, getPullsAvatar, getPullsMedia, getPullsMediaSizes, postPullsClose, postPullsReopen, postPullsMerge, postPullsOwner, getShips, getShipsLog, postShips, postShipsStop, postShipsNewer, postPullsLooked, getThreadPulls, postThreadPulls, postArtifactPins, getArtifacts, getEvents, postMessagePicks, postMessageReply, postMessageResolve, postMessageTo, postMessageAck, postMessageSendNow, postMessageTakeBack, postMessageReask, postMessageReopen, postMessageHandoffUndo, postThreadName, postThreadRemoveAgent, postThreadRemoveAgentUndo, postMessageAction, getMessageRun, postMessageRun, postMessageSecret, postThreadDelete, getThreadDraft, postThreadDraft, postThreadDraftDelete, getThreadAttachments, getThreadDecisions, getDecisions, getAttachmentView, getAttachmentImage, getAttachmentVideo, getAttachmentAudio, getAttachmentDownload, getAttachmentMarkdownImage, getAttachmentLinkedPage, getMarkup, getMessageImage, getHtmlAsset, postAnnotations, postAnnotationRemove, getMessageGuide, postMessageGuideReviewed, postMessageGuideAnnotations, getMessageGuideFile, getMessageGuideReviewImage, getMessageGuideReviewMarkdownImage, getMessageGuidePackageChanges, postMessageGuideViewed, getThreadSteps, postMessageAnnotations, getThreadSessions, getThreadTaggable, postThreadMessage, getSessions, postMessages, getSearch, postProjectRead, postProjectUnread, postProjectResolve, getSkills, getSkillsContent, postUploadsReuse, postUploads, postMarkups, getUploadText, getUploadImage, getTidy, postTidy, getCombine, postCombine, postCombineCancel, postCombineUndo, postCombineHold, postLaunchStop, postLaunchRetry, postLaunchTrust, postLaunchDelete, postMessageResume, postRexShow, getOpenInFileView, getOpenInFileRaw, getOpenInFileCode, getOpenInFile, postOpenInFileAttach, getLaunchFolders, getLaunchClone, getLaunchCloneCheck, getScheduled, getRoutine, postScheduled, postScheduledPreview, postRoutine, postRoutineOn, postRoutineOff, postRoutineRun, postRoutineStop, postRoutineDelete, postRoutineRestore, getCapabilities, postCapabilities, postPair, postRevoke, getAccounts, getAgentRead, getAgentFile, getAgentSearch, getAgentThreads, getTaggableAgents, postFarWake, postAgentReply, postFarDelivered, postLinkBack, postUnlink, postLinkThroughAsk, postLinkThroughOffer, postLinkThroughIntroduce, getUpdate, postUpdate]
 }
 
 /// The door's routes as requests: `Door.postThreadSeen(thread: id)`.
@@ -13071,6 +13603,7 @@ public enum Door {
   public static func getThread(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.getThread, path: "threads/\(segment(thread.rawValue))") }
   public static func postThreadSeen(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadSeen, path: "threads/\(segment(thread.rawValue))/seen") }
   public static func postGridSeen() -> DoorRequest { DoorRequest(route: DoorRoutes.postGridSeen, path: "grid/seen") }
+  public static func postGridHidden() -> DoorRequest { DoorRequest(route: DoorRoutes.postGridHidden, path: "grid/hidden") }
   public static func postThreadRead(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadRead, path: "threads/\(segment(thread.rawValue))/read") }
   public static func postThreadUnread(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadUnread, path: "threads/\(segment(thread.rawValue))/unread") }
   public static func postThreadMarkUnread(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadMarkUnread, path: "threads/\(segment(thread.rawValue))/mark-unread") }
@@ -13091,6 +13624,14 @@ public enum Door {
   public static func postCardsDroppedSeen() -> DoorRequest { DoorRequest(route: DoorRoutes.postCardsDroppedSeen, path: "cards/dropped/seen") }
   public static func getPulls() -> DoorRequest { DoorRequest(route: DoorRoutes.getPulls, path: "pulls") }
   public static func getReviewsBranches() -> DoorRequest { DoorRequest(route: DoorRoutes.getReviewsBranches, path: "reviews/branches") }
+  public static func getThreadCanvas(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.getThreadCanvas, path: "threads/\(segment(thread.rawValue))/canvas") }
+  public static func getThreadCanvasFile(thread: ThreadID, file: String) -> DoorRequest { DoorRequest(route: DoorRoutes.getThreadCanvasFile, path: "threads/\(segment(thread.rawValue))/canvas/files/\(segment(file))") }
+  public static func getCanvases() -> DoorRequest { DoorRequest(route: DoorRoutes.getCanvases, path: "canvases") }
+  public static func postThreadCanvas(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadCanvas, path: "threads/\(segment(thread.rawValue))/canvas") }
+  public static func postThreadCanvasUndo(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadCanvasUndo, path: "threads/\(segment(thread.rawValue))/canvas/undo") }
+  public static func postThreadCanvasFiles(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadCanvasFiles, path: "threads/\(segment(thread.rawValue))/canvas/files") }
+  public static func postThreadCanvasPicture(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadCanvasPicture, path: "threads/\(segment(thread.rawValue))/canvas/picture") }
+  public static func postCanvasJob(job: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postCanvasJob, path: "canvas/jobs/\(segment(job))") }
   public static func getPullsRisk() -> DoorRequest { DoorRequest(route: DoorRoutes.getPullsRisk, path: "pulls/risk") }
   public static func getPullsPull() -> DoorRequest { DoorRequest(route: DoorRoutes.getPullsPull, path: "pulls/pull") }
   public static func getPullsDetails() -> DoorRequest { DoorRequest(route: DoorRoutes.getPullsDetails, path: "pulls/details") }
@@ -13124,7 +13665,9 @@ public enum Door {
   public static func postMessageSendNow(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageSendNow, path: "messages/\(segment(message.rawValue))/send-now") }
   public static func postMessageTakeBack(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageTakeBack, path: "messages/\(segment(message.rawValue))/take-back") }
   public static func postMessageReask(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageReask, path: "messages/\(segment(message.rawValue))/reask") }
+  public static func postMessageReopen(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageReopen, path: "messages/\(segment(message.rawValue))/reopen") }
   public static func postMessageHandoffUndo(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageHandoffUndo, path: "messages/\(segment(message.rawValue))/handoff/undo") }
+  public static func postThreadName(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadName, path: "threads/\(segment(thread.rawValue))/name") }
   public static func postThreadRemoveAgent(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadRemoveAgent, path: "threads/\(segment(thread.rawValue))/remove-agent") }
   public static func postThreadRemoveAgentUndo(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadRemoveAgentUndo, path: "threads/\(segment(thread.rawValue))/remove-agent/undo") }
   public static func postMessageAction(message: MessageID, action: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageAction, path: "messages/\(segment(message.rawValue))/actions/\(segment(action))") }
@@ -13137,6 +13680,7 @@ public enum Door {
   public static func postThreadDraftDelete(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.postThreadDraftDelete, path: "threads/\(segment(thread.rawValue))/draft/delete") }
   public static func getThreadAttachments(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.getThreadAttachments, path: "threads/\(segment(thread.rawValue))/attachments") }
   public static func getThreadDecisions(thread: ThreadID) -> DoorRequest { DoorRequest(route: DoorRoutes.getThreadDecisions, path: "threads/\(segment(thread.rawValue))/decisions") }
+  public static func getDecisions() -> DoorRequest { DoorRequest(route: DoorRoutes.getDecisions, path: "decisions") }
   public static func getAttachmentView(attachment: AttachmentID) -> DoorRequest { DoorRequest(route: DoorRoutes.getAttachmentView, path: "attachments/\(segment(attachment.rawValue))/view") }
   public static func getAttachmentImage(attachment: AttachmentID) -> DoorRequest { DoorRequest(route: DoorRoutes.getAttachmentImage, path: "attachments/\(segment(attachment.rawValue))/image") }
   public static func getAttachmentVideo(attachment: AttachmentID) -> DoorRequest { DoorRequest(route: DoorRoutes.getAttachmentVideo, path: "attachments/\(segment(attachment.rawValue))/video") }
@@ -13186,6 +13730,7 @@ public enum Door {
   public static func postLaunchRetry(launch: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postLaunchRetry, path: "launch/\(segment(launch))/retry") }
   public static func postLaunchTrust(launch: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postLaunchTrust, path: "launch/\(segment(launch))/trust") }
   public static func postLaunchDelete(launch: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postLaunchDelete, path: "launch/\(segment(launch))/delete") }
+  public static func postMessageResume(message: MessageID) -> DoorRequest { DoorRequest(route: DoorRoutes.postMessageResume, path: "messages/\(segment(message.rawValue))/resume") }
   public static func postRexShow() -> DoorRequest { DoorRequest(route: DoorRoutes.postRexShow, path: "rex/show") }
   public static func getOpenInFileView() -> DoorRequest { DoorRequest(route: DoorRoutes.getOpenInFileView, path: "open-in/file/view") }
   public static func getOpenInFileRaw() -> DoorRequest { DoorRequest(route: DoorRoutes.getOpenInFileRaw, path: "open-in/file/raw") }

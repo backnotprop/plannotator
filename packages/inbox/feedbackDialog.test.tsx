@@ -60,6 +60,7 @@ function render(
     simpleListOn?: boolean;
     hiddenAnswers?: readonly string[];
     onClose?: () => void;
+    tab?: 'message' | 'questions';
   } = {},
 ) {
   const host = document.createElement('div');
@@ -79,6 +80,7 @@ function render(
         simpleListOn={overrides.simpleListOn}
         hiddenAnswers={overrides.hiddenAnswers}
         onClose={overrides.onClose ?? (() => {})}
+        tab={overrides.tab}
       />,
     ),
   );
@@ -492,7 +494,7 @@ describe('the copy prompt', () => {
 });
 
 describe.skipIf(!hasDom)('the sidebar row', () => {
-  function sidebar(onFeedback?: () => void) {
+  function sidebar(onFeedback?: (tab: 'message' | 'questions') => void) {
     const host = document.createElement('div');
     host.className = 'pn-inbox';
     document.body.appendChild(host);
@@ -524,21 +526,37 @@ describe.skipIf(!hasDom)('the sidebar row', () => {
     return host;
   }
 
-  test('Feedback sits in the foot right above the Settings row and opens the dialog', async () => {
-    let opened = 0;
-    const host = sidebar(() => (opened += 1));
-    const row = host.querySelector<HTMLButtonElement>('[data-feedback-nav]')!;
-    expect(row.closest('.ib-side-foot')).not.toBeNull();
-    // Each sidebar item sits in a `display: contents` wrapper (`.ib-side-item`), so the rows are the wrappers' children.
-    expect(row.closest('.ib-side-item')?.nextElementSibling?.querySelector(':scope > .ib-setrow')).not.toBeNull();
-    expect(row.getAttribute('aria-haspopup')).toBe('dialog');
-    await act(async () => row.click());
-    expect(opened).toBe(1);
+  // Feedback left the foot as a row of its own (2026-11-30): it is in the Help menu on the Settings row, with Common questions.
+  const pickInHelp = async (host: HTMLElement, item: 'feedback' | 'questions') => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-help-button]')!.click());
+    await act(async () => document.querySelector<HTMLElement>(`[data-help-menu] [data-help-item="${item}"]`)!.click());
+  };
+  test('Feedback is no row of the foot: the Help menu on the Settings row opens the dialog on Message, Common questions on its tab', async () => {
+    const opened: string[] = [];
+    const host = sidebar((tab) => opened.push(tab));
+    expect(host.querySelector('[data-feedback-nav]')).toBeNull();
+    expect(host.querySelector('.ib-setrow [data-help-button]')).not.toBeNull();
+    await pickInHelp(host, 'feedback');
+    await pickInHelp(host, 'questions');
+    expect(opened).toEqual(['message', 'questions']);
   });
 
-  test('no handler, no row', () => {
+  test('no handler, no Help menu', () => {
     const host = sidebar(undefined);
-    expect(host.querySelector('[data-feedback-nav]')).toBeNull();
+    expect(host.querySelector('[data-help-button]')).toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('the dialog opened on Common questions (the Help menu\'s row)', () => {
+  test('the Common questions tab is chosen and its panel shows; Message is a press away', async () => {
+    const d = render({ tab: 'questions' });
+    await act(async () => {});
+    expect(d.tab('questions').getAttribute('aria-selected')).toBe('true');
+    expect(d.questions().hidden).toBe(false);
+    expect(d.form().hidden).toBe(true);
+    // Focus on that tab is proved in a real browser (tests/e2e/inbox-sidebar-help.spec.ts).
+    await act(async () => d.tab('message').click());
+    expect(d.form().hidden).toBe(false);
   });
 });
 

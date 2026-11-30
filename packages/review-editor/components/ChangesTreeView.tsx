@@ -6,6 +6,7 @@ import type { DiffFile } from '../types';
 import { GROUP_ICONS, TreeRowMenu, ancestorsOf, countParts, fileRowParts, gitStatusFor, leadAtRoot, type FileRowState } from './treeRows';
 import { treeLook } from './treeLook';
 import { useTreeSearchKeys } from './treeSearchKeys';
+import { useTreeMemory, type TreeMemory } from './treeMemory';
 
 export interface ChangesTreeGroup {
   key: string;
@@ -44,6 +45,7 @@ interface ChangesTreeViewProps extends FileRowState {
   onDoubleClickFile?: (index: number) => void;
   handleRef?: React.Ref<ChangesTreeHandle>;
   grouping?: string;
+  memory?: TreeMemory;
 }
 
 const NO_PATHS: ReadonlySet<string> = new Set();
@@ -231,6 +233,8 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     },
   });
 
+  useTreeMemory(model, props.memory);
+
   const expandedOnce = useRef(false);
   if (!expandedOnce.current) {
     expandedOnce.current = true;
@@ -310,7 +314,10 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     const entry = focused ? l.entries.get(focused) : undefined;
     if (entry?.kind === 'file' && entry.file.path !== p.activePath && entry.file.path !== justPicked.current) p.onSelectFile(entry.index, { via: 'focus' });
   }, [model]);
-  const searchKeys = useTreeSearchKeys(model);
+  const searchKeys = useTreeSearchKeys(model, () => {
+    const { props: p, layout: l } = live.current;
+    return p.activePath ? l.treePathOf.get(p.activePath) ?? null : null;
+  });
 
   const focusing = useRef(false);
   useEffect(() => {

@@ -1,11 +1,11 @@
 /**
- * Reviews' "On this computer" in the window (OnThisComputer.tsx, LocalDiffPane.tsx). What regresses:
+ * Reviews' "On this computer" in the window (OnThisComputer.tsx, LocalReview.tsx, LocalDiffPane.tsx). What regresses:
  *  - the group missing for the whole list (it needs no project filter and no switch), drawn open at first, or its
  *    count wrong; a project filter keeping other projects' rows;
  *  - a row not saying its work (the branch, "Uncommitted on main"), its project or its age;
- *  - a click doing anything but opening that work's diff beside the list: a request that sends or starts anything, or
- *    a diff of other work than the row's;
- *  - the diff's Review with an agent starting anything itself instead of opening New review on that same work;
+ *  - a click doing anything but opening that work's review page in the list's place (as a PR's): a request that sends
+ *    or starts anything, or a diff of other work than the row's;
+ *  - the page's Send to an agent starting anything itself instead of opening New review on that same work;
  *  - Back losing the open group;
  *  - Branch reviews' old "Branches nobody reported" drawn beside it (the same branches twice);
  *  - what that old list said lost: a branch's commits not on main (for a screen reader on the row, and in its diff's
@@ -32,6 +32,8 @@ if (hasDom) {
       drawn.push({ patch: props.snapshot.review.rawPatch, title: props.snapshot.guide.title });
       return null;
     },
+    // The review page's rail (LocalReview.tsx), in the same chunk.
+    PullChangesTree: () => null,
   }));
 }
 const { inboxApi } = (hasDom ? await import('../api') : {}) as typeof import('../api');
@@ -187,7 +189,7 @@ test.skipIf(!hasDom)("a project filter keeps that project's rows only, and the o
   expect(document.querySelectorAll('[aria-label="On this computer"]')).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)("a branch row opens its diff beside the list: that branch's whole diff, read only, nothing sent; Back keeps the group open", async () => {
+test.skipIf(!hasDom)("a branch row opens its diff in the list's place: that branch's whole diff, read only, nothing sent; Back keeps the group open", async () => {
   const seen = fetches({ '/reviews/local/diff': { serverSession: 's', project_id: 'prj_plannotator', kind: 'branch', branch: 'fix/guide-global-comment-keep-words', base: 'main', patch: PATCH, ahead: 1 }, '/reviews/local': LOCAL });
   await mount(page());
   await act(async () => toggle().click());
@@ -197,26 +199,31 @@ test.skipIf(!hasDom)("a branch row opens its diff beside the list: that branch's
   // App passes the address's row back in.
   await render(page({ local: readRoute().local }));
   await until(() => drawn.length > 0);
-  const pane = document.querySelector('[data-local-diff]');
-  expect(pane?.getAttribute('data-local-diff')).toBe('branch');
+  // The review page a PR's Open the diff opens (LocalReview.tsx), in the list's place.
+  const pane = document.querySelector('[data-local-page]');
+  expect(pane?.getAttribute('data-local-page')).toBe('branch');
   expect(document.querySelector('[data-local-title]')?.textContent).toBe('fix/guide-global-comment-keep-words');
   // Its facts: its commits not on main (the old list's words) in place of "against main".
   expect(document.querySelector('[data-local-facts]')?.textContent).toContain('1 commit not on main');
   expect(document.querySelector('[data-local-facts]')?.textContent).not.toContain('against main');
   expect(seen.filter((r) => r.url.includes('/reviews/local/diff'))).toEqual([{ url: '/api/inbox/reviews/local/diff?project=prj_plannotator&branch=fix%2Fguide-global-comment-keep-words', method: 'GET' }]);
   expect(drawn.at(-1)).toEqual({ patch: PATCH, title: 'fix/guide-global-comment-keep-words' });
-  // The open row is the list's selection, and nothing went anywhere but reads.
-  expect(rows()[1]!.getAttribute('aria-current')).toBe('true');
+  // In the list's place, as a PR's review page is; nothing went anywhere but reads.
+  expect(rows()).toHaveLength(0);
   expect(seen.every((r) => r.method === 'GET')).toBe(true);
   await act(async () => document.querySelector<HTMLButtonElement>('[data-local-close]')!.click());
   expect(readRoute().local).toBeNull();
   await render(page({ local: readRoute().local }));
-  expect(document.querySelector('[data-local-diff]')).toBeNull();
+  expect(document.querySelector('[data-local-page]')).toBeNull();
   expect(toggle().getAttribute('aria-expanded')).toBe('true');
   expect(rows()).toHaveLength(3);
+  // The list is drawn again in the page's place, and the row that was open has the focus.
+  const open = 'prj_plannotator:fix/guide-global-comment-keep-words';
+  await until(() => document.activeElement?.getAttribute('data-local-row') === open);
+  expect(document.activeElement?.getAttribute('data-local-row')).toBe(open);
 });
 
-test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Review with an agent only opens New review on that same work", async () => {
+test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Send to an agent only opens New review on that same work", async () => {
   const seen = fetches({ '/reviews/local/diff': { serverSession: 's', project_id: 'prj_plannotator', kind: 'uncommitted', branch: 'main', base: 'HEAD', patch: PATCH }, '/reviews/local': LOCAL });
   const asked: ReviewBoxRequest[] = [];
   await mount(page({ onReviewLocal: (review) => asked.push(review) }));
@@ -227,12 +234,14 @@ test.skipIf(!hasDom)("the Uncommitted row opens the folder's changes; Review wit
   expect(document.querySelector('[data-local-title]')?.textContent).toBe('Uncommitted on main');
   expect(seen.filter((r) => r.url.includes('/reviews/local/diff')).map((r) => r.url)).toEqual(['/api/inbox/reviews/local/diff?project=prj_plannotator']);
   const before = seen.length;
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-review]')!.click());
-  expect(asked).toEqual([{ project: 'prj_plannotator' }]);
-  expect(seen.length).toBe(before);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-send]')!.click());
+  expect(asked).toEqual([{ project: 'prj_plannotator', changes: 'uncommitted' }]);
+  // It reads the kept comments again (another window may have sent them), and writes or starts nothing.
+  expect(seen.slice(before).map((r) => [r.method, r.url.split('?')[0]])).toEqual([['GET', '/api/inbox/reviews/local/comments']]);
   // A branch's diff asks for New review on that branch.
   await render(page({ local: { project: 'prj_spaces', branch: 'feat/spaces-share-link' }, onReviewLocal: (review) => asked.push(review) }));
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-review]')!.click());
+  await settle();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-local-send]')!.click());
   expect(asked.at(-1)).toEqual({ branch: { name: 'feat/spaces-share-link', projectId: 'prj_spaces' } });
 });
 
@@ -267,12 +276,14 @@ test.skipIf(!hasDom)('past five rows, the Agents view\'s "N more" shows the rest
   expect(rows()).toHaveLength(8);
   expect(more()).toBeNull();
   expect(document.activeElement?.getAttribute('data-local-row')).toBe('prj_plannotator:bob/spike-5');
-  // Drawn again folded, the row open beside the list shows though it is past the fold.
+  // A row past the fold opens its review page in the list's place, as a PR's does; closed, the list is back.
   await act(async () => root!.unmount());
   root = null;
   await mount(page({ local: { project: 'prj_plannotator', branch: 'bob/spike-7' } }));
-  expect(rows().map((row) => row.getAttribute('data-local-row'))).toEqual([...Array.from({ length: 5 }, (_, i) => `prj_plannotator:bob/spike-${i}`), 'prj_plannotator:bob/spike-7']);
-  expect(more()?.textContent).toBe('2 more');
+  expect(document.querySelector('[data-local-page]')?.getAttribute('data-local-page')).toBe('branch');
+  expect(rows()).toHaveLength(0);
+  await render(page());
+  expect(rows().length).toBeGreaterThanOrEqual(5);
 });
 
 test.skipIf(!hasDom)("one project with nothing here says so in the old list's words; the whole list, or a project not read, draws the heading and its + alone", async () => {
@@ -369,12 +380,12 @@ test.skipIf(!hasDom)("one row for one piece of work: a kept worktree folder and 
   // Newest first: Another folder…'s pick for spaces-site's branch, the folder (its project's) for the branch it holds.
   expect(keys).toEqual(['::~/code/spaces-site', `prj_plannotator::${folder}`, 'prj_plannotator:']);
   expect(keys.filter((key) => key?.endsWith(BRANCH))).toEqual([]);
-  // Opened, the row it opened is the one shown.
+  // Opened, that branch's review page takes the list's place (as a PR's does): the branch's own work, not the folder's.
   await act(async () => root!.unmount());
   root = null;
   await mount(page({ local: { project: 'prj_plannotator', branch: BRANCH } }));
-  expect(rows().map((row) => row.getAttribute('data-local-row'))).toContain(`prj_plannotator:${BRANCH}`);
-  expect(rows().map((row) => row.getAttribute('data-local-row'))).not.toContain(`prj_plannotator::${folder}`);
+  expect(document.querySelector('[data-local-page]')?.getAttribute('data-local-page')).toBe('branch');
+  expect(rows()).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('two worktrees on no branch at one commit stay two rows; one such folder kept as a full path and as ~/… is one', async () => {

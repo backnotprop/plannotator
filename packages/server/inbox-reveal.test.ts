@@ -19,7 +19,9 @@
  * another dialog follow inside the gap; Not now turning it on or letting it come back; asked of someone who switched
  * Code review off or on. Switched off (as from 0.29.6): offered, holding the next dialog back, writing a record for
  * someone who never saw it, or touching the record of someone who did. The view choice
- * (`view_choice`): closed by List view's retired `list_view` stamp, holding the line, or claimed twice.
+ * (`view_choice`): closed by List view's retired `list_view` stamp, holding the line, or claimed twice. The "Update
+ * Claude Code" alert (`old_claude_code`): its id refused, its stamp dropping the other `inboxReveals` stamps or not
+ * starting the gap, claimed twice, due inside the Inbox's start grace, or told to or spent by a window on another device.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +31,7 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { INBOX_SIDEBAR_DEFAULT } from "@plannotator/core/inbox-sidebar";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { OLD_CLAUDE_CODE_GRACE_MS } from "@plannotator/shared/inbox/old-claude-code";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { savedBytes, savedConfig } from "../../tests/helpers/saved-config";
@@ -116,6 +119,13 @@ interface Options {
   viewChoice?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
+  /**
+   * The `--version` line of a stand-in `claude` (a /bin/sh script) on the agents' PATH, with Plannotator's Claude Code
+   * plugin enabled in the agents' home. Absent: no `claude`, no plugin.
+   */
+  claudeCode?: string;
+  /** How long ago this Inbox counts as started (the Inbox's `startedAtMs` test option). Absent: now. */
+  upMs?: number;
 }
 
 /** A cloud agent of `preset` in the data dir's inbox/cloud-agents.json, as Settings → Cloud agents pairs one. */
@@ -210,6 +220,15 @@ async function world(options: Options = {}) {
   }
   const home = join(root, "home");
   mkdirSync(home);
+  const agentEnv: Record<string, string> = {};
+  if (options.claudeCode) {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\nprintf '%s\\n' '${options.claudeCode}'\n`, { mode: 0o755 });
+    agentEnv.PATH = `${bin}:/usr/bin:/bin`;
+  }
   const server = await startInboxServer({
     dataDir,
     binaryPath: null,
@@ -217,7 +236,8 @@ async function world(options: Options = {}) {
     version: options.version ?? RELEASE,
     ...(options.codeReviewOffer === undefined ? {} : { codeReviewOffer: options.codeReviewOffer }),
     ...(options.tailnet ? { tailscale: fakeTailscale(options.tailnet === "tagged") } : {}),
-    agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: {} }),
+    ...(options.upMs === undefined ? {} : { startedAtMs: Date.now() - options.upMs }),
+    agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: agentEnv }),
   });
   servers.push(server);
   const base = `http://127.0.0.1:${server.port}`;
@@ -1484,6 +1504,24 @@ describe("the Sidebar tip: outside the line, stamped once when shown, never for 
     expect(w.saved().inboxReveals?.sidebar_tip).toBeUndefined();
   });
 
+  test("the Connect agent pill's own switch-off (agents wrote 4 days ago) is no customizing: the pill is off, the tip still due", async () => {
+    const w = await world();
+    // Switched off at start, through its sidebar switch: the windows read the saved layout.
+    const read = await w.settings();
+    expect(read.sidebar).toEqual({ ...INBOX_SIDEBAR_DEFAULT, hidden: ["copy-prompt"] });
+    expect(read.sidebar_rev).toBe(1);
+    expect(w.saved().inboxSidebarConnectOff).toEqual({ at: expect.stringMatching(/^\d{4}-/), rev: 1, first: true });
+    expect(read.reveal.sidebar_tip).toBe(true);
+    // The person turns it back on: their save, so the sidebar is customized now; the pill stays on.
+    expect((await w.post("/api/inbox/settings", { sidebar: INBOX_SIDEBAR_DEFAULT })).status).toBe(200);
+    const after = await w.settings();
+    expect(after.sidebar).toEqual(INBOX_SIDEBAR_DEFAULT);
+    expect(after.reveal.sidebar_tip).toBe(false);
+    // A day-zero Inbox (its agents wrote today): the pill stays.
+    const dayZero = await world({ days: 0 });
+    expect((await dayZero.settings()).sidebar).toBeNull();
+  });
+
   test("never on the first day, or as a Not now; the owner's phone claims it", async () => {
     const dayZero = await world({ days: 0 });
     expect((await dayZero.settings()).reveal.sidebar_tip).toBe(false);
@@ -1587,5 +1625,111 @@ describe("the Search tip: outside the line, stamped once when shown, never for s
     expect((await quoted.settings()).reveal.search_tip).toBe(false);
     expect((await quoted.claim("search_tip", KEY)).show).toBe(false);
     expect(quoted.saved().inboxReveals?.search_tip).toBeUndefined();
+  });
+});
+
+describe("the message rail tip: outside the line, stamped once when shown, never for someone who hid the rail", () => {
+  const KEY = "ticks-tip-key-1";
+
+  test("due a day or more after first use; the claim stamps only inboxReveals.ticks_tip and starts the gap; another window gets no; the same key again yes", async () => {
+    const w = await world();
+    expect((await w.settings()).reveal.ticks_tip).toBe(true);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
+    const saved = w.saved().inboxReveals;
+    expect(saved.ticks_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect(saved.lastShownAt).toBeUndefined();
+    const after = (await w.settings()).reveal;
+    expect(after).toMatchObject({ next: null, ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect((await w.claim("board")).show).toBe(false);
+    expect((await w.claim("ticks_tip", "another-key-22")).show).toBe(false);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBe(saved.ticks_tip.shownAt);
+  });
+
+  test("not on a first-run day, nor within a dialog's gap (unspent), nor once the person hid the rail", async () => {
+    const fresh = await world({ days: 0 });
+    expect((await fresh.settings()).reveal.ticks_tip).toBe(false);
+    expect((await fresh.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(fresh.saved().inboxReveals?.ticks_tip).toBeUndefined();
+
+    const dialogFirst = await world();
+    expect((await dialogFirst.claim("board")).show).toBe(true);
+    expect((await dialogFirst.settings()).reveal.ticks_tip).toBe(false);
+    expect((await dialogFirst.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(dialogFirst.saved().inboxReveals?.ticks_tip).toBeUndefined();
+
+    const hid = await world();
+    const before = (await hid.settings()).reveal;
+    expect(before.ticks_tip).toBe(true);
+    expect((await hid.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
+    expect((await hid.settings()).reveal.ticks_tip).toBe(false);
+    expect((await hid.claim("ticks_tip", KEY)).show).toBe(false);
+    // The hide is kept as its own mark, never as a show (a show would start every other tip's gap).
+    expect(hid.saved().inboxReveals?.ticks_tip).toEqual({ hiddenAt: expect.stringMatching(/^\d{4}-/) });
+  });
+
+  test("a rail hidden before the tip came, then shown again, never brings the tip; the other tips keep their turn", async () => {
+    const w = await world();
+    const before = (await w.settings()).reveal;
+    expect(before.ticks_tip).toBe(true);
+    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: false } })).status).toBe(200);
+    expect((await w.post("/api/inbox/settings", { thread_ticks: { on: true } })).status).toBe(200);
+    expect(w.saved().inboxThreadTicks).toBe(true);
+    const after = (await w.settings()).reveal;
+    expect(after.ticks_tip).toBe(false);
+    expect(after.search_tip).toBe(before.search_tip);
+    expect(after.sidebar_tip).toBe(before.sidebar_tip);
+    expect((await w.claim("ticks_tip", KEY)).show).toBe(false);
+    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBeUndefined();
+  });
+});
+
+describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outside the line, once, only in this computer\'s window', () => {
+  const OLD = "2.1.300 (Claude Code)";
+  const KEY = "old-claude-code-key-1";
+  const TICKS = { shownAt: new Date(Date.now() - 3 * DAY).toISOString(), key: "ticks-tip-key-1" };
+  const agents = async (w: Awaited<ReturnType<typeof world>>) => (await (await fetch(`${w.base}/api/inbox/agents`)).json()) as Json;
+
+  test("past the start grace: due here; the claim stamps it once and keeps the other stamps; a second window and the owner's phone get no, and the phone is never told", async () => {
+    const w = await world({ tailnet: "owner", claudeCode: OLD, upMs: OLD_CLAUDE_CODE_GRACE_MS + 60_000, config: { inboxReveals: { ticks_tip: TICKS } } });
+    // The owner's phone (another device, over the tailnet): never told, and its claim spends nothing.
+    const phone = (await (await w.viaTailnet(OWNER, "/api/inbox/agents")).json()) as Json;
+    expect(phone.old_claude_code).toBeNull();
+    expect(phone.old_claude_code_in_ms).toBeNull();
+    expect(((await (await w.viaTailnet(OWNER, "/api/inbox/reveal", { id: "old_claude_code", key: "phone-key-1234" })).json()) as Json).show).toBe(false);
+    expect(w.saved().inboxReveals.old_claude_code).toBeUndefined();
+    // This computer's window: due, with the version found.
+    const here = await agents(w);
+    expect(here.old_claude_code).toEqual({ version: "2.1.300" });
+    expect(here.old_claude_code_in_ms).toBeNull();
+    const lineBefore = (await w.settings()).reveal.next;
+    expect((await w.claim("old_claude_code", KEY)).show).toBe(true);
+    const saved = w.saved().inboxReveals;
+    expect(saved.old_claude_code).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY, version: "2.1.300" });
+    expect(saved.ticks_tip).toEqual(TICKS);
+    expect(saved.view_choice.shownAt).toMatch(/^\d{4}-/);
+    // Not a dialog of the line: none of the line's own stamps move, but it starts the 40-minute gap.
+    expect(saved.dayShownAt).toBeUndefined();
+    expect(saved.lastShownAt).toBeUndefined();
+    expect(lineBefore).toBe("board");
+    const after = (await w.settings()).reveal;
+    expect(after.next).toBeNull();
+    expect(after.again_in).toBeGreaterThan(39 * 60_000);
+    // Another window (its own key, or none): no. The same page's retry after a lost answer: yes, with no second write.
+    expect((await w.claim("old_claude_code", "another-key-22")).show).toBe(false);
+    expect((await w.claim("old_claude_code")).show).toBe(false);
+    expect((await w.claim("old_claude_code", KEY)).show).toBe(true);
+    expect(w.saved().inboxReveals.old_claude_code).toEqual(saved.old_claude_code);
+    expect((await agents(w)).old_claude_code).toBeNull();
+  });
+
+  test("inside the start grace (just after an update or a restart): not due, the read says when it ends, and a claim spends nothing", async () => {
+    const w = await world({ claudeCode: OLD });
+    const here = await agents(w);
+    expect(here.old_claude_code).toBeNull();
+    expect(here.old_claude_code_in_ms).toBeGreaterThan(0);
+    expect(here.old_claude_code_in_ms).toBeLessThanOrEqual(OLD_CLAUDE_CODE_GRACE_MS);
+    expect((await w.claim("old_claude_code", KEY)).show).toBe(false);
+    expect(w.saved().inboxReveals.old_claude_code).toBeUndefined();
   });
 });

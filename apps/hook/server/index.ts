@@ -271,10 +271,11 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
 import { runFeedbackCommand } from "./feedback-command";
-import { formatInboxHelp } from "./inbox-help";
+import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -384,6 +385,13 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
+{
+  const args = rawArgs;
+  if (args[0] === "diagram") {
+    const { runDiagramCommand } = await import("./diagram-command");
+    process.exit(await runDiagramCommand(args.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
+  }
+}
 // `plannotator system …`: System's drawing of a project (system-command.ts;
 // unreleased, HIDDEN_SUBCOMMANDS), for the agents that draw it and the launchd
 // job that keeps it current. Before the strict-annotate parse: it takes its own
@@ -413,9 +421,17 @@ const rawArgs = process.argv.slice(2);
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        dataDir: callDataDir,
         ensureRunning: () => ensureInboxRunning(callDataDir),
       }),
     );
+  }
+}
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "off" || args[1] === "on")) {
+    const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+    process.exit(await runInboxOffCommand(args[1], args.slice(2), inboxOffDeps()));
   }
 }
 // `plannotator inbox antigravity`: an Antigravity CLI conversation hands its agent API to the Inbox (inbox-antigravity-command.ts).
@@ -488,6 +504,20 @@ const rawArgs = process.argv.slice(2);
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox canvas <thread> …`: a thread's canvas, a thin client over the Inbox's `/api/inbox/canvas/agent` (inbox-canvas-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "canvas") {
+    const canvasDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxCanvasCommand(args.slice(2), {
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(canvasDataDir),
       }),
     );
   }
@@ -910,15 +940,11 @@ if (isVersionInvocation(args)) {
   process.exit(0);
 }
 
-/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does either help mention cards. */
+/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-// Thread steps (approval "inbox-thread-steps"): the guide says nothing of them while the person has them off.
-const stepsOnForHelp = () => loadConfig().inboxSteps === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does either help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
 const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
-/** The person turned code review on (config.json `inboxCodeReview`): only then does the guide name submit_guide's `review`. */
-const codeReviewOnForHelp = () => loadConfig().inboxCodeReview === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));
@@ -940,7 +966,7 @@ if (helpSubcommand) {
   // `inbox --help` is the Plannotator Inbox guide for agents (inbox-help.ts).
   const help =
     helpSubcommand === "inbox"
-      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true })
+      ? inboxHelpText(inboxSelfCommand())!
       : formatSubcommandHelp(helpSubcommand);
   await writeWholeToStdout(`${help}\n`);
   process.exit(0);

@@ -437,6 +437,45 @@ test.skipIf(!hasDom)('two sessions titled alike carry their names after it, on a
   });
 });
 
+test.skipIf(!hasDom)('two rows that differ only after the shared title: the name the list added is its own part, never the part cut, on a computer and a phone; a title the person ended in a bracket stays whole', async () => {
+  taggable.push(tagged('ses_claude2', 'claude-code'));
+  const thread = threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, CLAUDE2, 43), agentMessage(M3, PI, 45));
+  await withLabels({ ses_claude: 'Harbor rollback notes', ses_claude2: 'Harbor rollback notes', ses_pi: 'Deploy notes (draft)' }, async () => {
+    const split = (name: Element) => [name.querySelector('.ib-rpick-h')?.textContent ?? null, name.querySelector('.ib-rpick-sfx')?.textContent ?? null, name.textContent];
+    const el = await render(thread);
+    await write(el, 'Use the old totals.');
+    await openList(el);
+    const names = [...el.querySelectorAll('[data-recipient-row] .ib-rpick-l')];
+    expect(names.map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+    // The hover is a titled row's whole name, as before the split.
+    expect(names.map((n) => n.getAttribute('title'))).toEqual(['Harbor rollback notes (Claude Code)', 'Harbor rollback notes (Claude Code 2)', 'Deploy notes (draft)']);
+    act(() => root?.unmount());
+    host?.remove();
+    const phone = await render(thread, true);
+    await write(phone, 'Use the old totals.');
+    act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
+    await settle();
+    expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+  });
+});
+
+test('splitAddedName: only the bracket the list added splits off; a name that does not end in it stays whole', async () => {
+  const { splitAddedName } = await import('@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowName');
+  expect(splitAddedName('Review (Claude Code 2)', 'Claude Code 2')).toEqual(['Review', ' ', '(Claude Code 2)']);
+  expect(splitAddedName('Deploy notes (draft)', null)).toBeNull();
+  expect(splitAddedName('Claude Code (another session)', undefined)).toBeNull();
+  expect(splitAddedName('Review (Claude Code)', 'Claude Code 2')).toBeNull();
+  expect(splitAddedName(' (Claude Code)', 'Claude Code')).toBeNull();
+});
+
 test.skipIf(!hasDom)('rows are named by the thread context of the name ladder: a session\'s own name, else its agent\'s (numbered), never the thread its agent got first', async () => {
   const { setInboxAgents } = await import('./agentsList');
   const agent = (session: string, host: string, name: string) => ({ id: session, session, host, project: { id: PROJECT.id, name: PROJECT.name }, state: 'idle' as const, waiting: 0, live: true, started_at: null, last_seen_at: null, first_thread: { id: M1, name } });

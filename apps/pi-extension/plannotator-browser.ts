@@ -372,7 +372,7 @@ export function startBrowserDecisionSession<T>(
 		// opening) is an uncaught error that kills the whole pi process.
 		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true).catch((err: unknown) => {
 			console.error(
-				`Plannotator: could not announce the browser URL ${server.url}: ${err instanceof Error ? err.message : String(err)}`,
+				`Plannotator: could not announce the browser URL ${server.url} (${err instanceof Error ? err.message : String(err)})`,
 			);
 		});
 	}
@@ -425,6 +425,8 @@ export async function startPlanReviewBrowserSession(
 		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
 		sessionBridge: options.sessionBridge,
 		planRevisions: options.planRevisions,
+		// The session's folder, not the one Pi was started in (#2438).
+		agentCwd: ctx.cwd,
 		// Pi delivers an approval's notes (deliverPlanDecision's approved-with-
 		// notes prompt; the event API's review result carries `feedback`).
 		approvalNotesSupported: true,

@@ -2478,7 +2478,11 @@ export async function startReviewServer(options: {
 		}
 
 		if (savedGuideDeleteMatch && req.method === "PATCH") {
-			const savedId = decodeURIComponent(savedGuideDeleteMatch[1]);
+			const savedId = decodePathSegment(savedGuideDeleteMatch[1]);
+			if (savedId === null) {
+				json(res, { error: MALFORMED_PATH_ERROR }, 400);
+				return;
+			}
 			let body: { title?: unknown };
 			try {
 				body = (await parseBody(req)) as { title?: unknown };
@@ -3535,7 +3539,7 @@ export async function startReviewServer(options: {
 					return;
 				}
 
-				console.error(`[pr-action] ${action} with ${fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl}, headSha=${targetHeadSha}`);
+				console.error(`[pr-action] ${action} with ${fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl} headSha=${targetHeadSha}`);
 				const submission = await submitPlatformReview(
 					targetRef,
 					targetHeadSha,
