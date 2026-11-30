@@ -85,7 +85,8 @@ export type T3LocalSend =
  */
 export interface T3Route {
   route: "mod" | "t3_send" | "grant" | "waiting";
-  agent: "claude" | "codex";
+  /** `claude`: the Claude Code mod took it; `t3`: the T3 wake (a thread filed as its T3 thread, whichever agent T3 runs there); `codex`: the Codex wake (a Codex thread T3 runs). */
+  agent: "claude" | "t3" | "codex";
   /** The Inbox's thread and the reply's id. */
   thread: string;
   reply: string;
@@ -238,6 +239,17 @@ export function t3ReadBackOf(json: string, marker: string): "present" | "absent"
   return messages.length >= READ_BACK_MESSAGES ? "unknown" : "absent";
 }
 
+/**
+ * The `t3` command the Inbox may run for this environment, or null (`T3Local.installed`). A test run reads agent
+ * files only in a scratch home (never the person's real ~/.t3), and takes only a `t3` in a temp folder too (never one
+ * a real T3CODE_HOME or PATH names), as the T3 launch host's. Never on Windows. Files and PATH only: nothing is run.
+ */
+export function t3UsableCommandOf(environment: AgentEnvironment): string | null {
+  if (environment.platform === "win32" || !agentHomeAllowed(environment)) return null;
+  const command = t3CommandOf(environment);
+  return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
+}
+
 export function createT3Local(options: {
   environment: AgentEnvironment;
   now?: () => number;
@@ -250,12 +262,8 @@ export function createT3Local(options: {
   const home = () => t3HomeOf(environment);
   // A test run reads agent files only in a scratch home (never the person's real ~/.t3).
   const allowed = () => agentHomeAllowed(environment);
-  // In a test run, only a `t3` in a temp folder too (never one a real T3CODE_HOME or PATH names), as the T3 launch host's.
-  const launcher = (): string | null => {
-    const command = t3CommandOf(environment);
-    return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
-  };
-  const installed = () => environment.platform !== "win32" && allowed() && launcher() !== null;
+  const launcher = (): string | null => t3UsableCommandOf(environment);
+  const installed = () => launcher() !== null;
   const server = () => (installed() ? t3ServerOf(home()) : null);
   const running = () => server() !== null;
   const settled = () => {
