@@ -16,8 +16,9 @@
 /* Rows: signal | agent | thread | age | action, in aligned columns. */
 .ib-fb-r { display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) 30px 164px; align-items: center; column-gap: 12px; min-height: 44px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; }
 .ib-fb-r + .ib-fb-r { box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
-.ib-fb-r:hover, .ib-fb-r:focus-within { background: var(--muted); box-shadow: none; }
-.ib-fb-r:hover + .ib-fb-r, .ib-fb-r:focus-within + .ib-fb-r { box-shadow: none; }
+/* Keyboard focus only (`:focus-visible`): the focus the dialog puts on the first name when opened by a press draws nothing. */
+.ib-fb-r:hover, .ib-fb-r:has(:focus-visible) { background: var(--muted); box-shadow: none; }
+.ib-fb-r:hover + .ib-fb-r, .ib-fb-r:has(:focus-visible) + .ib-fb-r { box-shadow: none; }
 .ib-fb-r[data-first-ended] { margin-top: 10px; box-shadow: none; }
 .ib-fb-sig { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-fb-num { color: var(--foreground); font-weight: 550; font-variant-numeric: tabular-nums; }
@@ -31,7 +32,7 @@
 .ib-fb-age { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .ib-fb-act { display: inline-flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .ib-fb-nudge { opacity: 0; transition: opacity 120ms ease-out; }
-.ib-fb-r:hover .ib-fb-nudge, .ib-fb-r:focus-within .ib-fb-nudge, .ib-fb-nudge:focus-visible { opacity: 1; }
+.ib-fb-r:hover .ib-fb-nudge, .ib-fb-r:has(:focus-visible) .ib-fb-nudge, .ib-fb-nudge:focus-visible { opacity: 1; }
 .pn-inbox .ib-fb-r .ib-fb-nudge { background: var(--card); }
 .ib-fb-done { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-fb-done .ib-ic { color: var(--success, oklch(0.62 0.15 150)); }
@@ -41,7 +42,7 @@
 /* Nudged 3×: the words at rest in Nudge's place; Nudge itself on hover or focus (it stays in the tab order). */
 .ib-fb-r[data-stuck] .ib-fb-act { position: relative; }
 .ib-fb-r[data-stuck] .ib-fb-stuck { position: absolute; right: 0; top: 50%; transform: translateY(-50%); pointer-events: none; transition: opacity 120ms ease-out; }
-.ib-fb-r[data-stuck]:hover .ib-fb-stuck, .ib-fb-r[data-stuck]:focus-within .ib-fb-stuck { opacity: 0; }
+.ib-fb-r[data-stuck]:hover .ib-fb-stuck, .ib-fb-r[data-stuck]:has(:focus-visible) .ib-fb-stuck { opacity: 0; }
 /* A session that ended: faded marks, the state under the name, its one action always shown. */
 .ib-fb-r[data-ended] { min-height: 52px; }
 [data-ended] .ib-fb-sig, [data-ended] .ib-fb-mk { opacity: 0.5; }
@@ -58,7 +59,8 @@
 .ib-fb-dlg .ib-error { margin: 4px 20px 0; }
 
 /* "How this decides": a card under its link. */
-.ib-fb-crit { position: absolute; z-index: 2; top: 46px; right: 12px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--popover, var(--card)); color: var(--muted-foreground); box-shadow: 0 12px 32px -8px oklch(0 0 0 / 0.22), 0 2px 6px -2px oklch(0 0 0 / 0.12); font-size: 12.5px; line-height: 1.45; text-align: left; }
+.ib-fb-head { position: relative; }
+.ib-fb-crit { position: absolute; z-index: 2; top: calc(100% + 6px); right: 12px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--popover, var(--card)); color: var(--muted-foreground); box-shadow: 0 12px 32px -8px oklch(0 0 0 / 0.22), 0 2px 6px -2px oklch(0 0 0 / 0.12); font-size: 12.5px; line-height: 1.45; text-align: left; }
 .ib-fb-crit b { display: block; color: var(--foreground); font-weight: 600; margin-bottom: 4px; }
 .ib-fb-crit ul { margin: 0; padding-left: 15px; list-style: disc; }
 .ib-fb-crit li + li { margin-top: 3px; }

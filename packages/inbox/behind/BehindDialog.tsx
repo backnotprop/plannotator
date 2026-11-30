@@ -155,7 +155,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         <button type="button" className="ib-iconbtn" aria-label="Close" onClick={onClose}>
           <Icon name="x" size={16} />
         </button>
-      </div>
+      {/* The card hangs under the header (anchored to it), never over its own link. */}
       {how && (
         <div className="ib-fb-crit" id={howId} data-fb-how="">
           <div>
@@ -168,6 +168,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
           </div>
         </div>
       )}
+      </div>
       <div className="ib-fb-body" role="list">
         {rows.map((row, at) => (
           <div key={row.id} role="listitem" className="ib-fb-r" data-fb-row={row.id} data-ended={row.ended || undefined} data-first-ended={at === firstEnded && at > 0 ? '' : undefined} data-nudged={row.action === 'nudged' || undefined} data-stuck={row.action === 'stuck' || undefined}>
