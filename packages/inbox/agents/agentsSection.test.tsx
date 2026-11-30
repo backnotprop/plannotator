@@ -723,7 +723,49 @@ test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption
   const linked = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
   expect(linked.map((g) => g.querySelector('.ib-agents-cap .ib-name')?.textContent)).toEqual(['Studio', 'Laptop', 'Cloud agents']);
   expect(linked.map(rowsOf)).toEqual([['ses_s'], ['ses_l'], ['cloud.aaaaaaaaaaaa', 'cloud.bbbbbbbbbbbb']]);
-  // No agent: no caption at all.
+  // No cloud agent left (one local agent): no "Cloud agents" caption.
   act(() => setInboxAgents([group([agent('ses_s')], SELF)]));
   expect(cloudCap()).toBeNull();
+});
+
+// A cloud agent paired on a linked machine that is away is still that machine's agent in everything but its group:
+// drawn as away, offered nothing that machine would not take now, and stopped through that machine.
+test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Cloud agents", drawn away, no face picker, Rename… or New message…, and Stop goes to that machine', async () => {
+  const id = 'cloud.bbbbbbbbbbbb';
+  const grok = agent(id, { host: 'cloud-grok', launch: { id, thread_id: 'msg_grok', started: true, run: 'working' } });
+  setInboxAgents([group([agent('ses_s')], SELF), group([grok], MAC)]);
+  const stopped: [string, string | null][] = [];
+  const machines = machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop', { state: 'offline' })]);
+  mount(
+    <Sidebar
+      {...sidebarProps({
+        machines,
+        onMessageAgent: noop,
+        agentNewMessage: { linked: true },
+        onAgentRename: async () => true,
+        onAgentStop: (a, machine) => stopped.push([a.id, machine]),
+      })}
+    />,
+  );
+  const row = surface()!.querySelector<HTMLElement>(`[data-sidebar-agent="${id}"]`)!;
+  expect(row.closest('[data-agents-cloud]')).not.toBeNull();
+  // Away: the quiet row of an away machine's agent; its face is not set from here (the machine takes no faces).
+  expect(row.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  expect(row.querySelector('[data-picks="none"]')).not.toBeNull();
+  // Its menu: Stop only (no Rename…, which that machine does not take, and no New message… to an away machine).
+  const press = async (el: Element) => {
+    await act(async () => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      (el as HTMLElement).click();
+    });
+    await wait(20);
+  };
+  await press(row.querySelector('[data-agent-more]')!);
+  const actions = [...document.querySelectorAll('[data-agent-action]')].map((el) => el.getAttribute('data-agent-action'));
+  expect(actions).toEqual(['stop']);
+  await press(document.querySelector('[data-agent-action="stop"]')!);
+  expect(stopped).toEqual([[id, MAC]]);
 });
