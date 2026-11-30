@@ -1,4 +1,4 @@
-import { inboxLaunchInT3, type InboxLaunchRecord, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxLaunchInOrca, inboxLaunchInT3, type InboxLaunchRecord, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { selfMachineId } from '../inboxUrl';
 import { startedWords } from '../scheduled/thread';
 import { LaunchChoiceMeta } from './LaunchChoiceMeta';
@@ -23,6 +23,13 @@ export function StartedBy({ launched, root, project }: { launched: InboxLaunchRe
         <>
           <span className="ib-tdot" aria-hidden="true" />
           <span data-launch-full="">Full permissions</span>
+        </>
+      )}
+      {/* Started in Orca: "In Orca", then what was asked (Orca starts it on the person's own pick). */}
+      {inboxLaunchInOrca(launched) && (
+        <>
+          <span className="ib-tdot" aria-hidden="true" />
+          <span data-launch-orca="">In Orca</span>
         </>
       )}
       {inT3 ? (

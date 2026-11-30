@@ -39,7 +39,7 @@ import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -432,6 +432,8 @@ export function createInboxLiveSessions(options: {
   linkCommandOf?: (session: string) => string | null;
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
+  /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
+  onOrcaChat?: (session: string, chat: string | null) => void;
   onLabel?: (session: string, label: string | null, title: string | null) => void;
   /** Where each session's first-seen time is kept across restarts (inbox-first-seen.ts); absent: in memory only. */
   firstSeen?: InboxFirstSeen;
@@ -666,6 +668,8 @@ export function createInboxLiveSessions(options: {
     const continues = parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session);
     continuations.claim(session, continues);
     options.onPoll?.(session, continues);
+    // Sent on every poll by a mod in an Orca chat, so the latest stands; an older mod never sends it (as before).
+    if (host === "claude-code") options.onOrcaChat?.(session, parseInboxOrcaChat(body[INBOX_ORCA_CHAT_POLL_FIELD]));
     // Sent on every poll, so the latest stands: empty clears it, and an older connection never has one.
     const label = cleanInboxSessionLabel(body.label);
     if ((entry.label ?? null) !== label) labelChanges += 1;
@@ -1613,6 +1617,12 @@ export function createInboxLiveSessions(options: {
       const entry = standInOf(session)?.entry;
       if (entry) return isLive(entry) && entry.inboxOff === true;
       return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
+    },
+    /** Whether the session's own connection, at its last poll or `state` event, said the Inbox is off, live or not
+     *  (Claude Code's `/plannotator-inbox off` lives only in its process: a chat that sleeps since says nothing). */
+    lastPollSaidOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
     },
     markOff,
     keepsOwnOff: (session: string): boolean => {

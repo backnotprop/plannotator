@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxId, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -109,6 +109,8 @@ import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
+import { createOrcaLaunchHost } from "./inbox-launch-orca";
+import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
 import { launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchTrustOffer, LaunchTurnError } from "./inbox-launch-host";
@@ -231,6 +233,8 @@ interface Memo {
   endedAsking?: boolean;
   /** A T3 start the Inbox closed during, whose agent wrote since: its thread was looked for (`settleWritten`). */
   t3Settling?: boolean;
+  /** An Orca start the Inbox closed during: asked again under its launch id once in this Inbox. */
+  orcaReplayed?: boolean;
 }
 
 /** A host To offers: an agent of its own (every host but T3 Code's, which runs a launch's agent there). */
@@ -295,6 +299,13 @@ export function createInboxLaunch(options: {
   startedOverSsh?: boolean;
   /** How long a start in T3 Code (`t3 thread start`) may take before its line says it didn't answer (a test makes it short). */
   t3StartTimeoutMs?: number;
+  /** How long a start in Orca (`orca agent launch`) may take before its line says it didn't answer (a test makes it short). */
+  orcaStartTimeoutMs?: number;
+  /**
+   * The Claude Code sessions whose polls already named this Orca chat (the Orca wake's `sessionsOf`): a start that
+   * settles on the chat links them at once, as their next poll would (their Claude may already sleep).
+   */
+  orcaSessionsOf?: (chat: string) => readonly string[];
   /** This computer's name as linked machines know it: a launch another machine sends is refused in words that name it. */
   machineName?: () => string | null;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
@@ -588,14 +599,19 @@ export function createInboxLaunch(options: {
    * T3 thread on the launch's own agent. No agent of its own: To never offers it, and a Send never names it.
    */
   const t3 = createT3LaunchHost(context, options.t3StartTimeoutMs ? { startTimeoutMs: options.t3StartTimeoutMs } : {});
+  /** Start in Orca (Settings → Agents' "Start new agents in" Orca), as T3 Code: an Orca chat on the launch's own agent. */
+  const orca = createOrcaLaunchHost(context, options.orcaStartTimeoutMs ? { startTimeoutMs: options.orcaStartTimeoutMs } : {});
+  /** The apps that run a launch's agent in their own window (T3 Code, Orca): no agent of their own. */
+  const isAppHost = (host: LaunchHost): boolean => host === t3 || host === orca;
   /** By each host's own `agent`, so the key a record is looked up by is the agent the host writes. */
   const hosts = Object.fromEntries([...ownHosts, ...(options.hosts?.(context) ?? [])].map((host) => [host.agent, host])) as Record<string, AgentHost>;
   const hostList: AgentHost[] = Object.values(hosts);
   /** Whose trust a folder needs: the launch's own agent's, also when T3 Code runs it (the same agent runs in that folder). */
-  const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (host === t3 && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
+  const trustHostOf = (launch: InboxLaunchRecord, host: LaunchHost): LaunchHost => (isAppHost(host) && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : host);
   /** The host of a launch's agent; null for an agent with no host here. One that asked for T3 Code and didn't fall back: T3 Code's. */
   const hostOf = (launch: InboxLaunchRecord): LaunchHost | null => {
     if (inboxLaunchInT3(launch) && Object.hasOwn(INBOX_T3_DRIVERS, launch.agent)) return t3;
+    if (inboxLaunchInOrca(launch) && Object.hasOwn(INBOX_ORCA_AGENTS, launch.agent)) return orca;
     return Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
   };
   /** Every launch: each launched root and reply that started a new session, and each scheduled run's divider (one launch per run, many in that one thread). */
@@ -618,7 +634,8 @@ export function createInboxLaunch(options: {
   /** The agent a T3 start of this root's launch put in its thread, once it wrote there (`t3LaunchWriterOf`); null otherwise. */
   const t3WriterOf = (root: InboxMessage): { host: string; session: string } | null => {
     const launch = root.launch!;
-    if (!inboxLaunchInT3(launch)) return null;
+    // In Orca the chat's Claude writes as its own Claude Code session, as Codex does in T3 Code.
+    if (!inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch)) return null;
     const firsts = store.firstThreadsBySession();
     const messages = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
     const own = launch.session_ref && root.to && !root.to.session.startsWith("launch:") ? root.to.session : null;
@@ -633,7 +650,7 @@ export function createInboxLaunch(options: {
     const sessions = stateOf(host).view?.sessions;
     return ref && sessions ? sessions(ref) : null;
   };
-  for (const host of [...hostList, t3]) {
+  for (const host of [...hostList, t3, orca]) {
     const mine = (root: InboxMessage) => !root.launch!.deleted_at && hostOf(root.launch!) === host;
     states.set(host, {
       availability: null,
@@ -797,8 +814,30 @@ export function createInboxLaunch(options: {
     return wrote || t3WriterOf(root) !== null;
   };
 
-  /** It runs (or starts) in T3 Code: the Inbox can neither stop it nor start it again. */
-  const isAppOwned = (launch: InboxLaunchRecord): boolean => inboxLaunchInT3(launch);
+  /**
+   * A Claude Code poll that named its Orca chat (INBOX_ORCA_CHAT_POLL_FIELD), or a start that settled on a chat whose
+   * session polled before (`orcaSessionsOf`): the launch that started that chat moves its root, and what the person
+   * wrote to it since, to this session, as a background start's root is its session's (the chat's Claude reaches the
+   * Inbox as itself, never as the chat). Its mod, or the Orca wake while Orca has it asleep, then puts the message in
+   * as its next turn. Once per launch: a root already delivered, held by another connection, or moved before is left
+   * as it is.
+   */
+  const orcaChat = (session: string, chat: string | null): void => {
+    if (!chat || !session) return;
+    for (const root of roots()) {
+      const launch = root.launch!;
+      if (launch.deleted_at || !inboxLaunchInOrca(launch) || launch.session_ref !== chat) continue;
+      if (root.to?.host !== orca.agent || root.to.session !== chat || root.delivery) continue;
+      if (store.handover.handedTo(chat).includes(root.id) || sessionHeld(session, launch.id)) continue;
+      store.settleLaunch(root.id, { to: { host: "claude-code", session }, session_ref: chat, rebind: true });
+      startLog(launch.id, `Orca chat ${chat}: its Claude Code session ${session} reached the Inbox; the message is that session's`);
+      log(`Inbox launch ${launch.id}: Orca chat ${chat} is Claude Code ${session}`);
+      options.onChange();
+    }
+  };
+
+  /** It runs (or starts) in T3 Code or Orca: the Inbox can neither stop it nor start it again. */
+  const isAppOwned = (launch: InboxLaunchRecord): boolean => inboxLaunchInT3(launch) || inboxLaunchInOrca(launch);
 
   /** How often a `turnEnded` host's app is asked again while its session has not reached the Inbox. */
   const TURN_ENDED_TTL_MS = 60_000;
@@ -847,8 +886,10 @@ export function createInboxLaunch(options: {
     // A run its app says failed (an agent not signed in there) never reached the Inbox and won't: the line at once.
     const heard = host.connectWaitMs ? heardFrom(root) : null;
     if (heard === false && live && !live.busy) {
-      const ended = quietTurnEnded(host, launch, memo);
-      if (ended === "failed" || (ended && now() - Math.max(memo.startedAt, bootAt) >= host.connectWaitMs!)) live = null;
+      const due = now() - Math.max(memo.startedAt, bootAt) >= host.connectWaitMs!;
+      // Orca is asked (`orca agent show`) only once the line is due; T3 Code also earlier, for a run that failed.
+      const ended = due || host !== orca ? quietTurnEnded(host, launch, memo) : false;
+      if (ended === "failed" || (ended && due)) live = null;
     }
     // In Rex: the host has no word on it (Rex runs it); its Rex pane's status says when it waits on the person.
     const inRex = inboxLaunchInRex(launch);
@@ -878,6 +919,16 @@ export function createInboxLaunch(options: {
     const cut = host.interruptedStart && !launch.session_ref && !launch.error && !starting.has(launch.id) ? { code: "failed" as const, text: host.interruptedStart, at: launch.started_at } : null;
     // Its agent wrote in the thread since: that start made the thread, so it settles as started by itself.
     if (cut && host === t3) settleWritten(root, memo);
+    // In Orca, a cut start that reached `agent launch` is asked again under its own id (once per Inbox): Orca gives back
+    // the chat it made then, or starts it now if it never got the call. Never a second chat.
+    if (cut && host === orca && !memo.orcaReplayed && orca.replayable(launch.id)) {
+      memo.orcaReplayed = true;
+      startLog(launch.id, "The Inbox closed during this start: Orca is asked again under the same launch id");
+      queueMicrotask(() => {
+        const current = store.message(root.id);
+        if (current?.launch?.id === launch.id && !current.launch.session_ref && !current.launch.error && !current.launch.deleted_at && !starting.has(launch.id)) void run(current, host, true);
+      });
+    }
     return inboxRunOf({
       launch: cut ? { ...launch, error: cut } : launch,
       project,
@@ -900,6 +951,7 @@ export function createInboxLaunch(options: {
       // In Rex its tab is the way in: no command opens it elsewhere.
       attachCommand: inRex ? null : host.attach(launch),
       ...(launch.t3 ? { t3: { ...(inboxLaunchInT3(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.t3.unavailable ? { unavailable: true as const } : {}), ...(launch.t3.refused ? { refused: true as const } : {}), ...(launch.t3.why ? { why: launch.t3.why } : {}), ...(launch.t3.declined ? { declined: launch.t3.declined } : {}), ...(launch.t3.declined_effort ? { declined_effort: launch.t3.declined_effort } : {}) } } : {}),
+      ...(launch.orca ? { orca: { ...(inboxLaunchInOrca(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.orca.unavailable ? { unavailable: true as const } : {}), ...(launch.orca.refused ? { refused: true as const } : {}), ...(launch.orca.missing ? { missing: true as const } : {}) } } : {}),
       ...(launch.rex ? { rex: { line: launch.rex.line ?? null, ...(launch.rex.unavailable ? { unavailable: true as const, ...(launch.rex.why === "server" || launch.rex.why === "shared" ? { why: launch.rex.why } : {}) } : {}), ...(launch.rex.refused ? { refused: true as const } : {}), ...(rexWaiting ? { waiting: rexWaiting } : {}), ...(inRex && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inRex && ownPaneOf(launch) ? { stops: true as const } : {}) } } : {}),
       permissionSince: openPermissionSince(store, root.thread_id),
       ...(launch.made_folder || launch.clone ? { shownFolder: options.displayFolder(launch.folder) } : {}),
@@ -1197,18 +1249,20 @@ export function createInboxLaunch(options: {
       const firstTurn = !viaRex && host.startsWithTurn ? (options.firstTurn?.(store.message(root.id) ?? root) ?? root.body) : undefined;
       // In T3 Code the agent is still the person's own: a folder it doesn't trust yet (a clone that brings hooks) waits
       // for its Trust folder, as its own start, or Rex's, would (decision 4a). Trust folder starts it again.
-      const unTrusted = host === t3 && !viaRex && !trustHostOf(launch, host).trusts(launch.folder);
+      const unTrusted = isAppHost(host) && !viaRex && !trustHostOf(launch, host).trusts(launch.folder);
       let result = held ? { ok: false as const, ...held } : (viaRex ?? (adopted ? await adopt(adopted, host) : unTrusted ? { ok: false as const, code: "untrusted" as const, text: `${launch.folder} isn't a trusted folder yet.` } : await host.start(launch, { name, login, ...(firstTurn !== undefined ? { firstTurn } : {}), ...(host === t3 && t3WriterOf(store.message(root.id) ?? root) ? { wrote: true } : {}) })));
       // T3 Code not open here, or it said no (it made nothing): the agent's own host starts it in the background, and
       // the line says why, as for Rex.
       let used = host;
-      const t3Away = host === t3 && !result.ok && "away" in result && result.away ? result.away : null;
+      // Orca's the same way: not open here, or it said no.
+      const appAway = isAppHost(host) && !result.ok && "away" in result && result.away ? result.away : null;
+      const t3Away = host === t3 ? appAway : null;
       // What T3 refused rides along (the line says it): why, and the person's model or effort it didn't take.
       const said = result as { why?: LaunchStartWhy; declined?: string; declined_effort?: string };
       const declinedOf = { ...(said.declined ? { declined: said.declined } : {}), ...(said.declined_effort ? { declined_effort: said.declined_effort } : {}) };
-      const own = t3Away && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
-      if (t3Away) {
-        startLog(launch.id, `T3 Code ${t3Away === "absent" ? "isn't open" : "said no"} (${result.ok ? "" : result.text}): starting in the background`);
+      const own = appAway && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
+      if (appAway) {
+        startLog(launch.id, `${host.name} ${appAway === "absent" ? "isn't open" : appAway === "missing" ? "isn't on this computer" : "said no"} (${result.ok ? "" : result.text}): starting in the background`);
         if (own) {
           used = own;
           result = await own.start(launch, { name, login });
@@ -1221,6 +1275,7 @@ export function createInboxLaunch(options: {
         : host === t3 && result.ok && Object.keys(declinedOf).length > 0
           ? declinedOf
           : undefined;
+      const orcaRecord: InboxLaunchRecord["orca"] = host === orca && appAway ? (appAway === "absent" ? { unavailable: true } : { refused: true, ...(appAway === "missing" ? { missing: true as const } : {}) }) : undefined;
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
@@ -1245,8 +1300,11 @@ export function createInboxLaunch(options: {
         // The start put the message in as the session's first turn: delivered in the same snapshot that moves it,
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
-        store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
-      } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}) });
+        store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
+        // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
+        if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
+      } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}) });
       log(`Inbox launch ${launch.id}: ${result.ok ? `started ${result.ref}` : `did not start (${result.code})`}`);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -1791,7 +1849,7 @@ ${result.text}`);
    * switch (Claude Code's words, `settingsState`) and the scratch root. Off, those rows are hidden, so nothing else is
    * read (no Claude settings, no login shell).
    */
-  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
+  const settingsState = (rexHere?: boolean, rexShared?: boolean, t3Here?: { installed: boolean; open: boolean }, orcaHere?: { installed: boolean; open: boolean | null; old?: true }): { enabled: boolean; full_permissions: boolean } & Record<string, unknown> => ({
     // Windows: launch has no support there (off unless config.json says true), so Settings shows no switch.
     ...(options.platform === "win32" ? { unsupported: true } : {}),
     ...(enabled()
@@ -1817,6 +1875,11 @@ ${result.text}`);
           // Settings → Agents' own read from any window of this Inbox, as Rex is (files only: nothing is run or contacted).
           ...(t3Here ? { t3_here: t3Here.installed, t3_open: t3Here.open } : {}),
           t3_agents: hostList.filter((host) => Object.hasOwn(INBOX_T3_DRIVERS, host.agent)).map((host) => host.agent),
+          // Orca, the same way: `orca_here` its command is on this computer, `orca_open` Orca answers `orca status` now.
+          // `orca_open` only when known: a slow first `orca status`, or no command, says nothing of whether Orca is open.
+          // `orca_old`: its Orca is too old for the commands a reply to its chat needs (the row says to update it).
+          ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
+          orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
         }
       : { enabled: false, full_permissions: false }),
   });
@@ -1982,10 +2045,14 @@ ${result.text}`);
       // now if stale. Asked for any window of this Inbox, this computer's own or the tailnet's: a Send from either
       // starts in Rex here, and the row has to show where the person is for Rex to be chosen at all (a window on
       // this computer opened on its tailnet address too). Never for the device door (a phone's or a linked machine's read).
+      // Orca's command, and whether Orca answers `orca status`: asked first, so it runs beside the reads below, and
+      // waited on at most ORCA_SETTINGS_WAIT_MS (a slower answer reads as the last one), for the same read only.
+      const orcaAsked = !door && !ahead && enabled() ? orca.here() : undefined;
       const rexHere = !door && !ahead && enabled() ? (await options.rex?.appAttachedNow()) === true : undefined;
       // T3 Code's `t3` and its server, read from files: shown where Rex's row is, for the same reason (a Send from either window starts in T3 Code here).
       const t3Here = !door && !ahead && enabled() ? await t3.here() : undefined;
-      return json({ launch: settingsState(rexHere, rexHere === false && options.rex?.shared?.() === true, t3Here) });
+      const orcaHere = await orcaAsked;
+      return json({ launch: settingsState(rexHere, rexHere === false && options.rex?.shared?.() === true, t3Here, orcaHere) });
     }
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await options.readBody(req);
@@ -2024,8 +2091,8 @@ ${result.text}`);
       }
       if ("start_in" in body) {
         // Settings → Agents' "Start new agents in": new starts only; one already started stays where it runs.
-        if (body.start_in !== "inbox" && body.start_in !== "rex" && body.start_in !== "t3") throw new InboxError("validation_error", 'start_in: "inbox", "rex" or "t3".', { field: "start_in" });
-        saveConfig({ inboxLaunch: { startIn: body.start_in === "inbox" ? undefined : body.start_in } as { startIn?: "rex" | "t3" } });
+        if (body.start_in !== "inbox" && body.start_in !== "rex" && body.start_in !== "t3" && body.start_in !== "orca") throw new InboxError("validation_error", 'start_in: "inbox", "rex", "t3" or "orca".', { field: "start_in" });
+        saveConfig({ inboxLaunch: { startIn: body.start_in === "inbox" ? undefined : body.start_in } as { startIn?: "rex" | "t3" | "orca" } });
         if (config().startIn !== body.start_in) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed.");
         return json({ launch: settingsState() });
       }
@@ -2058,14 +2125,15 @@ ${result.text}`);
       case "stop":
         // An agent T3 Code runs: the Inbox can't stop it, and saying "stopped" would be false. Said in words an older
         // linked window (which still offers Stop) shows as it is.
-        if (isAppOwned(launch)) throw new InboxError("launch_in_t3", INBOX_RUN_IN_T3_STOP);
+        // Orca's chat the same (its code is T3's: an app runs it), in Orca's words.
+        if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
         return json({ run: await stopLaunch(root, host) });
       case "open": {
         if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).
         if (inboxLaunchInRex(launch)) throw new InboxError("launch_in_rex", INBOX_RUN_IN_REX_OPEN);
         // In T3 Code its thread is the way in.
-        if (isAppOwned(launch)) throw new InboxError("launch_in_t3", INBOX_RUN_IN_T3_OPEN);
+        if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_OPEN : INBOX_RUN_IN_T3_OPEN);
         const e = await environment();
         // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
         // first: `terminal` may hand a session over, and a refused Open must change nothing.
@@ -2232,7 +2300,7 @@ ${result.text}`);
       if (runOfRoot(root)?.state !== "failed") throw new InboxError("validation_error", "That launch did not fail.");
       // T3 Code runs the thread it made: nothing here starts it again, and the line stays as it reads (an older window
       // still offers Try again; it is told why, and nothing changes).
-      if (isAppOwned(launch) && launch.session_ref) throw new InboxError("launch_in_t3", INBOX_RUN_IN_T3_AGAIN);
+      if (isAppOwned(launch) && launch.session_ref) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_AGAIN : INBOX_RUN_IN_T3_AGAIN);
       // Reading the line just began taking the thread its agent wrote from (`settleWritten`): that is the start.
       if (starting.has(launch.id)) return;
       if (launch.session_ref && root.to && !root.to.session.startsWith("launch:")) respawn(root, host, memo.respawn?.for ?? root.id);
@@ -2418,9 +2486,11 @@ ${result.text}`);
      */
     async prepare(
       target: InboxLaunchTarget,
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean },
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = Object.hasOwn(hosts, target.agent) ? hosts[target.agent]! : null;
+      // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
+      const inOrca = input.inOrca === true && !!host && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume);
       if (!host) throw new InboxError("agent_unavailable", `${target.agent} can't be started here. Nothing was sent.`);
       // A folder (not a project yet): by the folder listing's rules; it becomes a project below. Outside home it is
       // read off this process first: a drive that doesn't answer is said, and nothing more of it is touched.
@@ -2577,10 +2647,13 @@ ${result.text}`);
         // Start new agents in Rex: asked for now, decided at the start (Rex may not be here then), wherever the Send
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.
-        ...(config().startIn === "rex" && host.rexCommand && input.background !== true ? { rex: {} } : {}),
+        ...(config().startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: {} } : {}),
         // Start new agents in T3 Code: the same, for an agent T3 Code runs (Claude Code, Codex, OpenCode, Pi). Never the
         // saved line's Resume: T3 Code takes no session it did not make, so the agent's own host resumes it.
-        ...(config().startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) ? { t3: {} } : {}),
+        ...(config().startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: {} } : {}),
+        // Start new agents in Orca: the same, for an agent Orca runs as a chat for the Inbox (Claude Code). Also a
+        // reply in place of an Orca chat whose chat is gone (`inOrca`): it starts as a new chat in Orca, never outside.
+        ...((config().startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: {} } : {}),
       };
       // Default sent while the lists were being read or could not be read (no menu to pick from): the saved pick stays.
       const picked = !!(target.choice?.model || target.choice?.effort || target.choice?.primary_agent);
@@ -2908,21 +2981,28 @@ ${result.text}`);
       return decorate(row, threadLaunch(row.thread_id) ?? null);
     },
 
+    orcaChat,
+
     /**
      * Every launched session not deleted, as the Agents section reads it (packages/server/inbox-agents-list.ts): its
      * run line's state (null: no line, which is live and idle, or resting with nothing waiting on it). An agent with
      * no host here (a downgrade) is left out, as it has no line. `adopted`: a session the Inbox only resumed (the saved
      * line's Resume), which it did not start.
      */
-    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; adopted: boolean }[] {
+    agents(): { launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
           const session = inboxLaunchedSession(root);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
-          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), adopted: !!launch.adopted_session }];
+          return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: runOfRoot(root)?.state ?? null, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
+    },
+
+    /** The `orca` an Orca start runs, with its env (the Orca wake sends a reply through the same one); null when none. */
+    orcaCall(): Promise<{ command: string; env: Record<string, string> } | null> {
+      return orca.call();
     },
 
     /** "Start new agents in" is Rex: every agent of this computer's in a Rex pane gets its place line, marks and Show. */

@@ -111,7 +111,9 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
 
 export interface T3LaunchOptions {
   /** "Start new agents in" (default "t3"). */
-  startIn?: "t3" | "rex" | "inbox";
+  startIn?: "t3" | "rex" | "inbox" | "orca";
+  /** A folder put first on PATH (the Orca stand-in's, tests/helpers/fake-orca.ts). */
+  pathFirst?: string;
   /** No T3 Code on this computer. */
   t3?: false;
   /** T3 doesn't know the project's folder yet. */
@@ -119,6 +121,10 @@ export interface T3LaunchOptions {
   /** The threads T3 already has in the project, newest first. */
   used?: FakeT3UsedThread[];
   startTimeoutMs?: number;
+  /** How long `orca agent launch` may take (the engine's `orcaStartTimeoutMs`). */
+  orcaStartTimeoutMs?: number;
+  /** The sessions that polled as an Orca chat (the engine's `orcaSessionsOf`: the Orca wake's `sessionsOf` in the Inbox). */
+  orcaSessionsOf?: (chat: string) => readonly string[];
   /** T3's MCP server answers `orchestrator_capabilities` with this (none: T3 lists nothing). */
   capabilities?: unknown;
   /** The token T3 issues (default: one the MCP stand-in takes). */
@@ -164,7 +170,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
           ...(options.authToken ? { authToken: options.authToken } : {}),
           ...(options.origin ? { origin: options.origin } : {}),
         });
-  const path = "/usr/bin:/bin";
+  const path = options.pathFirst ? `${options.pathFirst}:/usr/bin:/bin` : "/usr/bin:/bin";
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "shop", root: shop });
   const bridge = stubBridge(dataDir, store);
@@ -203,6 +209,8 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
       hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background), backgroundHost("pi", "Pi", background)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
+      ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
+      ...(options.orcaSessionsOf ? { orcaSessionsOf: options.orcaSessionsOf } : {}),
       ...(options.rex
         ? {
             rex: {
