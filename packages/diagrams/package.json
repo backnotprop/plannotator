@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/diagrams",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "description": "Measured architecture diagrams with addressable parts for review",
   "license": "MIT",
   "type": "module",
