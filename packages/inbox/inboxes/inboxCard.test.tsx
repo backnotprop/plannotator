@@ -16,7 +16,7 @@ import { Menu } from '@base-ui/react/menu';
 import { INBOX_FIRST_ID, type InboxWithWaits } from '@plannotator/core/inbox-inboxes';
 
 const hasDom = typeof document !== 'undefined';
-const { InboxSwitcher, MoveToInboxList } = (hasDom ? await import('./InboxSwitcher') : {}) as typeof import('./InboxSwitcher');
+const { InboxSwitcher, MoveToInboxItem, MoveToInboxList } = (hasDom ? await import('./InboxSwitcher') : {}) as typeof import('./InboxSwitcher');
 const { learnInboxes, registerInboxListReader, currentInbox } = (hasDom ? await import('./current') : {}) as typeof import('./current');
 
 const OPEN_SOURCE = 'box_01M8PV5Z31XYPWTBAVWNMJYG2W';
@@ -172,6 +172,30 @@ test.skipIf(!hasDom)('Move to Inbox… posts the Inbox picked; the one it is in 
   expect(posted).toHaveLength(0);
   await press(document.querySelector(`[data-move-inbox="${PERSONAL}"]`)!);
   expect(posted[0]).toMatchObject({ path: '/api/inbox/threads/msg_01M8PV5Z2ZVNPE5KW578EEMEAZ/inbox', body: { inbox: PERSONAL } });
+});
+
+test.skipIf(!hasDom)("Move to Inbox… is offered on this computer's threads, not on a linked computer's", async () => {
+  const { rememberMachine } = await import('../inboxUrl');
+  const FAR = 'msg_01M8PV5Z31Q72C0M9245HGGRKZ';
+  rememberMachine([FAR], 'ibx_01M8PV5Z31W8RT1FMC7ZMNGESQ');
+  await render(
+    <Menu.Root open modal={false}>
+      <Menu.Portal>
+        <Menu.Positioner>
+          <Menu.Popup>
+            <span data-here="">
+              <MoveToInboxItem threadId="msg_01M8PV5Z2ZVNPE5KW578EEMEAZ" onOpen={() => {}} />
+            </span>
+            <span data-far="">
+              <MoveToInboxItem threadId={FAR} onOpen={() => {}} />
+            </span>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>,
+  );
+  expect(document.querySelector('[data-here] [data-move-inbox-item]')).not.toBeNull();
+  expect(document.querySelector('[data-far] [data-move-inbox-item]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the keyboard reaches every row and action; Escape closes the card and focus returns to the header', async () => {

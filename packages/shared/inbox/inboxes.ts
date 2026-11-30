@@ -278,6 +278,22 @@ export class InboxInboxes {
     for (const thread of moved) this.threads.delete(thread);
     if (moved.length > 0) this.saveThreads();
     this.saveDefs();
+    // Sessions that started there, and the Inbox last in front when it was this one: placed by the ladder again.
+    const bound = [...this.sessions].filter(([, inbox]) => inbox === id).map(([session]) => session);
+    for (const session of bound) this.sessions.delete(session);
+    const wasShown = this.shown === id;
+    if (wasShown) this.shown = null;
+    if (bound.length === 0 && !wasShown) return;
+    try {
+      this.savePlacement();
+    } catch {
+      // Not kept past a restart: place() still skips a deleted Inbox.
+    }
+  }
+
+  /** An Inbox deleted here or on a linked computer (its tombstone), as opposed to one not known here yet. */
+  isDeleted(id: string): boolean {
+    return this.stored.get(id)?.deleted !== undefined;
   }
 
   /** The person's order (ids not named keep theirs, after). */

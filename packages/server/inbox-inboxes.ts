@@ -63,10 +63,13 @@ export function createInboxInboxes(options: {
     if (root.author.kind !== "agent") return asked ?? lastShown();
     const session = root.author.session?.trim() || null;
     if (!session) return lastShown();
+    // A deleted Inbox is never written again (a session bound to it is placed by the ladder once more). An id not
+    // known here yet (a linked computer's) is kept, as Move to Inbox… keeps it.
+    const alive = (id: string | undefined): id is string => id !== undefined && !state.isDeleted(id);
     const fixed = state.sessionInbox(session);
-    if (fixed !== undefined) return fixed;
+    if (alive(fixed)) return fixed;
     // A conversation that goes on under a new id keeps its ancestor's Inbox.
-    const inherited = (options.continuesOf?.(session) ?? []).map((old) => state.sessionInbox(old)).find((id) => id !== undefined);
+    const inherited = (options.continuesOf?.(session) ?? []).map((old) => state.sessionInbox(old)).find(alive);
     const inbox = inherited ?? lastShown();
     state.bindSession(session, inbox);
     return inbox;
@@ -78,7 +81,8 @@ export function createInboxInboxes(options: {
    * Inbox the person last had in front of them). The live session it goes to, when it has no Inbox yet, takes it too.
    */
   const startIn = <T extends { message: InboxMessage }>(inbox: unknown, start: () => T): T => {
-    asked = isInboxBoxId(inbox) ? inbox : null;
+    // A window still showing an Inbox deleted elsewhere: the ladder, not the tombstone.
+    asked = isInboxBoxId(inbox) && !state.isDeleted(inbox) ? inbox : null;
     try {
       const result = start();
       const session = result.message.to?.session;
@@ -94,6 +98,16 @@ export function createInboxInboxes(options: {
     const ids = known();
     return rows.filter((row) => inboxOfThread(row.thread_id, ids) === current);
   };
+
+  /**
+   * The list model's `projects` for the Inbox shown: every project stays (Settings, Board and Combine read them all), and
+   * its counts are of that Inbox's rows, so the sidebar lists the projects with something in it. A linked machine's
+   * projects only with the first Inbox shown (its rows read as the first's). No Inbox asked: every Inbox's, as before.
+   */
+  const projectsIn = <P, F>(own: readonly InboxListRow[], current: string | null, folders: (rows: readonly InboxListRow[]) => P[], far: () => F[]): { own: P[]; far: F[] } => ({
+    own: folders(current === null ? own : scope(own, current)),
+    far: current === null || current === INBOX_FIRST_ID ? far() : [],
+  });
 
   /** The list model's `inboxes`: what waits in each, from each Inbox's sections as this list builds them. */
   const wire = <R extends Pick<InboxListRow, "thread_id">>(rows: readonly R[], current: string, sectionsOf: (rows: R[]) => InboxListSection[]): InboxesWire => {
@@ -161,5 +175,5 @@ export function createInboxInboxes(options: {
     return json({ inbox: created, inboxes: state.list() }, 201);
   };
 
-  return { route, scope, wire, inboxOfThread, known, place, startIn };
+  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn };
 }

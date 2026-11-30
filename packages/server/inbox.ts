@@ -2333,6 +2333,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Multiple Inboxes (inbox-inboxes.ts): a window's list is one Inbox's rows, stars included; a linked machine's
     // rows read as the first Inbox's. Without `?inbox=` (the phone, a linked machine, an older window): every Inbox's.
     const inboxRows = inboxShown === null ? rows : inboxes.scope(rows, inboxShown);
+    const folders = inboxes.projectsIn(own, inboxShown, projectFolders, () => (merged ? machines.projects() : []));
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;
     const scoped = shownProject ? inboxRows.filter((row) => row.project.id === shownProject) : inboxRows;
     const byId = new Map(inboxRows.map((row) => [row.thread_id, row]));
@@ -2356,7 +2357,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
       notice: portChanged ? "The Inbox moved to a new port: allow notifications again on this page." : null,
-      projects: merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own),
+      // Multiple Inboxes: every project, with the counts of the Inbox shown (inbox-inboxes.ts `projectsIn`).
+      projects: merged ? [...folders.own.map((project) => ({ ...project, machine: machines.selfId })), ...folders.far.filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : folders.own,
       project: projectFilter,
       // `?archived=exclude` (the window): archived threads leave every section,
       // Quiet included, and Settings lists them (GET /api/inbox/threads/archived).
@@ -4667,8 +4669,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
-   * A line as the event stream gives it (windows, a linked machine): a thread's line also says which Inbox the thread is
-   * in (`inbox`, multiple Inboxes), so a window showing another Inbox neither counts it as new nor reads its list again.
+   * A line as a window's event stream gives it (the phone's door and a linked machine get `eventPayload`): a thread's
+   * line also says which Inbox the thread is in (`inbox`, multiple Inboxes). The window does not read it yet: every
+   * thread's line still reads the list again, which keeps the switcher's counts for the other Inboxes live.
    * A message's or a question's line also carries its thread's subject and project name (`thread_subject`,
    * `thread_project`), so a notification for a thread in another Inbox, which is not in that window's list, still
    * names it. The phone relay's frames stay `eventPayload`'s.

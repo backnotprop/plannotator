@@ -67,6 +67,23 @@ export function learnInboxes(model: object): void {
   emit();
 }
 
+/**
+ * The window's list read, kept to the Inbox in view: an answer asked for while another Inbox was shown (a slow read
+ * out across a switch) is not learned, since its `inboxes.current` would switch the window back, and its rows are
+ * the other Inbox's. The read goes again for the Inbox now shown, and its caller gets that list.
+ */
+export function readsInView<T extends object>(read: () => Promise<T>): () => Promise<T> {
+  const inView = (): Promise<T> => {
+    const asked = current;
+    return read().then((model) => {
+      if (current !== asked) return inView();
+      learnInboxes(model);
+      return model;
+    });
+  };
+  return inView;
+}
+
 /** The window's list read (App's), called on a switch. */
 export function registerInboxListReader(read: (() => unknown) | null): void {
   reader = read;

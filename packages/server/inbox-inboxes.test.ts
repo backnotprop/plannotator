@@ -6,7 +6,7 @@
  * over every Inbox; the project menu's batch actions on the Inbox shown only.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
@@ -14,6 +14,7 @@ import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxListSections } from "@plannotator/shared/inbox/list";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_SESSION_INBOXES_FILE, INBOX_THREAD_INBOXES_FILE } from "@plannotator/shared/inbox/inboxes";
 import { archiveProject, markProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { createInboxInboxes } from "./inbox-inboxes";
 import { listScopedRows } from "./inbox-mcp";
@@ -213,6 +214,25 @@ describe("where a new thread starts", () => {
     expect(again.inboxes.inboxOfThread(again.send("ses_fresh", "A new session", "Fresh").id)).toBe(lab.id);
   });
 
+  test("a session whose Inbox was deleted places its next thread by the ladder again; nothing writes the deleted Inbox", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const personal = (await t.call("POST", "/api/inbox/inboxes", { name: "Personal", colour: "blue" })).body.inbox;
+    t.shown(lab.id);
+    t.send("ses_lab", "Starts in Home lab", "Harbor TLS renewal");
+    expect((await t.call("POST", `/api/inbox/inboxes/${lab.id}`, { deleted: true })).status).toBe(200);
+    // The Inbox last in front was the one deleted: a new session starts in the first, until a window shows another.
+    expect(t.inboxes.inboxOfThread(t.send("ses_new", "A new session", "Ledger CSV export").id)).toBe(INBOX_FIRST_ID);
+    t.shown(personal.id);
+    // A continuation of the session bound to the deleted Inbox does not inherit it.
+    t.continues.set("ses_after", ["ses_lab"]);
+    expect(t.inboxes.inboxOfThread(t.send("ses_after", "After the hand-over", "Harbor rollback").id)).toBe(personal.id);
+    // The session itself: placed by the ladder again.
+    expect(t.inboxes.inboxOfThread(t.send("ses_lab", "Its next thread", "Harbor deploy window").id)).toBe(personal.id);
+    const files = [INBOX_THREAD_INBOXES_FILE, INBOX_SESSION_INBOXES_FILE].map((name) => join(t.store.dir, name)).filter((file) => existsSync(file));
+    for (const file of files) expect(readFileSync(file, "utf8")).not.toContain(lab.id);
+  });
+
   test("thread names stay per project: an agent's named follow-up reaches the same thread after it was moved", async () => {
     const t = setup();
     const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
@@ -231,6 +251,36 @@ describe("who reads every Inbox, and who reads the one shown", () => {
     t.shown(INBOX_FIRST_ID);
     expect(listScopedRows(t.store, null, "ses_a").map((row) => row.thread_id)).toEqual([a.id]);
     expect(listScopedRows(t.store, new Set([t.project.id]), null).map((row) => row.thread_id)).toEqual([a.id]);
+  });
+
+  test("the sidebar's projects count the Inbox shown; every project stays listed; a linked machine's only with the first", async () => {
+    const t = setup();
+    const ledger = t.store.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    t.send("ses_a", "Harbor TLS renewal", "Harbor TLS");
+    const moved = t.store.sendMessage({ project_id: ledger.id, author: agent("ses_b"), body: "Ledger CSV export", thread: "Ledger CSV" }).message;
+    await t.call("POST", `/api/inbox/threads/${moved.thread_id}/inbox`, { inbox: lab.id });
+    // As inbox.ts's projectFolders does: every project, counted over the rows it is given.
+    const folders = (rows: readonly InboxListRow[]) => t.store.listProjects().map((project) => ({ name: project.name, listed: rows.filter((row) => row.project.id === project.id).length }));
+    const far = () => [{ name: "fern-api on Laptop" }];
+    const rows = t.store.listRows();
+    const inLab = t.inboxes.projectsIn(rows, lab.id, folders, far);
+    expect(inLab.own).toEqual([
+      { name: "harbor", listed: 0 },
+      { name: "ledger", listed: 1 },
+    ]);
+    expect(inLab.far).toEqual([]);
+    const inFirst = t.inboxes.projectsIn(rows, INBOX_FIRST_ID, folders, far);
+    expect(inFirst.own).toEqual([
+      { name: "harbor", listed: 1 },
+      { name: "ledger", listed: 0 },
+    ]);
+    expect(inFirst.far).toEqual(far());
+    // No Inbox asked (the phone, a linked machine, an older window): every Inbox's, as before.
+    expect(t.inboxes.projectsIn(rows, null, folders, far).own).toEqual([
+      { name: "harbor", listed: 1 },
+      { name: "ledger", listed: 1 },
+    ]);
   });
 
   test("the project menu's Mark all as read and Archive all change only the Inbox shown", async () => {

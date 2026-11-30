@@ -5,13 +5,13 @@
  * empty Inbox); Edit Inboxes… (rename, recolour, delete: its threads go back to the first Inbox, none is deleted).
  * Also here: the empty Inbox's words and the thread ⋯ menu's Move to Inbox….
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Menu } from '@base-ui/react/menu';
 import { focusAfterSwap } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { INBOX_COLOURS, INBOX_FIRST_ID, inboxColourHex, type InboxColour, type InboxDef, type InboxWithWaits } from '@plannotator/core/inbox-inboxes';
 import { post } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { inboxUrl, isContested, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { TaterMark } from '../components/TaterMark';
 import { inboxesSnapshot, subscribeInboxes, switchInbox } from './current';
@@ -221,17 +221,13 @@ export function InboxCardBody({ mode, setMode, onPick }: { mode: InboxCardMode; 
   );
 }
 
-/** The sidebar's header block (the sprite and the current Inbox's name) and its card. */
-export function InboxSwitcher() {
-  const { current, wire } = useInboxes();
+/** The card's popover, opened by its trigger (the sidebar's header block, or the list title's chevron). */
+function InboxCard({ className, label, attrs, children }: { className: string; label: string; attrs: Record<string, string>; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<InboxCardMode>('list');
   const anchor = useRef<HTMLButtonElement>(null);
   const [container, setContainer] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setContainer(anchor.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const list = wire?.list ?? [];
-  const shown = list.find((inbox) => inbox.id === current);
-  const name = shown?.name ?? 'Inbox';
   const pick = (id: string) => {
     setOpen(false);
     setMode('list');
@@ -246,13 +242,8 @@ export function InboxSwitcher() {
       }}
       modal={false}
     >
-      <Popover.Trigger ref={anchor} className="ib-brand ib-ibx-head" data-sidebar-item="logo" aria-label={`Inboxes: ${name}`} data-ibx-head="">
-        <span className="ib-ibx-sprite">
-          <TaterMark />
-          {list.length > 1 && shown && <InboxMark inbox={shown} small />}
-        </span>
-        <b dir="auto">{name}</b>
-        <Icon name="unfold" size={14} className="ib-ibx-chev" />
+      <Popover.Trigger ref={anchor} className={className} aria-label={label} {...attrs}>
+        {children}
       </Popover.Trigger>
       <Popover.Portal container={container ?? undefined}>
         <Popover.Positioner className="ib-ibx-pos" anchor={anchor} side="bottom" align="start" sideOffset={6} collisionPadding={12}>
@@ -262,6 +253,40 @@ export function InboxSwitcher() {
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+const shownName = (current: string, list: readonly InboxWithWaits[]) => list.find((inbox) => inbox.id === current);
+
+/** The sidebar's header block (the sprite and the current Inbox's name) and its card. */
+export function InboxSwitcher() {
+  const { current, wire } = useInboxes();
+  const list = wire?.list ?? [];
+  const shown = shownName(current, list);
+  const name = shown?.name ?? 'Inbox';
+  return (
+    <InboxCard className="ib-brand ib-ibx-head" label={`Inboxes: ${name}`} attrs={{ 'data-sidebar-item': 'logo', 'data-ibx-head': '' }}>
+      <span className="ib-ibx-sprite">
+        <TaterMark />
+        {list.length > 1 && shown && <InboxMark inbox={shown} small />}
+      </span>
+      <b dir="auto">{name}</b>
+      <Icon name="unfold" size={14} className="ib-ibx-chev" />
+    </InboxCard>
+  );
+}
+
+/**
+ * The list title's chevron with the sidebar closed (the owner, 2026-11-30): where the refresh icon was, to the right
+ * of the name; it opens the same card. The name itself still reads the list again.
+ */
+export function InboxChevron() {
+  const { current, wire } = useInboxes();
+  const name = shownName(current, wire?.list ?? [])?.name ?? 'Inbox';
+  return (
+    <InboxCard className="ib-iconbtn ib-ibx-dchev" label={`Inboxes: ${name}`} attrs={{ 'data-ibx-chevron': '' }}>
+      <Icon name="chevD" size={16} />
+    </InboxCard>
   );
 }
 
@@ -278,10 +303,13 @@ export function InboxEmpty() {
   );
 }
 
-/** The thread ⋯ menu's "Move to Inbox…" (only with more than one Inbox); it swaps in the Inboxes, as Add tag does. */
-export function MoveToInboxItem({ onOpen }: { onOpen: () => void }) {
+/**
+ * The thread ⋯ menu's "Move to Inbox…" (only with more than one Inbox); it swaps in the Inboxes, as Add tag does. A
+ * linked computer's thread has none: its Inboxes are that computer's (the move route is this computer's only).
+ */
+export function MoveToInboxItem({ threadId, onOpen }: { threadId: string; onOpen: () => void }) {
   const { wire } = useInboxes();
-  if (!wire || wire.list.length < 2) return null;
+  if (!wire || wire.list.length < 2 || machineOf(threadId) || isContested(threadId)) return null;
   return (
     <Menu.Item className="ib-pmi" label="Move to Inbox…" closeOnClick={false} onClick={onOpen} data-move-inbox-item="">
       <Icon name="moveOut" size={15} />

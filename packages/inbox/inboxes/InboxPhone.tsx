@@ -4,20 +4,62 @@
  * (the product's BottomSheet). No header row is added. On a wider window none of this shows: the sidebar's header
  * block opens the card there (InboxSwitcher.tsx).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { BottomSheet } from '../components/BottomSheet';
 import { Icon } from '../icons';
+import { useSidebar } from '../shell/sidebar';
 import { switchInbox } from './current';
-import { InboxCardBody, InboxMark, useInboxes, type InboxCardMode } from './InboxSwitcher';
+import { InboxCardBody, InboxChevron, InboxMark, useInboxes, type InboxCardMode } from './InboxSwitcher';
 
-/** The list's name on a phone: the current Inbox's (once the list said which); elsewhere `fallback`. */
+/**
+ * The list title is the Inbox's also on a wider window with the sidebar closed (its header block, the switcher, is
+ * out of sight). Said by the title's mark, which is inside the sidebar's provider; read by the list's title.
+ */
+let deskClosed = false;
+const deskListeners = new Set<() => void>();
+const setDeskClosed = (next: boolean) => {
+  if (next === deskClosed) return;
+  deskClosed = next;
+  for (const listener of deskListeners) listener();
+};
+const subscribeDesk = (listener: () => void) => {
+  deskListeners.add(listener);
+  return () => void deskListeners.delete(listener);
+};
+const deskSnapshot = () => deskClosed;
+
+/** The list's name on a phone, or with the sidebar closed: the current Inbox's (once the list said which); else `fallback`. */
 export function useInboxListTitle(fallback: string): string {
   const phone = useIsMobile();
+  const closed = useSyncExternalStore(subscribeDesk, deskSnapshot, deskSnapshot);
   const { current, wire } = useInboxes();
-  if (!phone || !wire) return fallback;
+  if (!(phone || closed) || !wire) return fallback;
   return wire.list.find((inbox) => inbox.id === current)?.name ?? fallback;
+}
+
+/** With the sidebar closed on a wider window: the chevron after the title's button (never inside it: a button in a button). */
+function DeskTitle() {
+  const here = useRef<HTMLSpanElement>(null);
+  const [heading, setHeading] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setHeading(here.current?.closest<HTMLElement>('h1') ?? null), []);
+  useEffect(() => {
+    setDeskClosed(true);
+    return () => setDeskClosed(false);
+  }, []);
+  return (
+    <span ref={here} className="ib-ibx-dtitle" data-ibx-desk-title="">
+      {heading &&
+        createPortal(
+          // Drawn after the title's button, but React passes its clicks up through that button (a refresh): they stop here.
+          <span className="ib-ibx-dwrap" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+            <InboxChevron />
+          </span>,
+          heading,
+        )}
+    </span>
+  );
 }
 
 /**
@@ -25,12 +67,19 @@ export function useInboxListTitle(fallback: string): string {
  * title opens the sheet instead of reading the list again (the title's other job; the list still reads itself).
  */
 export function InboxPhoneTitle() {
+  const sidebar = useSidebar();
   const phone = useIsMobile();
+  if (!phone && !sidebar.isMobile && !sidebar.open) return <DeskTitle />;
+  return <PhoneTitle phone={phone} />;
+}
+
+function PhoneTitle({ phone }: { phone: boolean }) {
   const { current, wire } = useInboxes();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<InboxCardMode>('list');
   const here = useRef<HTMLSpanElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const known = wire !== null;
   useEffect(() => {
     if (!phone) return;
     const button = here.current?.closest<HTMLElement>('.ib-lhead-title');
@@ -47,7 +96,8 @@ export function InboxPhoneTitle() {
       button.removeEventListener('click', tap, true);
       button.removeAttribute('aria-haspopup');
     };
-  }, [phone]);
+    // Again once the Inboxes are known: before that the title draws nothing here, so there is no button to find.
+  }, [phone, known]);
   if (!phone || !wire) return null;
   const shown = wire.list.find((inbox) => inbox.id === current);
   const close = () => {

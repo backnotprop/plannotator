@@ -50,8 +50,14 @@
 .pn-inbox .ib-lhead-mark:empty { display: none; }
 .pn-inbox .ib-lhead-mark:has(> .ib-ibx-ptitle) { display: contents; }
 .pn-inbox .ib-ibx-ptitle { display: contents; }
-.pn-inbox .ib-ibx-ptitle .ib-ibx-mark { order: 0; margin-right: 8px; width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+.pn-inbox .ib-ibx-ptitle .ib-ibx-mark { order: 0; margin-right: 6px; width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
 .pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) > .ib-lhead-tt { order: 1; }
-.pn-inbox .ib-ibx-pchev { order: 2; flex: none; margin-left: 6px; color: var(--muted-foreground); }
+.pn-inbox .ib-ibx-pchev { order: 2; flex: none; margin-left: 2px; color: var(--muted-foreground); }
 .pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) .ib-lhead-ic { display: none; }
+/* Sidebar closed on a wider window: the name stays the refresh button; a chevron after it, in the ↻'s place, opens the card. */
+.pn-inbox .ib-lhead-mark:has(> .ib-ibx-dtitle) { display: none; }
+.pn-inbox .ib-lhead-h:has(> .ib-ibx-dwrap) .ib-lhead-ic { display: none; }
+.pn-inbox .ib-ibx-dwrap { display: contents; }
+.pn-inbox .ib-lhead-h .ib-ibx-dchev { display: inline-flex; align-items: center; justify-content: center; flex: none; align-self: center; width: 24px; height: 24px; min-width: 0; margin-left: 4px; padding: 0; color: var(--muted-foreground); border-radius: 6px; }
+.pn-inbox .ib-lhead-h .ib-ibx-dchev[data-popup-open] { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 .pn-inbox .ib-ibx-sheetbody { width: auto; max-width: none; border: 0; box-shadow: none; background: transparent; max-height: none; padding: 0 8px 8px; }

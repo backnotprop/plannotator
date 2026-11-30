@@ -21,7 +21,7 @@ import { applyInboxListDelta, type InboxListDelta, type InboxListDeltaModel } fr
 
 /** What a list read answers: the whole model, or (`delta`) the model without its rows and what changed. */
 // Multiple Inboxes: the list read asks for this window's Inbox and learns every Inbox from the answer.
-export { currentInbox, inboxListQuery, learnInboxes } from './inboxes/current';
+export { currentInbox, inboxListQuery, readsInView } from './inboxes/current';
 
 export type ListReadAnswer<M> = M | (Omit<M, keyof InboxListDeltaModel> & { delta: InboxListDelta });
 

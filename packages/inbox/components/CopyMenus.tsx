@@ -691,7 +691,7 @@ export function ThreadMore(
                     Rename thread…
                   </Menu.Item>
                 )}
-                <MoveToInboxItem onOpen={() => setMoveView(true)} />
+                <MoveToInboxItem threadId={thread.thread_id} onOpen={() => setMoveView(true)} />
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
                   <Icon name="stack" size={15} />
                   Copy thread
