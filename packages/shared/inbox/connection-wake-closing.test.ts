@@ -86,7 +86,8 @@ test("the details line says what is open, in the singular and the plural, with d
   expect(details(0, 0)).toContain(", nothing open]");
   expect(details(2, 0)).toContain(", 2 questions open, don't re-ask them; if the reply answers one, use answered_in_reply. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes]");
   expect(details(0, 2)).toContain(", 2 action items open]");
-  expect(details(1, 2)).toContain(", 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes, 2 action items open]");
+  // Both open: the action count comes first, so it does not read as what closing the card leaves.
+  expect(details(1, 2)).toBe("[Thread msg_01THREAD: 14 messages, 2 action items open, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes]");
   expect(details(0, 2)).not.toContain("re-ask");
   expect(wake({ context: context({ messages: 1 }) })).toContain(": 1 message, ");
 });
@@ -100,6 +101,8 @@ test("a Re-ask asks for the questions again, so its details line does not say do
   expect(text.split("\n")[1]).toBe(INBOX_REASK_INSTRUCTION);
   expect(text.split("\n")[2]).toContain(", 2 questions open]");
   expect(text).not.toContain("don't re-ask");
+  // With an action item open too, a Re-ask keeps the questions first.
+  expect(wake({ reask: true, context: context({ open_questions: 2, open_actions: 1 }) }).split("\n")[2]).toBe("[Thread msg_01THREAD: 14 messages, 2 questions open, 1 action item open]");
 });
 
 test("the details line sits under every kind of wake's own lines, and each keeps its second line", () => {

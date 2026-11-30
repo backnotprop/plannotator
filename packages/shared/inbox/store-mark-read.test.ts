@@ -246,7 +246,7 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     });
     const body = result.reply.body;
     expect(body.split("\n")[0]).toBe("Answered 1 question.");
-    expect(body).toContain("You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.");
+    expect(body.split("\n")).toContain("You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.");
     expect(body).not.toContain("treat them as skipped");
     expect(result.questions.map((q) => q.state)).toEqual(["sent", "open", "open"]);
   });

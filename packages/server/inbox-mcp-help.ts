@@ -16,11 +16,11 @@ import { guarded, TEXT_COMPLETE_META, type ToolResult } from "./inbox-mcp-result
 
 export const INBOX_HELP_TOOL = "inbox_help";
 
-/** The tool's description (DRAFT words, awaiting the owner's OK). */
+/** The tool's description (words approved by the owner, 2026-11-29). */
 export const INBOX_HELP_TOOL_DESCRIPTION =
   "The Plannotator Inbox guide for agents: the text `plannotator inbox --help` prints. Every tool and field, question syntax, threads, where replies go, and how to replace or withdraw your open questions. It is long: read it once, when this tool list or a result leaves you unsure.";
 
-/** `topic`'s description (DRAFT words, awaiting the owner's OK). */
+/** `topic`'s description (words approved by the owner, 2026-11-29). */
 export const INBOX_HELP_TOPIC_DESCRIPTION = "One topic alone, as `plannotator inbox --help <topic>` prints it.";
 
 export interface InboxHelpMcpContext {

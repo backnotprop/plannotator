@@ -985,7 +985,7 @@ export function inboxStillOpenLine(questions: readonly InboxQuestionRecord[]): s
 }
 
 /**
- * The still-open line's last sentence (DRAFT words, awaiting the owner's OK): "Don't re-ask" means the same question
+ * The still-open line's last sentence (words approved by the owner, 2026-11-29):"Don't re-ask" means the same question
  * again, not a changed one. An agent that read only "Don't re-ask them" sent its revised designs with no question and
  * left the old picture cards open above them, pointing at the old pictures. A changed question replaces the old one.
  */

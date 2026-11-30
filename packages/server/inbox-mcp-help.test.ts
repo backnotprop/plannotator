@@ -7,7 +7,7 @@
  * server is built in process and called through its own handler.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -86,6 +86,14 @@ test("listed for an agent on this computer; not through the cloud agents' door o
   expect(await names({ help: help() })).toContain("inbox_help");
   expect(await names({ help: help(), cloudAgent: { homeRoot: "/agents" } } as Partial<InboxMcpContext>)).not.toContain("inbox_help");
   expect(await names({})).not.toContain("inbox_help");
+});
+
+test("`plannotator inbox` hands its Inbox the guide, and the Inbox hands it to the MCP server", () => {
+  // Dropped, the tool would vanish while the server instructions still point agents to it. Checked in the source:
+  // the one real caller runs a whole Inbox, which this file never does.
+  const command = readFileSync(join(import.meta.dir, "../../apps/hook/server/inbox-command.ts"), "utf8");
+  expect(command).toMatch(/\n\s+inboxHelp: \{ text: \(topic\) => inboxHelpText\(selfCommand\(\), topic, \{ quiet: true \}\), topics: INBOX_HELP_TOPIC_NAMES \},\n/);
+  expect(readFileSync(join(import.meta.dir, "inbox.ts"), "utf8")).toMatch(/\n\s+help: options\.inboxHelp,\n/);
 });
 
 test("the plannotator_inbox agent tool does not carry it: not an action, and its description does not grow", async () => {

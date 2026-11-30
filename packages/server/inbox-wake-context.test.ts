@@ -196,7 +196,7 @@ describe("the details line", () => {
     const asked = await asking.send(`${QUESTION}\n\n${ACTION}`);
     await asking.reply(asked.message_id, "Not yet.");
     const [open] = await asking.poll();
-    const line = `[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes, 1 action item open. Your last message was just now]`;
+    const line = `[Thread ${asked.thread_id}: 2 messages, 1 action item open, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`;
     expect(codexQueueMessage(open!).split("\n")[2]).toBe(line);
     expect(inboxWakeText(open!).split("\n")[2]).toBe(line);
   });
