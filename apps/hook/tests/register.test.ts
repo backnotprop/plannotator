@@ -1728,43 +1728,67 @@ describe('EXPERIMENT: the companion plugin beside the mod', () => {
 
 // EXPERIMENT diagnostics: can one plugin reach another's live state? (1) a value one inline plugin puts on
 // globalThis, read by another; (2) a noun one adds to `$` in engine.create, called by another. Reported, then held.
+// Round 2: split, since 2.1.325 refused the first reader for reading `$.plannotatorProbe` as a value.
 describe('EXPERIMENT: cross-plugin bridges', () => {
-  const SETTER = {
-    name: 'bridge-setter',
+  const G_SETTER = {
+    name: 'global-setter',
     register(on: any) {
       ;(globalThis as any)[Symbol.for('plannotator.experiment.setter')] = { v: 1, ping: () => 'pong' }
-      on('engine.create', async ($: any, e: any, next: any) => {
-        const built = await next(e)
-        return { ...built, plannotatorProbe: { ping: async () => 'noun pong' } }
-      })
+      on('session.start', async ($: any, e: any, next: any) => next(e))
     },
   }
-  const READER = {
-    name: 'bridge-reader',
+  const G_READER = {
+    name: 'global-reader',
     register(on: any) {
       on('session.start', async ($: any, e: any, next: any) => {
         const result = await next(e)
         const shared = (globalThis as any)[Symbol.for('plannotator.experiment.setter')]
         const mod = (globalThis as any)[Symbol.for('plannotator.mod.runBridge')]
+        await $.ui.log(`global-reader: from another plugin: ${shared ? shared.ping() : 'absent'}; mod bridge: ${typeof mod}`)
+        return result
+      })
+    },
+  }
+  const N_SETTER = {
+    name: 'noun-setter',
+    register(on: any) {
+      on('engine.create', async ($: any, e: any, next: any) => {
+        const built = await next(e)
+        return { ...built, plannotatorProbe: { ping: async (input: any) => `noun pong ${String(input?.word)}` } }
+      })
+    },
+  }
+  const N_READER = {
+    name: 'noun-reader',
+    register(on: any) {
+      on('session.start', async ($: any, e: any, next: any) => {
+        const result = await next(e)
         let noun = 'absent'
         try {
-          noun = typeof $.plannotatorProbe?.ping === 'function' ? String(await $.plannotatorProbe.ping()) : 'absent'
+          noun = String(await $.plannotatorProbe.ping({ word: 'back' }))
         } catch (error) {
-          noun = `threw: ${String(error).slice(0, 120)}`
+          noun = `threw: ${String(error).slice(0, 160)}`
         }
-        await $.ui.log(`bridge-reader: globalThis from another plugin: ${shared ? shared.ping() : 'absent'}; mod bridge: ${typeof mod}; engine.create noun: ${noun}`)
+        await $.ui.log(`noun-reader: ${noun}`)
         return result
       })
     },
   }
 
-  test('a value on globalThis and an engine.create noun, from one plugin to another', { plugins: [SETTER, READER] }, async ($: any, on: any) => {
+  test('a value on globalThis, from one plugin to another', { plugins: [G_SETTER, G_READER] }, async ($: any, on: any) => {
     const w = world(on)
     await $.session.start(SESSION)
-    const seen = w.logs.filter((line) => line.startsWith('bridge-reader: ')).join(' | ')
+    const seen = w.logs.filter((line) => line.startsWith('global-reader: ')).join(' | ')
     expect(`${CLAUDE_CODE_VERSION}: ${seen}; test realm sees setter: ${!!(globalThis as any)[Symbol.for('plannotator.experiment.setter')]}`).toBe(
-      `${CLAUDE_CODE_VERSION}: bridge-reader: globalThis from another plugin: pong; mod bridge: object; engine.create noun: noun pong; test realm sees setter: true`,
+      `${CLAUDE_CODE_VERSION}: global-reader: from another plugin: pong; mod bridge: object; test realm sees setter: true`,
     )
+  })
+
+  test('an engine.create noun, from one plugin to another', { plugins: [N_SETTER, N_READER] }, async ($: any, on: any) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    const seen = w.logs.filter((line) => line.startsWith('noun-reader: ')).join(' | ')
+    expect(`${CLAUDE_CODE_VERSION}: ${seen}`).toBe(`${CLAUDE_CODE_VERSION}: noun-reader: noun pong back`)
   })
 })
 

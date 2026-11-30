@@ -17,13 +17,26 @@
  */
 export function register(on: any) {
   on('tool.run', { tool: ['Bash', /^mcp__.+__plannotator$/] }, async ($: any, e: any, next: any) => {
+    const sessionId = String(await $.session.id())
+    // EXPERIMENT round 2: first the noun the main module adds in engine.create.
+    let viaNoun: any
+    try {
+      viaNoun = await $.plannotatorRun.open({ e, sessionId })
+    } catch (error) {
+      await $.ui.log(`plannotator-run: noun threw: ${String(error).slice(0, 200)}`)
+    }
+    if (viaNoun && typeof viaNoun === 'object') {
+      await $.ui.log('plannotator-run: noun answered')
+      return viaNoun
+    }
+    await $.ui.log(`plannotator-run: noun gave ${viaNoun === null ? 'null' : typeof viaNoun}`)
     const bridge = (globalThis as any)[Symbol.for('plannotator.mod.runBridge')]
     if (!bridge || bridge.v !== 1 || typeof bridge.open !== 'function') {
       // EXPERIMENT diagnostics.
       await $.ui.log(`plannotator-run: no bridge (${typeof bridge})`)
       return next(e)
     }
-    const answer = await bridge.open(e, String(await $.session.id()))
+    const answer = await bridge.open(e, sessionId)
     await $.ui.log(`plannotator-run: bridge ${answer === undefined ? 'passed' : 'answered'}`)
     return answer === undefined ? next(e) : answer
   })

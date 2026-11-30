@@ -1303,8 +1303,23 @@ function installRunBridge(): void {
   ;(globalThis as Record<symbol, unknown>)[RUN_BRIDGE_KEY] = { v: 1, open: openForCompanion }
 }
 
+/**
+ * EXPERIMENT round 2: the bridge as a noun of `$`, `$.plannotatorRun.open({ e, sessionId })`.
+ * Round 1 showed (2.1.330) that the companion's module does not see this
+ * module's `globalThis`; a noun added in engine.create is called through the
+ * engine, so it may cross plugins where a global does not.
+ */
+async function openFromNoun(input: any): Promise<object | undefined> {
+  if (!input || typeof input !== 'object' || !input.e || typeof input.e !== 'object') return undefined
+  return openForCompanion(input.e, String(input.sessionId))
+}
+
 export function register(on: On) {
   installRunBridge()
+  on('engine.create', async ($: Engine, e: any, next: Next) => {
+    const built = await next(e)
+    return { ...built, plannotatorRun: { open: openFromNoun } }
+  })
   on('session.start', async ($: Engine, e: any, next: Next) => {
     const result = await next(e)
     if (allowed) return result
