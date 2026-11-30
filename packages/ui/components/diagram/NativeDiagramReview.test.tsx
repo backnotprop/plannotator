@@ -7,6 +7,8 @@ import { NativeDiagramReview, type NativeDiagramReviewProps, type NativeDiagramA
 import { NativeDiagramBlock } from './NativeDiagramBlock';
 import { PIN_SIZE, partFace, partKey, placeCommentPins } from './nativeDiagramDrawing';
 import { harbor } from '../../test-setup/harborDiagram';
+import { FRAME_FIT, frameHeight } from './nativeDiagramFrame';
+import { fitWidthInHost } from './useDiagramViewport';
 import { getRefCardTransport, setRefCardTransport } from '../../utils/refCard';
 
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8, end: 12 } as const;
@@ -78,6 +80,65 @@ test('the pins of two neighbouring parts, and of one part twice, never overlap',
   for (const scale of [.24, .5, 1]) {
     const pins = placeCommentPins(comments, parts, { x: 12, y: 12, scale });
     for (const [i, a] of pins.entries()) for (const b of pins.slice(i + 1)) expect(overlapArea(pinBox(a), pinBox(b))).toBe(0);
+  }
+});
+
+// The harbor drawing's frame and first view in a message (686 px), beside an open file (372 px) and on a phone (358 px).
+const FRAMES = [686, 372, 358] as const;
+function firstView(width: number, drawing: { width: number; height: number }) {
+  const height = frameHeight(width, drawing);
+  return { frame: { width, height }, view: fitWidthInHost({ width, height }, drawing, FRAME_FIT) };
+}
+function insideFrame(pin: { x: number; y: number }, frame: { width: number; height: number }) {
+  const box = pinBox(pin);
+  return box.left >= 0 && box.top >= 0 && box.left + box.width <= frame.width && box.top + box.height <= frame.height;
+}
+
+test('every pin on the rightmost part is wholly inside the frame at every width and zoom, off its words, apart', async () => {
+  const drawing = await renderDiagram(harbor);
+  const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
+  const fleet = drawing.parts.find(p => p.id === 'fleet')!;
+  const on = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: 'Note', anchor: { kind: fleet.kind, id: fleet.id, title: fleet.title, x: .5, y: .5 } }));
+  for (const width of FRAMES) {
+    const { frame, view } = firstView(width, drawing);
+    // The first view, then zoomed in about the part's top-right corner, as a person zooms toward it.
+    const corner = { x: view.x + (fleet.x + fleet.w) * view.scale, y: view.y + fleet.y * view.scale };
+    for (const zoom of [1, 1.25, 2, 4]) {
+      const at = { scale: view.scale * zoom, x: corner.x - (corner.x - view.x) * zoom, y: corner.y - (corner.y - view.y) * zoom };
+      for (const n of [2, 3]) {
+        const pins = placeCommentPins(on(n), parts, at, frame);
+        expect(pins).toHaveLength(n);
+        for (const pin of pins) {
+          expect(insideFrame(pin, frame)).toBe(true);
+          expect(overlapArea(pinBox(pin), wordsOf(fleet, at))).toBe(0);
+          const face = partFace(fleet, at);
+          expect(overlapArea(pinBox(pin), { left: face.left - PIN_SIZE, top: face.top - PIN_SIZE, width: face.width + PIN_SIZE * 2, height: face.height + PIN_SIZE * 2 })).toBeGreaterThan(0);
+        }
+        for (const [i, a] of pins.entries()) for (const b of pins.slice(i + 1)) expect(overlapArea(pinBox(a), pinBox(b))).toBe(0);
+      }
+    }
+  }
+});
+
+test('a pin on a part at the frame’s top edge stays inside the frame, beside the part, off its words', async () => {
+  const drawing = await renderDiagram(harbor);
+  const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
+  for (const width of FRAMES) {
+    const { frame, view } = firstView(width, drawing);
+    for (const id of ['canary', 'gate', 'fleet']) {
+      const part = drawing.parts.find(p => p.id === id)!;
+      // Panned up until the part's top is at the frame's top edge, then 2 px past it.
+      for (const top of [0, -2]) {
+        const at = { ...view, y: top - part.y * view.scale };
+        const comments = [1, 2].map(i => ({ id: `${id}${i}`, text: 'Note', anchor: { kind: part.kind, id: part.id, title: part.title, x: .5, y: .5 } }));
+        const pins = placeCommentPins(comments, parts, at, frame);
+        for (const pin of pins) {
+          expect(insideFrame(pin, frame)).toBe(true);
+          expect(overlapArea(pinBox(pin), wordsOf(part, at))).toBe(0);
+        }
+        expect(overlapArea(pinBox(pins[0]), pinBox(pins[1]))).toBe(0);
+      }
+    }
   }
 });
 
@@ -436,11 +497,9 @@ describe.if(hasDom)('native diagram review', () => {
     expect(host.querySelector('[data-native-focus]')).toBeNull();
   });
 
-  test('a file opened beside a thread in a short window ends above the window’s edge, so its zoom strip and Ask AI show', async () => {
-    const tall: DiagramSpec = { title: 'Berth checks', columns: [['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, title: `Check ${id}`, tiles: ['Look', 'Log'] }))] };
-    // The pane below the window's header; the frame starts under the file's own header rows, 628 px wide.
-    const PANE_TOP = 54, FRAME_TOP = 208, WIDTH = 628;
-    // Geometry happy-dom does not lay out, on HTMLElement only for this test (each own property restored after).
+  // Geometry happy-dom does not lay out, on HTMLElement (and the window's height) only for one test: each own
+  // property is restored after.
+  function geometry() {
     const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
     const restore: (() => void)[] = [];
     function stub(name: string, make: (base: (self: HTMLElement) => unknown) => PropertyDescriptor) {
@@ -449,7 +508,101 @@ describe.if(hasDom)('native diagram review', () => {
       Object.defineProperty(proto, name, { configurable: true, ...make(inherited) });
       restore.push(() => own ? Object.defineProperty(proto, name, own) : delete proto[name]);
     }
+    function windowHeight(get: () => number) {
+      const own = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+      Object.defineProperty(window, 'innerHeight', { configurable: true, get });
+      restore.push(() => own ? Object.defineProperty(window, 'innerHeight', own) : delete (window as unknown as Record<string, unknown>).innerHeight);
+    }
+    return { stub, windowHeight, restore: () => { for (const undo of restore.reverse()) undo(); } };
+  }
+  const tall: DiagramSpec = { title: 'Berth checks', columns: [['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, title: `Check ${id}`, tiles: ['Look', 'Log'] }))] };
+  async function until(check: () => boolean) {
+    for (let i = 0; i < 50 && !check(); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    expect(check()).toBe(true);
+  }
+  function drawnView() {
+    const m = host.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform.match(/translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/)!;
+    return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+  }
+
+  test('in a frame that hugs the drawing, two and three pins on the rightmost part are drawn wholly inside it', async () => {
+    const drawing = await renderDiagram(harbor);
+    const fleet = drawing.parts.find(p => p.id === 'fleet')!;
+    let width = 0;
+    const height = () => frameHeight(width, drawing);
+    const { stub, restore } = geometry();
+    // The frame and its canvas as a browser lays them out at each width.
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? width : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? height() : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, width, height: height() }) : (base(this) as () => DOMRect).call(this);
+    } }));
+    try {
+      for (const w of FRAMES) {
+        for (const n of [2, 3]) {
+          width = w;
+          const comments = Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: `Note ${i}`, anchor: { kind: fleet.kind, id: fleet.id, title: fleet.title, x: .5, y: .5 } }));
+          await render(<NativeDiagramReview key={`${w}-${n}`} source={JSON.stringify(harbor)} inline frame="inline" comments={comments} />);
+          await until(() => host.querySelectorAll('[data-native-pin]').length === n);
+          const view = drawnView();
+          // The drawing opens fitted to the frame's width.
+          expect(view.x).toBeCloseTo(FRAME_FIT.pad, 3);
+          const frame = { width: w, height: height() };
+          const pins = [...host.querySelectorAll<HTMLElement>('[data-native-pin]')].map(b => ({ x: parseFloat(b.style.left), y: parseFloat(b.style.top) }));
+          for (const pin of pins) {
+            expect(insideFrame(pin, frame)).toBe(true);
+            expect(overlapArea(pinBox(pin), wordsOf(fleet, view))).toBe(0);
+          }
+          for (const [i, a] of pins.entries()) for (const b of pins.slice(i + 1)) expect(overlapArea(pinBox(a), pinBox(b))).toBe(0);
+        }
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  test('in a frame that hugs the drawing, Fit and 0 show the whole of a drawing taller than the frame', async () => {
+    const drawing = await renderDiagram(tall);
+    // A message at 1440 px: 686 px wide, and the frame stops at its 512 px maximum (CSS, not laid out here).
+    const W = 686, H = 512;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? H : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, width: W, height: H }) : (base(this) as () => DOMRect).call(this);
+    } }));
+    const bottom = (v: { y: number; scale: number }) => v.y + drawing.height * v.scale;
+    const whole = (v: { x: number; y: number; scale: number }) =>
+      v.x >= FRAME_FIT.pad - .01 && v.y >= FRAME_FIT.pad - .01 && bottom(v) <= H - FRAME_FIT.bottom + .5 && v.x + drawing.width * v.scale <= W - FRAME_FIT.pad + .01;
+    try {
+      await show({ source: JSON.stringify(tall), inline: true, frame: 'inline' });
+      await until(() => host.querySelector('[data-native-focus]') !== null);
+      // The first view fits the width; the drawing runs on below the frame.
+      expect(drawnView().scale).toBeCloseTo(Math.min(1, (W - FRAME_FIT.pad * 2) / drawing.width), 5);
+      expect(bottom(drawnView())).toBeGreaterThan(H);
+      await click('Fit diagram');
+      const fitted = drawnView();
+      expect(whole(fitted)).toBe(true);
+      // Zoomed and panned, then 0: the whole drawing again, and it stays whole when the frame is laid out again.
+      await click('Zoom in');
+      const canvas = host.querySelector<HTMLElement>('[data-diagram-canvas]')!;
+      await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+      expect(whole(drawnView())).toBe(false);
+      await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); });
+      expect(drawnView()).toEqual(fitted);
+    } finally {
+      restore();
+    }
+  });
+
+  test('a file opened beside a thread in a short window ends above the window’s edge, so its zoom strip and Ask AI show', async () => {
+    // The pane below the window's header; the frame starts under the file's own header rows, 628 px wide.
+    const PANE_TOP = 54, FRAME_TOP = 208, WIDTH = 628;
+    // What the page keeps under the frame: the block's bottom margin and the pane's padding.
+    const MARGIN = 20, PADDING = 8;
+    const { stub, windowHeight: innerHeight, restore } = geometry();
     let windowHeight = 700;
+    innerHeight(() => windowHeight);
     const box = (top: number, w: number, h: number) => DOMRect.fromRect({ x: 0, y: top, width: w, height: h });
     stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
       if (this.hasAttribute('data-test-pane')) return box(PANE_TOP, 700, windowHeight - PANE_TOP);
@@ -462,20 +615,56 @@ describe.if(hasDom)('native diagram review', () => {
       for (const drawing of [harbor, tall]) {
         for (const h of [900, 700]) {
           windowHeight = h;
-          await render(<div data-test-pane="" style={{ overflowY: 'auto' }}>
-            <NativeDiagramBlock key={`${drawing.title}${h}`} block={{ id: 'file', type: 'code', content: JSON.stringify(drawing), order: 0, startLine: 1, diagramSourceLineOffset: 0 }} annotations={[]} />
+          await render(<div data-test-pane="" style={{ overflowY: 'auto', paddingBottom: PADDING }}>
+            <div style={{ marginBottom: MARGIN }}>
+              <NativeDiagramBlock key={`${drawing.title}${h}`} block={{ id: 'file', type: 'code', content: JSON.stringify(drawing), order: 0, startLine: 1, diagramSourceLineOffset: 0 }} annotations={[]} />
+            </div>
           </div>);
           const frame = () => host.querySelector<HTMLElement>('.ndr')!;
-          for (let i = 0; i < 50 && !frame().style.height; i++) await act(() => new Promise(r => setTimeout(r, 10)));
+          await until(() => !!frame().style.height);
           const frameHeight = parseFloat(frame().style.height);
           // The strip and Ask AI stand 16 px above the frame's bottom: the whole frame is on screen.
           expect(FRAME_TOP + frameHeight).toBeLessThanOrEqual(h - 16);
           expect(frameHeight).toBeGreaterThanOrEqual(192);
-          if (drawing === tall) expect(FRAME_TOP + frameHeight).toBe(h - 16);
+          // With the margin and padding under it, the pane's content ends at its bottom: nothing to scroll.
+          expect(FRAME_TOP + frameHeight + MARGIN + PADDING).toBeLessThanOrEqual(h);
+          if (drawing === tall) expect(FRAME_TOP + frameHeight + MARGIN + PADDING).toBe(h);
         }
       }
     } finally {
-      for (const undo of restore.reverse()) undo();
+      restore();
+    }
+  });
+
+  test('in a scroll area that grows with what it holds, the frame stops at the window’s bottom however often it is measured', async () => {
+    const PANE_TOP = 54, FRAME_TOP = 208, WIDTH = 628, WINDOW = 700, AFTER = 40;
+    const { stub, windowHeight, restore } = geometry();
+    windowHeight(() => WINDOW);
+    const box = (top: number, w: number, h: number) => DOMRect.fromRect({ x: 0, y: top, width: w, height: h });
+    const frameNow = () => parseFloat(host.querySelector<HTMLElement>('.ndr')?.style.height ?? '') || 0;
+    // No height of its own: the pane is as tall as the frame and what comes after it.
+    const paneHeight = () => FRAME_TOP - PANE_TOP + frameNow() + AFTER;
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      if (this.hasAttribute('data-test-pane')) return box(PANE_TOP, 700, paneHeight());
+      if (this.classList.contains('ndr')) return box(FRAME_TOP, WIDTH, frameNow());
+      return (base(this) as () => DOMRect).call(this);
+    } }));
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.classList.contains('ndr') ? WIDTH : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.hasAttribute('data-test-pane') ? paneHeight() : base(this); } }));
+    try {
+      await render(<div data-test-pane="" style={{ overflowY: 'auto' }}>
+        <NativeDiagramBlock block={{ id: 'file', type: 'code', content: JSON.stringify(tall), order: 0, startLine: 1, diagramSourceLineOffset: 0 }} annotations={[]} />
+      </div>);
+      await until(() => frameNow() > 0);
+      const heights: number[] = [];
+      for (let i = 0; i < 30; i++) {
+        await act(async () => { window.dispatchEvent(new Event('resize')); });
+        heights.push(frameNow());
+      }
+      expect(Math.max(...heights)).toBeLessThanOrEqual(WINDOW - FRAME_TOP - 16);
+      expect(heights.at(-1)).toBe(heights.at(-2));
+    } finally {
+      restore();
     }
   });
 });

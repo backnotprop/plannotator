@@ -9,7 +9,7 @@ import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { AskDrawer, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type SubmitResult } from './NativeDiagramCard';
 import {
   anchorOnPart, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
-  type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference,
+  type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference, type PinFrame,
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
 import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
@@ -239,6 +239,18 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const pin = container.current?.querySelector<HTMLButtonElement>(`[data-native-pin="${index}"]`);
     if (pin) { pin.focus({ preventScroll: true }); focusSaved.current = null; }
   }, [comments, card, asking]);
+  // The frame's size, so every pin is drawn wholly inside it.
+  const [frameSize, setFrameSize] = useState<PinFrame | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const measure = () => setFrameSize(prev => prev?.width === element.clientWidth && prev.height === element.clientHeight ? prev :
+      element.clientWidth > 0 && element.clientHeight > 0 ? { width: element.clientWidth, height: element.clientHeight } : undefined);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => observer?.disconnect();
+  }, []);
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stopTimers = useCallback(() => { clearTimeout(openTimer.current); clearTimeout(closeTimer.current); }, []);
@@ -351,7 +363,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   function renderOverlay(handle: DiagramCanvasHandle) {
     canvas.current = handle;
     const { viewport, hostRef } = handle;
-    const pins = placeCommentPins(comments, parts, viewport);
+    const pins = placeCommentPins(comments, parts, viewport, frameSize);
     const selectedPin = pins.find(p => p.comment.id === card?.commentId);
     const anchorRect = selectedPin ? { left: selectedPin.x - 13, top: selectedPin.y - 13, width: 26, height: 26 } :
       activePart ? screenRect(activePart, viewport) : null;

@@ -38,16 +38,37 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/** The space its own boxes keep under the frame: the bottom margin, border and padding of it and of each box around it. */
+function spaceBelow(element: HTMLElement, parent: HTMLElement | null): number {
+  const view = element.ownerDocument.defaultView;
+  if (!view) return 0;
+  const px = (value: string) => parseFloat(value) || 0;
+  let below = 0;
+  for (let box: HTMLElement | null = element; box && box !== element.ownerDocument.body; box = box.parentElement) {
+    const style = view.getComputedStyle(box);
+    below += px(style.paddingBottom);
+    if (box === parent) break;
+    below += px(style.marginBottom) + px(style.borderBottomWidth);
+  }
+  return below;
+}
+
 /**
  * How tall a frame can be and still show its bottom edge (its zoom strip and Ask AI) without scrolling, from where it
  * starts in its scroll area. A pane that sits low in a short window gets a short frame, not controls under the edge.
+ * The frame's own margins stay inside the room, so a full-height frame does not leave its pane scrollable, and the room
+ * never reaches past the window's bottom: a scroll area that grows with what it holds cannot grow the frame with it.
  */
 export function pageRoom(element: HTMLElement): { room: number; watch: Element | null } {
   const view = element.ownerDocument.defaultView;
   const parent = scrollParent(element);
   const rect = element.getBoundingClientRect();
-  if (!parent) return { room: (view?.innerHeight ?? 0) - (rect.top + (view?.scrollY ?? 0)) - FRAME_PAGE_GAP, watch: null };
+  const gap = Math.max(FRAME_PAGE_GAP, spaceBelow(element, parent));
+  // Where the frame starts on the page when nothing is scrolled, and the room from there to the window's bottom.
+  const scrolled = parent?.scrollTop ?? 0;
+  const windowRoom = (view?.innerHeight ?? 0) - (rect.top + scrolled + (view?.scrollY ?? 0)) - gap;
+  if (!parent) return { room: windowRoom, watch: null };
   const box = parent.getBoundingClientRect();
-  const offset = rect.top - box.top - parent.clientTop + parent.scrollTop;
-  return { room: parent.clientHeight - offset - FRAME_PAGE_GAP, watch: parent };
+  const offset = rect.top - box.top - parent.clientTop + scrolled;
+  return { room: Math.min(parent.clientHeight - offset - gap, windowRoom), watch: parent };
 }

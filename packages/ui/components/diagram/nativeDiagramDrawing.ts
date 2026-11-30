@@ -113,18 +113,81 @@ export function pinPoint(part: DiagramPart, view: Viewport): { x: number; y: num
   return { x: box.left + box.width + PIN_SIZE / 2 - 2, y: box.top - PIN_SIZE / 2 + 2 };
 }
 
-/** One pin per comment at its part's corner; a pin that would touch another steps along until both stay reachable at every zoom. */
-export function placeCommentPins(comments: readonly NativeDiagramComment[], parts: ReadonlyMap<string, DiagramPart>, view: Viewport) {
+/** The frame the pins are drawn in, px. */
+export interface PinFrame {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A pin may lie this far over its part's edge: the stroke and the rounded corner, where nothing is written. */
+const PIN_RIM = 3;
+const PIN_STEP = PIN_SIZE + 2;
+
+/** Where a part's words can be: a connection's label (none for an unlabelled line), else the part less its rim. */
+function partWords(part: DiagramPart, view: Viewport): ScreenRect | null {
+  const face = partFace(part, view);
+  if (part.kind === 'link') return part.labelBox ? face : null;
+  return { left: face.left + PIN_RIM, top: face.top + PIN_RIM, width: face.width - PIN_RIM * 2, height: face.height - PIN_RIM * 2 };
+}
+
+function pinCovers(x: number, y: number, box: ScreenRect | null): boolean {
+  return !!box && x + PIN_SIZE / 2 > box.left && x - PIN_SIZE / 2 < box.left + box.width &&
+    y + PIN_SIZE / 2 > box.top && y - PIN_SIZE / 2 < box.top + box.height;
+}
+
+/**
+ * Where a pin goes in a frame of a known size, for a part that shows in it: the first spot that is wholly inside the
+ * frame, clear of the other pins and off the part's words. It tries the part's corner, then along the row above the
+ * part (toward the side with room first), then down the part's right side and its left side. With no such spot it
+ * keeps clear of the other pins only.
+ */
+function framedSpot(part: DiagramPart, view: Viewport, frame: PinFrame, clear: (x: number, y: number) => boolean) {
+  const face = partFace(part, view);
+  const half = PIN_SIZE / 2;
+  const inside = (x: number, y: number) => ({
+    x: Math.min(Math.max(x, half), Math.max(half, frame.width - half)),
+    y: Math.min(Math.max(y, half), Math.max(half, frame.height - half)),
+  });
+  const point = pinPoint(part, view);
+  // Steps are counted from the corner as it fits in the frame, so the pins at a frame's edge sit one step apart.
+  const corner = inside(point.x, point.y);
+  const words = partWords(part, view);
+  const candidates: { x: number; y: number }[] = [corner];
+  const rightFirst = corner.x + PIN_STEP + half <= frame.width;
+  const across = Math.ceil(frame.width / PIN_STEP) + 1;
+  for (let k = 1; k <= across; k++) {
+    for (const side of rightFirst ? [1, -1] : [-1, 1]) candidates.push({ x: corner.x + side * k * PIN_STEP, y: corner.y });
+  }
+  const down = Math.ceil(frame.height / PIN_STEP) + 1;
+  for (const x of [corner.x, face.left - half + 2]) {
+    for (let k = 1; k <= down; k++) candidates.push({ x, y: corner.y + k * PIN_STEP });
+  }
+  const spots = candidates.map(c => inside(c.x, c.y));
+  return spots.find(s => clear(s.x, s.y) && !pinCovers(s.x, s.y, words)) ?? spots.find(s => clear(s.x, s.y));
+}
+
+/**
+ * One pin per comment at its part's corner; a pin that would touch another steps along until both stay reachable at
+ * every zoom. With `frame`, a pin whose part shows in the frame is kept wholly inside it, still off its part's words.
+ */
+export function placeCommentPins(comments: readonly NativeDiagramComment[], parts: ReadonlyMap<string, DiagramPart>, view: Viewport, frame?: PinFrame) {
   const pins: { comment: NativeDiagramComment; index: number; part: DiagramPart; x: number; y: number }[] = [];
+  const clear = (x: number, y: number) => !pins.some(p => Math.abs(p.x - x) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1);
   comments.forEach((comment, index) => {
     const part = parts.get(partKey(comment.anchor));
     if (!part) return;
+    const face = partFace(part, view);
+    const shows = !!frame && frame.width > 0 && frame.height > 0 && face.left < frame.width && face.left + face.width > 0 &&
+      face.top < frame.height && face.top + face.height > 0;
+    const spot = shows ? framedSpot(part, view, frame, clear) : undefined;
+    if (spot) { pins.push({ comment, index, part, ...spot }); return; }
+    // A part off screen (or no frame known): its pin goes with it.
     const { x, y } = pinPoint(part, view);
     let left = x;
     let step = 0;
-    while (pins.some(p => Math.abs(p.x - left) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1)) {
+    while (!clear(left, y)) {
       step++;
-      left = x + Math.ceil(step / 2) * (PIN_SIZE + 2) * (step % 2 ? 1 : -1);
+      left = x + Math.ceil(step / 2) * PIN_STEP * (step % 2 ? 1 : -1);
     }
     pins.push({ comment, index, part, x: left, y });
   });
