@@ -9948,13 +9948,15 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
-   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. While the row's ⋯ menu
-   is open (`[data-menu]`, Rename… below) it stays shown: the pointer or focus has left the row for the menu, and the
-   ⋯ before it, and the menu under that, must not slide over by its width. */
+   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
+   hover, while the row's ⋯ menu is open (`[data-menu]`, Rename… below) it stays shown: the pointer or focus has left
+   the row for the menu, and the ⋯ before it, and the menu under that, must not slide over by its width. A screen that
+   cannot hover never showed it there, so a tap on the ⋯ must not make it appear and push the ⋯ out from under the
+   finger. */
 .pn-inbox .ib-rpick-rm { flex: none; max-width: 0; height: 30px; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; white-space: nowrap; opacity: 0; cursor: pointer; }
-.pn-inbox .ib-rpick-row:is(:focus-within, [data-menu]) .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
+.pn-inbox .ib-rpick-row:focus-within .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
 @media (hover: hover) {
-  .pn-inbox .ib-rpick-row:hover .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
+  .pn-inbox .ib-rpick-row:is(:hover, [data-menu]) .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
   .pn-inbox .ib-rpick-rm:hover { color: var(--foreground); }
 }
 .pn-inbox .ib-rpick-rm:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

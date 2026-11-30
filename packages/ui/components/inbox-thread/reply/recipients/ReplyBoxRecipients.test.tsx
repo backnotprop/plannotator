@@ -195,13 +195,15 @@ function FieldWithChip({ rename, onPaste }: { rename: ReplyBoxRecipients['rename
   );
 }
 
-test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename) puts focus back in the reply's words; a paste in the rename field is not the reply's; focus moved elsewhere stays", async () => {
+test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename) puts focus back in the reply's words; a paste in the rename field is not the reply's; a press outside, on plain text, does not focus the reply's words", async () => {
   const pastes: number[] = [];
   const rename = { field: ({ row, done }: { row: RecipientRow; done: (refocus: boolean) => void }) => <input data-host-field={row.session} onKeyDown={(event) => event.key === 'Enter' && done(true)} /> };
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
-  const outside = document.createElement('button');
+  // The thread's text: nothing in it takes focus.
+  const outside = document.createElement('p');
+  outside.textContent = 'Dry run first, then flip.';
   document.body.appendChild(outside);
   root = createRoot(host);
   act(() => root!.render(<FieldWithChip rename={rename} onPaste={() => pastes.push(1)} />));
@@ -220,15 +222,15 @@ test.skipIf(!hasDom)("the list closing with focus in it (the ⋯ after a rename)
   await act(async () => document.querySelector<HTMLElement>('[data-recipient-row="ses_ada"] .ib-rpick-name')!.click());
   expect(document.querySelector('[data-recipient-list]')).toBeNull();
   expect(document.activeElement).toBe(words);
-  // Open again, Tab to a row's Remove, then a press outside that takes focus: focus stays where it went.
+  // Open again, Tab to a row's Remove, then a press on the thread's text, in a browser's order: pointerdown closes the
+  // list (and its effects run) before mousedown, which focuses nothing there. The reply's words are not focused (on a
+  // touch screen that raises the keyboard).
   await act(async () => host!.querySelector<HTMLElement>('[data-recipient]')!.click());
   await act(async () => document.querySelector<HTMLElement>('[data-recipient-remove="ses_bob"]')!.focus());
-  await act(async () => {
-    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    outside.focus();
-  });
+  await act(async () => outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
   expect(document.querySelector('[data-recipient-list]')).toBeNull();
-  expect(document.activeElement).toBe(outside);
+  await act(async () => outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })));
+  expect(document.activeElement).not.toBe(words);
   outside.remove();
 });
 
