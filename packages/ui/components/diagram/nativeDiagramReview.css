@@ -28,6 +28,8 @@
 .ndr [data-native-ref-badge] rect { fill: color-mix(in srgb, var(--primary) 12%, var(--card)); }
 .ndr [data-native-ref-badge] text { fill: currentColor; font: 600 11px var(--font-sans); font-variant-numeric: tabular-nums; }
 .ndr-bubble { position: absolute; z-index: 2; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; transform: translate(-50%, -50%); border: 0; background: transparent; cursor: pointer; }
+/* Two parts' pins can overlap at an edge at Fit: the pin under the pointer, in focus or open comes to the top, still under the note (20) and the controls (10). */
+.ndr-bubble:hover, .ndr-bubble:focus-visible, .ndr-bubble[aria-expanded=true] { z-index: 3; }
 .ndr-bubble::before { content: ""; position: absolute; inset: -3px; }
 .ndr-bubble svg { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .3)); }
 .ndr-bubble path { fill: var(--annotation-comment, var(--primary)); stroke: white; stroke-width: 1.65; }

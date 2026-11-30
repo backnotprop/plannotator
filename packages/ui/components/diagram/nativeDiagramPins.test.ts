@@ -146,6 +146,24 @@ test('with pins on every panel, panning sideways or up and down one pixel at a t
   expect(worst).toBeLessThanOrEqual(1.001);
 });
 
+test('in the first Fit view, with pins on every panel, no two pins overlap', async () => {
+  // Stacks held at a frame edge may overlap once the drawing is panned; the view a person first sees must not.
+  const { drawing, parts, on } = await setup();
+  for (const width of WIDTHS) {
+    const frame = { width, height: frameHeight(width, drawing) };
+    const view = fitWidthInHost(frame, drawing, FRAME_FIT);
+    for (const n of [1, 3]) {
+      const pins = placeCommentPins(['build', 'canary', 'schedule', 'gate', 'fleet'].flatMap(id => on(id, n)), parts, view, frame);
+      expect(pins).toHaveLength(5 * n);
+      const overlaps: string[] = [];
+      for (let i = 0; i < pins.length; i++) for (let j = i + 1; j < pins.length; j++) {
+        if (overlapArea(pinBox(pins[i]), pinBox(pins[j])) > 0) overlaps.push(`${width}px, ${n} per panel: ${pins[i].comment.id} and ${pins[j].comment.id}`);
+      }
+      expect(overlaps).toEqual([]);
+    }
+  }
+});
+
 test('a part’s pins stack by comment number, and a new comment adds a pin without moving the others', async () => {
   const { drawing, parts, part, on } = await setup();
   const frame = { width: 686, height: frameHeight(686, drawing) };
