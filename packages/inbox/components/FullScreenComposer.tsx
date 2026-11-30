@@ -697,7 +697,7 @@ export function FullScreenComposer({
               destination="your reply"
               tags={reply.tags}
               skillFilter={reply.skillFilter}
-              replyThread={{ id: threadId }}
+              mentionThread={threadId}
               value={replyWords}
               onChange={(text) => {
                 // Writing here keeps the card on Reply for the thread (a draft emptied never flips it back).

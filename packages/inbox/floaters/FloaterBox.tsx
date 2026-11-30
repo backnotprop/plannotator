@@ -487,7 +487,8 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
             skillFilter={skillFilter}
             // Typed `[[` mentions and pasted thread links in its words; the row menu's Mention in reply keeps opening
             // the thread (useFloatingReplyWords), so this field takes no mention from outside.
-            replyThread={{ id: threadId, reach: 'typed' }}
+            mentionThread={threadId}
+            mentionReach="typed"
           />
           {files.files.length > 0 && (
             <div className="ib-rfiles">
