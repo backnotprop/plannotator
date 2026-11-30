@@ -44,5 +44,9 @@ Plugin updated:
 gitCommitSha
 is not an event
 hooks module did not load
-lastUpdated
+doesn't match its extraKnownMarketplaces
+replacedSource
+Plugin autoupdate
+Checking for updates for plugin
+autoUpdate:
 EOF
