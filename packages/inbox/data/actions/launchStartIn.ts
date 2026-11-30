@@ -5,7 +5,7 @@ import { inboxUrl } from '../../inboxUrl';
 declare module '../../api' {
   interface InboxLaunchSettings {
     /** Where new agents start: the Inbox (in the background), Rex or T3 Code. Absent from an older Inbox. */
-    start_in?: 'inbox' | 'rex' | 't3' | 'orca';
+    start_in?: 'inbox' | 'rex' | 't3' | 'orca' | 'herdr';
     /** Rex's app is attached on this computer now (only in this computer's own Settings answer). */
     rex_here?: boolean;
     /** Rex on that computer is a server with no app beside it (Linux, FreeBSD): "not here" means its server is not running. */
@@ -28,8 +28,16 @@ declare module '../../api' {
     orca_old?: true;
     /** The agents that can start in Orca. */
     orca_agents?: string[];
+    /** Modern Herdr is on this computer, or its core answers (only in this computer's own Settings answer). */
+    herdr_here?: boolean;
+    /** Herdr Core answers now; new agents start in the background until it does. */
+    herdr_open?: boolean;
+    /** That core is too old to start agents from the Inbox (the row says to update it). */
+    herdr_old?: true;
+    /** The agents that can start in Herdr (Rex's: the same command). */
+    herdr_agents?: string[];
   }
 }
 
 /** Save the choice; the answer is the launch settings as they stand. */
-export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3' | 'orca') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });
+export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3' | 'orca' | 'herdr') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });

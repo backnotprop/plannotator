@@ -33,7 +33,7 @@ import {
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
-import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxRunInHerdr, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
 import { AuthorMark, Icon } from '../icons';
@@ -504,7 +504,7 @@ export function PermissionCard({
           {minutes && minutes >= 1 ? ` · ${minutes} min` : ''}
         </span>
         <span className="pc-sp" />
-        {run && run.state !== 'stopped' && run.state !== 'failed' && run.state !== 'missing' && (!inboxRunInRex(run) || run.rex?.stops) && (
+        {run && run.state !== 'stopped' && run.state !== 'failed' && run.state !== 'missing' && (!inboxRunInRex(run) || run.rex?.stops) && (!inboxRunInHerdr(run) || run.herdr?.stops) && (
           <button
             type="button"
             className="pc-stop"
