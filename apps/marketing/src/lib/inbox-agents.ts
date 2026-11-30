@@ -1627,6 +1627,7 @@ export const AGENTS: Agent[] = [
       },
       { symptom: 'The thread says `… is at its hourly limit`', fix: 'The routine refused more runs for now. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
       { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      { symptom: 'claude.ai shows Scheduled tasks, not Routines', fix: 'Anthropic now calls routines scheduled tasks. The steps are the same.', src: 'code.claude.com/docs/en/routines ("Automate work with scheduled tasks", "formerly routines"; Where the name routines still appears)' },
       inboxLog,
     ],
     limits: [
