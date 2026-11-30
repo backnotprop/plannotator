@@ -148,6 +148,9 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-add-tag-item]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
+  // "Rename thread…" leads the copies.
+  await expect(page.locator('[data-row-action="rename"]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-row-action="copy-thread"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-row-action="copy-link"]')).toBeFocused();
