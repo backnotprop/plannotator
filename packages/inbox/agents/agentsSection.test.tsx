@@ -695,3 +695,35 @@ test.skipIf(!hasDom)('perf: off screen a mark pauses everything and starts no fi
   expect(made.filter((an) => an.playState === 'running' || an.playState === 'paused')).toEqual([]);
   expect([...watcher.seen].filter((seen) => (seen as HTMLElement).hasAttribute?.('data-agent-mark'))).toEqual([]);
 });
+
+// The owner, 2026-11-30: "Shouldn't cloud agents appear in their own section under agents".
+test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption: with one computer too, where its own agents keep no caption', () => {
+  const grok = (id: string) => agent(id, { host: 'cloud-grok', project: null });
+  const groupOf = (el: Element) => el.closest<HTMLElement>('.ib-agents-group')!;
+  const rowsOf = (g: Element) => [...g.querySelectorAll('[data-sidebar-agent]')].map((r) => r.getAttribute('data-sidebar-agent'));
+  const cloudCap = () => surface()!.querySelector('[data-agents-cloud] .ib-agents-cap');
+  // One computer: its agents flat as before, no machine caption; the cloud agent after them under its caption.
+  setInboxAgents([group([agent('ses_a'), grok('cloud.0123456789ab'), agent('ses_b')])]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  const groups = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(groups.map(rowsOf)).toEqual([['ses_a', 'ses_b'], ['cloud.0123456789ab']]);
+  expect(surface()!.querySelector('[data-machine]')).toBeNull();
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  expect(groupOf(cloudCap()!)).toBe(groups[1]!);
+  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
+  expect(cloudCap()!.querySelector('button')).toBeNull();
+  expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  // Only cloud agents: the caption still says what they are.
+  act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));
+  expect([...surface()!.querySelectorAll('.ib-agents-group')].map(rowsOf)).toEqual([['cloud.0123456789ab']]);
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  // Two computers: each its caption and its own agents, then every cloud agent in one group, last.
+  act(() => setInboxAgents([group([agent('ses_s'), grok('cloud.aaaaaaaaaaaa')], SELF), group([grok('cloud.bbbbbbbbbbbb'), agent('ses_l')], MAC)]));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop')]) })} />);
+  const linked = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(linked.map((g) => g.querySelector('.ib-agents-cap .ib-name')?.textContent)).toEqual(['Studio', 'Laptop', 'Cloud agents']);
+  expect(linked.map(rowsOf)).toEqual([['ses_s'], ['ses_l'], ['cloud.aaaaaaaaaaaa', 'cloud.bbbbbbbbbbbb']]);
+  // No agent: no caption at all.
+  act(() => setInboxAgents([group([agent('ses_s')], SELF)]));
+  expect(cloudCap()).toBeNull();
+});
