@@ -1,15 +1,20 @@
 /**
  * The reply box's contract in ui: the data it shows, the parts a host hands in, and the engines behind its drafts and
- * files. Each type is the Inbox's own as it is today (its source is named on it), so the Inbox's values fit unchanged
- * and its old paths can re-export these. Nothing here draws or runs.
+ * files. The data types are the Inbox's own as they are today (each names its source), so the Inbox's values fit
+ * unchanged and its old paths can re-export these. Two seams take a stage 1 change on the Inbox's side: voice (its
+ * parts gain `attach`, and `paint` and `hidesCaret` take the handle) and drafts (the Inbox wraps `createThreadMentions`
+ * and `createReplyDraftPage` in one `create`). Nothing here draws or runs.
  *
- * Parts and engines are optional. Absent means not drawn and its code not loaded. A part's members are methods, so a
- * host's own richer types fit (the box hands a part only what that host gave it). Keep a parts or engines object's
- * identity stable for the box's life: a hook part is called on every render.
+ * Parts and engines are optional. Absent means not drawn and its code not loaded. Most part members are methods, so a
+ * host's own richer types fit. TypeScript then does not check what a part is handed, so four pairs carry a rule
+ * instead: the comments and Summary, the voice handle and voice parts, the drafts engine's scope and the field's
+ * thread mentions, and the tag options and the tags part. The box hands a part only what the same host gave it; a host
+ * never mixes its parts with another engine's or host's values. The mentions pair is also checked: `Scope` ties them.
+ * Keep a parts or engines object's identity stable for the box's life: a hook part is called on every render.
  */
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { DraftFileUploader, ReplyDraftFileRef, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
-import type { InboxActionOutcome, InboxAuthor, InboxDraftFile, InboxMessageWire, InboxReplyDraft, InboxReplyMention, InboxUpload } from '@plannotator/core/inbox-types';
+import type { InboxActionOutcome, InboxAuthor, InboxDraftFile, InboxMessageWire, InboxReplyDraft, InboxReplyMention, InboxReplyQuote, InboxUpload } from '@plannotator/core/inbox-types';
 import type { ComposerMirrorPaint } from '../../ComposerTokenTextarea';
 import type { MentionMenuState } from '../../../hooks/useMentionAutocomplete';
 import type { MentionPerson } from '../../../utils/mentions';
@@ -108,7 +113,8 @@ export interface FootSkip {
 
 /**
  * The comments the reply takes, for the Summary part (the Inbox's `FootComments`). The box reads only `list.card`:
- * a list the full-screen card draws is not open in the box. The rest is the part's.
+ * a list the full-screen card draws is not open in the box. The rest is the part's. Pairing rule: the box hands the
+ * Summary part only the `comments` the same host passed; a host never gives another host's comments to its Summary.
  */
 export interface ReplyBoxComments {
   list: { card?: boolean } | null;
@@ -221,9 +227,16 @@ export interface ReplyVoiceHandle extends FieldVoiceHandle {
   readonly others: { readonly busy: boolean };
 }
 
-/** Voice in the field: it attaches itself, paints, hides the caret and draws its note. ui never names the voice code. */
+/**
+ * Voice in the field: it attaches itself, paints, hides the caret and draws its note. ui never names the voice code.
+ * Pairing rule: each member is handed only the handle that came with these parts (`ReplyBoxVoice`), never another's.
+ */
 export interface FieldVoiceParts {
-  /** Puts the session on the field; returns the detach. Called again when `voice.session` changes. */
+  /**
+   * Puts the session on the field; returns the detach. The field calls it from a passive `useEffect` keyed on
+   * `voice.session` (never `useLayoutEffect`), as the Inbox's field does today: the voice code stops a take in a layout
+   * cleanup, which must run before this detach, or a take still recording is dropped.
+   */
   attach(voice: FieldVoiceHandle, field: HTMLTextAreaElement): () => void;
   /** A take is live: the field hides its caret and placeholder. */
   hidesCaret(voice: FieldVoiceHandle): boolean;
@@ -237,7 +250,10 @@ export interface ReplyVoiceParts extends FieldVoiceParts {
   StatusLine(props: { voice: FieldVoiceHandle; phone: boolean }): ReactNode;
 }
 
-/** The reply's voice (Inbox `components/reply/replyBoxSeams.ts`). Absent: no microphone, no voice line, no voice code. */
+/**
+ * The reply's voice (Inbox `components/reply/replyBoxSeams.ts`). Absent: no microphone, no voice line, no voice code.
+ * Pairing rule: `handle` and `parts` come from one voice entry; the box hands `parts` only this `handle`.
+ */
 export interface ReplyBoxVoice {
   handle: ReplyVoiceHandle;
   parts: ReplyVoiceParts;
@@ -259,13 +275,19 @@ export interface MentionRefs {
   resolve(id: string): Promise<MentionRef | null>;
 }
 
-/** Where a box's thread mentions are kept: what the controller reads at a Send. The host's own scope has more. */
+/**
+ * Where a box's thread mentions are kept: what the controller reads at a Send. The host's own scope has more (the
+ * Inbox's `ThreadMentions`); ui's `NO_DRAFTS` gives only this.
+ */
 export interface ReplyMentionsScope {
   mentionsFor(threadId: string, text: string): readonly InboxReplyMention[];
 }
 
-/** What the field hands its thread-mentions part (Inbox `replyMentions.tsx` `ReplyMentionsHost`). */
-export interface FieldMentionsHost {
+/**
+ * What the field hands its thread-mentions part (Inbox `replyMentions.tsx` `ReplyMentionsHost`). `Scope` is the
+ * drafts engine's: pairing rule, the part is handed only the scope the same host's engine made.
+ */
+export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   threadId: string;
   text: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
@@ -274,8 +296,8 @@ export interface FieldMentionsHost {
   voiceLive: boolean;
   /** A field that takes no mentions: nothing runs. */
   off?: boolean;
-  /** The box's scope, from the draft engine's `createMentions`. */
-  scope?: ReplyMentionsScope;
+  /** The box's scope, from the drafts engine's `create`. Absent: the part's own default. */
+  scope?: Scope;
 }
 
 /** What the thread-mentions part gives the field (Inbox `replyMentions.tsx` `useReplyMentions`). */
@@ -291,7 +313,11 @@ export interface FieldThreadMentions {
   describedBy: string | undefined;
 }
 
-/** One row of the `@` picker (Inbox `tags.ts`). */
+/**
+ * One row of the `@` picker (Inbox `tags.ts`). The field reads `id`, `owner` and `taggable`; the rest is the tags
+ * part's. A host without the Inbox's ideas passes `wakes: true` and `taggable: true` (absent would read as an older
+ * Plannotator, so they stay required), its own `agent`, `detail` and `group` words, and `project: null`.
+ */
 export interface TagOption {
   /** The session id: the mention id and the tag's `session`. */
   id: string;
@@ -318,7 +344,10 @@ export interface TagOption {
   machine?: string;
 }
 
-/** `@` tags in the field (Inbox `components/ComposerFieldBase.tsx` `InboxComposerTags`). */
+/**
+ * `@` tags in the field (Inbox `components/ComposerFieldBase.tsx` `InboxComposerTags`). Pairing rule: the field hands
+ * the tags part (`FieldParts.tags`) only these `options`, from the same host; never another host's options.
+ */
 export interface FieldTags {
   options: readonly TagOption[];
   /** The sessions the text still tags, in order, every time they change. */
@@ -345,11 +374,15 @@ export interface FieldTagsPart {
   Notes(props: { id?: string; tagged: readonly TagOption[]; owner: TagOption | null }): ReactNode;
 }
 
-/** The field's Inbox-only pieces. Absent: `@` is plain text, no thread mentions, ui's own skill row icon. */
-export interface FieldParts {
+/**
+ * The field's Inbox-only pieces. Absent: `@` is plain text, no thread mentions, ui's own skill row icon. `Scope` is
+ * the drafts engine's scope type: `useThreadMentions` is a function property, not a method, so where the two meet (one
+ * `ReplyBoxProps<Scope>`) a part that needs a richer scope (the Inbox's) is refused beside a plainer one (`NO_DRAFTS`).
+ */
+export interface FieldParts<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   tags?: FieldTagsPart;
   /** A hook: called on every render of the field while the part is given. */
-  useThreadMentions?(host: FieldMentionsHost): FieldThreadMentions;
+  useThreadMentions?: (host: FieldMentionsHost<Scope>) => FieldThreadMentions;
   /** The skill list row's icon (the Inbox's Plannotator mark on its built-ins). */
   skillRowIcon?(entry: SkillCatalogEntry): ReactNode;
 }
@@ -366,10 +399,10 @@ export interface HostMarkProps {
 
 /**
  * What the box draws from the host. Each is absent unless given, and then not drawn, except the marks (absent: ui's
- * own, `inbox-thread/icons`). FileTiles is needed with a files engine.
+ * own, `inbox-thread/icons`). FileTiles is needed with a files engine. `Scope`: the drafts engine's (`FieldParts`).
  */
-export interface ReplyBoxParts {
-  field?: FieldParts;
+export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  field?: FieldParts<Scope>;
   FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }): ReactNode;
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null }): ReactNode;
@@ -386,9 +419,22 @@ export interface ReplyBoxParts {
   AuthorMark?(props: { author: InboxAuthor | null | undefined; big?: boolean }): ReactNode;
 }
 
+/**
+ * The face marks as a React context gives them, for what draws the recipient chip outside a reply box (the Inbox's
+ * pulls `PullThreadStart` and `ShipMenu`). The value is the recipients move's (stage 1), in
+ * `reply/recipients/hostMarks.tsx`: `HostMarkContext = createContext<HostMarkContextValue>({})`. The Inbox provides
+ * its face-aware marks once around its window; a box's `parts.HostMark` / `parts.AuthorMark`, when given, win. Absent
+ * both: ui's own marks (`inbox-thread/icons`).
+ */
+export type HostMarkContextValue = Pick<ReplyBoxParts, 'HostMark' | 'AuthorMark'>;
+
 // ── Engines: drafts and files ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The files a reply draft keeps beside its words (Inbox `replyDraftKeys.ts`). */
+/**
+ * The files a reply draft keeps beside its words (Inbox `replyDraftKeys.ts`). The controller compares two lists by
+ * `pastedSignature` (Inbox `compose/ComposeFiles.tsx`), which moves with it in stage 1 to `reply/fileSignature.ts`;
+ * the Inbox's `ComposeFiles.tsx` then re-exports it from there.
+ */
 export type ReplyDraftFiles = readonly ReplyDraftFileRef[];
 
 /** One box's draft, as the controller uses it (Inbox `replyDraft.ts` `useReplyDraft`). */
@@ -432,14 +478,17 @@ export interface ReplyDraftPage<Options extends ReplyDraftHookOptions = ReplyDra
 }
 
 /**
- * Where a box keeps its draft and its thread mentions: made once per box. The Inbox's are `createThreadMentions` and
- * `createReplyDraftPage`. ui's `NO_DRAFTS` (stage 1) keeps nothing: a claim resolves null, save, flush, sent and
- * release do nothing, Discard only clears the box, and no mention is kept.
+ * Where a box keeps its draft and its thread mentions: `create` runs once per box and makes both, so a page is only
+ * ever given the scope made with it. The Inbox's makes `createThreadMentions({ keepInBrowser, refs })` and passes it
+ * to `createReplyDraftPage({ keepInBrowser, mentions })`. ui's `NO_DRAFTS` (stage 1) keeps nothing: a claim resolves
+ * null, save, flush, sent and release do nothing, Discard only clears the box, and no mention is kept.
  */
 export interface ReplyDraftEngine<Scope extends ReplyMentionsScope = ReplyMentionsScope, Page extends ReplyDraftPage = ReplyDraftPage> {
-  createMentions(options: { keepInBrowser: boolean; refs: MentionRefs }): Scope;
-  createPage(options: { keepInBrowser: boolean; mentions: Scope }): Page;
+  create(options: { keepInBrowser: boolean; refs: MentionRefs }): { mentions: Scope; page: Page };
 }
+
+/** The scope a drafts engine makes: what the box's `mentions` and its field part's `useThreadMentions` are typed over. */
+export type ReplyDraftScope<Drafts extends ReplyDraftEngine> = ReturnType<Drafts['create']>['mentions'];
 
 /** The box's words, for a long paste's tile and Put back: `value` reads them now; `set` changes them (Inbox `ComposeFilesText`). */
 export interface ReplyFilesText {
@@ -504,12 +553,131 @@ export interface ReplyEngines<Drafts extends ReplyDraftEngine = ReplyDraftEngine
   files?: Files;
 }
 
+/**
+ * What the controller's host (`ReplyComposerHost`, moved to `reply/replyComposerHost.ts` in stage 1) gains: it extends
+ * this. Absent `engines`: `NO_DRAFTS` and `NO_FILES`. Absent `words`: `REPLY_BOX_WORDS`; the controller hands them to
+ * the box and reads `sendFailed` and `uploading` itself.
+ */
+export interface ReplyComposerHostSeams<Drafts extends ReplyDraftEngine = ReplyDraftEngine, Files extends ReplyFilesEngine = ReplyFilesEngine> {
+  engines?: ReplyEngines<Drafts, Files>;
+  words?: Partial<ReplyBoxWords>;
+}
+
+// ── The box ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The box's words, held outside React state (Inbox `replyText.ts` `ReplyText`, moving to `field/replyText.ts`). */
+export interface ReplyBoxText {
+  /** The words as they are now. */
+  get(): string;
+  /** New words: everything that reads them hears it (the same words change nothing). */
+  set(text: string): void;
+  subscribe(listener: () => void): () => void;
+}
+
+/**
+ * The box's props (Inbox `components/reply/ReplyBox.tsx`), as the controller builds them. Today's, over ui types,
+ * plus `parts`, `words` and `textSize`. `Scope` ties `mentions` to `parts.field` (`ReplyDraftScope` of the engine).
+ */
+export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  phone: boolean;
+  /** The thread the reply answers: its mentions (a dragged row, a pasted link) are taken by its field. */
+  threadId: string;
+  /** Where the field keeps those mentions: the drafts engine's scope, one per box. Absent: the field part's own. */
+  mentions?: Scope;
+  // Above the box.
+  /** A saved draft is offered (Restore draft). */
+  offerShown: boolean;
+  onRestoreDraft: () => void;
+  /** After a conflict: its line, Keep mine and Discard mine (the bin is Discard mine then too). */
+  conflict: DraftConflict | null;
+  takeBack: TakeBackState | null;
+  /** Over the box: a replaced question's notice. Absent: none. */
+  changedNotice?: ReactNode;
+  onJump: (target: JumpTarget) => void;
+  /** "Draft  Saved 4:51 PM  Discard" (a phone, above the box) or "Not saved …" (a computer, over the row). */
+  draftStamp: ReactNode;
+  draftAboveRef: RefObject<HTMLDivElement | null>;
+  /** The draft's last save did not land, or its words are longer than a draft holds. */
+  draftNotSaved: boolean;
+  // The box.
+  dropOver: boolean;
+  dropHandlers: ReplyFileDrop['handlers'];
+  onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
+  onClose: () => void;
+  quote: InboxReplyQuote | null;
+  /** The message `quote` is from, when this thread holds it. */
+  quotedMessage: InboxMessageWire | undefined;
+  onRemoveQuote: () => void;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  // The words.
+  replyText: ReplyBoxText;
+  /** A Send carries the words now: the field shows none. */
+  sendingWords: boolean;
+  textRef: RefObject<HTMLTextAreaElement | null>;
+  /** Absent: no microphone, no voice line, no voice code. */
+  voice?: ReplyBoxVoice;
+  replyToNames: string;
+  placeholder: string;
+  /** The asker note's id while it shows: the field is described by it. */
+  askerNoteId: string | null;
+  /** Absent: no recipient control. */
+  recipients?: ReplyBoxRecipients;
+  /** Absent: no Skills button, no `/` list, and no skill list is read. */
+  skills?: ReplyBoxSkills;
+  tags: FieldTags | undefined;
+  onChange: (text: string) => void;
+  onFieldKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  // Files.
+  files: readonly ComposeFile[];
+  onRemoveFile: (key: string) => void;
+  onPutBackFile: (key: string, field: HTMLTextAreaElement | null) => void;
+  /** The + menu's Attach a file. Absent: no + menu. */
+  onAttachFiles?: (list: FileList) => void;
+  /** The + menu's Canvas; null where the thread can have none (Attach a file alone). */
+  onCanvas?: (() => void) | null;
+  onShowFiles: () => void;
+  // What goes with the reply.
+  draftAnswers: readonly DraftAnswer[];
+  draftActions: readonly ActionRow[];
+  replySkip: FootSkip;
+  dropped: number;
+  /** The comments the reply takes, when the thread can have any (the Summary part's pair). */
+  comments: ReplyBoxComments | null;
+  replySummaryShown: boolean;
+  chips: ReactNode;
+  fold: boolean;
+  onFold: (fold: boolean) => void;
+  fitKey: string;
+  // Send.
+  /** The live-session choice stands in for Send and the bin, and shows under the box. */
+  routeChoiceOpen: boolean;
+  routeChoice: ReactNode;
+  sending: boolean;
+  sendRef: RefObject<HTMLButtonElement | null>;
+  sendAria: string | undefined;
+  /** Send pressed with nothing still uploading. */
+  onSend: () => void;
+  /** Send pressed while a file still uploads: the box does not send, and the host says why (never silent). */
+  onSendWhileUploading: () => void;
+  onDiscardDraft: () => void;
+  errorLine: ReactNode;
+  // New in ui.
+  /** What the box draws from the host. Absent: none of them (ui's own marks). */
+  parts?: ReplyBoxParts<Scope>;
+  /** Absent: `REPLY_BOX_WORDS`, the Inbox's. */
+  words?: Partial<ReplyBoxWords>;
+  /** The row re-measures when it changes (the Inbox passes its text size). Absent: never for that reason. */
+  textSize?: string | number;
+}
+
 // ── Words ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Every word the box, its recipient control and its field say, as `words?: Partial<ReplyBoxWords>`. The defaults
- * (`REPLY_BOX_WORDS`, words.ts) are the Inbox's exactly, so the Inbox passes none. The parts' own words (the quote
- * line, the summary, the tiles, the `@` picker) stay with the parts.
+ * The words that what moves into ui in stage 1 draws or sets: the box, the controller's Send lines, the computer's
+ * recipient control and the field's `@` status. Each of those takes `words?: Partial<ReplyBoxWords>`. The defaults
+ * (`REPLY_BOX_WORDS`, words.ts) are the Inbox's exactly, so the Inbox passes none. Words drawn by a part (the + menu,
+ * the draft lines, the quote line, the summary, the tiles, the `@` picker, the phone's control) and by the host's
+ * slots stay with them, and join these when their code moves.
  */
 export interface ReplyBoxWords {
   // The box.
@@ -532,33 +700,40 @@ export interface ReplyBoxWords {
   dropToAttach: string;
   /** The status line once questions will be skipped. */
   skipped: (count: number) => string;
-  // The + menu.
-  plusLabel: string;
-  plusMenuLabel: string;
-  attachFile: string;
-  canvas: string;
-  // Send.
+  // Send (the controller).
+  /** A Send that failed with no message of its own. */
   sendFailed: string;
+  /** Send pressed while a file uploads. */
   uploading: string;
-  // The draft lines.
-  draft: string;
-  draftOffer: string;
-  restoreDraft: string;
-  keepMine: string;
-  discardMine: string;
-  notSaved: string;
-  notSavedTooLong: string;
-  conflict: (sentElsewhere: boolean) => string;
-  // Who gets the reply.
+  // Who gets the reply (the computer's chip and list).
   recipientTo: string;
-  recipientState: Readonly<Record<Exclude<RecipientState, 'live'>, string>>;
+  /** The quiet word for a row whose agent's session is gone (`RecipientState` `ended`). */
+  recipientEnded: string;
+  /** … that reads the Inbox and is not woken (`reader`). */
+  recipientReader: string;
+  /** … that is live on an older Plannotator (`old`). */
+  recipientOld: string;
   recipientCount: (count: number) => string;
   recipientChange: (names: string, ended: boolean, noun: 'reply' | 'message') => string;
   recipientList: (noun: 'reply' | 'message') => string;
+  /** A start row's accessible name: a new session of `label`'s agent in `project`. */
+  recipientStartLabel: (label: string, project: string) => string;
+  /** A start row's folder line. */
+  recipientStartIn: (project: string) => string;
+  /** A start row whose computer is away. */
+  recipientStartsLater: string;
+  /** A row's Remove button. */
+  recipientRemoveButton: string;
   recipientRemove: (name: string) => string;
   recipientAlso: (name: string) => string;
   recipientTagAnother: string;
+  /** The joiners of a list of names: "Pi, Codex and OpenCode" (the chip's names and its accessible name). */
+  listJoin: string;
+  listJoinLast: string;
   // The field's `@` status.
   tagsNone: string;
   tagsCount: (count: number) => string;
 }
+
+/** The field's own words (`field/ComposerFieldBase.tsx`): it takes `words?: Partial<FieldWords>`. */
+export type FieldWords = Pick<ReplyBoxWords, 'tagsNone' | 'tagsCount'>;
