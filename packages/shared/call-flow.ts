@@ -27,6 +27,7 @@ import {
 } from "./call-flow-languages";
 import type { CallFlowLanguageDefinition, CallFlowLanguageId } from "./call-flow-languages";
 import { getPlannotatorDataDir } from "./data-dir";
+import { fetchTrustingThisComputer } from "./system-trusted-ca";
 import { gitColorFreeEnvironment } from "./review-core";
 import { indexCallFlowImpacts, parseCallDiffWorkerResult } from "./call-flow-types";
 import type {
@@ -402,7 +403,8 @@ async function downloadVerifiedCallDiffArchive(
   onStage: (stage: CallFlowInstallStage) => void,
 ): Promise<void> {
   onStage("downloading");
-  const response = await fetch(CALLDIFF_SOURCE_SPEC, {
+  // A company proxy's root is trusted on a retry; the archive is still checked against its pinned hash.
+  const response = await fetchTrustingThisComputer()(CALLDIFF_SOURCE_SPEC, {
     redirect: "follow",
     signal: AbortSignal.timeout(120_000),
   });
@@ -457,8 +459,9 @@ async function downloadVerifiedLockArtifacts(
   onStage("downloading");
   const downloaded: VerifiedLockArtifact[] = [];
   let totalBytes = 0;
+  const download = fetchTrustingThisComputer();
   for (const spec of specs.values()) {
-    const response = await fetch(spec.url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
+    const response = await download(spec.url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
     if (!response.ok || !response.body) {
       throw new Error(`Pinned grammar download failed with HTTP ${response.status}.`);
     }
