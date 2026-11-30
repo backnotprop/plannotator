@@ -2107,8 +2107,10 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-spg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ib-spg-h > h1 { font-size: var(--ib-fs-20, 20px); font-weight: 650; margin: 2px 0 4px; letter-spacing: -0.01em; }
 .pn-inbox .ib-spg-h > h1:focus, .pn-inbox .ib-spg-h > h1:focus-visible { outline: none; }
-/* Settings → Agents' Connect agent pill on the title row: no margin of its own, so the row is no taller than the pill. */
+/* Settings → Agents' Connect agent pill on the title row: no margin of its own, so the row is no taller than the pill (the
+   height of Accounts' title row). The row keeps 10 px below it, so the pill does not crowd the description's first line. */
 .pn-inbox .ib-spg-h > .ib-cpill { margin: 0; }
+.pn-inbox .ib-spg-h:has(> .ib-cpill) { margin-bottom: 10px; }
 .pn-inbox .ib-acct-refresh { margin-right: -10px; }
 .ib-accts {
   --ib-acct-hot: color-mix(in oklab, var(--warning) 72%, var(--foreground));
@@ -4109,6 +4111,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* Settings → Accounts on a phone: rows of 44 px or more, the notes on their own line under the name, wrapping. While
      switching is on, the whole row is the tap target, with no "Switch". */
   .ib-spg-h > h1 { font-size: var(--ib-fs-24, 24px); margin-top: 4px; }
+  /* Agents' pill by the title may shrink on a narrow phone (320 px): its label ends in an ellipsis, on the one row. */
+  .pn-inbox .ib-spg-h > .ib-cpill { flex-shrink: 1; min-width: 0; }
   .pn-inbox .ib-acct-refresh { min-height: 44px; margin-block: -8px; }
   .ib-acct-use { grid-template-columns: minmax(0, 1fr) 38px; }
   .ib-acct-r { position: relative; grid-template-columns: 16px minmax(0, 1fr) 112px; min-height: 44px; }

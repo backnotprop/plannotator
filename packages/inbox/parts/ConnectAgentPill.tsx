@@ -26,7 +26,9 @@ export const CONNECT_COPY_FAILED_ANNOUNCEMENT = "Couldn't copy the connect promp
  * region says the same. Its name reads "Connect agent by copying a prompt":
  * the visible words first, then what a click does (the hidden words start
  * with a word: Chromium puts a space before them). Not navigation, so the
- * phone sheet stays open to show it.
+ * phone sheet stays open to show it. The sidebar's pill is not drawn on a
+ * phone (owner: it does not need to show there; sidebarItems.ts); the tailnet
+ * page on a desktop shows it. The Agents page's pill shows on a phone too.
  */
 export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[] | null }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -44,7 +46,7 @@ export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[]
     setState(ok ? 'copied' : 'failed');
     // The same words twice in a row are not read again: a trailing no-break space makes each one new.
     const words = ok ? CONNECT_COPIED_ANNOUNCEMENT : CONNECT_COPY_FAILED_ANNOUNCEMENT;
-    setAnnouncement((last) => (last === words ? `${words} ` : words));
+    setAnnouncement((last) => (last === words ? `${words}\u00a0` : words));
     timer.current = setTimeout(() => setState('idle'), ok ? CONNECT_COPIED_MS : CONNECT_COPY_FAILED_MS);
   };
   return (

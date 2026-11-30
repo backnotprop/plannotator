@@ -1048,7 +1048,7 @@ function RestartSessionsRow({ agents, onOpen }: { agents: InboxRestartAgents; on
   );
 }
 
-// The pill itself lives in parts/ConnectAgentPill.tsx (Settings \u2192 Agents draws it too); its timings stay importable here.
+// The pill itself lives in parts/ConnectAgentPill.tsx (Settings -> Agents draws it too); its timings stay importable here.
 export { CONNECT_COPIED_MS, CONNECT_COPY_FAILED_MS, CONNECT_COPIED_ANNOUNCEMENT, CONNECT_COPY_FAILED_ANNOUNCEMENT } from '../parts/ConnectAgentPill';
 
 /**
