@@ -8,7 +8,8 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@pla
 import { canMarkUnread, canToggleRead, offersRowMarkRead } from './markRead';
 import { priorityAction } from './priority';
 
-export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'unread' | 'hide-pulls' | 'archive' | 'unarchive';
+/** `rename` is not one of `rowMenuActions`: RowMenu.tsx offers Rename… where the thread's machine takes it. */
+export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'unread' | 'hide-pulls' | 'archive' | 'unarchive';
 
 /**
  * The thread's address: the Inbox's one address on this computer

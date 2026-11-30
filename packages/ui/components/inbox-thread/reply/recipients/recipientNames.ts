@@ -27,6 +27,11 @@ export const RECIPIENT_QUIET: Readonly<Record<RecipientRow['state'], string | nu
 export interface RecipientName {
   /** The row's name: its title (with the fallback name after it when another row reads the same), else the fallback. */
   name: string;
+  /**
+   * The fallback name the list adds after a title another row shares (`name` is "<title> (<added>)"), else null. What
+   * tells the two rows apart, so the row keeps it in view when the name is cut (RecipientRowName.tsx).
+   */
+  added: string | null;
   /** Its session's whole title, or null for an untitled session. */
   title: string | null;
   /** The agent's name before the folder, for a titled row only (an untitled row's name already says it). */
@@ -51,9 +56,11 @@ export function recipientNames(
     const shared = title !== null && (plain.has(title) || rows.some((o) => o !== row && titles.get(o.session) === title));
     const agent = title === null ? null : agentName(row.host, null, words);
     const quiet = quietWord(row.state, words);
+    // Two alike: each says its fallback name (as if none were renamed), never its own label, which may be the title itself.
+    const added = title !== null && shared ? (row.fallback ?? row.label) : null;
     out.set(row.session, {
-      // Two alike: each says its fallback name (as if none were renamed), never its own label, which may be the title itself.
-      name: title === null ? row.label : shared ? `${title} (${row.fallback ?? row.label})` : title,
+      name: title === null ? row.label : added !== null ? `${title} (${added})` : title,
+      added,
       title,
       agent,
       quiet,

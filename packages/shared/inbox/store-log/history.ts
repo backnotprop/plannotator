@@ -38,6 +38,14 @@ export function agentNamesHere(prev: InboxMessage | undefined, next: InboxMessag
 }
 
 /**
+ * The person renamed a thread at this line (`renameThread`, Rename… in its ⋯ menu): a later root line whose name the
+ * person gave and that differs from the one before it. Compose's own name is on the root's first line, never here.
+ */
+export function personRenamesHere(prev: InboxMessage | undefined, next: InboxMessage): boolean {
+  return !!prev && next.thread_id === next.id && !!next.thread_name && next.named_by?.kind === "person" && prev.thread_name !== next.thread_name;
+}
+
+/**
  * The name a root's FIRST line gives it, or null: an agent's thread routes by it; a thread the person started
  * only keeps another open thread from taking it (`routes: false`).
  */

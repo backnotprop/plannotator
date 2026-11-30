@@ -244,7 +244,8 @@ test('a phone keeps one pane, its tabs in the pane, folds every file from the na
     await expect(page.locator('[data-review-navigation-sheet]')).toBeVisible();
     const fold = page.locator('[data-review-navigation-sheet] [data-tree-collapse-all-files]');
     const foldBox = (await fold.boundingBox())!;
-    expect(Math.min(foldBox.width, foldBox.height)).toBeGreaterThanOrEqual(44);
+    // Rounded: a 44 px target can measure 43.99 after sub-pixel layout.
+    expect(Math.round(Math.min(foldBox.width, foldBox.height))).toBeGreaterThanOrEqual(44);
     await fold.tap();
     await expect(fold).toHaveAttribute('data-tree-collapse-all-files', 'collapsed');
     await expect(fold).toHaveAccessibleName('Expand all files');
@@ -289,7 +290,7 @@ test('a phone keeps one pane, its tabs in the pane, folds every file from the na
         return {
           name: control.getAttribute('aria-label') ?? control.getAttribute('title') ?? '',
           drawn: Math.round(box.height),
-          wide: box.width >= 44,
+          wide: Math.round(box.width) >= 44,
           hits,
           underHitsHeaderButton: !!under?.closest('[data-file-header] button'),
         };

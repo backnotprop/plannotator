@@ -125,13 +125,14 @@ export function PhoneReplyRecipient({
               );
             }
             const title = titleOf(row);
-            const named = names.get(row.session) ?? { name: title ?? row.label, detail: undefined };
+            const named = names.get(row.session) ?? { name: title ?? row.label, added: null, detail: undefined };
             const sheetRow = (
               <SheetRow
                 key={row.session}
                 host={row.host}
                 agent={row.session}
                 title={named.name}
+                titleAdded={named.added}
                 detail={named.detail}
                 selected={on}
                 disabled={row.alone === false}

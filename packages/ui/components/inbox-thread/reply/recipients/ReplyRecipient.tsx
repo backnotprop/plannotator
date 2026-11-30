@@ -36,6 +36,7 @@ import { useHostMark } from './hostMarks';
 import { TagStack } from './TagStack';
 import { isTextCut, Tip } from '../../Tip';
 import { markRecipientList } from './recipientListMark';
+import { RecipientRowName } from './RecipientRowName';
 import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
@@ -512,7 +513,7 @@ export function ReplyRecipient({
     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} style={spot}>
       {rows.map((row) => {
         const on = chosenIds.includes(row.session);
-        const { title, agent } = named.get(row.session)!;
+        const { title, agent, added } = named.get(row.session)!;
         const quiet = quietWord(row.state, w);
         if (row.start || !onToggle) {
           // Picked like a name; its circle only shows the choice (a new session is never a second recipient).
@@ -535,9 +536,7 @@ export function ReplyRecipient({
                     <Mark host={row.host} agent={row.session} />
                   </span>
                   <span className="ib-rpick-ol">
-                    <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
-                      {nameOf(row)}
-                    </span>
+                    <RecipientRowName name={nameOf(row)} added={added} title={!!title} />
                     <span className="ib-rpick-d" dir="auto">
                       {agent && `${agent} · `}
                       {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}
@@ -560,9 +559,7 @@ export function ReplyRecipient({
                 <Mark host={row.host} agent={row.session} />
               </span>
               <span className="ib-rpick-ol">
-                <span className="ib-rpick-l" dir="auto" title={title ? nameOf(row) : undefined}>
-                  {nameOf(row)}
-                </span>
+                <RecipientRowName name={nameOf(row)} added={added} title={!!title} />
                 <span className="ib-rpick-d" dir="auto">
                   {agent && `${agent} · `}
                   {quiet ? <span className="ib-rpick-q">{quiet}</span> : folderOf(row.session)}
