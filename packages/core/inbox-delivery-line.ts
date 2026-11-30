@@ -14,6 +14,7 @@
  */
 
 import {
+  INBOX_ANTIGRAVITY_LINK_COMMAND,
   inboxAutoSendInMinutes,
   inboxDeliveryState,
   wholeMinutes,
@@ -57,6 +58,8 @@ export interface RecipientConnection {
   uncertain?: string[];
   handed?: string[];
   polls?: boolean;
+  /** An agy CLI conversation not handed over yet: the command its agent runs once. The line says so, with Copy. Absent: none. */
+  link_command?: string;
 }
 
 /** Whether an item may not have reached the session it was handed to (`connection.uncertain`). */
@@ -189,6 +192,27 @@ export interface DeliveryLine {
   autoAfterMin?: number;
   /** Marked to go in by itself, but it went in when the turn ended (the session's own Ask question held it). */
   turnEnded?: boolean;
+  /** A command the line ends with, drawn as code with Copy (`link`: the agy hand-over). `text` then ends before it. */
+  command?: string;
+}
+
+/**
+ * The line for an agy CLI conversation that has not handed its agent API over (`link`), before its command.
+ * Proposed words: the owner approves them word for word.
+ */
+export function inboxAntigravityLinkText(name: string): string {
+  return `Saved for ${name}. To wake it, ask the agent to run:`;
+}
+
+/** The line's Copy for that command: its name and what it says once copied. Proposed words. */
+export const INBOX_LINK_COMMAND_COPY = { label: 'Copy the command for the agent', announcement: 'Command copied.' } as const;
+
+/**
+ * A delivery line as one plain sentence, its command inline: for a place that cannot draw code with Copy (a 👍's
+ * one-line summary, the list row's tooltip). Never a sentence that ends in "run:" with nothing after it.
+ */
+export function deliveryLinePlainText(line: Pick<DeliveryLine, 'text' | 'command'>): string {
+  return line.command ? `${line.text} ${line.command}` : line.text;
 }
 
 /** The parts of the "Undelivered" band at `now`: "Undelivered 3 min", and what happens next. */
@@ -312,9 +336,11 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     turnEnded: decision.turnEnded,
     now: input.now,
   });
+  const command = decision.reason === 'link' ? input.connection?.link_command : undefined;
   return {
     state: decision.state,
-    text,
+    text: command ? inboxAntigravityLinkText(name) : text,
+    ...(command ? { command } : {}),
     ...(decision.reason === 'ended' ? { ended: true } : {}),
     ...(decision.reason === 'stuck' ? { stuck: true } : {}),
     ...(decision.reason === 'inbox_off' ? { inboxOff: true } : {}),
@@ -383,6 +409,8 @@ export function deliveryText(
       return INBOX_OFF_REPLY_TEXT;
     case 'handed':
       return `Handed to ${name}; it takes this at its next step.`;
+    case 'link':
+      return deliveryLinePlainText({ text: inboxAntigravityLinkText(name), command: INBOX_ANTIGRAVITY_LINK_COMMAND });
   }
 }
 

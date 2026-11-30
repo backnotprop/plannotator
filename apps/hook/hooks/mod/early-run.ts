@@ -19,8 +19,7 @@
  * guard checks are the bare words (`annotate`, the path).
  *
  * What the mod does: it still answers at `tool.call`, so nothing changes where
- * the guard does not refuse (no guard, an engine before 2.1.326, a call that
- * repeats nothing). When the guard refuses the launch, the mod passes the call
+ * the guard does not refuse (no guard, or a call that repeats nothing). When the guard refuses the launch, the mod passes the call
  * on instead: the session decides it (its rules, its mode, auto mode's
  * classifier, a prompt), and the mod opens it at `tool.run`, where the guard
  * has forgotten the call. It never answers a permission question and never

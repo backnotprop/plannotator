@@ -352,7 +352,7 @@ export const AGENTS: Agent[] = [
       {
         do: 'Quit Claude Code and start it again. `claude --continue` brings back the conversation you were in.',
         code: 'claude --continue',
-        see: 'Claude has a `plannotator_inbox` tool. It needs Claude Code 2.1.287 or newer.',
+        see: 'Claude has a `plannotator_inbox` tool. It needs Claude Code 2.1.326 or newer.',
         prompt: 'after',
       },
     ],
@@ -381,7 +381,7 @@ export const AGENTS: Agent[] = [
     trouble: [
       {
         symptom: 'Claude has no `plannotator_inbox` tool',
-        fix: 'Check that `claude plugin list` shows `plannotator@plannotator` and restart Claude Code. The tool needs Claude Code 2.1.287 or newer. In `claude -p` and SDK runs it needs Plannotator 0.28.65 or newer.',
+        fix: 'Check that `claude plugin list` shows `plannotator@plannotator` and restart Claude Code. The tool needs Claude Code 2.1.326 or newer. In `claude -p` and SDK runs it needs Plannotator 0.28.65 or newer.',
         code: 'claude plugin list',
         src: 'HELP:383; IB:204; docs/agent-guides/claude-code-mod.md (What the mod does by session, headless)',
       },
@@ -1049,7 +1049,7 @@ export const AGENTS: Agent[] = [
         prompt: 'before',
       },
       openInbox('The Inbox opens in your browser.'),
-      { do: 'Start a new Claude thread in T3.', see: 'Claude in the thread has a `plannotator_inbox` tool. It needs Claude Code 2.1.287 or newer.', prompt: 'after' },
+      { do: 'Start a new Claude thread in T3.', see: 'Claude in the thread has a `plannotator_inbox` tool. It needs Claude Code 2.1.326 or newer.', prompt: 'after' },
       { do: 'So your replies still arrive after T3 stops an idle Claude, sign Plannotator in to T3 once. In T3 open Settings → Environments. Open the environment’s menu and choose Copy MCP URL.' },
       {
         do: 'Sign in with that URL. On T3’s sign-in page choose Supervised or higher.',
@@ -1061,7 +1061,7 @@ export const AGENTS: Agent[] = [
       { title: 'The review hook', steps: [{ do: 'Install with the T3 hook. Then a `plannotator review` that Claude runs as a Bash command sends your comments back to the thread. macOS and Linux.', code: 'curl -fsSL https://plannotator.ai/install.sh | bash -s -- --with-t3' }] },
       {
         title: 'Without the Claude Code mod',
-        steps: [{ do: 'When the mod is off or Claude Code is older than 2.1.287 the plugin adds no tool. Sign in to T3 and connect the Inbox through MCP instead.', code: 'claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3' }],
+        steps: [{ do: 'When the mod is off or Claude Code is older than 2.1.326 the plugin adds no tool. Sign in to T3 and connect the Inbox through MCP instead.', code: 'claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3' }],
       },
       { title: 'All the details', steps: [{ do: 'The T3 help lists every step and option.', code: 'plannotator t3 --help' }] },
     ],
@@ -1115,7 +1115,7 @@ export const AGENTS: Agent[] = [
     slug: 'antigravity',
     name: 'Antigravity',
     tier: 'mcp',
-    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked.',
+    lede: 'Google Antigravity (the App, the IDE and the agy CLI) reaches the Inbox through MCP. Your reply starts a turn in the conversation that asked. In agy the agent first runs one command.',
     diff: 'Reply wakes it · App, IDE and agy',
     inbox: {
       tool: mcpTool('`plannotator inbox` adds one `plannotator-inbox` key to `~/.gemini/config/mcp_config.json`, the file the App, the IDE and agy all read.', 'AG (antigravity); packages/server/inbox-agents.ts'),
@@ -1138,6 +1138,12 @@ export const AGENTS: Agent[] = [
       { do: 'Install Plannotator.', code: INSTALL },
       openInbox('The terminal says `Connected Antigravity … to the Inbox`.'),
       { do: 'Restart the Antigravity App or IDE. A new agy session has it at once.' },
+      // agy hands its agent API only to commands its own agent runs (apps/hook/server/inbox-antigravity-command.ts).
+      {
+        do: 'In agy, ask the agent to run this once each time you start agy. It works only when the agent runs it, not in your own terminal.',
+        code: 'plannotator inbox antigravity',
+        see: 'The command’s answer starts with `Done:`.',
+      },
     ],
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'Merge this into `mcpServers`. The App, the IDE and agy read the same file.', file: '~/.gemini/config/mcp_config.json', code: MCP_JSON }] },
@@ -1147,8 +1153,8 @@ export const AGENTS: Agent[] = [
     trouble: [
       {
         symptom: 'In agy, your reply never shows up on its own',
-        fix: 'The agent runs `plannotator inbox antigravity` once per agy launch; the Inbox tells it to when it asks. `agy -p` ends after its turn, so it reads the thread instead.',
-        src: 'apps/hook/server/inbox-antigravity-command.ts',
+        fix: 'The agent hasn’t run `plannotator inbox antigravity` since agy started. Ask it to. Until then your reply is saved, and the agent sees it when it next reads the thread. `agy -p` ends after its turn, so it can only read the thread.',
+        src: 'apps/hook/server/inbox-antigravity-command.ts; packages/server/inbox-antigravity-wake.ts (saved for the agent’s next read)',
       },
       { symptom: 'The App doesn’t list the `plannotator-inbox` tools', fix: 'The App reads its MCP file when it starts. Restart it.', src: 'packages/server/inbox-agents.ts formatConnectReport' },
       dockPath,

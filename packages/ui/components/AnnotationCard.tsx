@@ -23,6 +23,7 @@ import { Button } from './ui/button';
 import { cn } from '../lib/utils';
 import { HostTitle } from './HostTitle';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { useConfigValue } from '../config/useConfig';
 import { RegionCardInfo, RegionNumber, regionOf } from './ImageRegions';
 import {
@@ -107,7 +108,9 @@ const AnnotationEditComposer: React.FC<{
   mentionSource?: MentionSource;
   /** Words put back (`reopenEdit`): the caret after them instead of selecting them all. */
   caretAtEnd?: boolean;
-}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false }) => {
+  /** The comment's pictures: with one, Save takes the comment with no words. */
+  images?: Annotation['images'];
+}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false, images }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionAutocomplete({ text: value, setText: onChange, textareaRef, source: mentionSource });
   const listboxId = `annotation-card-mentions-${useId().replace(/:/g, '')}`;
@@ -159,7 +162,7 @@ const AnnotationEditComposer: React.FC<{
       />
       <div className="mt-1.5 flex justify-end gap-1.5">
         <Button variant="ghost" size="xxs" onClick={onCancel}>Cancel</Button>
-        <Button size="xxs" disabled={!value.trim()} onClick={() => onSave(mention.mentionIds)}>Save</Button>
+        <Button size="xxs" disabled={!hasUnsavedCommentContent(value, images)} onClick={() => onSave(mention.mentionIds)}>Save</Button>
       </div>
       <MentionAutocompleteMenu id={listboxId} menu={mention.menu} onSelect={mention.select} />
     </div>
@@ -313,6 +316,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       onCancel={handleCancelEdit}
       mentionSource={mentionSource}
       caretAtEnd={caretAtEnd}
+      images={annotation.images}
     />
   );
 

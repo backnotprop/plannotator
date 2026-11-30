@@ -27,7 +27,7 @@ import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
-import { composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
+import { CANVAS_SKILL, composeInboxSkillsBlock, DIAGRAM_SKILL, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry, SkillExportContent } from "@plannotator/core/skill-references-render";
 import { listReferenceSkills, readReferenceSkillContent, type ReferenceSkillContent } from "./review-skill-loader";
@@ -60,7 +60,7 @@ type DiscoverSkills = () => ReturnType<typeof listReferenceSkills>;
  * the window pastes their instructions into the reply that names one, and no
  * folder (the window carries their text, `@plannotator/core/inbox-review`).
  * A skill of the person's own with the same name wins: the built-in is left
- * out. `/create-routine` is offered while Routines are on. `/picture-it` and `/diagram` are always available.
+ * out. `/create-routine` is offered while Routines are on. `/picture-it` always, first, then `/canvas`, then `/diagram`.
  */
 export function inboxSkillCatalog(options: InboxCatalogOptions, discovered?: DiscoverSkills): Response;
 /** Older callers pass the review and routines switches positionally. */
@@ -80,8 +80,9 @@ export function inboxSkillEntries({ codeReview, routines }: InboxCatalogOptions,
     skills = [];
   }
   const own = new Set(skills.map((skill) => skill.name));
-  // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on.
-  const offered = [PICTURE_IT_SKILL, DIAGRAM_SKILL, ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
+  // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on. `/canvas` always: the window
+  // offers it only on a thread whose canvas is available (packages/inbox/skills.ts `inboxSkillFilter`).
+  const offered = [PICTURE_IT_SKILL, CANVAS_SKILL, DIAGRAM_SKILL, ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
   const builtins = offered.filter((skill) => !own.has(skill.name)).map((skill) => ({
     name: skill.name,
     root: INBOX_BUILTIN_SKILL_ROOT as SkillCatalogEntry["root"],

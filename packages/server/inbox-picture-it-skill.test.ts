@@ -8,6 +8,7 @@ const rows = async (response: Response) => ((await response.json()) as { skills:
 const none = () => [];
 
 test("the / list offers /picture-it with every switch off, as a built-in the window pastes", async () => {
+  // `/canvas` and `/diagram` beside it: the window offers `/canvas` only where the thread's canvas is (inbox-canvas-skill.test.ts).
   const all = await rows(inboxSkillCatalog(false, none, false));
   expect(all.filter((s) => s.name === "picture-it")).toEqual([
     { name: "picture-it", root: INBOX_BUILTIN_SKILL_ROOT, description: PICTURE_IT_SKILL.description, humanOnly: true },
