@@ -15,6 +15,8 @@ import { focusPane, open as openIn, singlePane, split, type PaneSet } from './mo
 import { createPaneReads, type PaneOpenView } from './paneReads';
 import { heldThread } from '../data/queries/thread';
 import { noteDeletedHere } from '../data/deletedHere';
+import { setPageLinkRetry } from '../linkRetry';
+import { INBOX_UNREACHABLE } from '../toastError';
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'billing-abcdef', name: 'billing', root: '/work/billing', created_at: '2026-10-12T09:00:00.000Z' };
 
@@ -121,6 +123,23 @@ describe('two panes, one open each', () => {
     h.reads.retry('p2');
     expect(h.reads.view('p2').retry).toBe(1);
     expect(h.reads.view('main').retry).toBe(0);
+  });
+
+  test("a read that got no answer says the Inbox's own sentence, never the browser's words, and goes to the window's retry loop", async () => {
+    const handed: unknown[] = [];
+    setPageLinkRetry({ failed: (cause) => void handed.push(cause), running: () => false, stop: () => {} });
+    try {
+      const h = harness(singlePane('thr_a'));
+      stop = h.stopAll;
+      h.show(singlePane('thr_a'));
+      const cause = new TypeError('Load failed');
+      h.take('thr_a').fail(cause);
+      await settle();
+      expect(h.reads.view('main').load).toMatchObject({ threadId: 'thr_a', state: 'failed', error: INBOX_UNREACHABLE });
+      expect(handed).toEqual([cause]);
+    } finally {
+      setPageLinkRetry(null);
+    }
   });
 
   test('a pane moving to another thread gives up only its own read; the other pane goes on', async () => {
