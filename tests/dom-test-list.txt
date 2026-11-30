@@ -139,6 +139,9 @@ packages/inbox/threadTickRail.test.tsx
 packages/inbox/threadTickRailHide.test.tsx
 packages/inbox/threadNameMeta.test.tsx
 packages/inbox/components/stalePageNotice.test.tsx
+packages/inbox/components/reconnectingLine.test.tsx
+packages/inbox/thread/reconnectFoot.test.tsx
+packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
 packages/inbox/components/FieldVoiceShows.test.tsx
 packages/inbox/threadHeader.test.tsx

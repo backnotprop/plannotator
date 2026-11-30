@@ -2961,7 +2961,14 @@ pre code.pn-code[data-keep-layout] {
 .ib-away > .ib-ic { flex: none; }
 /* The live stream is dead (liveStream.ts): one quiet line under the list, the away line's muted text, no colour of its
    own, gone with the stream's next frame. */
-.ib-relink { flex: none; margin: 0; padding: 8px 20px 10px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-relink { flex: none; display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 8px 20px 10px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+/* Its Reload: the stale page notice's Reload word (primary, 550), at the line's end; the hit area fills the line's height. */
+.pn-inbox .ib-relink-go { position: relative; margin-left: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--primary); cursor: pointer; }
+.ib-relink-go::after { content: ""; position: absolute; inset: -8px -12px -10px; }
+.pn-inbox .ib-relink-go[aria-disabled="true"] { cursor: default; }
+.pn-inbox .ib-relink-go:focus-visible { outline-offset: 2px; border-radius: 4px; }
+/* At the thread's foot (no list beside it): above the reply box, the foot's own padding around it. */
+.ib-pfoot > .ib-relink { padding: 0 0 10px; }
 /* An answer held for another machine: the words as they will land, then its "Sending to …" line. */
 .ib-held-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-route hr { border: 0; border-top: 1px solid var(--ib-hair); margin: 6px 4px; }
@@ -4119,6 +4126,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-mfield .ib-fbk-contact { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-away { padding-inline: 14px; }
   .ib-relink { padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .ib-pfoot > .ib-relink { padding: 0 4px 10px; }
   .ib-ways { grid-template-columns: minmax(0, 1fr); }
   .ib-scan { flex-direction: column; align-items: center; }
   .ib-scan-t { width: 100%; }

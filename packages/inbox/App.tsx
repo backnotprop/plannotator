@@ -39,6 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
+import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
@@ -184,9 +185,10 @@ import { SidebarCustomizer } from './components/SidebarCustomizer';
 import { drawnSidebarItems } from './sidebarItems';
 import { ReviewPane } from './components/ReviewPane';
 import { AboutBlock, FailedDialog, GeneralUpdateRow, RestartDialog, UpdateDialog, WhatsNewPage, type WhatsNewError } from './components/Updates';
-import { leaveOnPurpose, unsentReply } from './unsent';
-import { reloadOntoInbox, STALE_HEALTH_MS, useStalePage } from './stalePage';
+import { unsentReply } from './unsent';
+import { STALE_HEALTH_MS, useStalePage } from './stalePage';
 import { StalePageNotice } from './components/StalePageNotice';
+import { ReconnectingLine } from './components/ReconnectingLine';
 import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
 import { focusFirst, landFocusAfterTour } from './focusLanding';
@@ -293,7 +295,7 @@ import { emitFloaterEvent } from './floaters/model';
 import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
-import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, STALE_NOT_SAVED_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
+import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { layerClosed, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
 import { useCookieSwitch } from './app/useCookieSwitch';
@@ -683,8 +685,6 @@ function Inbox() {
   const stalePage = useStalePage(undefined, () => stalePaused.current);
   const stalePageRef = useRef(stalePage);
   stalePageRef.current = stalePage;
-  /** Reload was pressed: what the person wrote is being saved first. */
-  const [staleReloading, setStaleReloading] = useState(false);
   /** The thread whose reply box opens once it is on screen (the warning toast's Reply). */
   const [replyFor, setReplyFor] = useState<string | null>(null);
   /** Each pane's thread on screen and whether anything covers it (panes/onScreen.ts). */
@@ -3382,32 +3382,9 @@ function Inbox() {
 
   const restart = () => restartInbox(latest?.serverSession, settings?.via === 'tailnet', setRestarting, showToast);
 
-  /**
-   * The stale page notice's Reload: what the person wrote is saved first (stalePage.ts flushBeforeReload), then the
-   * page reloads onto the Inbox's own. Anything not saved stops it, said in a toast that offers to reload anyway.
-   */
-  const reloadOntoUpdate = async () => {
-    if (staleReloading) return;
-    setStaleReloading(true);
-    // Saves first (the running Inbox's session for them only, when it restarted under this page), then reloads.
-    if (await reloadOntoInbox()) return;
-    setStaleReloading(false);
-    showToast(
-      {
-        icon: 'warn',
-        lead: 'Not reloaded: something you wrote is not saved yet.',
-        wrap: true,
-        action: {
-          label: 'Reload anyway',
-          onPress: () => {
-            leaveOnPurpose();
-            window.location.reload();
-          },
-        },
-      },
-      STALE_NOT_SAVED_MS,
-    );
-  };
+  // The stale page notice's Reload and the "Reconnecting…" line's (app/usePageReload.ts): saves first, then reloads.
+  const pageReload = usePageReload(showToast);
+  const reconnectLine = streamDead ? <ReconnectingLine busy={pageReload.reloading} onReload={() => void pageReload.reload()} /> : null;
 
   /** Restart onto the binary on disk, after saying what an unsent reply would lose. */
   const requestRestart = () => {
@@ -3613,7 +3590,7 @@ function Inbox() {
 
   // "Inbox updated to X · Reload": at the list's top, and at the open thread's when no list is beside it.
   const staleNotice = stalePage.inbox && !restarting ? (
-    <StalePageNotice version={stalePage.inbox} busy={staleReloading} onReload={() => void reloadOntoUpdate()} onDismiss={stalePage.dismiss} />
+    <StalePageNotice version={stalePage.inbox} busy={pageReload.reloading} onReload={() => void pageReload.reload()} onDismiss={stalePage.dismiss} />
   ) : null;
   const firstRun = latest !== null && projects.length === 0;
 
@@ -5432,7 +5409,7 @@ function Inbox() {
           onSearch={(opener) => openSearch(opener)}
           onCompose={(opener) => openCompose({}, opener)}
           phone={phone}
-          reconnecting={streamDead}
+          reconnecting={reconnectLine}
           empty={
             listHeld ? null : recentEmpty ? <RecentViewEmpty /> : listFilterEmpty ? (
               <ListFilterEmpty onClear={() => setListFilter(clearedFrom(listFilterPicks, listFilterScoped, filterTag !== null))} />
@@ -5458,7 +5435,7 @@ function Inbox() {
         )}
         <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
             route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
-            phone, stack, full, fromCard, fileOpen, staleNotice, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
+            phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
             boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
             markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,

@@ -25,6 +25,7 @@ import { adoptPageSession, inboxApi, pageServerSession } from './api';
 import { selfMachineId } from './inboxUrl';
 import { pageBuild } from '@plannotator/ui/utils/pageBuild';
 import { unsentReply } from './unsent';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 
 /** The release this page was built from (the build's one read of it, shared with the failure box's Copy error). */
 export { pageBuild };
@@ -167,7 +168,8 @@ export function registerReloadFlush(flush: ReloadFlush): () => void {
 /**
  * Every part's save at once, and the action notes': true when all of it is saved and no reply words are left unsaved
  * anywhere on the page (a conflict, too long or refused in a thread not open: `unsentReply`, which a phone's Safari
- * would otherwise lose without its "Leave page?"). False past `timeoutMs`.
+ * would otherwise lose without its "Leave page?"), and no comment words in a file, which live in the page's memory only
+ * (fileCommentsUnsaved.ts). False past `timeoutMs`.
  */
 export async function flushBeforeReload(timeoutMs = RELOAD_FLUSH_MS): Promise<boolean> {
   const all = Promise.all([
@@ -176,7 +178,7 @@ export async function flushBeforeReload(timeoutMs = RELOAD_FLUSH_MS): Promise<bo
       () => true,
       () => false,
     ),
-  ]).then((saved) => saved.every(Boolean) && unsentReply() === null);
+  ]).then((saved) => saved.every(Boolean) && unsentReply() === null && !fileCommentsUnsaved());
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs);

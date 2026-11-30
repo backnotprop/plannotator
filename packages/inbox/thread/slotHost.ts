@@ -36,6 +36,8 @@ export interface ThreadSlotHost {
   fromCard: string | null;
   fileOpen: boolean;
   staleNotice: ReactNode;
+  /** "Reconnecting…" with its Reload while the live stream is dead (ReconnectingLine.tsx), else null. */
+  reconnectLine?: ReactNode;
   /** The thread "Notify again" shows in, or null. */
   notifyAgainIn: string | null;
   notifications: ReturnType<typeof useInboxNotifications>;
