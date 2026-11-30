@@ -79,7 +79,7 @@ Agents use it from their next session. PLANNOTATOR_INBOX_CONNECT=0 skips this st
 | Codex | `codex` 0.35 or later on your `PATH` (older Codex has no `codex mcp add`, and a `~/.codex` or `$CODEX_HOME` folder without the CLI: connect it by hand) | `codex mcp add plannotator-inbox` (the Codex app and IDE extension share it) |
 | Gemini CLI | `gemini` 0.1.19 or later on your `PATH` (older has no `gemini mcp add`: connect it by hand; `$GEMINI_CLI_HOME` honored) | `gemini mcp add -s user plannotator-inbox` |
 | Qwen Code | `qwen` on your `PATH`, or a `~/.qwen` or `$QWEN_HOME` folder | one `plannotator-inbox` key in Qwen's `settings.json` |
-| Windsurf / Devin, Amp | `devin` or `amp` on your `PATH` | the agent's own `mcp add plannotator-inbox` |
+| Devin Desktop and Devin CLI, Amp | `devin` or `amp` on your `PATH` | the agent's own `mcp add plannotator-inbox` |
 | Cursor, Kiro | `~/.cursor` exists or `cursor` / `cursor-agent` is on your `PATH`; `~/.kiro` exists or `kiro-cli` is on your `PATH` | one `plannotator-inbox` key in `~/.cursor/mcp.json` or `~/.kiro/settings/mcp.json` |
 | Muse Code | `muse` on your `PATH`, or a `~/.config/muse` folder (`$XDG_CONFIG_HOME/muse`); Plannotator never runs `muse` | one `plannotator-inbox` key under `mcpServers` in Muse's `settings.json` (what `muse mcp add` writes), marked optional so Muse still starts when Plannotator is missing. Muse starts it only in folders it trusts. Muse Code reads your replies when it next checks the Inbox: they don't wake it. |
 | The Claude app | its settings folder exists | one key in `claude_desktop_config.json` (restart the Claude app) |
