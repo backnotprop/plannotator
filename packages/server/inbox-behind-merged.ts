@@ -16,7 +16,7 @@
  */
 
 import { isInboxId } from "@plannotator/core/inbox-types";
-import { behindCount, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { behindCount, behindOrder, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 
 /** The mark a linked computer's list carries when its door answers `GET behind` and `POST behind/nudge`. */
 export const BEHIND_MARK = "behind";
@@ -79,7 +79,7 @@ export function mergeBehind(own: readonly BehindVerdict[], far: readonly (readon
       rows.push(r);
     }
   }
-  rows.sort((a, b) => Number(a.ended) - Number(b.ended) || b.quietMs - a.quietMs || a.id.localeCompare(b.id));
+  rows.sort(behindOrder);
   return { count: behindCount(rows), rows };
 }
 
@@ -88,26 +88,34 @@ export function createFarBehind(peers: () => Iterable<BehindPeer>, nameOf: (id: 
   const kept = new Map<string, MergedBehindRow[]>();
   /** One read in flight per computer, shared by every window's read meanwhile. */
   const inFlight = new Map<string, Promise<void>>();
+  /** Bumped by `forget`: a read begun before it may carry rows from before a press, so it keeps nothing. */
+  const epoch = new Map<string, number>();
   const refresh = (peer: BehindPeer): Promise<void> => {
     const running = inFlight.get(peer.id);
     if (running) return running;
-    const read = (async () => {
+    const began = epoch.get(peer.id) ?? 0;
+    const current = () => (epoch.get(peer.id) ?? 0) === began;
+    const run = async (): Promise<void> => {
+      // Past this, `read` is set and in flight: a request that throws at once still ends here, not before.
+      await Promise.resolve();
       try {
         // `timeoutMs` stops at the answer's headers: this signal covers its body too.
         const response = await peer.request("behind", "", { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
         // The route is gone there (an Inbox that lost it): none of its threads is listed.
         if (response.status === 404) {
-          kept.delete(peer.id);
+          if (current()) kept.delete(peer.id);
           return;
         }
         if (!response.ok) return;
-        kept.set(peer.id, farBehindOf(peer.id, nameOf(peer.id), await response.json()));
+        const rows = farBehindOf(peer.id, nameOf(peer.id), await response.json());
+        if (current()) kept.set(peer.id, rows);
       } catch {
         // Slow or broken: what it last gave stands while it is online.
       } finally {
-        inFlight.delete(peer.id);
+        if (inFlight.get(peer.id) === read) inFlight.delete(peer.id);
       }
-    })();
+    };
+    const read = run();
     inFlight.set(peer.id, read);
     return read;
   };
@@ -126,6 +134,15 @@ export function createFarBehind(peers: () => Iterable<BehindPeer>, nameOf: (id: 
         }),
       );
       return asked.map((peer) => kept.get(peer.id) ?? []);
+    },
+    /**
+     * A press was taken there (a forwarded `behind/nudge` answered OK): what it last gave, and any read begun before,
+     * are from before the press, so the next read waits on a new one (at most `waitMs`).
+     */
+    forget(machine: string): void {
+      epoch.set(machine, (epoch.get(machine) ?? 0) + 1);
+      kept.delete(machine);
+      inFlight.delete(machine);
     },
   };
 }

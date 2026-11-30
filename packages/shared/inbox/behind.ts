@@ -224,10 +224,14 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
   return { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: after.length, reason: behindReason(signal, quietMs) };
 }
 
-/** Every thread that fell behind: the live ones by how long they have been quiet (longest first), the ended ones last. */
+/** The rule's order: the live ones by how long they have been quiet (longest first), the ended ones last. */
+export function behindOrder(a: BehindVerdict, b: BehindVerdict): number {
+  return Number(a.ended) - Number(b.ended) || b.quietMs - a.quietMs || a.id.localeCompare(b.id);
+}
+
+/** Every thread that fell behind, in the rule's order (`behindOrder`). */
 export function behindList(threads: readonly BehindThreadIn[], now: number): BehindVerdict[] {
-  const out = threads.flatMap((t) => behindOf(t, now) ?? []);
-  return out.sort((a, b) => Number(a.ended) - Number(b.ended) || b.quietMs - a.quietMs || a.id.localeCompare(b.id));
+  return threads.flatMap((t) => behindOf(t, now) ?? []).sort(behindOrder);
 }
 
 /**

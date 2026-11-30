@@ -131,6 +131,35 @@ test.skipIf(!hasDom)("Nudge on a row nudges that thread alone, and says so", asy
   expect(live()).toBe(BEHIND_WORDS.nudged);
 });
 
+test.skipIf(!hasDom)("Nudge on a linked computer's row shows Nudged at once and leaves the pill's count, though the merged list read after it still gives that computer's rows from before", async () => {
+  const LAPTOP = 'ibx_01JZ7APT0P0000000000000000';
+  const far: BehindRow = { ...base, id: 'msg_f', name: 'Broken anchor links', signal: { kind: 'steps', done: 2, total: 5 }, action: 'nudge', machine: LAPTOP, machine_name: 'Laptop' };
+  // The merged read keeps answering Laptop's row as it was before the press.
+  rows = [rows[0]!, far];
+  const stub = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method !== 'POST' || !path.startsWith(`/api/inbox/m/${LAPTOP}/behind/nudge`)) return stub(input, init);
+    posts.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+    // Laptop's own answer, read there after the press: its own rows, which name no computer.
+    const { machine: _m, machine_name: _n, ...theirs } = far;
+    return new Response(JSON.stringify({ count: 0, rows: [{ ...theirs, action: 'nudged' }], nudged: ['msg_f'], skipped: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const { resetMachineRoutes } = await import('../inboxUrl');
+  try {
+    await openDialog();
+    expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('2');
+    await click(q('[data-fb-nudge="msg_f"]'));
+    expect(posts.map((p) => p.path)).toEqual([`/api/inbox/m/${LAPTOP}/behind/nudge`]);
+    expect(q('[data-fb-row="msg_f"] [data-fb-nudged]')).not.toBeNull();
+    expect(q('[data-fb-row="msg_f"] [data-fb-machine]')!.textContent).toBe('Laptop');
+    expect(q('[data-fb-all]')!.textContent).toBe(BEHIND_WORDS.all(1));
+    expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('1');
+  } finally {
+    resetMachineRoutes();
+  }
+});
+
 test.skipIf(!hasDom)('Nudge all nudges every thread with a Nudge showing (not the ended one, not Nudged 3×), and says how many', async () => {
   await openDialog();
   await click(q('[data-fb-all]'));

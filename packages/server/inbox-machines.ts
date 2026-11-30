@@ -1209,7 +1209,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        // A press there changed its Fallen behind rows: the merged list read next waits on them, never the ones before.
+        if (route === "behind/nudge" && answer.ok) farBehind.forget(peer.id);
+        return answer;
       } catch {
         return offline();
       }

@@ -169,6 +169,39 @@ describe("a press on a linked computer's row", () => {
     await pressThere(laptop, [id(2), id(3)], "behind-all-2");
     expect(laptop.notes).toHaveLength(2);
   });
+
+  test("one reader, as the server keeps it, across read, press and read again: the read after the press shows it, even with a read from before the press still in flight", async () => {
+    const studio = computer([row(1, "Deploy window")]);
+    const laptop = computer([row(2, "Broken anchor links")]);
+    const peer = line(laptop);
+    const far = createFarBehind(() => [peer], () => "Laptop");
+    const read = async () => mergeBehind(studio.behind.answer().rows, await far.read(), () => false);
+    const laptopRow = (list: Awaited<ReturnType<typeof read>>) => list.rows.find((r) => r.id === id(2))?.action;
+    const before = await read();
+    expect([laptopRow(before), before.count]).toEqual(["nudge", 2]);
+    // A window's read just before the press: answered from what Laptop last gave, with a new read started behind it
+    // that is slow and carries Laptop's rows from before the press.
+    const real = peer.request;
+    const stale = await real("behind", "", { method: "GET", headers: {} });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    peer.request = async () => {
+      await gate;
+      return stale.clone();
+    };
+    expect(laptopRow(await read())).toBe("nudge");
+    peer.request = real;
+    expect((await pressThere(laptop, [id(2)], "behind-one-1")).nudged).toEqual([id(2)]);
+    // What the forward does when the forwarded behind/nudge answers OK (inbox-machines.ts).
+    far.forget(LAPTOP);
+    release();
+    const after = await read();
+    expect([laptopRow(after), after.count]).toEqual(["nudged", 1]);
+    // The read from before the press has landed since: it kept nothing.
+    await Bun.sleep(0);
+    const later = await read();
+    expect([laptopRow(later), later.count]).toEqual(["nudged", 1]);
+  });
 });
 
 describe("a linked computer that cannot take part", () => {
