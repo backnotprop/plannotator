@@ -41,7 +41,7 @@ function setEnv(name: string, value: string) {
 }
 
 /** `homeDir`: the home folder the engine is given, spelled from the real one (a link to it, a trailing slash). */
-function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string> } = {}) {
+function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-host-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -78,6 +78,7 @@ function setup(options: { homeDir?: (home: string, root: string) => string; adap
     selfCommand: ["plannotator"],
     hosts: (made) => ((context = made), [fake.host]),
     now: () => clock.now,
+    ...(options.version ? { version: options.version } : {}),
   });
   const launch = make();
   restore.push(() => launch.stop());
@@ -525,6 +526,33 @@ describe("a host whose plugin a project's own settings turn on (#3065)", () => {
     expect(asked).toEqual([[project.root]]);
 
     await expect(launch.prepare(launch.target({ launch: { agent: FAKE, scratch: true } })!, { name: "Scratch", body: "Scratch.", resolveProject: async () => project })).rejects.toMatchObject({ code: "agent_unavailable" });
+  });
+});
+
+describe("a host too old for the plugin that carries its messages (held)", () => {
+  const tooOld = (host: LaunchHost) => {
+    host.available = async () => ({ ok: false, missing: false, reason: "Fake Agent 2.1.320 is older than 2.1.326", code: "too_old", held: { version: "2.1.320", needs: "2.1.326" } });
+  };
+
+  test("not among the agents anything starts, its facts in not_ready with this Inbox's release, and a Send is refused", async () => {
+    const { project, launch } = setup({ adapt: tooOld, version: "0.29.9" });
+    const block = (await launch.composeBlock())!;
+    expect(block.agents).toEqual([]);
+    expect(block.not_ready).toContainEqual({ agent: FAKE, name: "Fake Agent", code: "too_old", held: { version: "2.1.320", needs: "2.1.326", plannotator: "0.29.9" } });
+    await expect(launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project })).rejects.toMatchObject({
+      code: "agent_unavailable",
+      message: "Fake Agent can't be started here: Fake Agent 2.1.320 is older than 2.1.326. Nothing was sent.",
+    });
+  });
+
+  test("a plain too_old (launch's own floor) carries no held facts", async () => {
+    const { launch } = setup({
+      adapt: (host) => {
+        host.available = async () => ({ ok: false, missing: false, reason: "too old", code: "too_old" });
+      },
+    });
+    const row = (await launch.composeBlock())!.not_ready?.find((n) => n.agent === FAKE);
+    expect(row).toEqual({ agent: FAKE, name: "Fake Agent", code: "too_old" });
   });
 });
 
