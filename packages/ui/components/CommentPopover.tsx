@@ -191,7 +191,7 @@ const MAX_POPOVER_WIDTH = 384;
 const GAP = 8;
 
 // Module-level draft store: survives popover unmount so reopening the same key restores in-progress text.
-// (`utils/commentDraftStore`: this window's memory, cleared by `resetCommentDrafts()`.)
+// (`utils/commentDraftStore`: this window's memory, or the host's `commentDraftStore`; cleared by `resetCommentDrafts()`.)
 const draftStore = commentBoxDrafts;
 
 /**

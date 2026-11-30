@@ -14,7 +14,7 @@ import { commentDraftEpoch, diagramCardDrafts } from '../../utils/commentDraftSt
 // The comment card (opt-in): the words typed on a part outlive a close, one draft per part of one document (the
 // Viewer's draft scope, the part's id and ends, and the diagram's line), as the text box's draft store keeps them.
 // The bin, a Comment that went, and a question Ask AI took drop them. (`utils/commentDraftStore`: this window's
-// memory, cleared by `resetCommentDrafts()`.)
+// memory, or the host's `commentDraftStore`; cleared by `resetCommentDrafts()`.)
 const cardDrafts = diagramCardDrafts;
 
 /**

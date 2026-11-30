@@ -3389,3 +3389,28 @@ resetCommentDrafts(): void
 - **Default:** nothing calls it, so plan review, annotate, code review and the Inbox keep their drafts exactly as before. The stores moved into `utils/commentDraftStore` (`commentBoxDrafts`, `diagramCardDrafts`); `restoreCommentDraft` and `hasCommentDraft` read and write the same store as before.
 
 Pinned by `components/commentDrafts.reset.test.tsx` (the same words, the same picture box and the same diagram part open empty after a reset; no "Draft" mark comes back; a box open across the reset does not write its words back).
+
+## `configurePlannotatorUI({ commentDraftStore })`: the host keeps every comment box's unsent words (next ui release after 0.69.0; additive, opt-in, no core change)
+
+`CommentDraftHostContext` (above, "Comment card: files, a host tool slot and a host-kept draft") is asked only for a global comment. This seam is for every box: a comment on words, a picture region, a code line, an HTML page, a global comment, and a diagram part's comment card. With a store installed, those boxes read and write their unsent words through it and the in-memory maps are not used.
+
+```ts
+import { configurePlannotatorUI, type CommentDraftStore, type StoredCommentDraft } from "@plannotator/ui/configure";
+
+interface StoredCommentDraft { text: string; images: ImageAttachment[] }
+interface CommentDraftStore {
+  get(key: string): StoredCommentDraft | undefined;
+  set(key: string, draft: StoredCommentDraft): void;
+  delete(key: string): void;
+  reset(): void;
+}
+
+configurePlannotatorUI({ commentDraftStore: store }); // null removes it
+```
+
+- **Synchronous.** `get` is called as a box opens (once, not on every render) and as its target changes; a store over local storage fits. Nothing async is read in render.
+- **When each is called.** `set` as the words or pictures change and when a box closes holding some; `delete` when they are sent, discarded (the card's bin), taken by Ask AI or a spending extra action, or emptied; `reset` from `resetCommentDrafts()` (which still clears the in-memory maps and the "Draft" marks' places too). A diagram card's draft is `{ text, images: [] }`, and a diagram card keeps a draft only with `commentCard` on, as before.
+- **Keys** carry no document text: `comment:<hash>.<length>` for a comment box and `diagram:<hash>.<length>` for a diagram part's card. `<hash>` is a 53-bit hash (cyrb53, base 36) of the box's own in-memory key, and `<length>` that key's length in base 36. The in-memory key is the one the box used before: for words, the Viewer's draft scope (a file's path, the host's `sourceInfo`, else the document's first 120 characters), the selection's positions and the selected words; for a picture region, the picture's address and the box; for a diagram part, the draft scope, the diagram's line, the part's id, ends, kind and label. So the same box on the same thing gets the same key across mounts and reloads, and two boxes never share one. It is not encryption: the words of a short key could be found by trying candidates. `commentDraftHostKey(kind, key)` in `utils/commentDraftStore` computes it.
+- **Default:** none. Without a store every box keeps its words in this window's memory exactly as before; plan review, annotate, code review and the Inbox pass nothing. The Inbox keeps its server-kept global comment (`CommentDraftHostContext`) and its own reply drafts unchanged.
+
+Pinned by `components/commentDrafts.reset.test.tsx` (words, a picture box and a diagram part: `set` under the key, nothing in memory, `get` on reopening, `delete` on Comment, Save and the bin; `reset` from `resetCommentDrafts()`).

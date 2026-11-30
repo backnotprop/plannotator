@@ -1,12 +1,15 @@
 /**
- * `resetCommentDrafts()` (DOM_TESTS=1): a host that ends one person's session and starts another's in the same window
- * forgets every unsent comment, through the REAL Viewer, highlighter, picture viewer and diagram card.
+ * Unsent comment words a host controls (DOM_TESTS=1), through the REAL Viewer, highlighter, picture viewer and diagram
+ * card: `resetCommentDrafts()` and the host store (`configurePlannotatorUI({ commentDraftStore })`).
  *
  * Failures to catch:
  * - the next person opens a box on the same words, the same picture region or the same diagram part and sees the
  *   last person's words;
  * - a "Draft" mark from the last session is painted on the next mount;
- * - a box left open across the reset writes the last person's words back when it closes.
+ * - a box left open across the reset writes the last person's words back when it closes;
+ * - with a host store, a box on words, a picture or a diagram part keeps its words in this window's memory instead,
+ *   does not read them back from the store, or leaves them there after a Comment or a discard;
+ * - a key the host store sees carries the document's words, its address or a part's label.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act, useState } from 'react';
@@ -20,6 +23,9 @@ const parserModule = hasDom ? await import('../utils/parser') : null;
 const popoverModule = hasDom ? await import('./CommentPopover') : null;
 const { DiagramComposer } = hasDom ? await import('./diagram/DiagramComposer') : ({} as typeof import('./diagram/DiagramComposer'));
 const { CommentDraftScopeContext } = await import('../utils/commentDraftScope');
+const { configurePlannotatorUI } = await import('../configure');
+const { setCommentDraftStore, commentDraftHostKey } = await import('../utils/commentDraftStore');
+import type { CommentDraftStore, StoredCommentDraft } from '../utils/commentDraftStore';
 
 const PHRASE = 'waits for an event';
 const MARKDOWN = [
@@ -53,6 +59,7 @@ afterEach(async () => {
   host?.remove();
   host = null;
   resetCommentCardPolicy();
+  setCommentDraftStore(null);
   if (hasDom) {
     if (originalRects) HTMLElement.prototype.getClientRects = originalRects;
     document.body.replaceChildren();
@@ -264,5 +271,114 @@ describe.if(hasDom)('resetCommentDrafts', () => {
 
     popoverModule!.resetCommentDrafts();
     expect((await showDiagramCard('reset/plan.md', 'Start')).value).toBe('');
+  });
+});
+
+/** A host store over a Map (as one over local storage would be), logging every call. */
+function fakeStore() {
+  const entries = new Map<string, StoredCommentDraft>();
+  const calls: Array<[string, string]> = [];
+  const store: CommentDraftStore = {
+    get: (key) => { calls.push(['get', key]); return entries.get(key); },
+    set: (key, draft) => { calls.push(['set', key]); entries.set(key, draft); },
+    delete: (key) => { calls.push(['delete', key]); entries.delete(key); },
+    reset: () => { calls.push(['reset', '']); entries.clear(); },
+  };
+  const keysOf = (op: string) => [...new Set(calls.filter(([o]) => o === op).map(([, k]) => k))];
+  return { store, entries, calls, keysOf };
+}
+
+describe.if(hasDom)('a host store for unsent comment words', () => {
+  test('words on a selection: typed words go to `set` under a key with no document text, come back through `get`, and a Comment deletes them', async () => {
+    const host = fakeStore();
+    configurePlannotatorUI({ commentDraftStore: host.store });
+    let container = await mountViewer();
+    await selectPhrase(container);
+    await typeInto(popover()!.querySelector('textarea')!, 'Say which plans.');
+    const [key] = host.keysOf('set');
+    expect(host.keysOf('set')).toHaveLength(1);
+    expect(key).toMatch(/^comment:[0-9a-z]+\.[0-9a-z]+$/);
+    expect(host.entries.get(key!)?.text).toBe('Say which plans.');
+    await closeBox();
+    await unmountViewer();
+
+    // Not in this window's memory: with the store taken away, the same words open an empty box.
+    setCommentDraftStore(null);
+    container = await mountViewer(true);
+    await selectPhrase(container);
+    expect(popover()!.querySelector('textarea')!.value).toBe('');
+    await closeBox();
+    await unmountViewer();
+
+    setCommentDraftStore(host.store);
+    host.calls.length = 0;
+    container = await mountViewer(true);
+    await selectPhrase(container);
+    const field = popover()!.querySelector('textarea')!;
+    expect(field.value).toBe('Say which plans.');
+    expect(host.keysOf('get')).toContain(key!);
+
+    await press(field, 'Enter', { metaKey: true });
+    expect(popover()).toBeNull();
+    expect(host.keysOf('delete')).toContain(key!);
+    expect(host.entries.size).toBe(0);
+
+    popoverModule!.resetCommentDrafts();
+    expect(host.keysOf('reset')).toHaveLength(1);
+  });
+
+  test('a picture region: the box keeps its words in the host store under a key without the picture address; Save deletes them', async () => {
+    const host = fakeStore();
+    setCommentDraftStore(host.store);
+    await mountViewer();
+    let stage = await openRegionTool();
+    const first = await drawBox(stage, [100, 150], [300, 250]);
+    await typeInto(first, 'the paused box should be grey');
+    await press(first, 'Escape');
+    const [key] = host.keysOf('set');
+    expect(host.keysOf('set')).toHaveLength(1);
+    expect(key).toMatch(/^comment:[0-9a-z]+\.[0-9a-z]+$/);
+    expect(host.entries.get(key!)?.text).toBe('the paused box should be grey');
+
+    setCommentDraftStore(null);
+    const memory = await drawBox(stage, [100, 150], [300, 250]);
+    expect(memory.value).toBe('');
+    await press(memory, 'Escape');
+
+    setCommentDraftStore(host.store);
+    const back = await drawBox(stage, [100, 150], [300, 250]);
+    expect(back.value).toBe('the paused box should be grey');
+    expect(host.keysOf('get')).toContain(key!);
+    await press(back, 'Enter', { metaKey: true });
+    expect(host.keysOf('delete')).toContain(key!);
+    expect(host.entries.size).toBe(0);
+    await unmountViewer();
+    await mountViewer(true);
+    stage = await openRegionTool();
+    expect((await drawBox(stage, [100, 150], [300, 250])).value).toBe('');
+  });
+
+  test('a diagram part: the card keeps its words in the host store under its documented key; the bin deletes them', async () => {
+    setCommentCardEnabled(true);
+    const host = fakeStore();
+    setCommentDraftStore(host.store);
+    await typeInto(await showDiagramCard('host/plan.md', 'Checkout'), 'Name the retry.');
+    const expected = commentDraftHostKey('diagram', ['host/plan.md', 3, 'A', '', '', 'node', 'Checkout'].join('\u0000'));
+    expect(host.keysOf('set')).toEqual([expected]);
+    expect(expected).not.toContain('Checkout');
+    expect(host.entries.get(expected)).toEqual({ text: 'Name the retry.', images: [] });
+    await act(async () => root!.render(<></>));
+
+    setCommentDraftStore(null);
+    expect((await showDiagramCard('host/plan.md', 'Checkout')).value).toBe('');
+    await act(async () => root!.render(<></>));
+
+    setCommentDraftStore(host.store);
+    expect((await showDiagramCard('host/plan.md', 'Checkout')).value).toBe('Name the retry.');
+    expect(host.keysOf('get')).toContain(expected);
+    const bin = document.querySelector<HTMLButtonElement>('[data-comment-card-discard]')!;
+    await act(async () => bin.click());
+    expect(host.keysOf('delete')).toContain(expected);
+    expect(host.entries.size).toBe(0);
   });
 });
