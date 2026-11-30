@@ -453,11 +453,11 @@ import { createInboxWindows, parseWindowId, parseWindowOrigin, parseWindowPermis
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
+import { claudeCodeFloorRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
 import { answerInboxCapabilities, capabilitiesFrame, capabilitiesWire, checkInboxCapabilities, inboxCapabilities, namesInboxCapability, routeInboxCapabilities, startInboxCapabilities, stopInboxCapabilities } from "./inbox-capability";
 import {
   agentSpec,
   claudeCodeModOn,
-  claudeCodeModRefused,
   connectInboxAgents,
   createAgentEnvironment,
   createAgentEnvironmentFor,
@@ -2711,14 +2711,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // the automatic add, code review only's pass (out while on, back with the full Inbox), and the person's own switch.
   // Code review only is read here from config.json, not through `reviewOnly`, which the start makes later.
   const reviewOnlyHere = () => options.reviewOnly ?? loadConfig().inboxReviewOnly === true;
+  // Claude Code's floor (inbox-claude-code-floor.ts): the sessions table and launch's env, set below once both exist.
+  // Until then (the start's first automatic note pass) no session has polled yet, and the agent environment is asked.
+  let claudeCodeFloorSources: ClaudeCodeFloorSources = { polled: () => false, versionEnvironment: () => agentEnvironment };
+  /** The options of one read of the agents, with Claude Code's floor asked once for all of it. */
+  const agentReadOptions = () => claudeCodeFloorRead({ dataDir, selfCommand, environment: agentEnvironment }, claudeCodeFloorSources);
   const agentNotes = createAgentNotes({
     dataDir,
     environment: agentEnvironment,
     reviewOnly: reviewOnlyHere,
     load: () => loadConfig(),
     save: (patch) => saveConfig(patch),
-    markAsked: (agents) => markNotesAsked(agents, { dataDir, selfCommand, environment: agentEnvironment }),
-    autoAdd: (mayWrite) => autoAddInboxNotes({ dataDir, selfCommand, environment: agentEnvironment }, mayWrite),
+    markAsked: async (agents) => markNotesAsked(agents, await agentReadOptions()),
+    // A Claude Code whose mod polled this Inbox gets its note even when the `claude` found on PATH is old.
+    autoAdd: async (mayWrite) => autoAddInboxNotes(await agentReadOptions(), mayWrite),
     stopped: () => connectStop.signal.aborted,
   });
   const autoNotes = (): Promise<void> => agentNotes.auto();
@@ -2747,9 +2753,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const env = agentEnvironment.env as NodeJS.ProcessEnv;
     const toolEnv = parseInboxToolEnv(env);
     const notesOff = inboxNotesDisabled(agentEnvironment.env);
-    // A Claude Code session polling now loads the mod, so Claude Code's version on PATH is not held against it.
-    const claudeCodePolls = live.allLive().some((session) => session.host === "claude-code" && session.polls);
-    const options = { dataDir, selfCommand, environment: agentEnvironment, claudeCodePolls };
+    // Claude Code's floor asked once for the whole read: a session that polled since the start counts it new enough.
+    const options = await agentReadOptions();
     const agents = await Promise.all(
       INBOX_AGENT_IDS.map(async (id) => {
         const detected = agentSpec(id).detect(agentEnvironment);
@@ -2759,7 +2764,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // chosen_off: config.json turns it off by name (the person's choice, e.g. Settings' switch), not the host default.
         // Claude Code's tool comes from its plugin's mod: with the mod off (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod), or a
         // Claude Code too old to load it (the reach says not connected, and why), there is none.
-        const modOff = id === "claude-code" && (!claudeCodeModOn(agentEnvironment) || (await claudeCodeModRefused(options)) !== null);
+        const modOff = id === "claude-code" && claudeCodeToolGone(options);
         const tool = host
           ? {
               on: !modOff && resolveInboxTool(config, env, host),
@@ -2864,7 +2869,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!change.ok) problems.push(change.reason);
         // Either way the person decided for this agent: a note turned off stays off (never written again by
         // itself, never asked again), and removing one turned on later never asks again.
-        else await markNotesAsked([agent as InboxNoteAgentId], { dataDir, selfCommand, environment: agentEnvironment });
+        else await markNotesAsked([agent as InboxNoteAgentId], await agentReadOptions());
       }
     }
     return { ...(await agentsModel()), error: problems.length ? problems.join("; ") : null };
@@ -2889,7 +2894,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (body.seen !== undefined && typeof body.seen !== "boolean") throw new InboxError("validation_error", "seen: a boolean.", { field: "seen" });
     const adding = [...new Set(add as InboxNoteAgentId[])];
     if (inboxNotesDisabled(agentEnvironment.env) && adding.length > 0) throw new InboxError("notes_disabled", "PLANNOTATOR_INBOX_NOTES=0 is set: notes are off.");
-    const options = { dataDir, selfCommand, environment: agentEnvironment };
+    const options = await agentReadOptions();
     // Read before adding: an agent whose note is added is no longer a candidate.
     const shown = (body.asked as InboxNoteAgentId[] | undefined) ?? (await noteCandidateIds(options));
     const results = [];
@@ -5701,6 +5706,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   orcaCallOfLaunch = () => launch.orcaCall();
   launchReady = true;
+  // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
+  // is the one New message would start (launch's env). A test's or sandbox's own agent environment is asked as it is,
+  // so no test reaches a real `claude` in the install folders.
+  const ownAgentEnvironment = !options.agentEnvironment && !process.env.PLANNOTATOR_TEST_SANDBOX && process.env.NODE_ENV !== "test";
+  claudeCodeFloorSources = {
+    polled: (host) => live.hostPolled(host),
+    versionEnvironment: ownAgentEnvironment ? () => launch.environment() : () => agentEnvironment,
+  };
   // Routines (inbox-scheduled.ts): a run is a launch. The clock and the login item follow the switch.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({

@@ -3,16 +3,21 @@
  * (CLAUDE_CODE_MOD_MIN_VERSION): such a Claude Code refuses the plugin's mod,
  * so it has no Inbox tool and no reply wake, and the Inbox must not call it
  * connected. Only a version known to be too old counts; a Claude Code session
- * polling the Inbox, a hand-added MCP entry, an unreadable version or no
- * `claude` keep what they said before. A fake `claude` in a scratch home
- * (tests/helpers/fake-agents.ts); no real Claude Code is run.
+ * that polled the Inbox since it started, a hand-added MCP entry, an
+ * unreadable version or no `claude` keep what they said before. A fake
+ * `claude` (a /bin/sh script) in a scratch home (tests/helpers/fake-agents.ts);
+ * no real Claude Code is run.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod } from "@plannotator/core/inbox-types";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { CLAUDE_CODE_MOD_OFF_REASON, createAgentEnvironmentFor, inboxAgentReach } from "./inbox-agents";
+import { CLAUDE_CODE_MOD_OFF_REASON, createAgentEnvironmentFor, inboxAgentReach, type ConnectOptions } from "./inbox-agents";
+import { noteCandidateIds } from "./inbox-agent-notes";
+import { claudeCodeFloorRead, claudeCodeToolGone } from "./inbox-claude-code-floor";
+import { createInboxLiveSessions } from "./inbox-sessions";
 
 const SELF = ["/opt/plannotator/bin/plannotator"];
 
@@ -34,18 +39,22 @@ afterEach(() => {
 });
 
 const asked = () => join(fake.root, "claude-asked");
-/** A `claude` on PATH that answers `--version` with `line` and notes that it was asked. */
-function claudeAnswers(line: string): void {
-  writeFileSync(join(fake.bin, "claude"), `#!/bin/sh\n: > '${asked()}'\nprintf '%s\\n' '${line}'\n`, { mode: 0o755 });
+/** How many times a fake `claude` ran (one line each). */
+const runs = () => (existsSync(asked()) ? readFileSync(asked(), "utf8").split("\n").filter(Boolean).length : 0);
+/** A `claude` in `bin` that answers `--version` with `line`, after `sleep` seconds, and notes each run. */
+function claudeAnswers(line: string, bin = fake.bin, sleep = 0): void {
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho ran >> '${asked()}'\n${sleep ? `sleep ${sleep}\n` : ""}printf '%s\\n' '${line}'\n`, { mode: 0o755 });
 }
 function pluginOn(extraSettings: Record<string, unknown> = {}): void {
   mkdirSync(join(fake.home, ".claude"), { recursive: true });
   writeFileSync(join(fake.home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true }, ...extraSettings }));
 }
-const options = (more: { claudeCodePolls?: boolean } = {}) => ({
+const environmentWith = (PATH = fake.env.PATH) => createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env, PATH } });
+const options = (more: Partial<ConnectOptions> = {}): ConnectOptions => ({
   dataDir,
   selfCommand: SELF,
-  environment: createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env } }),
+  environment: environmentWith(),
   ...more,
 });
 
@@ -64,11 +73,11 @@ test("the floor itself and newer stay connected", async () => {
   expect(await inboxAgentReach("claude-code", options())).toMatchObject({ kind: "tool", on: true, state: "connected", reason: null });
 });
 
-test("a Claude Code session polling the Inbox keeps it connected, whatever the claude on PATH answers", async () => {
+test("a Claude Code session that polled the Inbox keeps it connected, whatever the claude answers", async () => {
   pluginOn();
   claudeAnswers("2.1.300 (Claude Code)");
-  expect(await inboxAgentReach("claude-code", options({ claudeCodePolls: true }))).toMatchObject({ kind: "tool", on: true, state: "connected" });
-  expect(existsSync(asked())).toBe(false);
+  expect(await inboxAgentReach("claude-code", options({ claudeCodeSeen: true }))).toMatchObject({ kind: "tool", on: true, state: "connected" });
+  expect(runs()).toBe(0);
 });
 
 test("an unreadable version, or no claude on PATH, keeps it connected", async () => {
@@ -76,6 +85,12 @@ test("an unreadable version, or no claude on PATH, keeps it connected", async ()
   expect(await inboxAgentReach("claude-code", options())).toMatchObject({ on: true, state: "connected" });
   claudeAnswers("not a version");
   expect(await inboxAgentReach("claude-code", options())).toMatchObject({ on: true, state: "connected" });
+});
+
+test("another program named claude printing a bare old version is not taken for an old Claude Code", async () => {
+  pluginOn();
+  claudeAnswers("0.4.2");
+  expect(await inboxAgentReach("claude-code", options())).toMatchObject({ kind: "tool", on: true, state: "connected", reason: null });
 });
 
 test("too old but connected by hand through MCP: it reaches the Inbox through that entry", async () => {
@@ -90,15 +105,92 @@ test("claude is asked only where the plugin would give the tool: never with the 
   expect(await inboxAgentReach("claude-code", options())).toMatchObject({ kind: "manual" });
   pluginOn({ env: { PLANNOTATOR_CLAUDE_MOD: "0" } });
   expect(await inboxAgentReach("claude-code", options())).toMatchObject({ kind: "tool", on: false, state: "off", reason: CLAUDE_CODE_MOD_OFF_REASON });
-  expect(existsSync(asked())).toBe(false);
+  expect(runs()).toBe(0);
 });
 
-test("the floor compares by number and counts only a readable version", () => {
+test("the claude asked is the one in the version environment (launch's), not the Inbox's own PATH", async () => {
+  pluginOn();
+  // The Inbox's PATH holds an old copy left behind; the folder launch adds holds the person's current Claude Code.
+  claudeAnswers("2.1.300 (Claude Code)");
+  const current = join(fake.root, "local-bin");
+  claudeAnswers(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)`, current);
+  const launchEnv = environmentWith(`${current}:/usr/bin:/bin`);
+  expect(await inboxAgentReach("claude-code", options({ claudeCodeVersionEnvironment: () => launchEnv }))).toMatchObject({ on: true, state: "connected" });
+  // And the other way round: an old one only launch would start is what counts.
+  const old = join(fake.root, "old-bin");
+  claudeAnswers("2.1.300 (Claude Code)", old);
+  const oldEnv = environmentWith(`${old}:/usr/bin:/bin`);
+  expect(await inboxAgentReach("claude-code", options({ environment: environmentWith("/usr/bin:/bin"), claudeCodeVersionEnvironment: async () => oldEnv }))).toMatchObject({
+    state: "not_connected",
+  });
+});
+
+test("one agents read runs claude --version once, however many steps of it need the answer", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)");
+  const read = await claudeCodeFloorRead(options(), { polled: () => false, versionEnvironment: () => environmentWith() });
+  expect(read.claudeCodeTooOld).toBe("2.1.300");
+  // The program changes mid-read (a new program is asked at once by a fresh read): this read keeps its one answer.
+  claudeAnswers("2.1.1000 (Claude Code)");
+  // The read's reach, its tool row and its note candidates all use the read's answer.
+  expect(await inboxAgentReach("claude-code", read)).toMatchObject({ state: "not_connected" });
+  expect(claudeCodeToolGone(read)).toBe(true);
+  expect(await noteCandidateIds(read)).not.toContain("claude-code");
+  expect(runs()).toBe(1);
+});
+
+test("a claude that hangs is given up on at 5 s and not run again within the minute: it reads unknown, so connected", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)", fake.bin, 30);
+  const started = Date.now();
+  expect(await inboxAgentReach("claude-code", options())).toMatchObject({ on: true, state: "connected" });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(4_500);
+  const again = Date.now();
+  expect(await inboxAgentReach("claude-code", options())).toMatchObject({ on: true, state: "connected" });
+  expect(await claudeCodeFloorRead(options(), { polled: () => false, versionEnvironment: () => environmentWith() })).toMatchObject({ claudeCodeTooOld: null });
+  expect(Date.now() - again).toBeLessThan(1_000);
+  expect(runs()).toBe(1);
+}, 20_000);
+
+test("the server's read: a Claude Code session that polled once, long since gone quiet, keeps the old claude from counting", async () => {
+  pluginOn();
+  claudeAnswers("2.1.300 (Claude Code)");
+  const clock = { t: Date.now() };
+  const live = createInboxLiveSessions({ store: InboxStore.open(join(dataDir, "store")), serverSession: "srv", resolveRoot: async (path) => path, now: () => clock.t });
+  const sources = { polled: (host: string) => live.hostPolled(host), versionEnvironment: () => environmentWith() };
+
+  // No session yet: the old claude counts, and the row has no tool.
+  const before = await claudeCodeFloorRead(options(), sources);
+  expect(await inboxAgentReach("claude-code", before)).toMatchObject({ state: "not_connected" });
+  expect(claudeCodeToolGone(before)).toBe(true);
+
+  // Another host's session, or one the Inbox only wakes, proves nothing about Claude Code.
+  (await live.pollStarted("ses-pi", "pi", { project_path: fake.home }))();
+  await live.seenWakeOnly("ses-woken", "claude-code", fake.home);
+  expect((await claudeCodeFloorRead(options(), sources)).claudeCodeSeen).toBe(false);
+
+  // A Claude Code mod polls once, then the laptop sleeps: long past the 30 s a session counts as live.
+  (await live.pollStarted("ses-cc", "claude-code", { project_path: fake.home }))();
+  clock.t += 60 * 60_000;
+  expect(live.allLive().some((session) => session.host === "claude-code" && session.polls)).toBe(false);
+  const after = await claudeCodeFloorRead(options(), sources);
+  expect(after).toMatchObject({ claudeCodeSeen: true, claudeCodeTooOld: null });
+  expect(await inboxAgentReach("claude-code", after)).toMatchObject({ kind: "tool", on: true, state: "connected" });
+  expect(claudeCodeToolGone(after)).toBe(false);
+  expect(runs()).toBe(1);
+});
+
+test("the floor compares by number and counts only a readable Claude Code version", () => {
   expect(claudeCodeTooOldForMod("2.1.325 (Claude Code)")).toBe(true);
-  expect(claudeCodeTooOldForMod("2.0.999")).toBe(true);
-  expect(claudeCodeTooOldForMod(CLAUDE_CODE_MOD_MIN_VERSION)).toBe(false);
-  expect(claudeCodeTooOldForMod("2.1.1000")).toBe(false);
-  expect(claudeCodeTooOldForMod("3.0.0")).toBe(false);
+  expect(claudeCodeTooOldForMod("2.0.999 (Claude Code)")).toBe(true);
+  expect(claudeCodeTooOldForMod("2.1.300-beta.1 (Claude Code)")).toBe(true);
+  expect(claudeCodeTooOldForMod(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)`)).toBe(false);
+  expect(claudeCodeTooOldForMod("2.1.1000 (Claude Code)")).toBe(false);
+  expect(claudeCodeTooOldForMod("3.0.0 (Claude Code)")).toBe(false);
+  // Without the ` (Claude Code)` suffix it is not a Claude Code line.
+  expect(claudeCodeTooOldForMod("2.1.300")).toBe(false);
+  expect(claudeCodeTooOldForMod("0.4.2")).toBe(false);
+  expect(claudeCodeTooOldForMod("0.4.2 (claude-cli)")).toBe(false);
   expect(claudeCodeTooOldForMod("")).toBe(false);
   expect(claudeCodeTooOldForMod(null)).toBe(false);
   expect(claudeCodeTooOldForMod("Claude Code")).toBe(false);

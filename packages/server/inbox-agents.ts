@@ -1420,12 +1420,8 @@ async function versionRefusal(e: AgentEnvironment, bin: string, path: string, ti
 const VERSION_ANSWER_TTL_MS = 60_000;
 const versionAnswers = new Map<string, { at: number; answer: Promise<AgentRunResult> }>();
 
-/**
- * `<path> --version`, answered once per minute for the same program (its
- * path, size and change time) and the same environment, so the connect step
- * and Qwen's trusted-sender check ask once. A run that timed out is not kept.
- */
-export function agentVersionRun(e: AgentEnvironment, path: string, options: { timeoutMs: number; signal?: AbortSignal; cwd?: string }): Promise<AgentRunResult> {
+/** The same program (its path, size, change time and inode), folder and environment: the same `--version` answer. */
+function versionAnswerKey(e: AgentEnvironment, path: string, cwd?: string): string {
   let stamp = "";
   try {
     const stat = statSync(path);
@@ -1433,7 +1429,16 @@ export function agentVersionRun(e: AgentEnvironment, path: string, options: { ti
   } catch {
     // Not there: asked as it is (the run says why).
   }
-  const key = JSON.stringify([path, stamp, options.cwd ?? null, e.platform, e.homeDir, e.env]);
+  return JSON.stringify([path, stamp, cwd ?? null, e.platform, e.homeDir, e.env]);
+}
+
+/**
+ * `<path> --version`, answered once per minute for the same program (its
+ * path, size and change time) and the same environment, so the connect step
+ * and Qwen's trusted-sender check ask once. A run that timed out is not kept.
+ */
+export function agentVersionRun(e: AgentEnvironment, path: string, options: { timeoutMs: number; signal?: AbortSignal; cwd?: string }): Promise<AgentRunResult> {
+  const key = versionAnswerKey(e, path, options.cwd);
   const at = Date.now();
   for (const [old, value] of versionAnswers) if (at - value.at > VERSION_ANSWER_TTL_MS) versionAnswers.delete(old);
   const kept = versionAnswers.get(key);
@@ -1865,10 +1870,21 @@ export interface ConnectOptions {
   /** Internal: the connect step hands an install back (`installing`) to run outside its total limit. */
   installInBackground?: boolean;
   /**
-   * A Claude Code session polls this Inbox now, so the mod loads somewhere (a Claude Code other than the one on PATH,
-   * such as an editor's own): Claude Code's version on PATH is then not asked (`claudeCodeTooOld`).
+   * A Claude Code session has polled this Inbox since it started (live now or not: a laptop that slept, a session
+   * that ended), so the mod loads in the person's Claude Code: its version is then not asked (`claudeCodeTooOld`).
    */
-  claudeCodePolls?: boolean;
+  claudeCodeSeen?: boolean;
+  /**
+   * Where `claudeCodeTooOld` looks for `claude` and runs its `--version`: the Inbox's own server passes launch's
+   * environment (its PATH, the login shell's, Claude's install folders), so it judges the `claude` New message would
+   * start. Absent: `environment`.
+   */
+  claudeCodeVersionEnvironment?: () => AgentEnvironment | Promise<AgentEnvironment>;
+  /**
+   * `claudeCodeModRefused`'s answer, asked once for a whole read (inbox-claude-code-floor.ts): every reach and note
+   * step of that read uses it instead of asking again. Absent: asked where needed.
+   */
+  claudeCodeTooOld?: string | null;
 }
 
 function firstLine(text: string): string {
@@ -2665,30 +2681,51 @@ export function claudeCodeTooOldReason(version: string): string {
   return `Claude Code ${version} is too old for Plannotator's plugin. Update Claude Code to ${CLAUDE_CODE_MOD_MIN_VERSION} or newer.`;
 }
 
+type ClaudeCodeFloorOptions = Pick<ConnectOptions, "environment" | "claudeCodeSeen" | "claudeCodeVersionEnvironment" | "claudeCodeTooOld">;
+
 /**
- * The version of the `claude` on PATH when it is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which
- * refuses the mod's module, so Claude Code has no Inbox tool and no reply wake; else null: no `claude` on PATH, no
- * readable version, new enough, or a Claude Code session polls this Inbox now (`claudeCodePolls`: the mod loads in
- * some Claude Code, so the one on PATH is not the whole story). Its `--version` is the one launch asks
- * (`agentVersionRun`, kept a minute).
+ * `claudeCodeTooOld`'s answers by program and environment (`versionAnswerKey`), each kept a minute whatever it was:
+ * a `claude` that hangs or fails is unknown for that minute, not run again on every read. A changed program (an
+ * update) is a new key, asked at once.
  */
-export async function claudeCodeTooOld(options: Pick<ConnectOptions, "environment" | "claudeCodePolls">): Promise<string | null> {
-  if (options.claudeCodePolls) return null;
-  const e = options.environment;
+const claudeFloorAnswers = new Map<string, { at: number; answer: Promise<string | null> }>();
+
+/**
+ * The version of the `claude` New message would start (`claudeCodeVersionEnvironment`, else `environment`) when it
+ * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which refuses the mod's module, so Claude Code has no
+ * Inbox tool and no reply wake; else null: no `claude`, no readable Claude Code version (a timeout, a failure, another
+ * program named `claude`), new enough, or a Claude Code session has polled this Inbox since it started
+ * (`claudeCodeSeen`: the mod loads in the person's Claude Code, so the one found here is not the whole story).
+ */
+export async function claudeCodeTooOld(options: ClaudeCodeFloorOptions): Promise<string | null> {
+  if (options.claudeCodeSeen) return null;
+  const e = (await options.claudeCodeVersionEnvironment?.()) ?? options.environment;
   const path = e.which("claude");
   if (!path) return null;
-  const ran = await agentVersionRun(e, path, { timeoutMs: 5_000 });
-  if (ran.timedOut || ran.exitCode !== 0) return null;
-  const line = ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
-  if (!claudeCodeTooOldForMod(line)) return null;
-  return /^(\d+\.\d+\.\d+)/.exec(line)![1]!;
+  const key = versionAnswerKey(e, path);
+  const at = Date.now();
+  for (const [old, value] of claudeFloorAnswers) if (at - value.at > VERSION_ANSWER_TTL_MS) claudeFloorAnswers.delete(old);
+  const kept = claudeFloorAnswers.get(key);
+  if (kept) return kept.answer;
+  const answer = agentVersionRun(e, path, { timeoutMs: 5_000 }).then(
+    (ran) => {
+      if (ran.timedOut || ran.exitCode !== 0) return null;
+      const line = ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+      return claudeCodeTooOldForMod(line) ? /^(\d+\.\d+\.\d+)/.exec(line)![1]! : null;
+    },
+    () => null,
+  );
+  claudeFloorAnswers.set(key, { at, answer });
+  return answer;
 }
 
 /**
  * `claudeCodeTooOld`, asked only where the plugin would otherwise give Claude Code its Inbox tool (the plugin enabled
- * and its mod on), so reading the agents runs no `claude` otherwise.
+ * and its mod on), so reading the agents runs no `claude` otherwise. A read that asked already
+ * (`claudeCodeTooOld` in the options) is answered from that.
  */
-export async function claudeCodeModRefused(options: Pick<ConnectOptions, "environment" | "claudeCodePolls">): Promise<string | null> {
+export async function claudeCodeModRefused(options: ClaudeCodeFloorOptions): Promise<string | null> {
+  if (options.claudeCodeTooOld !== undefined) return options.claudeCodeTooOld;
   const e = options.environment;
   if (!claudeCodePluginEnabled(e) || !claudeCodeModOn(e)) return null;
   return claudeCodeTooOld(options);

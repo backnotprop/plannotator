@@ -712,10 +712,24 @@ expected to keep running, but nothing tests that on those engines: the test
 kit runs no command hook. No `plannotator` tool, no
 `plannotator_inbox` tool, no Inbox reply wake there. Settings → Agents in the
 Inbox says so (Claude Code "Not connected", the version and the floor as the
-reason) when the `claude` on PATH answers an older `--version` and no Claude
-Code session polls the Inbox (`CLAUDE_CODE_MOD_MIN_VERSION` in
-`packages/core/inbox-types.ts`, the one copy of the floor in code; see
-`/api/inbox/agents` in `server-and-storage.md`). Before 2.1.287 there are
+reason) only when all of these hold: Plannotator's plugin is enabled and the
+mod on; no Claude Code session has polled this Inbox since it started (live
+or not: a session that slept or ended still counts, since a mod that polled
+proves Claude Code is new enough; the table is in memory, so a fresh start
+forgets); and the `claude` that New message would start (the Inbox's PATH,
+then the last login shell's PATH, then `~/.local/bin` and `~/.claude/local`:
+launch's plain env) answers `--version` with a line `X.Y.Z… (Claude Code)`
+below the floor. Anything else (no `claude`, a timeout, a failure, a line
+without ` (Claude Code)`) keeps "Connected". The `--version` answer is asked
+once per read and kept a minute whatever it was, so a `claude` that hangs
+costs one 5 s wait a minute, not one per read; an updated binary is asked at
+once. The automatic note in `CLAUDE.md` follows the same rule: for a Claude
+Code judged too old it is not written and not marked asked, so it is written
+by the next pass that finds it new enough: a later start, or a connecting run
+(where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and
+`claudeCodeTooOld` in `inbox-agents.ts`; `CLAUDE_CODE_MOD_MIN_VERSION` in
+`packages/core/inbox-types.ts` is the one copy of the floor in code; see
+`/api/inbox/agents` in `server-and-storage.md`. Before 2.1.287 there are
 no hooks modules ("Inert without mods"). The CI engine harness proves only the
 refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323

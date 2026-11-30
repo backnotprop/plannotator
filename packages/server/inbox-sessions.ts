@@ -988,6 +988,15 @@ export function createInboxLiveSessions(options: {
   };
 
   /**
+   * A session of this host has polled this Inbox since it started, live now or not: entries stay in memory until the
+   * Inbox stops (Settings → Agents: a Claude Code whose mod polled is new enough, inbox-claude-code-floor.ts).
+   */
+  const hostPolled = (host: string): boolean => {
+    for (const entry of sessions.values()) if (entry.host === host && entry.wakeOnly === undefined) return true;
+    return false;
+  };
+
+  /**
    * Every live session in any project (compose), with the root its
    * `project_path` resolved to (null when its connection sends none).
    */
@@ -1633,6 +1642,7 @@ export function createInboxLiveSessions(options: {
     seenOverMcp,
     route,
     allLive,
+    hostPolled,
     runtimeOfSession,
     agentSessions,
     agentsSignature,

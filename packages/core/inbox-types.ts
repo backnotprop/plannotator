@@ -4461,9 +4461,11 @@ export const CLAUDE_CODE_MOD_MIN_VERSION = "2.1.326";
  * Whether a Claude Code version (a `claude --version` line such as
  * `2.1.300 (Claude Code)`) is older than CLAUDE_CODE_MOD_MIN_VERSION; false
  * when it is unknown or unreadable, so only a version known to be too old counts.
+ * The version must be followed by ` (Claude Code)`, as every Claude Code prints it: another
+ * program named `claude` printing a bare `0.4.2` is unknown, not an old Claude Code.
  */
 export function claudeCodeTooOldForMod(version: string | null | undefined): boolean {
-  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === "string" ? version.trim() : "");
+  const parts = /^(\d+)\.(\d+)\.(\d+)\S*\s+\(Claude Code\)/.exec(typeof version === "string" ? version.trim() : "");
   if (!parts) return false;
   const min = CLAUDE_CODE_MOD_MIN_VERSION.split(".").map(Number);
   const have = parts.slice(1, 4).map(Number);
