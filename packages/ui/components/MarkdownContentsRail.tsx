@@ -48,17 +48,22 @@
 //   leaving the rail closes it after HOVER_CLOSE_GRACE. The timings are the
 //   app's dwell-then-open preview's (hooks/useHoverPreview). A pointer only
 //   passing over the 36 px dock (to the scrollbar, to a comment) does not stay
-//   that long. A press in the unpinned panel (a row, a dot) or focus in it
-//   pins it: from then on it closes as a clicked-open panel does (Escape, a
-//   press outside, focus leaving, the host's Hide). A dot's own card wins over
+//   that long. A hover open puts the rested-on row under the pointer (a long
+//   document's closed rail shows 10 of its headings, the open list all of
+//   them). A press in the unpinned panel (a row, a dot) or focus in it pins
+//   it; a press within HOVER_PRESS_PINS_ONLY of the hover open only pins it
+//   and goes nowhere. Pinned, it closes as a clicked-open panel does (Escape,
+//   a press outside, focus leaving, the host's Hide); unpinned, Escape closes
+//   it and leaves the key to the host. A click on a closed rail opens and pins
+//   it at once. A dot's own card wins over
 //   the panel: resting on a closed rail's dot shows its card and does not open
 //   the panel, as a click on it selects its annotation and does not open the
 //   panel either. No hover open for touch or pen (pointerType), with a button
-//   down (a selection or scrollbar drag: until the pointer leaves the rail),
-//   or after a wheel over the rail until the pointer moves again. A wheel
-//   over the closed rail (or an unpinned panel whose list cannot use it)
-//   scrolls the document: the rail is drawn beside the scroll element, and
-//   before this a wheel over a tick scrolled nothing. Keyboard,
+//   down (until the pointer leaves the rail), or after a wheel over the rail
+//   until the pointer moves again. A vertical wheel over the closed rail (or
+//   over an unpinned panel outside a list that scrolls) scrolls the document:
+//   the rail is drawn beside the scroll element, and before this a wheel over
+//   a tick scrolled nothing. Keyboard,
 //   screen readers and the motion are as before; aria-expanded is true while
 //   the panel is open either way.
 
@@ -148,6 +153,15 @@ const HIGHLIGHT_SELECTOR = '[data-bind-id], [data-highlight-id], [data-highlight
 export const HOVER_OPEN_DELAY = HOVER_PREVIEW_SHOW_DELAY_MS;
 /** How long an unpinned panel stays after the pointer leaves the rail (200 ms, as the preview's), so a cut corner keeps it. */
 export const HOVER_CLOSE_GRACE = HOVER_PREVIEW_HIDE_DELAY_MS;
+/**
+ * A press this soon after a hover open only pins the panel and goes nowhere:
+ * the person aimed at a tick, and the rows had just moved under the pointer.
+ */
+export const HOVER_PRESS_PINS_ONLY = 300;
+/** The open list's tallest: contents-rail.css's `max-height: min(62vh, 560px)`. */
+function openListMaxHeight(): number {
+  return Math.min(window.innerHeight * 0.62, 560);
+}
 /** After a wheel over the rail, a rest opens the panel again only once the pointer moves this far, this long after the wheel. */
 const WHEEL_QUIET = 200;
 const WHEEL_MOVE = 4;
@@ -442,9 +456,17 @@ export function MarkdownContentsRail({
   const [peeking, setPeeking] = useState(false);
   const peekingRef = useRef(peeking);
   peekingRef.current = peeking;
+  const titlesVisibleRef = useRef(titlesVisible);
+  titlesVisibleRef.current = titlesVisible;
   const hoverOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverRowRef = useRef<number | null>(null);
+  /** When the panel last opened by a rest (null once pinned or closed). */
+  const hoverOpenedAtRef = useRef<number | null>(null);
+  /** The row a hover open puts under the pointer, and the pointer's height then. */
+  const hoverPlaceRef = useRef<{ readonly index: number; readonly y: number } | null>(null);
+  /** The current press came too soon after a hover open: it only pins. */
+  const pinOnlyPressRef = useRef(false);
   const hoverBlockRef = useRef<HoverBlock>(null);
   const mouseInsideRef = useRef(false);
   const mouseAtRef = useRef<{ x: number; y: number } | null>(null);
@@ -657,7 +679,22 @@ export function MarkdownContentsRail({
     });
   }, [measure]);
 
+  const cancelHoverOpen = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) clearTimeout(hoverOpenTimerRef.current);
+    hoverOpenTimerRef.current = null;
+  }, []);
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) clearTimeout(hoverCloseTimerRef.current);
+    hoverCloseTimerRef.current = null;
+  }, []);
+
+  // New headings: no rest pending from the old ones (its row may not exist now).
   useEffect(() => {
+    cancelHoverOpen();
+    cancelHoverClose();
+    hoverRowRef.current = null;
+    hoverOpenedAtRef.current = null;
+    hoverPlaceRef.current = null;
     activeIndexRef.current = 0;
     setActiveIndex(0);
     setInteractionIndex(null);
@@ -665,7 +702,7 @@ export function MarkdownContentsRail({
     setPeeking(false);
     setHoveredMarkId(null);
     setFocusedMarkId(null);
-  }, [items]);
+  }, [cancelHoverClose, cancelHoverOpen, items]);
 
   // New or changed annotations: place them again (their highlights' own DOM
   // changes are caught by the mutation observer below).
@@ -749,14 +786,20 @@ export function MarkdownContentsRail({
     }
   }, [activeIndex, titlesVisible, visible]);
 
-  const cancelHoverOpen = useCallback(() => {
-    if (hoverOpenTimerRef.current !== null) clearTimeout(hoverOpenTimerRef.current);
-    hoverOpenTimerRef.current = null;
-  }, []);
-  const cancelHoverClose = useCallback(() => {
-    if (hoverCloseTimerRef.current !== null) clearTimeout(hoverCloseTimerRef.current);
-    hoverCloseTimerRef.current = null;
-  }, []);
+  // Opened by a rest: the hovered tick's row goes where the pointer is (the
+  // list as it will be once grown: the nav stays centred on railGeometry.top),
+  // so the row under a pointer that does not move is the one it rested on.
+  // After the active heading's scroll above, in the same commit.
+  useEffect(() => {
+    const list = listRef.current;
+    const place = hoverPlaceRef.current;
+    if (!visible || !titlesVisible || list === null || place === null) return;
+    hoverPlaceRef.current = null;
+    const contentHeight = items.length * ROW_HEIGHT;
+    const listHeight = Math.min(contentHeight, openListMaxHeight());
+    const rowMiddle = railGeometry.top - listHeight / 2 + place.index * ROW_HEIGHT + ROW_HEIGHT / 2;
+    list.scrollTop = Math.max(0, Math.min(contentHeight - listHeight, rowMiddle - place.y));
+  }, [items.length, railGeometry.top, titlesVisible, visible]);
 
   useEffect(
     () => () => {
@@ -774,6 +817,8 @@ export function MarkdownContentsRail({
   const closeTitles = useCallback(() => {
     cancelHoverOpen();
     cancelHoverClose();
+    hoverOpenedAtRef.current = null;
+    hoverPlaceRef.current = null;
     if (mouseInsideRef.current) hoverBlockRef.current = 'until-leave';
     setTitlesVisible(false);
     setPeeking(false);
@@ -827,11 +872,17 @@ export function MarkdownContentsRail({
     // rail (a tick press never takes focus). Not while focus is in an editable
     // control, a dialog, a menu or a listbox: that Escape is theirs. preventDefault, never
     // stopPropagation, so a host's own Escape (a full-screen view's) sees it was used.
+    // A panel open only by a rest (not pinned) was never asked for: it closes and
+    // the key stays the host's, so full screen's Escape still leaves on this press.
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
       const inRail = focused instanceof Node && railRef.current?.contains(focused) === true;
       if (!inRail && focused instanceof HTMLElement && ownsEscape(focused)) return;
+      if (peekingRef.current && !inRail) {
+        closeTitles();
+        return;
+      }
       event.preventDefault();
       if (inRail && focused instanceof HTMLElement) focused.blur();
       closeTitles();
@@ -885,12 +936,17 @@ export function MarkdownContentsRail({
     [commitActiveIndex, highlightHeading, reducedMotion, scrollViewport],
   );
 
-  const openTitles = useCallback((index: number) => {
-    setInteractionIndex(index);
-    setTitlesVisible(true);
-    setHoveredMarkId(null);
-    setFocusedMarkId(null);
-  }, []);
+  const openTitles = useCallback(
+    (index: number) => {
+      // Opened by a click or a key: a rest pending since does not make it a hover open.
+      cancelHoverOpen();
+      setInteractionIndex(index);
+      setTitlesVisible(true);
+      setHoveredMarkId(null);
+      setFocusedMarkId(null);
+    },
+    [cancelHoverOpen],
+  );
 
   /** A mouse over (or moving on) the rail: arm the rest that opens the panel unpinned. */
   const considerHover = useCallback(
@@ -901,7 +957,7 @@ export function MarkdownContentsRail({
       mouseAtRef.current = { x: event.clientX, y: event.clientY };
       cancelHoverClose();
       if (titlesVisible) return;
-      // A button down (a selection or scrollbar drag): nothing opens until the pointer leaves.
+      // A button down (a selection dragged over the rail): nothing opens until the pointer leaves.
       if (event.buttons !== 0) hoverBlockRef.current = 'until-leave';
       const block = hoverBlockRef.current;
       if (block === 'until-leave') {
@@ -924,7 +980,11 @@ export function MarkdownContentsRail({
       hoverOpenTimerRef.current = setTimeout(() => {
         hoverOpenTimerRef.current = null;
         const at = hoverRowRef.current;
-        if (at === null) return;
+        const pointerAt = mouseAtRef.current;
+        // Already open (a click or a key came first): it stays as it was opened.
+        if (at === null || pointerAt === null || titlesVisibleRef.current) return;
+        hoverPlaceRef.current = { index: at, y: pointerAt.y };
+        hoverOpenedAtRef.current = performance.now();
         openTitles(at);
         setPeeking(true);
       }, HOVER_OPEN_DELAY);
@@ -955,20 +1015,32 @@ export function MarkdownContentsRail({
   const pinOnPress = useCallback(() => {
     cancelHoverOpen();
     cancelHoverClose();
+    hoverOpenedAtRef.current = null;
     if (peekingRef.current) setPeeking(false);
   }, [cancelHoverClose, cancelHoverOpen]);
 
+  /** A press (capture, before the row's own): within HOVER_PRESS_PINS_ONLY of a hover open it only pins. */
+  const onRailPointerDownCapture = useCallback(() => {
+    const openedAt = hoverOpenedAtRef.current;
+    pinOnlyPressRef.current = openedAt !== null && performance.now() - openedAt < HOVER_PRESS_PINS_ONLY;
+    pinOnPress();
+  }, [pinOnPress]);
+
   // A wheel over the rail is the document's: the rail is drawn beside the
   // scroll element (a sibling in the Inbox), so without this a wheel over a
-  // tick scrolled nothing. Closed (or open by hover, where the list cannot
-  // use it), it scrolls the scroll element, and no rest opens the panel until
-  // the pointer moves again. A pinned panel's wheel is as before. Not passive:
-  // only a wheel it scrolls with is preventDefault-ed; a pinch (ctrlKey) never.
+  // tick scrolled nothing. Closed, it scrolls the scroll element, and no rest
+  // opens the panel until the pointer moves again. Open by hover: over a list
+  // that scrolls, the wheel is the list's alone, to its ends (handing it on
+  // there would trade turns with the list in one gesture); elsewhere in the
+  // panel, or over a list too short to scroll, it is the document's. A pinned
+  // panel's wheel is as before. Not passive: only a wheel it scrolls with is
+  // preventDefault-ed; a pinch (ctrlKey) and a sideways swipe (back and
+  // forward) never.
   useEffect(() => {
     const rail = railRef.current;
     if (!visible || rail === null || scrollViewport === null) return;
     const onWheel = (event: WheelEvent) => {
-      if (event.ctrlKey) return;
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
       if (!titlesVisible) {
         cancelHoverOpen();
         // Where the mouse last was on the rail (a wheel event's own point is not always given).
@@ -981,8 +1053,7 @@ export function MarkdownContentsRail({
       } else {
         const list = listRef.current;
         const inList = list !== null && event.target instanceof Node && list.contains(event.target);
-        const room = list === null ? 0 : event.deltaY > 0 ? list.scrollHeight - list.clientHeight - list.scrollTop : list.scrollTop;
-        if (inList && event.deltaY !== 0 && room > 0) return;
+        if (inList && list.scrollHeight > list.clientHeight) return;
       }
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollViewport.clientHeight : 1;
       if (event.deltaY === 0 && event.deltaX === 0) return;
@@ -1014,6 +1085,8 @@ export function MarkdownContentsRail({
         return;
       }
       event.preventDefault();
+      // Just opened by a rest: the rows moved under a pointer aimed at a tick; this press only pins.
+      if (pinOnlyPressRef.current) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       scrubbingRef.current = true;
       scrubbedIndexRef.current = index;
@@ -1219,7 +1292,9 @@ export function MarkdownContentsRail({
             onPointerLeave={() => setHoveredMarkId((current) => (current === id ? null : current))}
             // A press never takes focus (as a tick's): the card follows the pointer.
             onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
+            onClick={(event) => {
+              // A press just after a hover open only pinned the panel.
+              if (event.detail > 0 && pinOnlyPressRef.current) return;
               setHoveredMarkId(null);
               onSelectAnnotation?.(id);
             }}
@@ -1257,7 +1332,11 @@ export function MarkdownContentsRail({
             }}
             onPointerDown={(event) => event.preventDefault()}
             // Closed: the panel opens at this row. Open: the row's heading, as a pick.
-            onClick={(event) => (titlesVisible ? navigateTo(index, false) : openAtRow(index, event.detail === 0))}
+            // A press just after a hover open only pinned the panel.
+            onClick={(event) => {
+              if (!titlesVisible) openAtRow(index, event.detail === 0);
+              else if (event.detail === 0 || !pinOnlyPressRef.current) navigateTo(index, false);
+            }}
             onFocus={() => {
               if (titlesVisible) setInteractionIndex(index);
             }}
@@ -1290,7 +1369,7 @@ export function MarkdownContentsRail({
       onPointerOver={considerHover}
       onPointerMove={considerHover}
       onPointerLeave={onRailPointerLeave}
-      onPointerDownCapture={pinOnPress}
+      onPointerDownCapture={onRailPointerDownCapture}
       // Focus in an unpinned panel (a Tab into it) pins it: the keyboard keeps it.
       onFocus={pinOnPress}
     >

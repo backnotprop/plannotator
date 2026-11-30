@@ -5,7 +5,10 @@
  * closes it after HOVER_CLOSE_GRACE; a click (or a press in the hover-opened
  * panel) pins it; touch and pen never hover-open; a button down or a wheel
  * over the rail holds the hover off; a closed rail's dot shows its card and
- * does not open the panel.
+ * does not open the panel. In a long document (the closed rail shows 10 of
+ * its headings, the open list all) the rested-on row opens under the pointer
+ * and a press just after the open only pins. Escape on an unpinned panel
+ * leaves the key to the host.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -15,7 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, tes
 import { AnnotationType, type Annotation } from '../types';
 
 const hasDom = typeof document !== 'undefined';
-const { MarkdownContentsRail, buildMarkdownContentsModel, HOVER_OPEN_DELAY, HOVER_CLOSE_GRACE } = (hasDom
+const { MarkdownContentsRail, buildMarkdownContentsModel, HOVER_OPEN_DELAY, HOVER_CLOSE_GRACE, HOVER_PRESS_PINS_ONLY } = (hasDom
   ? await import('./MarkdownContentsRail')
   : {}) as typeof import('./MarkdownContentsRail');
 
@@ -52,10 +55,21 @@ const ANNOTATION: Annotation = {
   author: 'Charlie Dunn',
 };
 
+/** Sixty headings: the closed rail shows 10 of them, the open list all 60 (it scrolls). */
+const LONG_MARKDOWN = Array.from({ length: 60 }, (_, index) => `## Section ${index + 1}\n\nSection ${index + 1} details.\n`).join('\n');
+
 /** The scroll element's scrollBy: a wheel over the rail lands there. */
 let scrollBy = mock((_options: ScrollToOptions) => {});
+/** The scroll element's scrollTo: a pick (a press on an open row) lands there. */
+let scrollTo = mock((_options: ScrollToOptions) => {});
+let lastViewport: HTMLElement | null = null;
 
-function mountRail(props: Partial<import('./MarkdownContentsRail').MarkdownContentsRailProps> = {}): Root {
+function mountRail(
+  props: Partial<import('./MarkdownContentsRail').MarkdownContentsRailProps> = {},
+  markdown = MARKDOWN,
+  // The highlights drawn after a heading (its index): each one's annotation id.
+  highlights: ReadonlyMap<number, readonly string[]> = new Map([[1, [ANNOTATION.id]]]),
+): Root {
   window.matchMedia = ((query: string) =>
     ({
       matches: false,
@@ -79,26 +93,46 @@ function mountRail(props: Partial<import('./MarkdownContentsRail').MarkdownConte
   content.getBoundingClientRect = () => new DOMRect(320, 0, 538, 1200);
   Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 600 });
   Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 1200 });
-  Object.defineProperty(viewport, 'scrollTo', { configurable: true, value: mock(() => {}) });
+  scrollTo = mock(() => {});
+  Object.defineProperty(viewport, 'scrollTo', { configurable: true, value: scrollTo });
   scrollBy = mock(() => {});
   Object.defineProperty(viewport, 'scrollBy', { configurable: true, value: scrollBy });
-  buildMarkdownContentsModel(MARKDOWN).forEach((item, index) => {
+  buildMarkdownContentsModel(markdown).forEach((item, index) => {
     const heading = document.createElement(`h${item.level}`);
     heading.dataset.blockType = 'heading';
     heading.dataset.blockId = item.blockId;
     heading.textContent = item.label;
     heading.getBoundingClientRect = () => new DOMRect(80, 40 + index * 220 - viewport.scrollTop, 500, 32);
     content.append(heading);
-    if (index === 1) {
+    for (const id of highlights.get(index) ?? []) {
       const mark = document.createElement('mark');
-      mark.dataset.highlightId = ANNOTATION.id;
+      mark.dataset.highlightId = id;
       mark.textContent = ANNOTATION.originalText;
       content.append(mark);
     }
   });
+  lastViewport = viewport;
   const root = createRoot(mount);
-  act(() => root.render(<MarkdownContentsRail markdown={MARKDOWN} scrollViewport={viewport} {...props} />));
+  act(() => root.render(<MarkdownContentsRail markdown={markdown} scrollViewport={viewport} {...props} />));
   return root;
+}
+
+/** The same rail drawn again with new props (the same scroll element). */
+function rerender(root: Root, props: Partial<import('./MarkdownContentsRail').MarkdownContentsRailProps>) {
+  act(() => root.render(<MarkdownContentsRail markdown={MARKDOWN} scrollViewport={lastViewport} {...props} />));
+}
+
+const ROW = 16;
+/** The middle of closed slot `slot` (of 10): the nav is centred on the scroll element's middle, 300 px. */
+const closedSlotY = (slot: number, slots = 10) => 300 - (slots * ROW) / 2 + slot * ROW + ROW / 2;
+/**
+ * The open row under a pointer at `y`, as contents-rail.css draws it: the nav
+ * centred on 300 px, its list min(rows × 16 px, 62vh, 560 px) tall, scrolled
+ * by the list's scrollTop.
+ */
+function openRowAt(y: number, rows: number): number {
+  const height = Math.min(rows * ROW, window.innerHeight * 0.62, 560);
+  return Math.floor((y - (300 - height / 2) + list().scrollTop) / ROW);
 }
 
 async function wait(ms: number): Promise<void> {
@@ -110,6 +144,13 @@ async function wait(ms: number): Promise<void> {
 const nav = () => document.querySelector<HTMLElement>('nav[aria-label="Document contents"]')!;
 const ticks = () => [...document.querySelectorAll<HTMLButtonElement>('[data-contents-index]')];
 const surface = () => document.querySelector<HTMLElement>('.pn-contents-rail-surface')!;
+const list = () => document.querySelector<HTMLElement>('.pn-contents-rail-list')!;
+const tickFor = (item: number) => document.querySelector<HTMLButtonElement>(`[data-contents-index="${item}"]`)!;
+const escape = () => {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  act(() => void window.dispatchEvent(event));
+  return event;
+};
 const open = () => nav().dataset.revealed === '';
 const peeking = () => nav().dataset.peek === '';
 
@@ -219,7 +260,7 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     act(() => root.unmount());
   });
 
-  test('a click opens and pins as before; a press in a hover-opened panel pins it', async () => {
+  test('a click on a closed rail opens and pins it at once; a press in a hover-opened panel pins it', async () => {
     const root = mountRail();
     await wait(25);
     moveOnto(ticks()[1]!, null);
@@ -323,13 +364,14 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     act(() => root.unmount());
   });
 
-  test('Escape closes a hover-opened panel; resting on does not reopen it until the pointer leaves', async () => {
+  test('Escape closes a hover-opened panel and leaves the key to the host; resting on does not reopen it until the pointer leaves', async () => {
     const root = mountRail();
     await wait(25);
     moveOnto(ticks()[1]!, null);
     await wait(HOVER_OPEN_DELAY + 40);
     expect(open()).toBe(true);
-    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    // Unpinned: closed, and not used (full screen's Escape leaves full screen on this same press).
+    expect(escape().defaultPrevented).toBe(false);
     expect(open()).toBe(false);
     pointer(ticks()[1]!, 'pointermove', { clientY: 310 });
     await wait(HOVER_OPEN_DELAY + 60);
@@ -338,6 +380,185 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     moveOnto(ticks()[1]!, null);
     await wait(HOVER_OPEN_DELAY + 40);
     expect(open()).toBe(true);
+    act(() => root.unmount());
+  });
+  test('a pinned panel’s Escape is used, as before', async () => {
+    const root = mountRail();
+    await wait(25);
+    moveOnto(ticks()[1]!, null);
+    await wait(HOVER_OPEN_DELAY + 40);
+    pointer(surface(), 'pointerdown', { buttons: 1 });
+    expect(peeking()).toBe(false);
+    expect(escape().defaultPrevented).toBe(true);
+    expect(open()).toBe(false);
+    act(() => root.unmount());
+  });
+
+  test('a long document: the rested-on row opens under the pointer, and a press at once only pins', async () => {
+    const root = mountRail({}, LONG_MARKDOWN);
+    await wait(25);
+    expect(ticks()).toHaveLength(10);
+    const rested = ticks()[7]!;
+    const item = Number(rested.dataset.contentsIndex);
+    const y = closedSlotY(7);
+    moveOnto(rested, null, { clientY: y });
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    expect(ticks()).toHaveLength(60);
+    expect(openRowAt(y, 60)).toBe(item);
+    // The click the person aimed at the tick lands now, on whatever row is there: it pins, and goes nowhere.
+    pointer(tickFor(item + 3), 'pointerdown', { buttons: 1, clientY: y });
+    pointer(tickFor(item + 3), 'pointerup', { clientY: y });
+    expect(open()).toBe(true);
+    expect(peeking()).toBe(false);
+    expect(scrollTo).not.toHaveBeenCalled();
+    // Pinned: the next press goes to its row's heading, as in any open panel.
+    pointer(tickFor(item), 'pointerdown', { buttons: 1, clientY: y });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+  });
+
+  test('a long document: a press after the short window goes to its row’s heading', async () => {
+    const root = mountRail({}, LONG_MARKDOWN);
+    await wait(25);
+    const rested = ticks()[7]!;
+    const item = Number(rested.dataset.contentsIndex);
+    moveOnto(rested, null, { clientY: closedSlotY(7) });
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    await wait(HOVER_PRESS_PINS_ONLY);
+    pointer(tickFor(item), 'pointerdown', { buttons: 1, clientY: closedSlotY(7) });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(peeking()).toBe(false);
+    act(() => root.unmount());
+  });
+
+  test('a long document: resting on a closed row’s “more” opens the list at that row, under the pointer', async () => {
+    const ids = ['m1', 'm2', 'm3', 'm4'];
+    const annotations = ids.map((id) => ({ ...ANNOTATION, id }));
+    // Slot 7 of 60 headings (items 42 to 47) is drawn by item 44: its section holds four annotations.
+    const root = mountRail({ annotations, onSelectAnnotation: () => {} }, LONG_MARKDOWN, new Map([[44, ids]]));
+    await wait(25);
+    const more = document.querySelector<HTMLButtonElement>('.pn-contents-rail-more')!;
+    expect(more).not.toBeNull();
+    const row = Number(more.dataset.row);
+    const y = closedSlotY(7);
+    moveOnto(more, null, { clientY: y });
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    expect(openRowAt(y, 60)).toBe(row);
+    act(() => root.unmount());
+  });
+
+  test('a hover-opened list that scrolls keeps the wheel, at its ends too; outside the list it is the document’s', async () => {
+    const root = mountRail({}, LONG_MARKDOWN);
+    await wait(25);
+    const rested = ticks()[7]!;
+    const item = Number(rested.dataset.contentsIndex);
+    moveOnto(rested, null, { clientY: closedSlotY(7) });
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    // 60 rows in a 372 px list, scrolled to its end.
+    Object.defineProperty(list(), 'scrollHeight', { configurable: true, value: 960 });
+    Object.defineProperty(list(), 'clientHeight', { configurable: true, value: 372 });
+    list().scrollTop = 588;
+    for (const deltaY of [120, -120]) {
+      const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+      act(() => void tickFor(item).dispatchEvent(wheel));
+      expect(wheel.defaultPrevented).toBe(false);
+    }
+    expect(scrollBy).not.toHaveBeenCalled();
+    // Over the panel's title area (the surface): the document scrolls.
+    const outside = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 });
+    act(() => void surface().dispatchEvent(outside));
+    expect(outside.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 120, left: 0 });
+    act(() => root.unmount());
+  });
+
+  test('a hover-opened list too short to scroll hands the wheel to the document', async () => {
+    const root = mountRail();
+    await wait(25);
+    moveOnto(ticks()[1]!, null);
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    Object.defineProperty(list(), 'scrollHeight', { configurable: true, value: 80 });
+    Object.defineProperty(list(), 'clientHeight', { configurable: true, value: 80 });
+    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 });
+    act(() => void ticks()[1]!.dispatchEvent(wheel));
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 120, left: 0 });
+    act(() => root.unmount());
+  });
+
+  test('a sideways wheel over the rail is the browser’s; a line wheel scrolls by lines', async () => {
+    const root = mountRail();
+    await wait(25);
+    const sideways = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: 120, deltaY: 10 });
+    act(() => void ticks()[1]!.dispatchEvent(sideways));
+    expect(sideways.defaultPrevented).toBe(false);
+    expect(scrollBy).not.toHaveBeenCalled();
+    const lines = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 3, deltaMode: 1 });
+    act(() => void ticks()[1]!.dispatchEvent(lines));
+    expect(lines.defaultPrevented).toBe(true);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 48, left: 0 });
+    act(() => root.unmount());
+  });
+
+  test('new headings drop a pending rest', async () => {
+    const root = mountRail();
+    await wait(25);
+    moveOnto(ticks()[3]!, null);
+    await wait(40);
+    // The file re-parsed under a resting pointer (the same rail, the same headings' places).
+    rerender(root, { markdown: MARKDOWN.replace('Review details.', 'Review details, edited.') });
+    await wait(HOVER_OPEN_DELAY + 60);
+    expect(ticks()).toHaveLength(5);
+    expect(open()).toBe(false);
+    act(() => root.unmount());
+  });
+
+  test('a panel opened from the keyboard while a rest is pending stays pinned', async () => {
+    const root = mountRail();
+    await wait(25);
+    act(() => ticks()[0]!.focus());
+    moveOnto(ticks()[2]!, null);
+    await wait(40);
+    act(() => void ticks()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(open()).toBe(true);
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(false);
+    leaveRail(ticks()[2]!);
+    await wait(HOVER_CLOSE_GRACE + 80);
+    expect(open()).toBe(true);
+    act(() => root.unmount());
+  });
+
+  test('focus moving into a hover-opened panel pins it', async () => {
+    const root = mountRail();
+    await wait(25);
+    moveOnto(ticks()[1]!, null);
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    act(() => ticks()[3]!.focus());
+    expect(peeking()).toBe(false);
+    leaveRail(ticks()[1]!);
+    await wait(HOVER_CLOSE_GRACE + 80);
+    expect(open()).toBe(true);
+    act(() => root.unmount());
+  });
+
+  test('a hover-opened panel is not kept while the host hides the rail', async () => {
+    const root = mountRail();
+    await wait(25);
+    moveOnto(ticks()[1]!, null);
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    rerender(root, { hidden: true });
+    expect(document.querySelector('nav[aria-label="Document contents"]')).toBeNull();
+    rerender(root, { hidden: false });
+    await wait(25);
+    expect(open()).toBe(false);
     act(() => root.unmount());
   });
 });
