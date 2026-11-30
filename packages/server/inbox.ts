@@ -648,6 +648,8 @@ export interface InboxServerOptions {
    * else `plannotator`.
    */
   selfCommand?: readonly string[];
+  /** The agent guide `plannotator inbox --help` prints, served as the MCP `inbox_help` tool (inbox-mcp-help.ts). Absent: no such tool. */
+  inboxHelp?: InboxMcpContext["help"];
   /** The phone door's clock (packages/server/inbox-devices.ts): the pairing offer's expiry. Default: the wall clock. */
   now?: () => Date;
   /** Tests: how long the tailnet door stays up for a machine unlinked while it could not be told. Default a week (`UNLINKED_REFUSAL_KEPT_MS`). */
@@ -1943,6 +1945,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The agents' read-only search reads the window's own ⌘K index, and finds projects without making one.
     searchIndex: search.index,
     findProjects,
+    help: options.inboxHelp,
     // A Claude Code, Pi or OpenCode session whose bridge polls now is woken by the reply, whoever sent for it
     // (the stdio shim run inside that session sends as it: PLANNOTATOR_SESSION_TAG, PI_SESSION_ID). A Codex
     // thread's messages wake it when this Inbox can run `codex queue` (inbox-codex-wake.ts); a running Qwen

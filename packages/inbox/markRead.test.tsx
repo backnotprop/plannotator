@@ -22,6 +22,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
 
 const hasDom = typeof document !== 'undefined';
@@ -278,7 +279,7 @@ test.skipIf(!hasDom)('words only: Keep open by default; the Send leaves the ques
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
   const mine = await personMessages(ids.stopped);
   expect(mine.map((m) => m.body)).toEqual([
-    "Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.",
+    `Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(2)}`,
   ]);
   // Nothing was answered: the thread still waits on the person.
   expect(await serverSection(ids.stopped)).toBe('stopped');
@@ -298,8 +299,8 @@ test.skipIf(!hasDom)('a pick never turns the default to skip (approval "inbox-ex
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   const reply = posted.find((p) => p.path.endsWith('/reply'))!;
   expect(reply.body.skip).toBeUndefined();
-  expect((await personMessages(ids.stopped))[0]!.body).toContain(
-    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+  expect((await personMessages(ids.stopped))[0]!.body.split("\n")).toContain(
+    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
   );
   expect((reply.body.questions as unknown[]).length).toBe(1);
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['sent', 'open']);
@@ -553,7 +554,7 @@ test.skipIf(!hasDom)('one session, words only (Keep open by default): the words 
   // The reply the session gets (on its update) still says its question is open.
   const mine = await personMessages(ids.same);
   expect(mine.map((m) => [m.reply_to, m.body])).toEqual([
-    [ids.sameUpdate, "Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox."],
+    [ids.sameUpdate, `Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`],
   ]);
 });
 

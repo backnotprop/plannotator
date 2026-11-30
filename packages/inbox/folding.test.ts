@@ -6,7 +6,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { QUESTION_ANSWERS_HEADING } from '@plannotator/core/question-block';
-import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { composeInboxReplyBody, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { threadOpenQuestions } from '@plannotator/core/inbox-open-questions';
 import { KEPT_CHARS_MAX, SNIPPET_PROMPT_MAX, answerWords, cleanInline, cutAtWord, firstWords, foldSnippet, holdingsOf, keptFirstWords, keptFirstWordsChars, lookBoundary, newSinceLook, plainLabel, planFolds, replyWords, snippetText } from './folding';
 
@@ -240,6 +240,15 @@ test("a reply that answered nothing: the store's still-open line and what follow
   expect(replyWords("Later.\n\nNo new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox.").trim()).toBe('Later.');
   // The person's own sentence that merely starts the same way is kept.
   expect(replyWords('No questions answered yet, sorry.')).toBe('No questions answered yet, sorry.');
+});
+
+test("the still-open line the store writes today (with its supersedes sentence) is dropped too, so the person sees only their words", () => {
+  const open = (key: string) => ({ key, kind: 'single', prompt: 'Which?', answer: null, revision: 0, sent_revision: 0, superseded_by: null, parsed: { choices: [] } }) as never;
+  for (const questions of [[open('q0')], [open('q0'), open('q1')]]) {
+    const body = composeInboxReplyBody({ questions, sent: [], earlier: [], words: 'Redo the designs.' });
+    expect(body).toContain('supersedes');
+    expect(replyWords(body).trim()).toBe('Redo the designs.');
+  }
 });
 
 test("a reply that answered some (approval inbox-explicit-skip): the line about the others is dropped with the answers", () => {

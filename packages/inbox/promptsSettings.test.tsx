@@ -418,7 +418,7 @@ test.skipIf(!hasDom)('an agent the rules do not reach is named under the box the
   expect(mount(withRules({ shared: 'Keep messages short.' }), false).querySelector('[data-rules-unsent]')).toBeNull();
 });
 
-/** The rooms as the server computes them (packages/server/inbox-mcp-instructions.ts): a fixture, the page shows whatever it is given. */
+/** Rooms of the shape the server computes (packages/server/inbox-mcp-instructions.ts; its real numbers move with its text): a fixture, the page shows whatever it is given. */
 const ROOMS = { claude_code_old: 397, claude_code: 1913, other: 8827 };
 const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ room: ROOMS.claude_code, rooms: ROOMS, dropped: [], reminder_dropped: [], ...over });
 
