@@ -1,0 +1,60 @@
+name: EXPERIMENT plugin tag pin (do not merge)
+
+# One-off experiment: can a Claude Code version be given the Plannotator
+# plugin from the v0.29.8 tag, kept there, and moved forward again?
+# Real Claude Code CLI from npm at an exact version (as the engine harness in
+# test.yml installs it), throwaway HOME, no login, no API key.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/experiment-plugin-tag-pin.yml'
+      - '.github/experiment/plugin-tag-pin.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tag-pin:
+    name: ${{ matrix.scenario }} on Claude Code ${{ matrix.claude-code }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        claude-code: ['2.1.287', '2.1.325', '2.1.330']
+        scenario: ['pin', 'swap']
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Claude Code
+        # zizmor: ignore[adhoc-packages] Experiment: the real CLI at an exact version.
+        env:
+          CLAUDE_CODE_VERSION: ${{ matrix.claude-code }}
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      - name: Run the experiment
+        env:
+          DISABLE_AUTOUPDATER: "1"
+          SCENARIO: ${{ matrix.scenario }}
+          CC: ${{ matrix.claude-code }}
+        run: |
+          script="$PWD/.github/experiment/plugin-tag-pin.sh"
+          mkdir -p "$RUNNER_TEMP/out"
+          export RESULTS="$RUNNER_TEMP/out/results-$SCENARIO-$CC.txt"
+          : > "$RESULTS"
+          export HOME="$(mktemp -d)"
+          unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+          cd "$HOME"
+          bash "$script" "$SCENARIO"
+          { echo '```'; cat "$RESULTS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: results-${{ matrix.scenario }}-${{ matrix.claude-code }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
