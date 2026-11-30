@@ -22,7 +22,7 @@ import { flushBeforeReload, reloadOntoInbox } from '../stalePage';
 
 export const hasDom = typeof document !== 'undefined';
 const { ThreadSlot } = (hasDom ? await import('./ThreadSlot') : {}) as typeof import('./ThreadSlot');
-const { resetReplyDraftPageForTests } = (hasDom ? await import('../replyDraft') : {}) as typeof import('../replyDraft');
+const { resetReplyDraftPageForTests, useReplyDraft } = (hasDom ? await import('../replyDraft') : {}) as typeof import('../replyDraft');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-02T09:00:00.000Z' };
 const A: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
@@ -64,6 +64,7 @@ export const answerHeld = () => world.held.splice(0).forEach((answer) => answer(
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+let floaterRoot: Root | null = null;
 let savedFetch: typeof fetch;
 
 const draftOf = (body: string): InboxReplyDraft => ({ v: 1, thread_id: THREAD, body, created_at: '2026-11-02T10:10:00.000Z', updated_at: new Date(Date.UTC(2026, 10, 2, 10, 10, world.version)).toISOString() });
@@ -95,9 +96,27 @@ export function openWorld(): void {
 /** The page goes (a reload, a closed tab): it is taken off, and nothing of it runs again in the test. */
 export function pageGone(): void {
   act(() => root?.unmount());
+  act(() => floaterRoot?.unmount());
   host?.remove();
   root = null;
   host = null;
+  floaterRoot = null;
+}
+
+type ReplyDraftBox = ReturnType<typeof import('../replyDraft').useReplyDraft>;
+/**
+ * The thread's floating draft window beside the pane (FloaterBox.tsx): a reply box of its own for the same thread, with
+ * its own saves, so its Send (claim, the reply, `sent`) goes while the pane's save still waits for an answer.
+ */
+export function drawFloaterDraft(): { current: ReplyDraftBox | null } {
+  const box: { current: ReplyDraftBox | null } = { current: null };
+  function FloaterDraft() {
+    box.current = useReplyDraft(THREAD);
+    return null;
+  }
+  floaterRoot = createRoot(document.createElement('div'));
+  act(() => floaterRoot!.render(<FloaterDraft />));
+  return box;
 }
 
 /** After each test: a save left hanging ends here, before the next test's page. */
@@ -191,7 +210,15 @@ export function typeInto(field: HTMLTextAreaElement, text: string) {
   }
 }
 
-export const footReload = (page: HTMLElement) => page.querySelector<HTMLButtonElement>('section.ib-pane .ib-pfoot > [data-inbox-reconnecting] button');
+/** The person empties the box (selects all and deletes). */
+export function emptyBox(field: HTMLTextAreaElement) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+export const footReload =(page: HTMLElement) => page.querySelector<HTMLButtonElement>('section.ib-pane .ib-pfoot > [data-inbox-reconnecting] button');
 
 /** The words this browser keeps for the thread (replyWordsKept.ts), whichever page kept them. */
 export const keptFor = (threadId: string) =>
