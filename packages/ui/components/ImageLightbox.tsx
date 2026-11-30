@@ -138,8 +138,6 @@ const CAPTION_GAP = 12;
 const CLOSE_ROW_GAP = 12;
 /** The framed viewer's round control (Previous, Next); the one-image overlay's close button on a phone. */
 const CIRCLE = 'flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm hover:bg-muted disabled:opacity-40 aria-disabled:opacity-35';
-/** The framed viewer's header button (Fit, Close); the one-image overlay's close button with a pointer. */
-const HEADER_BUTTON = 'flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card hover:bg-muted';
 
 const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 
@@ -165,10 +163,11 @@ const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke
  * from the pill under the image. No pen, no comments: there the person
  * annotates the document itself. Without `images` it is the single image
  * overlay on a dark veil: Escape, a click beside the image, a drag down (with
- * `swipe`) or its Close button closes it. The button is the framed viewer's
- * (same look and name, first in the tab order): in the top-right corner with a
- * pointer, a round one at the foot on a phone, where a thumb reaches it (Fit
- * keeps the picture above it). The caption sits just under the picture.
+ * `swipe`) closes it. On a phone (under 768 px, `useIsMobile`) it also has a
+ * Close button: the framed viewer's round control (same look and name, first in
+ * the tab order) at the foot, where a thumb reaches it (Fit keeps the picture
+ * above it), and the caption sits just under the picture. Wider, it is exactly
+ * the overlay it always was: no button, the caption at the window's foot.
  *
  * Both zoom (#2067, `ImageZoomStage`): Ctrl/⌘ + wheel and a trackpad pinch
  * zoom about the pointer, a plain wheel scrolls an image larger than the
@@ -663,22 +662,21 @@ export const ImageLightbox: React.FC<{
         data-image-lightbox=""
         className="fixed inset-0 z-[200] bg-black/80 text-white backdrop-blur-sm outline-none"
       >
-        {/* The framed viewer's Close (its look, name and place in the tab order, first): in the corner with a pointer, at the foot on a phone, where a thumb reaches it. */}
-        <button
-          ref={closeRef}
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          data-lightbox-close=""
-          data-lightbox-close-at={phone ? 'foot' : 'corner'}
-          className={phone
-            ? `absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`
-            : `absolute right-5 top-2.5 z-10 text-foreground ${HEADER_BUTTON}`}
-        >
-          <svg {...ICON}>
-            <path d="M6 18 18 6M6 6l12 12" />
-          </svg>
-        </button>
+        {/* Phone only: the framed viewer's round control (its look, name and place in the tab order, first) at the foot, where a thumb reaches it. Wider, the overlay is as it always was. */}
+        {phone && (
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            data-lightbox-close=""
+            className={`absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`}
+          >
+            <svg {...ICON}>
+              <path d="M6 18 18 6M6 6l12 12" />
+            </svg>
+          </button>
+        )}
         {tracked(
           <>
             <ImageZoomStage
@@ -690,20 +688,20 @@ export const ImageLightbox: React.FC<{
               mode={zoomMode}
               onModeChange={setZoomMode}
               inset={{ x: 0.9, y: 0.85 }}
-              clear={closeRow ? { top: 0, bottom: closeRow } : undefined}
+              clear={phone && closeRow ? { top: 0, bottom: closeRow } : undefined}
               onBackgroundTap={onClose}
               onImageLoad={(size) => {
                 singleDims.current = size;
               }}
-              onViewChange={alt ? placeCaption : undefined}
+              onViewChange={phone && alt ? placeCaption : undefined}
               className="absolute inset-0"
               imageClassName="shadow-2xl"
               radius={8}
               stageAttributes={{ 'data-lightbox-stage': zoomMode }}
               wheelHint={wheelHint}
             />
-            {/* At the foot until the picture has loaded (and if it never does), then under it. */}
-            {alt && (
+            {/* Phone: at the foot until the picture has loaded (and if it never does), then under it, moving with the picture. */}
+            {phone && alt && (
               <div
                 ref={captionRef}
                 className="pointer-events-none absolute inset-x-0 bottom-[2.5vh] mx-auto max-w-[90vw] truncate text-center text-sm text-white/70"
@@ -713,6 +711,9 @@ export const ImageLightbox: React.FC<{
               </div>
             )}
           </>,
+        )}
+        {!phone && alt && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-[2.5vh] mx-auto max-w-[90vw] truncate text-center text-sm text-white/70">{alt}</div>
         )}
       </div>
     );
@@ -859,7 +860,7 @@ export const ImageLightbox: React.FC<{
         >
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </button>
-        <button type="button" className={HEADER_BUTTON} onClick={onClose} aria-label="Close" data-lightbox-close="">
+        <button type="button" className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
           <svg {...ICON}>
             <path d="M6 18 18 6M6 6l12 12" />
           </svg>
