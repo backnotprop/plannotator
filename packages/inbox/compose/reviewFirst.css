@@ -1,0 +1,12 @@
+/* New review asks what first (packages/inbox/compose/ReviewFirst.tsx): Local's Folder row and its two ways forward. */
+.ib-cp-rvfolder > .ib-cp-tobtn { align-items: center; }
+.ib-cp-rvfolder > .ib-cp-tobtn > svg { flex: none; color: var(--muted-foreground); }
+.ib-cp-rvfolder > .ib-cp-tobtn b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* The folder menu opens under the button, as the pull request picker opens under its own. */
+.ib-cp-rvfolder .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: 8px; width: min(480px, calc(100% - 22px)); }
+.ib-cp-foot.ib-cp-rvfirst { gap: 8px; }
+/* A phone: the two buttons share the row, each a full tap target (the foot's own phone padding, phoneComposer.css). */
+/* No words to float over the keyboard: the phone's card holds only the two buttons, at the foot of the screen. */
+dialog.ib-cp[data-phone] .ib-cp-pcard:has(> .ib-cp-rvfirst) { flex: 0 0 auto; margin-top: auto; border: 0; background: transparent; box-shadow: none; }
+dialog.ib-cp[data-phone] .ib-cp-rvfirst .ib-sp { display: none; }
+dialog.ib-cp[data-phone] .ib-cp-rvfirst .ib-btn { flex: 1 1 0; justify-content: center; min-width: 0; height: 44px; }
