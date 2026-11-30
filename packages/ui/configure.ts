@@ -173,8 +173,9 @@ export interface PlannotatorUIConfig {
    * blurred page behind, a chevron that closes and keeps the words, a solid
    * "Comment" button at the row's right end). Import
    * `@plannotator/ui/comment-card.css` with it. An object turns it on and
-   * names, as CSS selectors, the host's pane (where a docked card spans) and
-   * the things at its foot the card never covers. Default: false, the popover
+   * names, as CSS selectors, the host's pane (where a docked card spans),
+   * the things at its foot the card never covers, and the column a card by
+   * the words stays inside (`bounds`). Default: false, the popover
    * exactly as before. The Plannotator Inbox turns it on
    * (`utils/commentCardPolicy`).
    */

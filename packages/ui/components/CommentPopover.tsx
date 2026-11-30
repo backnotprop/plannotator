@@ -295,6 +295,8 @@ const CARD_NEED = 132;
 const CARD_SIDE_ROOM = 200;
 /** With `keepAbove`: the space left between the card and the foot. */
 const CARD_FLOOR_GAP = 6;
+/** With `within` (`commentCard: { bounds }`): how far in from that element's left and right edges the card stays. */
+export const COMMENT_CARD_WITHIN_INSET = 8;
 
 /** How much of `el` shows, at its foot: its own bottom edge, or that of an ancestor that clips it sooner. */
 export function visibleFootOf(el: HTMLElement): number {
@@ -327,6 +329,9 @@ export function computeCommentCardGeometry(
     placement?: 'below' | 'side';
     /** `keepAbove`'s foot: with `placement: 'side'`, the card ends above this line. */
     floor?: number | null;
+    /** The host's column (`commentCard: { bounds }`): a card under or over the words stays inside its left and
+     *  right edges, `COMMENT_CARD_WITHIN_INSET` in, and on screen. Narrower than the card: the window's clamp. */
+    within?: Pick<DOMRect, 'left' | 'right'> | null;
   },
 ): CommentCardGeometry {
   // The pane's foot is never covered: the card ends above it. A short window keeps the room instead.
@@ -383,7 +388,14 @@ export function computeCommentCardGeometry(
   let left = anchor.left + anchor.width / 2 - width / 2;
   // The Comment button sits at the row's right end (8 px in, about 92 px wide): its middle goes under the pointer.
   if (opts.aimX != null) left = opts.aimX - (width - 8 - 46);
-  left = Math.max(bounds.left, Math.min(left, bounds.right - width));
+  let minLeft = bounds.left;
+  let maxRight = bounds.right;
+  if (opts.within) {
+    const inLeft = Math.max(bounds.left, opts.within.left + COMMENT_CARD_WITHIN_INSET);
+    const inRight = Math.min(bounds.right, opts.within.right - COMMENT_CARD_WITHIN_INSET);
+    if (inRight - inLeft >= width) { minLeft = inLeft; maxRight = inRight; }
+  }
+  left = Math.max(minLeft, Math.min(left, maxRight - width));
   return {
     docked: false,
     above,
@@ -512,22 +524,26 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   if (cardAim.current === undefined) cardAim.current = card ? commentCardAimX() : null;
   useEffect(() => {
     if (!card) return;
-    const { pane: paneSel, foot: footSel } = getCommentCardLayout();
+    const { pane: paneSel, foot: footSel, bounds: boundsSel } = getCommentCardLayout();
     const update = () => {
       const rect = cardAnchorRect(anchorEl, anchorRect);
-      let paneEl: HTMLElement | null = null;
-      if (paneSel) {
-        paneEl = anchorEl?.closest<HTMLElement>(paneSel) ?? null;
-        if (!paneEl && rect) paneEl = (document.elementFromPoint(rect.left + 1, rect.top + 1) as HTMLElement | null)?.closest<HTMLElement>(paneSel) ?? null;
-      }
+      // The host's element (a CSS selector) the words are in: up from the anchor, else under the words' start.
+      const around = (sel: string): HTMLElement | null => {
+        const el = anchorEl?.closest<HTMLElement>(sel) ?? null;
+        if (el || !rect) return el;
+        return (document.elementFromPoint(rect.left + 1, rect.top + 1) as HTMLElement | null)?.closest<HTMLElement>(sel) ?? null;
+      };
+      const paneEl = paneSel ? around(paneSel) : null;
       const pane = paneEl?.getBoundingClientRect() ?? null;
+      const withinRect = boundsSel ? around(boundsSel)?.getBoundingClientRect() : null;
+      const within = withinRect && withinRect.width > 0 ? withinRect : null;
       const feet = footSel && paneEl
         ? [...paneEl.querySelectorAll<HTMLElement>(footSel)].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0 && r.width > 0)
         : [];
       const footTop = feet.length ? Math.min(...feet.map((r) => r.top)) - 4 : null;
       setCardGeo(computeCommentCardGeometry(rect, visibleBounds, {
         phone: cardPhone, expanded: cardExpanded, pane, viewportHeight: layoutViewportHeight(window), footTop, aimX: cardAim.current, placement,
-        floor: keepAbove ? visibleFootOf(keepAbove) : null,
+        floor: keepAbove ? visibleFootOf(keepAbove) : null, within,
       }));
     };
     update();
