@@ -7,6 +7,7 @@ import {
   type InboxAgentsModel,
   type InboxCodexAccount,
   type InboxHostSessions,
+  type InboxNoteAgentId,
   type InboxOpenSession,
   type InboxToolHostId,
 } from '@plannotator/core/inbox-types';
@@ -23,7 +24,7 @@ import { clockTime, dayWords, formatCount } from '../format';
 import { codexAccountLine } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
-import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN } from '@plannotator/core/inbox-run-line';
+import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 
 /** The agents New message starts, as Settings names them in "Start new agents in". */
 const REX_LAUNCH_AGENTS = ['claude-code', 'pi', 'codex', 'opencode'];
@@ -250,9 +251,18 @@ function Switch({ on, label, disabled, busy, onClick }: { on: boolean; label: st
   );
 }
 
+/** A row's sub-line with the shared-switch sentence after it. */
+function withShared(sub: string | null, shared: string | undefined): string | null {
+  if (!shared) return sub;
+  return sub ? `${sub} ${shared}` : shared;
+}
+
+/** Said under Oh My Pi's and Pi's switch when both are found: one key in config.json turns both. */
+export const SHARED_SWITCH_WORDS = 'Oh My Pi and Pi share this switch.';
+
 /** How an agent reaches the Inbox, beside its name. */
 function viaOf(row: InboxAgentRow): string {
-  if (row.reach.kind === 'tool') return row.id === 'pi' ? "Plannotator's extension" : "Plannotator's plugin";
+  if (row.reach.kind === 'tool') return row.id === 'pi' || row.id === 'oh-my-pi' ? "Plannotator's extension" : "Plannotator's plugin";
   if (row.reach.kind === 'mcp') return 'MCP server';
   return 'connected yourself';
 }
@@ -417,8 +427,11 @@ function AgentGroup({
   sessions,
   extra,
   settling,
+  shared,
 }: {
   row: InboxAgentRow;
+  /** Oh My Pi and Pi both found: they read one `inboxTool` key, said under the switch that writes it. */
+  shared?: string;
   /** A run is still connecting the agents (`model.connecting`): the switches may still turn on, so no off line yet. */
   settling?: boolean;
   /** Rows after its own (Claude Code: "Start new sessions with full permissions", launch only). */
@@ -531,7 +544,8 @@ function AgentGroup({
         v={reachValue}
         // Connected under another QWEN_HOME still reaches the Inbox from there: its value says where, so no off line.
         off={reachSwitchable && !reach.on && reach.state !== 'elsewhere' ? offLine('reach', offWords.reach(row.label)) : null}
-        sub={modOff && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null}
+        // Oh My Pi without Plannotator's extension: turning it on runs `omp plugin install` (the reason names it).
+        sub={withShared((modOff || reach.state === 'not_connected' || (row.id === 'oh-my-pi' && reach.reason !== null)) && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null, reach.kind === 'tool' ? shared : undefined)}
         warn={modOff && reach.kind === 'tool'}
         r={
           reachSwitchable ? (
@@ -546,7 +560,7 @@ function AgentGroup({
       {row.tool && reach.kind !== 'tool' && (
         <Row
           k="The Inbox tool"
-          sub={cost}
+          sub={withShared(cost, shared)}
           off={row.tool.on ? null : offLine('tool', reach.on ? offWords.toolBesideMcp(row.label) : offWords.reach(row.label))}
           v={
             <>
@@ -643,17 +657,21 @@ export function AgentsSettings({
   onModel,
   context,
   launch,
+  reviewOnly,
 }: {
   model: InboxAgentsModel;
   onModel: (next: InboxAgentsModel) => void;
   context: ConnectContext | null;
+  /** The Inbox for code review only (reviewOnly.ts): no Reminder at session start rows. */
+  reviewOnly?: boolean;
   /** Starting agents from New message (`SettingsModel.launch`): its switch, and while on the launch rows. Absent: no launch rows. */
   launch?: InboxLaunchSettings | null;
 }) {
   const [launchState, setLaunchState] = useState(launch ?? null);
   const [launchBusy, setLaunchBusy] = useState(false);
-  // `rex_here` (and `rex_shared` with it) comes only from this pane's own read (the window's settings model never asks Rex): kept across the model's changes.
-  useEffect(() => setLaunchState((was) => (launch ? { ...launch, rex_here: was?.rex_here, rex_shared: was?.rex_shared } : null)), [launch?.enabled, launch?.full_permissions, launch?.follows, launch?.needs_consent, launch?.bypass_off, launch?.own_mode, launch?.scratch_dir, launch?.settings_file]);
+  // `rex_here` (and `rex_shared` with it), and T3 Code's `t3_here` and `t3_open`, come only from this pane's own read (the
+  // window's settings model never asks): kept across the model's changes.
+  useEffect(() => setLaunchState((was) => (launch ? { ...launch, rex_here: was?.rex_here, rex_shared: was?.rex_shared, t3_here: was?.t3_here, t3_open: was?.t3_open } : null)), [launch?.enabled, launch?.full_permissions, launch?.follows, launch?.needs_consent, launch?.bypass_off, launch?.own_mode, launch?.scratch_dir, launch?.settings_file]);
   // Shown: the switches as they stand now (full permissions never set: it follows the login shell, read again here).
   useEffect(() => {
     if (!launch) return;
@@ -666,8 +684,13 @@ export function AgentsSettings({
       live = false;
     };
   }, [launch?.enabled]);
-  /** A save's answer: it never asks Rex (`rex_here` absent), so the pane keeps what its own read said. */
-  const takeLaunch = (next: InboxLaunchSettings) => setLaunchState((was) => (next.rex_here !== undefined ? next : { ...next, rex_here: was?.rex_here, rex_shared: was?.rex_shared }));
+  /** A save's answer: it never asks Rex or T3 Code (`rex_here`, `t3_here` absent), so the pane keeps what its own read said. */
+  const takeLaunch = (next: InboxLaunchSettings) =>
+    setLaunchState((was) => ({
+      ...next,
+      ...(next.rex_here !== undefined ? {} : { rex_here: was?.rex_here, rex_shared: was?.rex_shared }),
+      ...(next.t3_here !== undefined ? {} : { t3_here: was?.t3_here, t3_open: was?.t3_open }),
+    }));
   // "Start agents from New message": config.json `inboxLaunch.enabled`, read live (New message's New session rows follow).
   const toggleEnabled = async () => {
     if (!launchState || launchBusy) return;
@@ -689,10 +712,11 @@ export function AgentsSettings({
       setLaunchBusy(false);
     }
   };
-  // "Start new agents in" (`inboxLaunch.startIn`): in the background, or Rex. Rex is offered while it is on that
+  // "Start new agents in" (`inboxLaunch.startIn`): in the background, Rex, or T3 Code. Rex is offered while it is on that
   // computer (`rex_here`: a Mac's app attached there; on Linux or FreeBSD, `rex_headless`, this account's own Rex
-  // server answering), or while it is the choice (so it can be turned back); the agents that can't run in Rex say so.
-  const pickStartIn = async (next: 'inbox' | 'rex') => {
+  // server answering), T3 Code while its `t3` is (`t3_here`), each also while it is the choice (so it can be turned
+  // back); the agents that can't run there say so.
+  const pickStartIn = async (next: 'inbox' | 'rex' | 't3') => {
     if (!launchState || launchBusy || launchState.start_in === next) return;
     setLaunchBusy(true);
     setError(null);
@@ -705,28 +729,50 @@ export function AgentsSettings({
     }
   };
   const inRex = launchState?.start_in === 'rex';
+  const inT3 = launchState?.start_in === 't3';
   const rexNames = (launchState?.rex_agents ?? []).map(hostLabel);
   const notRexNames = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.rex_agents ?? []).includes(id)).map(hostLabel);
+  const t3Names = (launchState?.t3_agents ?? []).map(hostLabel);
+  const notT3Names = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.t3_agents ?? []).includes(id)).map(hostLabel);
+  const offersRex = rexNames.length > 0 && (!!launchState?.rex_here || inRex);
+  const offersT3 = t3Names.length > 0 && (!!launchState?.t3_here || inT3);
+  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : [])];
+  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code' } as const;
   const startInRow =
-    launchState?.enabled && rexNames.length > 0 && (launchState.rex_here || inRex) ? (
+    launchState?.enabled && (offersRex || offersT3) ? (
       <Row
         k="Start new agents in"
         v={
           <span className="ib-seg" role="group" aria-label="Start new agents in">
-            {(['inbox', 'rex'] as const).map((where) => (
+            {places.map((where) => (
               <button key={where} type="button" className="ib-seg-o" aria-pressed={(launchState.start_in ?? 'inbox') === where} data-on={(launchState.start_in ?? 'inbox') === where ? '' : undefined} disabled={launchBusy} onClick={() => void pickStartIn(where)} data-launch-start-in={where}>
-                {where === 'inbox' ? 'In the background' : 'Rex'}
+                {placeWords[where]}
               </button>
             ))}
           </span>
         }
         sub={
           <>
-            In Rex, each new agent runs in its own tab of a Rex session for its project, and keeps running there after the Inbox closes. {listWords(rexNames)} can start in Rex
-            {notRexNames.length > 0 ? `; ${listWords(notRexNames)} always ${notRexNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
+            {offersRex && !inT3 && (
+              <span className="block" data-launch-start-in-rex="">
+                In Rex, each new agent runs in its own tab of a Rex session for its project, and keeps running there after the Inbox closes. {listWords(rexNames)} can start in Rex
+                {notRexNames.length > 0 ? `; ${listWords(notRexNames)} always ${notRexNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
+              </span>
+            )}
+            {offersT3 && !inRex && (
+              <span className="block" data-launch-start-in-t3="">
+                In T3 Code, each new agent runs as a thread of T3 Code for its project, and keeps running there after the Inbox closes. {listWords(t3Names)} can start in T3 Code
+                {notT3Names.length > 0 ? `; ${listWords(notT3Names)} always ${notT3Names.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
+              </span>
+            )}
             {inRex && launchState.rex_here === false && (
               <span className="block" data-launch-rex-away="">
                 {launchState.rex_shared ? INBOX_REX_SHARED_AGAIN : launchState.rex_headless ? INBOX_REX_SERVER_AWAY_SETTINGS : "Rex isn't open on this computer now, so new agents start in the background until it is."}
+              </span>
+            )}
+            {inT3 && launchState.t3_open === false && (
+              <span className="block" data-launch-t3-away="">
+                {INBOX_T3_NOT_HERE_SETTINGS}
               </span>
             )}
           </>
@@ -860,6 +906,7 @@ export function AgentsSettings({
   const [busy, setBusy] = useState<Set<string>>(new Set());
   // The three Plannotator hosts stay listed (their Inbox tool switch) even when not found on this computer.
   const shown = model.agents.filter((row) => row.detected || row.tool);
+  const piAndOmp = model.agents.some((row) => row.id === 'pi' && row.detected) && model.agents.some((row) => row.id === 'oh-my-pi' && row.detected);
   const detected = model.agents.filter((row) => row.detected);
   const undetected = model.agents.filter((row) => !row.detected && !row.tool);
   // T3 Code runs Claude and Codex threads: its group follows theirs.
@@ -922,12 +969,14 @@ export function AgentsSettings({
         {shown.map((row) => (
           <Fragment key={row.id}>
           <AgentGroup
-            row={row}
-            noteText={model.note_text}
+            // Code review only sends no reminder at session start (reviewOnly.ts): no switch that would read off and snap back.
+            row={reviewOnly ? { ...row, reminder: null } : row}
+            noteText={model.note_texts?.[row.id as InboxNoteAgentId] ?? model.note_text}
             pending={pending}
             busy={busy.has(row.id)}
             settling={model.connecting}
             onChange={(input) => void change(row.id, input)}
+            {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
             {...(row.id === 'claude-code' && launchRow ? { extra: <>{launchRow}{launchState?.enabled && <LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />}{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}

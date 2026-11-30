@@ -7,6 +7,7 @@
  *
  *   GET /api/inbox/skills                 → { skills: [{ name, root, description?, humanOnly, dir }] }
  *   GET /api/inbox/skills/content?name=…  → { skill: { name, dir, path, content, truncated, humanOnly } }
+ *   GET /api/inbox/skills/file?name=…     → one skill's SKILL.md for the person to read (inbox-skill-file.ts)
  *
  * The same discovery and the same answers as plan review's `/api/skills` and
  * `/api/skills/content` (`handleReferenceSkills`, `handleReferenceSkillContent`):
@@ -24,15 +25,18 @@
 import { INBOX_BUILTIN_SKILL_ROOT, INBOX_REVIEW_SKILLS } from "@plannotator/core/inbox-review";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
-import { composeInboxSkillsBlock, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
+import { CANVAS_SKILL, composeInboxSkillsBlock, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
 import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
 import type { SkillCatalogEntry, SkillExportContent } from "@plannotator/core/skill-references-render";
 import { listReferenceSkills, readReferenceSkillContent, type ReferenceSkillContent } from "./review-skill-loader";
 import { handleReferenceSkillContent } from "./shared-handlers";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
+import { inboxSkillFile } from "./inbox-skill-file";
 
 export const INBOX_SKILLS_PATH = "/api/inbox/skills";
 export const INBOX_SKILL_CONTENT_PATH = "/api/inbox/skills/content";
+/** One skill's SKILL.md for the person to read (inbox-skill-file.ts). */
+export const INBOX_SKILL_FILE_PATH = "/api/inbox/skills/file";
 
 function noStore(res: Response): Response {
   res.headers.set("Cache-Control", "no-store");
@@ -47,13 +51,13 @@ function noStore(res: Response): Response {
  * the window pastes their instructions into the reply that names one, and no
  * folder (the window carries their text, `@plannotator/core/inbox-review`).
  * A skill of the person's own with the same name wins: the built-in is left
- * out. Off, the catalog is exactly the discovered skills. `/create-routine` the same way while Routines are on. `/picture-it` always, first.
+ * out. Off, the catalog is exactly the discovered skills. `/create-routine` the same way while Routines are on. `/picture-it` always, first, then `/canvas`.
  */
 export function inboxSkillCatalog(codeReview: boolean, discovered: () => ReturnType<typeof listReferenceSkills> = listReferenceSkills, routines = false): Response {
   return Response.json({ skills: inboxSkillEntries(codeReview, discovered, routines) });
 }
 
-function inboxSkillEntries(codeReview: boolean, discovered: () => ReturnType<typeof listReferenceSkills>, routines: boolean): SkillCatalogEntry[] {
+export function inboxSkillEntries(codeReview: boolean, discovered: () => ReturnType<typeof listReferenceSkills>, routines: boolean): SkillCatalogEntry[] {
   let skills: ReturnType<typeof listReferenceSkills>;
   try {
     skills = discovered();
@@ -61,8 +65,9 @@ function inboxSkillEntries(codeReview: boolean, discovered: () => ReturnType<typ
     skills = [];
   }
   const own = new Set(skills.map((skill) => skill.name));
-  // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on.
-  const offered = [PICTURE_IT_SKILL, ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
+  // `/create-routine` (packages/core/create-routine-skill.ts) while Routines are on. `/canvas` always: the window
+  // offers it only on a thread whose canvas is available (packages/inbox/skills.ts `inboxSkillFilter`).
+  const offered = [PICTURE_IT_SKILL, CANVAS_SKILL, ...(codeReview ? INBOX_REVIEW_SKILLS : []), ...(routines ? [CREATE_ROUTINE_SKILL] : [])];
   const builtins = offered.filter((skill) => !own.has(skill.name)).map((skill) => ({
     name: skill.name,
     root: INBOX_BUILTIN_SKILL_ROOT as SkillCatalogEntry["root"],
@@ -94,10 +99,19 @@ export function inboxSkillsBlockFor(
   return composeInboxSkillsBlock(refs, contents, INBOX_MESSAGE_SKILL_AUDIENCE);
 }
 
-/** The answer for a skills path, or null for any other path. `codeReview`, `routines`: the person's switches. */
-export function inboxSkillsRoute(req: Request, url: URL, options: { codeReview?: boolean; routines?: boolean } = {}): Response | null {
-  if (url.pathname !== INBOX_SKILLS_PATH && url.pathname !== INBOX_SKILL_CONTENT_PATH) return null;
+/** The answer for a skills path, or null for any other path. `codeReview`, `routines`, `diagrams`: the person's switches. */
+export function inboxSkillsRoute(
+  req: Request,
+  url: URL,
+  options: { codeReview?: boolean; routines?: boolean; diagrams?: boolean; discovered?: () => ReturnType<typeof listReferenceSkills> } = {},
+): Response | null {
+  if (url.pathname !== INBOX_SKILLS_PATH && url.pathname !== INBOX_SKILL_CONTENT_PATH && url.pathname !== INBOX_SKILL_FILE_PATH) return null;
   if (req.method !== "GET") return noStore(Response.json({ error: "Use GET." }, { status: 405 }));
   if (isCrossSiteRequest(req)) return noStore(Response.json(INBOX_CROSS_SITE_BODY, { status: 403 }));
+  if (url.pathname === INBOX_SKILL_FILE_PATH) {
+    // Every built-in, whatever the switches say today: its text ships here, and a reply sent while one was on names it.
+    const catalog = inboxSkillEntries(true, options.discovered ?? listReferenceSkills, true);
+    return noStore(Response.json(inboxSkillFile(url.searchParams.get("name") ?? "", catalog, options.diagrams !== false)));
+  }
   return noStore(url.pathname === INBOX_SKILLS_PATH ? inboxSkillCatalog(options.codeReview === true, undefined, options.routines === true) : handleReferenceSkillContent(req));
 }

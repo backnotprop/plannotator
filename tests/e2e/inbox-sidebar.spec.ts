@@ -27,8 +27,8 @@ const repo = resolve(__dirname, '../..');
 const builtBinary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'sidebar');
 const WIDTH = 232;
-// The panes float on the ground (inbox.css --ib-gutter): the list starts one 8px gutter past the sidebar.
-const GUTTER = 8;
+// The panes float on the ground (inbox.css --ib-gutter): the list starts one 4px gutter past the sidebar.
+const GUTTER = 4;
 
 interface World {
   root: string;

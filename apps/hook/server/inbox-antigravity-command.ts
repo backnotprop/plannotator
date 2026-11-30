@@ -14,6 +14,7 @@
  * The token is a secret: it is written to that one file only, never printed.
  */
 
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { antigravityLoopbackAddress, INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId, isAntigravityToken, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
@@ -61,19 +62,54 @@ export function agyPidOf(ancestors: readonly AgyAncestor[]): number | null {
   return ancestors.find((one) => one.args.length > 0 && basename(one.args[0]!) === "agy")?.pid ?? null;
 }
 
-/** The process tree above this one, nearest first. */
-function ancestorsArgv(startPid: number, maxDepth = 12): AgyAncestor[] {
-  const out: AgyAncestor[] = [];
+/** One `ps` read of a process within `timeoutMs`: "<ppid> <command>", or null when `ps` failed or ran out of time. */
+export type AgyPsRead = (pid: number, timeoutMs: number) => string | null;
+
+/** Each `ps` call's time, and the whole walk's: the long-lived stdio shim asks while a tool call waits. */
+export const AGY_PS_CALL_TIMEOUT_MS = 1000;
+export const AGY_PS_WALK_MS = 2500;
+
+const psRead: AgyPsRead = (pid, timeoutMs) => {
+  const run = spawnSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8", timeout: timeoutMs, env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  return run.error || run.status !== 0 ? null : run.stdout;
+};
+
+/**
+ * The process tree above `startPid`, nearest first, up to 12 levels, each `ps` call and the whole walk bounded;
+ * it stops early at the first one `stop` names. `failed`: a `ps` failed or ran out of time, or the walk did,
+ * before it stopped.
+ */
+export function walkAgyAncestors(
+  startPid: number,
+  options: { read?: AgyPsRead; now?: () => number; stop?: (one: AgyAncestor) => boolean } = {},
+): { ancestors: AgyAncestor[]; failed: boolean } {
+  const read = options.read ?? psRead;
+  const now = options.now ?? Date.now;
+  const until = now() + AGY_PS_WALK_MS;
+  const ancestors: AgyAncestor[] = [];
   let pid = startPid;
-  for (let depth = 0; depth < maxDepth && pid > 1; depth++) {
-    const run = Bun.spawnSync(["ps", "-o", "ppid=,command=", "-p", String(pid)], { env: childEnv(), stdout: "pipe", stderr: "ignore", windowsHide: true });
-    const line = run.stdout.toString().trim();
-    const match = /^(\d+)\s+(.*)$/.exec(line);
-    if (!match) break;
-    out.push({ pid, args: match[2]!.split(/\s+/) });
+  for (let depth = 0; depth < 12 && pid > 1; depth++) {
+    const left = until - now();
+    if (left <= 0) return { ancestors, failed: true };
+    const match = /^(\d+)\s+(.*)$/.exec(read(pid, Math.min(AGY_PS_CALL_TIMEOUT_MS, left))?.trim() ?? "");
+    if (!match) return { ancestors, failed: true };
+    const one = { pid, args: match[2]!.split(/\s+/) };
+    ancestors.push(one);
+    if (options.stop?.(one)) break;
     pid = Number(match[1]);
   }
-  return out;
+  return { ancestors, failed: false };
+}
+
+/**
+ * Whether an agy print run (`agy -p`) is above process `pid`, as this command refuses one: the stdio shim asks it
+ * once (its MCP client is that agy) so a print run is never told to hand over. On any failure, and on Windows
+ * (no `ps`): not a print run, so a print run may be told (harmless), never a normal agy left untold.
+ */
+export function agyPrintRunAbove(pid: number, options: { read?: AgyPsRead; now?: () => number } = {}): boolean {
+  if (process.platform === "win32") return false;
+  const walk = walkAgyAncestors(pid, { ...options, stop: (one) => agyArgsPrint(one.args) });
+  return !walk.failed && walk.ancestors.some((one) => agyArgsPrint(one.args));
 }
 
 export async function runInboxAntigravityCommand(
@@ -111,7 +147,7 @@ export async function runInboxAntigravityCommand(
     write(INBOX_ANTIGRAVITY_APP_TEXT);
     return 0;
   }
-  const ancestors = options.ancestors ?? (() => (process.platform === "win32" ? [] : ancestorsArgv(process.ppid)));
+  const ancestors = options.ancestors ?? (() => (process.platform === "win32" ? [] : walkAgyAncestors(process.ppid).ancestors));
   const above = ancestors();
   if (above.some((one) => agyArgsPrint(one.args))) {
     write(INBOX_ANTIGRAVITY_PRINT_TEXT);

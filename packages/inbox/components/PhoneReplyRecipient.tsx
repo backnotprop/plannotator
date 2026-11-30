@@ -21,6 +21,7 @@ import { recipientNames } from '../thread/recipientNames';
 import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
+import { SwipeToRemove } from './SwipeToRemove';
 
 
 const AtSign = () => (
@@ -37,10 +38,12 @@ export function PhoneReplyRecipient({
   onOnly,
   onToggle,
   onTagAnother,
+  onRemove,
   section,
   labels,
   folderOf,
   noun = 'reply',
+  max,
 }: {
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -53,6 +56,8 @@ export function PhoneReplyRecipient({
   onToggle?: (row: RecipientRow) => void;
   /** The last row, "Tag another agent". Absent: no such row. */
   onTagAnother?: () => void;
+  /** Remove a row's agent from the thread (a row with `removable`): its row swipes left over "Remove". */
+  onRemove?: (row: RecipientRow) => void;
   /** The thread's pane: the sheet is drawn in it. */
   section: HTMLElement | null;
   /** Each session's title, where it has one. */
@@ -61,6 +66,8 @@ export function PhoneReplyRecipient({
   folderOf: (session: string) => string;
   /** What is sent: a reply, or a PR's new thread's first message (`PullThreadStart`), as the sheet and names say it. */
   noun?: 'reply' | 'message';
+  /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
+  max?: number;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -119,7 +126,7 @@ export function PhoneReplyRecipient({
             }
             const title = titleOf(row);
             const named = names.get(row.session) ?? { name: title ?? row.label, detail: undefined };
-            return (
+            const sheetRow = (
               <SheetRow
                 key={row.session}
                 host={row.host}
@@ -143,7 +150,7 @@ export function PhoneReplyRecipient({
                     aria-label={`Also send to ${named.name}`}
                     className="ib-sheet-tick"
                     data-recipient-tick={row.session}
-                    disabled={!canAddRecipient(row, chosenIds, rows)}
+                    disabled={!canAddRecipient(row, chosenIds, rows, max)}
                     onClick={(event) => {
                       event.stopPropagation();
                       onToggle(row);
@@ -154,6 +161,14 @@ export function PhoneReplyRecipient({
                   )
                 }
               />
+            );
+            // An agent the person can remove from the thread: its row slides left over "Remove" (SwipeToRemove.tsx).
+            return row.removable && onRemove ? (
+              <SwipeToRemove key={row.session} session={row.session} onRemove={() => onRemove(row)}>
+                {sheetRow}
+              </SwipeToRemove>
+            ) : (
+              sheetRow
             );
           })}
           {onTagAnother && (

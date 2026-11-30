@@ -5,8 +5,10 @@
  * or the agent had to poll for it.
  */
 import { describe, expect, test } from 'bun:test';
-import { INBOX_SEND_NOW_SINCE } from '@plannotator/core/inbox-types';
-import { deliveryLine, restartNote, sentRowLine, type DeliveryLineInput } from './deliveryLine';
+import { INBOX_ANTIGRAVITY_LINK_COMMAND, INBOX_SEND_NOW_SINCE } from '@plannotator/core/inbox-types';
+import { deliveryLine, deliveryLinePlainText, deliveryText, restartNote, sentRowLine, type DeliveryLineInput } from './deliveryLine';
+import { tagDeliveryLine } from './tags';
+import { ackPillLine } from './thread/ackLine';
 
 const base: DeliveryLineInput = {
   name: 'Claude Code',
@@ -156,5 +158,32 @@ describe('a reply another agent read', () => {
 
   test('not delivered yet: the name changes nothing', () => {
     expect(deliveryLine({ ...base, wakes: false, name: 'Cursor', readBy: 'Claude Code' }).text).toStartWith('Saved for Cursor.');
+  });
+});
+
+describe('an agy conversation not linked yet (`link`): every line carries its command', () => {
+  const link = { busy: null, idle_since: null, send_now: false, link_command: INBOX_ANTIGRAVITY_LINK_COMMAND };
+  const plain = `Saved for Antigravity. To wake it, ask the agent to run: ${INBOX_ANTIGRAVITY_LINK_COMMAND}`;
+
+  // As the window has them: an unlinked agy session does not wake (`wakes` false); its connection carries the command.
+  test('a 👍\'s one-line summary: saved, with the command inline', () => {
+    const ack = { at: '2026-11-29T17:12:00.000Z', settled_seq: 4, note_id: 'msg_note' } as unknown as Parameters<typeof ackPillLine>[0];
+    expect(ackPillLine(ack, 'Antigravity', false, () => '5:12 PM', link)).toEqual({ state: 'saved', text: `You, 5:12 PM · ${plain}` });
+    // Linked: the ordinary line, no command.
+    expect(ackPillLine(ack, 'Antigravity', true, () => '5:12 PM', { busy: false, idle_since: null, send_now: false }).text).not.toContain(INBOX_ANTIGRAVITY_LINK_COMMAND);
+  });
+
+  test('a tagged session\'s line carries the command to draw', () => {
+    const line = tagDeliveryLine({ host: 'antigravity', session: 'ses_agy', wakes: false }, 'Antigravity', link, () => '5:12 PM', 'msg_reply');
+    expect(line).toMatchObject({ state: 'saved', command: INBOX_ANTIGRAVITY_LINK_COMMAND });
+    expect(deliveryLinePlainText(line)).toBe(plain);
+    // Once it read the thread, it was seen: the read line, not the command.
+    expect(tagDeliveryLine({ host: 'antigravity', session: 'ses_agy', wakes: false, read_at: '2026-11-29T17:13:00.000Z' }, 'Antigravity', link, () => '5:13 PM', 'msg_reply').command).toBeUndefined();
+  });
+
+  test('the plain form is the row tooltip\'s words, word for word', () => {
+    const line = deliveryLine({ ...base, name: 'Antigravity', wakes: false, connection: link });
+    expect(deliveryLinePlainText(line)).toBe(deliveryText('link', { name: 'Antigravity', at: null, time: () => '5:12 PM', undeliveredHost: 'Antigravity', endedName: 'Antigravity' }));
+    expect(deliveryLinePlainText(line)).toBe(plain);
   });
 });
