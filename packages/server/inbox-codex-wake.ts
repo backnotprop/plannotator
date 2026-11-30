@@ -72,7 +72,7 @@ import { INBOX_ROWS_ASK_CLOSE, INBOX_ROWS_ASK_OPEN } from "@plannotator/core/inb
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, isInboxNudgeRun, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -898,8 +898,12 @@ export function createInboxCodexWake(options: {
       void sweep();
     }
     // A command its shell runs names no turn, so a reply stays queued; a Tidy wake counts, or a script's writes would never count as tidied.
+    // A nudge stays queued like a reply: the agent never read it (a background script's call is not its turn).
     if (turnStartedAt === null) {
-      for (const itemId of [...(queued.get(session)?.keys() ?? [])]) if (store.message(itemId)?.tidy) delivered(itemId, session);
+      for (const itemId of [...(queued.get(session)?.keys() ?? [])]) {
+        const tidy = store.message(itemId)?.tidy;
+        if (tidy && !isInboxNudgeRun(tidy.id)) delivered(itemId, session);
+      }
       return;
     }
     unproven.delete(session);

@@ -75,7 +75,8 @@ describe("never listed", () => {
     { name: "the agent moved in the last 2 hours", t: thread({ ...behind, agentMovedAt: h(1) }) },
     { name: "a session that is working now (mid-turn)", t: thread({ ...behind, running: true }) },
     { name: "an open PR the reader has no current answer for (no read yet, gh signed out): its checks may be running", t: thread({ ...behind, pulls: [draft({ known: false })] }) },
-    { name: "failing checks the reader no longer knows are failing", t: thread({ pulls: [draft({ known: false, checks: "failing" })], movedAt: h(5), agentMovedAt: h(5) }) },    { name: "no agent owns it", t: thread({ ...behind, agent: null, session: "none" }) },
+    { name: "failing checks the reader no longer knows are failing", t: thread({ pulls: [draft({ known: false, checks: "failing" })], movedAt: h(5), agentMovedAt: h(5) }) },
+    { name: "no agent owns it", t: thread({ ...behind, agent: null, session: "none" }) },
     { name: "an unfinished checklist, agent idle under 2 hours", t: thread({ steps: { done: 1, total: 4 }, agentMovedAt: h(1.5), movedAt: h(1.5) }) },
     { name: "an open PR quiet under a day, checks green", t: thread({ pulls: [draft({ checks: "passing" })], movedAt: h(20), agentMovedAt: h(20) }) },
     { name: "done but closed out less than a day ago", t: thread({ steps: { done: 3, total: 3 }, pulls: [draft({ state: "merged" })], movedAt: h(10), agentMovedAt: h(10) }) },
@@ -84,6 +85,9 @@ describe("never listed", () => {
     { name: "the person wrote last, days ago, and nothing else is unfinished", t: thread({ movedAt: h(48), agentMovedAt: h(60) }) },
     { name: "the person wrote last, days ago, on a thread whose work is all running fine", t: thread({ steps: { done: 1, total: 4 }, movedAt: h(48), agentMovedAt: h(60), running: true }) },
     { name: "a PR whose state is not known yet and no checklist", t: thread({ pulls: [draft({ state: "unknown" })], movedAt: h(50), agentMovedAt: h(50) }) },
+    // gh signed out since the PR was added: it may be open with checks running, so the checklist rule may not list it.
+    { name: "a PR whose state is unknown beside an unfinished checklist", t: thread({ pulls: [draft({ state: "unknown", known: false })], steps: { done: 2, total: 7 }, movedAt: h(5), agentMovedAt: h(5) }) },
+    { name: "a PR whose state is unknown beside a merged one and a done checklist", t: thread({ pulls: [draft({ state: "merged" }), draft({ state: "unknown", label: "#9" })], steps: { done: 3, total: 3 }, movedAt: h(40), agentMovedAt: h(40) }) },
   ];
   for (const c of cases) test(c.name, () => expect(behindOf(c.t, NOW)).toBeNull());
 });

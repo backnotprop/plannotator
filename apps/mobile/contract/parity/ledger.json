@@ -7237,6 +7237,18 @@
       }
     },
     {
+      "id": "messages-263",
+      "title": "In the thread, a Fallen behind nudge is one quiet line \"Nudge sent to <agent> · <time>\" with its words, never the person's message (its `tidy.id` starts `ndg_`; the agent is `to.host`)",
+      "surface": [],
+      "flows": [],
+      "mobile": "v1",
+      "why": "",
+      "source": "Fallen behind (PR #4278): behind/NudgeNote.tsx",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "files-001",
       "title": "Files arrive on an agent's message; any kind, any size, from anywhere the agent's user can read",
       "surface": [

@@ -37,7 +37,6 @@
 .ib-fb-done { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-fb-done .ib-ic { color: var(--success, oklch(0.62 0.15 150)); }
 .ib-fb-done .ib-spin { width: 12px; height: 12px; }
-.pn-inbox [data-nudged] .ib-fb-name { color: var(--muted-foreground); font-weight: 500; }
 .ib-fb-stuck { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* Nudged 3×: the words at rest in Nudge's place; Nudge itself on hover or focus (it stays in the tab order). */
 .ib-fb-r[data-stuck] .ib-fb-act { position: relative; }

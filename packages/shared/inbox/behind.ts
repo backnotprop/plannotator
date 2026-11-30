@@ -157,7 +157,9 @@ function signalOf(t: BehindThreadIn, now: number): BehindSignal | null {
 export function behindNever(t: BehindThreadIn, now: number): boolean {
   if (t.archived || t.snoozed || t.waitsOnPerson || t.running) return true;
   if (t.session === "none" || !t.agent) return true;
-  if (t.pulls.some((pull) => inPlay(pull) && (!pull.known || pull.checks === "running"))) return true;
+  // A PR whose state is unknown (gh missing or signed out since it was added) may be open with checks running: unknown
+  // never counts, so no other rule (the checklist, done-not-closed) may list the thread meanwhile.
+  if (t.pulls.some((pull) => pull.state === "unknown" || (inPlay(pull) && (!pull.known || pull.checks === "running")))) return true;
   return t.agentMovedAt !== null && now - t.agentMovedAt < BEHIND_IDLE_MS;
 }
 

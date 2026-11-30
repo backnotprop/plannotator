@@ -17,7 +17,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxLaunchRecord, InboxQuestion } from "@plannotator/core/inbox-types";
+import { inboxId, type InboxLaunchRecord, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { behindNudgeText } from "@plannotator/shared/inbox/behind";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
@@ -741,6 +742,26 @@ describe("Trust folder (`trustOffer`)", () => {
     await until(() => fake.calls.filter((call) => call === "resume f1").length === 2);
     expect(accepts.count).toBe(1);
     expect(fake.calls.filter((call) => call.startsWith("start "))).toHaveLength(1);
+  });
+
+  test("Fallen behind's Resume: a nudge note waiting on a stopped session starts that session again, and moves no row", async () => {
+    const { store, clock, project, fake, launch, post } = setup();
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const prepared = await launch.prepare(target, { name: "Ledger export", body: "Export the ledger.", resolveProject: async () => project });
+    const root = store.startPersonThread({ project_id: project.id, body: "Export the ledger.", to: prepared.to, idempotency_key: "send-nudge", launch: prepared.launch }).message;
+    launch.begin(root);
+    await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", false, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: "Half done.", reply_to: root.id, idempotency_key: "answer-nudge" });
+    await post(prepared.launch.id, "stop");
+    expect(fake.calls.includes("resume f1")).toBe(false);
+    const lastAt = store.listRows().find((r) => r.thread_id === root.thread_id)!.last_at;
+    clock.now += 1_000;
+    store.sendTidy({ run: inboxId("ndg"), to: { host: FAKE, session: "session-f1" }, threadIds: [root.thread_id], body: behindNudgeText("its checklist is at 3 of 6"), idempotency_key: "resume-1:x" });
+    await until(() => fake.calls.includes("resume f1"));
+    expect(fake.calls.filter((call) => call.startsWith("start "))).toHaveLength(1);
+    expect(store.listRows().find((r) => r.thread_id === root.thread_id)!.last_at).toBe(lastAt);
   });
 
   test("deleted while the write waited: nothing starts", async () => {
