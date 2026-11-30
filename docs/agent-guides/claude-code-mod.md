@@ -734,11 +734,24 @@ load".
 users): no README, site page, `--help`, installer line or Inbox text names it,
 and every user-facing floor says 2.1.287, as 0.29.8 did. Three points add it,
 each only on Claude Code 2.1.326 or later, only next to a user-scope
-`plannotator@plannotator` the person has not disabled, only if Plannotator
-never added or saw it before, and each prints nothing about it. All three
-read Claude Code's version the same way: the first non-empty line of `claude
---version` must be `<x.y.z> (Claude Code)`; anything else (a wrapper's own
-line first, another program) is unknown and adds nothing.
+`plannotator@plannotator` the person has not disabled, unless the person
+removed it (below), and each prints nothing about it. All three read Claude
+Code's version the same way: the first line of `claude --version` that reads
+`<x.y.z> (Claude Code)` (a wrapper may print its own line first); no such line
+(a bare x.y.z, another program) is unknown and adds nothing.
+
+The companion is installed once per Claude Code config folder, so "the person
+removed it" is kept per folder: the shared marker `claude-run-companion.json`
+(data dir) holds `companionSeenIn`, one entry per folder's real path (lower
+case on Windows), `{"seen":true,"mainInstalledAt":"…"}` with the main plugin's
+registry `installedAt` when the companion was installed or found there.
+Removed means: this folder has an entry, its `mainInstalledAt` is the main
+plugin's `installedAt` now, and the companion is absent. Anything else (no entry
+for the folder, such as a second `CLAUDE_CONFIG_DIR` profile or a restored data
+dir; the main plugin uninstalled and installed again, which gives a new
+`installedAt` while `plugin update` keeps it, seen on 2.1.287 and 2.1.330; an
+older marker's single `companionSeen` flag; an unreadable marker) means never
+installed there, so it is installed.
 1. The installers (`install.sh` `update_claude_plugin_if_installed`,
    `install.ps1`, `install.cmd`): after the main plugin's update and before
    its result line, `claude --version` (its own 20 s limit) then `claude
@@ -747,10 +760,9 @@ line first, another program) is unknown and adds nothing.
    below 2.1.326 or an unknown version nothing (`environment.md`,
    `PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE`). Nothing either when Claude Code's
    user `settings.json` has `enabledPlugins["plannotator@plannotator"]: false`
-   (what `claude plugin disable` writes). They share the daily check's marker
-   (`claude-run-companion.json`, `companionSeen`, in the data dir): absent and
-   seen means removed, so no install; an install that succeeds, or a companion
-   found there, sets it; an unreadable marker reads as never seen.
+   (what `claude plugin disable` writes; only under `enabledPlugins`). They
+   apply the marker rule above; an install that succeeds, or a companion found
+   there, writes this folder's entry and keeps the others.
 2. The Inbox's Update, which runs the same installer.
 3. The daily self-install (`packages/server/claude-run-companion.ts`), from the
    CLI on each session it registers and from the Inbox's Claude Code version
@@ -772,14 +784,13 @@ line first, another program) is unknown and adds nothing.
    plugin row with `"enabled": false` (`plugin list --json` on 2.1.287, 2.1.329
    and 2.1.330 after `plugin disable`) is `main-plugin-disabled`: nothing is
    added and the marker is kept. A failure logs one line of why (the output's
-   last non-empty line, control characters stripped, at most 120 characters)
-   on the same `update.log` line. Once a check or an installer has
-   seen the companion installed (it installed it, or found it there), the
-   marker (`claude-run-companion.json`, `companionSeen`) remembers it, and a
-   later check that finds it gone leaves it gone: the person removed it. A
-   check that finds the main plugin gone forgets that, and so does `plannotator
-   uninstall`, which also clears the day spent (`checkedAt`) so an install
-   right after is checked by the next session. The marker is written to a temp
+   last non-empty line, colour sequences and control characters stripped, at
+   most 120 characters) on the same `update.log` line. It applies the marker
+   rule above (the folder from `CLAUDE_CONFIG_DIR` or `~/.claude`, `installedAt`
+   from `plugin list --json`). A check that finds the main plugin gone forgets
+   that folder's entry; `plannotator uninstall` forgets every entry and also
+   clears the day spent (`checkedAt`) so an install right after is checked by
+   the next session. The marker is written to a temp
    file and renamed. It is off with update checks off, under a test, and with the
    installers' Claude Code plugin opt-outs. Seen run locally on 2.1.329 and 2.1.330 (macOS arm64; a
    marketplace from a worktree): installed, `plugin list` showed both enabled,
@@ -802,7 +813,8 @@ allowlist that refuses `plannotator-run`; OpenPackage installs and `claude
 opt-outs, or a `--version` pin together with update checks off; no `claude`
 found; someone who removed or disabled it, or disabled the main plugin (a
 person opts out by removing or disabling it, and it stays out: a removal is
-remembered by the marker the installers and the daily check share, and
+remembered per config folder, until the main plugin is installed again, by the
+marker the installers and the daily check share, and
 neither ever enables a disabled plugin); someone whose
 Plannotator binary has not updated since this release, or who never runs a
 CLI session inside Claude Code nor the Inbox; and, until it restarts, the
