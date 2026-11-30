@@ -134,7 +134,7 @@ import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
-import { inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder } from "./take-back";
+import { inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
 import { planSkillReaction } from "./skill-reaction";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
@@ -938,6 +938,8 @@ export class InboxStore {
    */
   private readonly readdressed = new Set<string>();
   private readonly questions = new Map<string, InboxQuestionRecord>();
+  /** Each question's link before each reply that sent it, for a take-back of that reply (take-back.ts `InboxSentBefore`). */
+  private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
   private readonly messageQuestions = new Map<string, Set<string>>();
   /** Each thread's message ids in seq order. */
@@ -1161,7 +1163,7 @@ export class InboxStore {
       if (record.sent_reply_id === null) continue;
       const reply = this.messages.get(record.sent_reply_id);
       // A take-back writes the reply's line first, then its answers unsent: a start between the two reads them unsent.
-      if (reply?.taken_back_at) this.restoreQuestion(inboxUnsentRecord(record));
+      if (reply?.taken_back_at) this.restoreQuestion(this.unsentByTakeBack(record));
       else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
     // Annotations a Send marked before its reply line landed wait again.
@@ -1297,6 +1299,7 @@ export class InboxStore {
         this.projectGroups = null;
         break;
       case "question": {
+        inboxNoteSentBefore(this.sentBefore, this.questions.get(line.record.id), line.record);
         this.questions.set(line.record.id, line.record);
         this.notePersonAct(this.messages.get(line.record.message_id)?.thread_id, personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
@@ -7419,6 +7422,7 @@ export class InboxStore {
     this.unarchivedSeq.clear();
     this.readdressed.clear();
     this.questions.clear();
+    this.sentBefore.clear();
     this.messageQuestions.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
@@ -7971,7 +7975,7 @@ export class InboxStore {
     // a start between the two writes reads them unsent too (repairUnsentAnswers).
     const carried = [...this.questions.values()].filter((record) => record.sent_reply_id === message.id);
     this.appendMessage(taken, at);
-    for (const record of carried) this.appendQuestion(inboxUnsentRecord(record), at);
+    for (const record of carried) this.appendQuestion(this.unsentByTakeBack(record), at);
     return taken;
   }
 
@@ -7994,6 +7998,15 @@ export class InboxStore {
     const root = this.messages.get(message.thread_id);
     if ((root?.agent_checked_seq ?? 0) >= (this.messageSeq.get(message.id) ?? 0)) return { by: "read", session: null, host: root?.agent_checked_by ?? null };
     return null;
+  }
+
+  /** A record the taken-back reply it names carried: unsent, naming the Send before that one again (take-back.ts). */
+  private unsentByTakeBack(record: InboxQuestionRecord): InboxQuestionRecord {
+    const live = (replyId: string) => {
+      const reply = this.messages.get(replyId);
+      return !!reply && !reply.taken_back_at;
+    };
+    return inboxUnsentRecord(record, inboxSentLinkBefore(this.sentBefore, record, live));
   }
 
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */

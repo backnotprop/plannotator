@@ -155,6 +155,50 @@ describe("Take back a reply that sent answers", () => {
     expect(seen(store, asked.thread_id, asked.id)).toEqual(before);
   });
 
+  test("answered by an earlier Send and again by this one: the earlier Send's link stands, the new pick waits unsent, as before this Send", async () => {
+    const { store, dir, asked, format, takeBack } = setup();
+    pick(store, asked.id, format.key, { selected: ["CSV"] });
+    const first = store.sendReply(asked.id, { idempotency_key: "k1", words: "", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    const sentFirst = now(store, asked.id, format.key);
+    // A pick on the sent question (the thread-state model takes one), then a second Send carrying it.
+    pick(store, asked.id, format.key, { selected: ["Parquet"] });
+    const beforeSecond = seen(store, asked.thread_id, asked.id);
+    expect(beforeSecond.questions[0]).toMatchObject({ state: "picked", sent_reply_id: first.id, answer: { selected: ["Parquet"] } });
+    const second = store.sendReply(asked.id, { idempotency_key: "k2", words: "Changed my mind.", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    expect(now(store, asked.id, format.key)).toMatchObject({ state: "sent", sent_reply_id: second.id });
+
+    expect((await takeBack(second.id)).status).toBe(200);
+    expect(seen(store, asked.thread_id, asked.id)).toEqual(beforeSecond);
+    expect(now(store, asked.id, format.key)).toMatchObject({ sent_reply_id: first.id, sent_revision: sentFirst.sent_revision });
+    // A restart reads the same.
+    expect(seenOf(InboxStore.open(dir), asked.thread_id, asked.id)).toEqual(seenOf(store, asked.thread_id, asked.id));
+  });
+
+  test("the earlier Send was taken back too: the record goes back past it, to unsent", async () => {
+    const { store, asked, format, takeBack } = setup();
+    pick(store, asked.id, format.key, { selected: ["CSV"] });
+    const first = store.sendReply(asked.id, { idempotency_key: "k1", words: "First.", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    pick(store, asked.id, format.key, { selected: ["Parquet"] });
+    const second = store.sendReply(asked.id, { idempotency_key: "k2", words: "Second.", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    // The first reply carries nothing now (the second sent the question): taken back as words.
+    expect((await takeBack(first.id)).status).toBe(200);
+    expect((await takeBack(second.id)).status).toBe(200);
+    expect(now(store, asked.id, format.key)).toMatchObject({ state: "picked", sent_reply_id: null, sent_revision: 0, answer: { selected: ["Parquet"] } });
+  });
+
+  test("stopped between the second reply's line and its answers' lines: the next start names the earlier Send again", async () => {
+    const { store, dir, asked, format, takeBack } = setup();
+    pick(store, asked.id, format.key, { selected: ["CSV"] });
+    const first = store.sendReply(asked.id, { idempotency_key: "k1", words: "", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    pick(store, asked.id, format.key, { selected: ["Parquet"] });
+    const second = store.sendReply(asked.id, { idempotency_key: "k2", words: "", questions: [{ key: format.key, revision: now(store, asked.id, format.key).revision }] }).reply;
+    (store as unknown as { appendQuestion: () => void }).appendQuestion = () => {
+      throw new Error("stopped");
+    };
+    await takeBack(second.id).catch(() => null);
+    expect(now(InboxStore.open(dir), asked.id, format.key)).toMatchObject({ state: "picked", sent_reply_id: first.id, answer: { selected: ["Parquet"] } });
+  });
+
   test("after delivery: refused, the reply and its answers stay as they were", async () => {
     const { store, asked, format, takeBack } = setup();
     pick(store, asked.id, format.key, { selected: ["CSV"] });

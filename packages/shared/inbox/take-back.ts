@@ -19,20 +19,66 @@ export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: b
   return null;
 }
 
+/** A record's link to the reply that sent it: none (`sent_reply_id` null, `sent_revision` 0) before any Send. */
+export interface InboxSentLink {
+  sent_revision: number;
+  sent_reply_id: string | null;
+}
+
+const NOT_SENT: InboxSentLink = { sent_revision: 0, sent_reply_id: null };
+
+/**
+ * Per question record, per reply that sent it: the link the record had just before that reply's Send. A question
+ * answered by one Send and again by a later one (a pick on a sent question, then Send) names only the later reply;
+ * taking that reply back goes back to the earlier one. Derived from the log in seq order, like the store's other
+ * order-dependent indexes, so a restart reads the same.
+ */
+export type InboxSentBefore = Map<string, Map<string, InboxSentLink>>;
+
+/**
+ * A question line lands (`before`: the record until now). Only a reply's first line counts: the line a take-back
+ * writes to name an earlier reply again is not that reply's Send.
+ */
+export function inboxNoteSentBefore(index: InboxSentBefore, before: InboxQuestionRecord | undefined, next: InboxQuestionRecord): void {
+  const reply = next.sent_reply_id;
+  if (reply === null || reply === (before?.sent_reply_id ?? null)) return;
+  const links = index.get(next.id) ?? new Map<string, InboxSentLink>();
+  if (!links.has(reply)) links.set(reply, before ? { sent_revision: before.sent_revision, sent_reply_id: before.sent_reply_id } : NOT_SENT);
+  index.set(next.id, links);
+}
+
+/**
+ * The link `record` goes back to once the reply it names is taken back: the one before that reply's Send, past any
+ * reply since taken back or never written (`live` says which still stand).
+ */
+export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestionRecord, live: (replyId: string) => boolean): InboxSentLink {
+  const links = index.get(record.id);
+  const seen = new Set<string>();
+  for (let reply = record.sent_reply_id; reply !== null && !seen.has(reply); ) {
+    seen.add(reply);
+    const link = links?.get(reply) ?? NOT_SENT;
+    if (link.sent_reply_id === null || live(link.sent_reply_id)) return link;
+    reply = link.sent_reply_id;
+  }
+  return NOT_SENT;
+}
+
 /**
  * A question or action item a taken-back reply carried, as it reads once that reply is gone: unsent, its pick (an
  * answer, a note, Other's words, an action item's mark) kept as the person's pick again, so the next Send carries
  * it. A question the reply only skipped ("Skip them": it was open) is open again. The revision goes up, so a window
- * holding the sent card answers again from this one. The same record a take-back writes and a start reads for a
- * record still naming a taken-back reply (the process stopped between the two writes).
+ * holding the sent card answers again from this one. `earlier`: the Send before it (`inboxSentLinkBefore`), whose
+ * answer the agent may have: the record names it again, as it did before the taken-back Send. The same record a
+ * take-back writes and a start reads for a record still naming a taken-back reply (the process stopped between the
+ * two writes).
  */
-export function inboxUnsentRecord(record: InboxQuestionRecord): InboxQuestionRecord {
+export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSentLink = NOT_SENT): InboxQuestionRecord {
   const skippedByReply = record.answer?.skipped === true && record.answer.by_reply === true;
   return {
     ...record,
     revision: record.revision + 1,
-    sent_revision: 0,
-    sent_reply_id: null,
+    sent_revision: earlier.sent_revision,
+    sent_reply_id: earlier.sent_reply_id,
     ...(skippedByReply ? { answer: null, picked_by: null, picked_at: null } : {}),
   };
 }
