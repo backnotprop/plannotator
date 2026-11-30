@@ -9,8 +9,9 @@
  * full-screen comments drawer. A tick opens the Contents panel to the left; a
  * heading picked there scrolls the document to it and is the one marked.
  * Side by side on a laptop (1440, 1512) the page's column keeps its left edge
- * and narrows on its right so the rail fits beside it (the owner's pick); a
- * file without a rail keeps today's column. Hide leaves Show (focused) and
+ * and narrows on its right where it must so the rail fits beside it (the
+ * owner's pick; at 1512 today's 640 px already leaves the room); a file
+ * without a rail keeps today's column. Hide leaves Show (focused) and
  * Show brings the rail back (its current tick focused), across a reload too.
  * Where the gutter is too short even
  * so, the rail yields and the Contents button opens the rail's headings as a
@@ -251,21 +252,33 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
       await expect(pane.locator('[data-contents-open], [data-contents-show]')).toHaveCount(0);
       const { column, content } = await columnOf(pane);
       const today = todaysColumn(content);
-      // The left edge where it is today; the column narrower than today's, never wider: it stops 30 px short of
-      // the page's right edge (the 24 px padding + 6 px), the thread rail's band (68 px before it; 634 px of text at
-      // 1440 instead of 595).
+      // The left edge where it is today, 640 px at most and never wider than today's. The column stops at least 30 px
+      // short of the page's right edge (the 24 px padding + 6 px), the thread rail's band: where the pane is too
+      // narrow to centre 640 px with that room (1440: a 640 px content box) it narrows to stop exactly 6 px short
+      // of the content box (634 px of text instead of 595); a wider pane (1512: a 712 px content box) keeps today's
+      // centred 640 px, which already stops (712 - 640) / 2 = 36 px short.
+      const textRight = column.x + column.width;
+      const shortOfContent = Math.max(6, (content.width - 640) / 2);
+      const narrowed = shortOfContent === 6;
       expect(Math.abs(column.x - today.left)).toBeLessThan(1);
-      // (At 1512 the pane has room for the whole 640 px, so the two are equal there.)
-      expect(column.width).toBeLessThanOrEqual(today.width);
-      expect(Math.round(content.left + content.width - (column.x + column.width))).toBe(6);
-      // The band starts at the text: the dock there (within the pixel the rail floors it to), the closed ticks 12 px
-      // from the text and 12 px from the page's edge, as a thread's ticks sit.
-      expect(Math.abs(lane.x - (column.x + column.width))).toBeLessThan(1);
+      expect(column.width).toBeLessThanOrEqual(640 + 0.5);
+      if (narrowed) expect(column.width).toBeLessThan(today.width);
+      else expect(Math.abs(column.width - today.width)).toBeLessThan(1);
+      expect(Math.abs(content.left + content.width - textRight - shortOfContent)).toBeLessThan(0.5);
+      // The band is at the page's edge at every width: the dock its first 22 px, the closed ticks ending 12 px from
+      // the page's edge, as a thread's ticks sit; never left of the text. Where the column narrowed, the band starts
+      // at the text: the dock there (within the pixel the rail floors it to) and the ticks 12 px from the text.
       const tick = await ticks.first().locator('.pn-contents-rail-line').evaluate((line) => { const r = line.getBoundingClientRect(); return { left: r.left, right: r.right }; });
-      expectPx(tick.left - (column.x + column.width), 12);
       const { edge } = await railParts(pane);
+      expectPx(edge - lane.x, 30);
       expectPx(edge - tick.right, 12);
       expect(lane.x + lane.width).toBeLessThanOrEqual(edge - 8 + 0.5);
+      expect(lane.x).toBeGreaterThanOrEqual(textRight - 0.5);
+      expect(tick.left - textRight).toBeGreaterThanOrEqual(12 - 0.5);
+      if (narrowed) {
+        expect(Math.abs(lane.x - textRight)).toBeLessThan(1);
+        expectPx(tick.left - textRight, 12);
+      }
       // Every tick is on top where it sits (nothing covers it; it is clickable).
       const covered = await page.evaluate(() => [...document.querySelectorAll('.pn-contents-rail [data-contents-index]')].some((tick) => {
         const box = tick.getBoundingClientRect();
