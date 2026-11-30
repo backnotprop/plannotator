@@ -1685,7 +1685,8 @@ describe("the message rail tip: outside the line, stamped once when shown, never
 });
 
 describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outside the line, once, only in this computer\'s window', () => {
-  const OLD = "2.1.300 (Claude Code)";
+  // Below the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION, 2.1.287).
+  const OLD = "2.1.280 (Claude Code)";
   const KEY = "old-claude-code-key-1";
   const TICKS = { shownAt: new Date(Date.now() - 3 * DAY).toISOString(), key: "ticks-tip-key-1" };
   const agents = async (w: Awaited<ReturnType<typeof world>>) => (await (await fetch(`${w.base}/api/inbox/agents`)).json()) as Json;
@@ -1700,12 +1701,12 @@ describe('"Update Claude Code to use the Inbox" (old_claude_code): an alert outs
     expect(w.saved().inboxReveals.old_claude_code).toBeUndefined();
     // This computer's window: due, with the version found.
     const here = await agents(w);
-    expect(here.old_claude_code).toEqual({ version: "2.1.300" });
+    expect(here.old_claude_code).toEqual({ version: "2.1.280" });
     expect(here.old_claude_code_in_ms).toBeNull();
     const lineBefore = (await w.settings()).reveal.next;
     expect((await w.claim("old_claude_code", KEY)).show).toBe(true);
     const saved = w.saved().inboxReveals;
-    expect(saved.old_claude_code).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY, version: "2.1.300" });
+    expect(saved.old_claude_code).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY, version: "2.1.280" });
     expect(saved.ticks_tip).toEqual(TICKS);
     expect(saved.view_choice.shownAt).toMatch(/^\d{4}-/);
     // Not a dialog of the line: none of the line's own stamps move, but it starts the 40-minute gap.
