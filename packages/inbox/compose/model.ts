@@ -6,7 +6,7 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
@@ -481,7 +481,9 @@ export function filterLaunchProjects(projects: readonly LaunchProject[], query: 
 }
 
 /** The status line beside Send for a start: none, as for a message to a live session, unless the folder is gone (screen 13). */
-export function startStatusLine(start: ComposeStart): string {
+export function startStatusLine(start: ComposeStart, held: InboxLaunchHeld | null = null): string {
+  // Too old for Plannotator's plugin (heldStart.ts): Start is held, and the note above says why.
+  if (held) return `Update ${start.name} to start it.`;
   if (!start.project.exists) return 'Pick a folder to start in.';
   // C13, decision 11a: what the Send does first.
   return start.clone ? `Clones ${start.clone.slug}, then starts ${start.name}.` : '';
