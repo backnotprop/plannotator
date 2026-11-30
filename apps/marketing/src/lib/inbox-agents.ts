@@ -141,10 +141,9 @@ export const TIERS: TierInfo[] = [
   {
     id: 'mcp',
     name: 'MCP only',
-    short: 'Inbox through MCP and it reads your reply when it checks',
+    short: 'Inbox through MCP',
     has: ['tool'],
     baseline: 'Inbox through MCP',
-    note: 'Nothing wakes it: it reads your reply when it checks',
   },
   {
     id: 'cloud',
@@ -179,8 +178,8 @@ const openInbox = (see: string): Step => ({ do: 'Open the Inbox. It connects the
  * asks to confirm unless `--force`). A bare package name installs from ClawHub only.
  */
 const OPENCLAW_INSTALL = 'openclaw plugins install npm:@plannotator/openclaw';
-/** Plugins and cloud agents that first shipped in Plannotator 0.28.63. */
-const installNew: Step = { do: 'Install Plannotator 0.28.63 or newer. The same command updates an older one.', code: INSTALL };
+/** Agents whose support is recent (0.28.63 and later): someone with an older Plannotator runs the same install to update it. */
+const installNew: Step = { do: 'Install Plannotator. The same command updates an older one.', code: INSTALL };
 const onWindows = { title: 'On Windows', steps: [{ do: 'Install Plannotator from PowerShell. The other steps are the same.', code: INSTALL_WIN }] };
 
 const wakeCheck = (name: string, delivered = name) => ({
@@ -269,7 +268,7 @@ const byHandMcp = (name: string): Step => ({
 
 // Cloud agents pair in Settings → Cloud agents and reach the Inbox through
 // the relay with `plannotator inbox call`, never MCP.
-const installCloud: Step = { do: 'Install Plannotator 0.28.63 or newer on your computer. The same command updates an older one.', code: INSTALL };
+const installCloud: Step = { do: 'Install Plannotator on your computer. The same command updates an older one.', code: INSTALL };
 const pairStep = (kind: string): Step => ({
   do: `Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick ${kind} and give it a name.`,
   code: 'plannotator inbox',
@@ -750,7 +749,7 @@ export const AGENTS: Agent[] = [
     setup: [
       installNew,
       {
-        do: 'Add the plugin. It needs OpenClaw 2026.11.5-beta.1 or newer. Until 2026.11.5 comes out that means OpenClaw’s beta (tested on 2026.11.5-beta.2). The running Gateway loads it without a restart.',
+        do: 'Add the plugin. It needs OpenClaw 2026.11.5-beta.1 or newer (tested on 2026.11.5-beta.2). The running Gateway loads it without a restart.',
         code: OPENCLAW_INSTALL,
         prompt: 'before',
       },
@@ -791,7 +790,10 @@ export const AGENTS: Agent[] = [
     ],
     limits: [
       { text: 'After `/new` your reply goes into the chat’s new conversation.', src: 'apps/openclaw-plugin/README.md:44' },
-      { text: 'OpenClaw must run on the same computer as the Inbox. An OpenClaw on a VPS can’t reach it yet.', src: 'apps/openclaw-plugin/README.md:23,45' },
+      {
+        text: 'OpenClaw must run on the same computer as the Inbox. Pair an OpenClaw on a server in Settings → Cloud agents instead.',
+        src: 'apps/openclaw-plugin/README.md:23,45; CL:9 (the `openclaw` cloud kind)',
+      },
       { text: 'Not verified on Windows.', src: 'apps/openclaw-plugin/inbox.test.ts (a fake OpenClaw host; nothing runs a real OpenClaw on Windows)' },
     ],
     examples: ['Ask OpenClaw to send you a question. Answer it in the Inbox and OpenClaw goes on with your answer in the same chat.'],
@@ -881,7 +883,10 @@ export const AGENTS: Agent[] = [
         text: 'In Hermes’s classic command-line window (`hermes`) your reply still starts a turn and is saved in the session, but that window doesn’t show it. Hermes’s TUI (`hermes --tui`) shows your reply and the answer as they happen.',
         src: 'apps/hermes-plugin/README.md:26',
       },
-      { text: 'Hermes and Plannotator must run on the same computer.', src: 'apps/hermes-plugin/README.md:7; PR #3217 (no remote or VPS mode yet)' },
+      {
+        text: 'Hermes and Plannotator must run on the same computer. Pair a Hermes Agent on a server in Settings → Cloud agents instead.',
+        src: 'apps/hermes-plugin/README.md:7; CL:8 (the `hermes` cloud kind)',
+      },
       {
         text: 'Tested on Hermes Agent 0.23.1 on Linux, with a stand-in model. Not yet tested on macOS, in the Desktop app, or with real chat accounts.',
         src: 'apps/hermes-plugin/README.md:27; the repo’s tests use a stub of Hermes (NA:272)',
@@ -1003,7 +1008,7 @@ export const AGENTS: Agent[] = [
       tool: {
         level: 'yes',
         label: 'From the Claude Code plugin',
-        detail: 'With Plannotator 0.28.65 or newer and the Claude Code plugin, Claude in a T3 thread has the `plannotator_inbox` tool. Nothing to set up in T3.',
+        detail: 'With the Claude Code plugin, Claude in a T3 thread has the `plannotator_inbox` tool. Nothing to set up in T3.',
         src: 'docs/agent-guides/claude-code-mod.md (A T3 Code thread); PR #3362',
       },
       reply: {
@@ -1042,7 +1047,7 @@ export const AGENTS: Agent[] = [
       },
     },
     setup: [
-      { do: 'Install Plannotator 0.28.65 or newer. The same command updates an older one.', code: INSTALL },
+      installNew,
       {
         do: 'Add the Claude Code plugin. Skip this if `claude plugin list` already shows `plannotator@plannotator`.',
         code: 'claude plugin marketplace add backnotprop/plannotator\nclaude plugin install plannotator@plannotator',
@@ -1617,8 +1622,8 @@ export const AGENTS: Agent[] = [
     slug: 'muse',
     name: 'Muse by Meta',
     tier: 'cloud',
-    lede: 'Muse pairs with your Inbox from Settings and answers in its threads from its own cloud computer. Nothing wakes it: it checks for your messages itself.',
-    diff: 'Checks for your messages itself · nothing wakes it',
+    lede: 'Muse pairs with your Inbox from Settings and answers in its threads from its own cloud computer. It checks for your messages itself and starts a turn when you wrote.',
+    diff: 'Checks for your messages itself',
     inbox: {
       tool: cloudTool('Muse'),
       reply: {
