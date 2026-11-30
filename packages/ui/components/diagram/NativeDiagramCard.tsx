@@ -56,10 +56,17 @@ export function ReferenceDetails({ part, onOpenFile, pin, index, setIndex }: {
 }
 
 /** Keep the card beside its part as the drawing moves. Its header can also be dragged clear of the drawing. */
-export function FloatingCard({ anchor, part, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
+export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
   anchor: ScreenRect;
   /** With `pinBounds`: the part the note is about, which the note opens beside and never covers. */
   part?: ScreenRect;
+  /** With `pinBounds`: the other parts' words, which the note keeps clear of where it can. */
+  others?: readonly ScreenRect[];
+  /**
+   * With `pinBounds`: moves the drawing by `dy` px, so a part a phone's note would cover shows above it. What it returns
+   * runs when the note closes (to move the drawing back).
+   */
+  onPan?: (dy: number) => (() => boolean) | void;
   heading: string;
   children: ReactNode;
   mode: 'references' | 'write' | 'note';
@@ -116,10 +123,24 @@ export function FloatingCard({ anchor, part, heading, children, mode, host, pinn
   const x = offset ? anchor.left + offset.x : beside ? (right + width <= roomWidth - gap ? right : left) : anchor.left;
   const y = offset ? anchor.top + offset.y : beside ? anchor.top : below + height <= roomHeight - gap ? below : anchor.top - height - gap;
   const clamp = (value: number, max: number) => Math.max(gap, Math.min(max - gap, value));
-  const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls) : null;
+  const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls, others) : null;
+  // Once the note has its size, move the drawing so its part shows beside the note. If the note then grows (its words
+  // laid out), the move is redone as one, unless something else has moved the drawing since. Closing the note moves it
+  // back.
+  const moved = useRef({ by: 0, times: 0 });
+  const unpan = useRef<(() => boolean) | undefined>(undefined);
+  const pan = width > 0 && roomWidth > 0 ? note?.pan ?? 0 : 0;
+  useLayoutEffect(() => {
+    if (Math.abs(pan) < 1 || !onPan || moved.current.times >= 3) return;
+    if (unpan.current && !unpan.current()) { moved.current.times = 3; unpan.current = undefined; return; }
+    moved.current = { by: moved.current.by + pan, times: moved.current.times + 1 };
+    const undo = onPan(moved.current.by);
+    unpan.current = typeof undo === 'function' ? undo : undefined;
+  }, [pan, onPan]);
+  useEffect(() => () => { unpan.current?.(); unpan.current = undefined; moved.current = { by: 0, times: 0 }; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
     data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
-    style={note ?? { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
+    style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
     onWheelCapture={e => e.stopPropagation()} onPointerEnter={onEnter} onPointerLeave={onLeave}
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
     onPointerDown={e => {
