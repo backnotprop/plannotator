@@ -811,6 +811,7 @@ packages/inbox/pulls/usePulls.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
+packages/inbox/compose/reviewBoxAsksFirst.test.tsx
 packages/inbox/compose/reviewBoxBranch.test.tsx
 packages/inbox/compose/reviewBoxYourComments.test.tsx
 packages/inbox/hidePullsList.test.tsx
@@ -1030,6 +1031,7 @@ packages/ui/components/LaunchDialog.test.tsx
 packages/ui/components/LaunchAnnouncement.test.tsx
 packages/ui/components/GlowStars.test.tsx
 packages/inbox/launchDialog.test.tsx
+packages/inbox/oldClaudeCodeAlert.test.tsx
 packages/inbox/reviewSettings/reviewsSettings.test.tsx
 packages/inbox/guide/usePowerUp.test.tsx
 packages/inbox/guide/useViewedTicks.test.tsx

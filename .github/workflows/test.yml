@@ -260,7 +260,7 @@ jobs:
           scripts/ci-affected-map.test.ts
 
   # The plain `bun test` sweep, split across jobs (scripts/ci-test-lane.ts).
-  # Each full lane takes about 10-13 min. Few lanes on purpose: every job of a
+  # Each full unit-k lane takes about 8-11 min. Few lanes on purpose: every job of a
   # run asks for a runner at once, and the account has about 40 concurrent
   # runners for every workflow and PR.
   # heavy-*: the files that drive real agent processes, one process each.
@@ -274,14 +274,14 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.unit_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 10-13 min. Some tests run on
+    # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
     # would otherwise idle until GitHub's 6-hour default.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5"]') }}
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -360,7 +360,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.dom_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 6-10 min. Some DOM tests run on
+    # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
     timeout-minutes: 20
     strategy:
