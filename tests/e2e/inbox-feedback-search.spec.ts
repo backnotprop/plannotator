@@ -32,6 +32,12 @@ interface Seen {
   body: string;
 }
 
+/** Feedback is in the sidebar's "?" (Help) menu. */
+async function openFeedback(page: Page) {
+  await page.locator('[data-help-button]').click();
+  await page.locator('[data-help-menu] [data-help-item="feedback"]').click();
+}
+
 async function openForm(page: Page): Promise<Seen[]> {
   const seen: Seen[] = [];
   await page.context().route('**/*', (route) => {
@@ -41,7 +47,7 @@ async function openForm(page: Page): Promise<Seen[]> {
     return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>stub</title>' });
   });
   await page.goto(url);
-  await page.locator('[data-feedback-nav]').click();
+  await openFeedback(page);
   await expect(page.locator('[data-feedback-message]')).toBeFocused();
   return seen;
 }
@@ -153,7 +159,7 @@ test('words survive a press on the backdrop, and a sent message clears them', as
   await page.mouse.click(5, 5);
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 
-  await page.locator('[data-feedback-nav]').click();
+  await openFeedback(page);
   const box = page.locator('[data-feedback-message]');
   await expect(box).toHaveValue(words);
   await expect(box).toBeFocused();
@@ -162,6 +168,6 @@ test('words survive a press on the backdrop, and a sent message clears them', as
 
   await page.locator('[data-feedback-send]').click();
   await page.locator('[data-feedback-done]').click();
-  await page.locator('[data-feedback-nav]').click();
+  await openFeedback(page);
   await expect(box).toHaveValue('');
 });

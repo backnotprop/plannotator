@@ -59,11 +59,20 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   const mapKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'openMap' });
   const dot = unread && whatsNew !== null;
-  // A dialog (Feedback, the shortcut map: Updates.tsx `Modal`) gives focus back to what had it when it opened. The menu's
-  // row is gone by then, so "?" takes focus first, and closing the dialog lands there.
+  // A dialog (Feedback, the shortcut map: Updates.tsx `Modal`) gives focus back to what had it when it opened. Opened
+  // from the row at once, that is the row, gone when the menu closes. So on a computer the dialog opens once the menu
+  // has closed and put focus back on "?", and closing the dialog lands there. A phone's sheet closes with the pick
+  // (no "?" to come back to): at once, as the Feedback row did.
+  const pending = useRef<(() => void) | null>(null);
   const fromHelp = (open: () => void) => () => {
-    trigger.current?.focus();
-    open();
+    if (phone) open();
+    else pending.current = open;
+  };
+  const closed = (open: boolean) => {
+    if (open) return;
+    const next = pending.current;
+    pending.current = null;
+    next?.();
   };
   const shortcuts = !phone && onShortcuts;
   const button = (
@@ -73,7 +82,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
     </Menu.Trigger>
   );
   return (
-    <Menu.Root modal={phone}>
+    <Menu.Root modal={phone} onOpenChangeComplete={closed}>
       {phone ? button : <Tip content="Help">{button}</Tip>}
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}

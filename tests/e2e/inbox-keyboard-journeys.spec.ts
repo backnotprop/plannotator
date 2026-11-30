@@ -1008,10 +1008,14 @@ test('J7: the shortcut map, from anywhere', async () => {
   await expect(map()).toHaveCount(0);
   await press('Escape');
 
-  // The keyboard button beside light and dark, and Show keys on buttons in the map's foot.
-  const button = page.locator('[data-shortcut-map-button]');
+  // Keyboard shortcuts in the "?" (Help) menu beside light and dark, and Show keys on buttons in the map's foot.
+  const button = page.locator('[data-help-button]');
   const beforeButton = await page.evaluate(() => history.length);
   await tabTo(button);
+  await press('Enter');
+  const item = page.locator('[data-help-menu] [data-help-item="shortcuts"]');
+  for (let i = 0; i < 4 && !(await item.evaluate((el) => el === document.activeElement)); i++) await press('ArrowDown');
+  await expect(item).toBeFocused();
   await press('Enter');
   await expect(map()).toBeVisible();
   await tabTo(map().locator('[data-map-hints]'));
@@ -1020,7 +1024,7 @@ test('J7: the shortcut map, from anywhere', async () => {
   await press('Escape');
   await at('map closed', { focus: button, address: addr(checkout), view: 'thread' });
   await expect(keycaps()).toHaveCount(0);
-  expect(await page.evaluate(() => history.length), 'the map from its button adds no history').toBe(beforeButton);
+  expect(await page.evaluate(() => history.length), 'the map from the Help menu adds no history').toBe(beforeButton);
 });
 
 test('J8: Settings, both shortcut settings, and the keys honour them', async () => {
@@ -1113,7 +1117,6 @@ async function singleKeysDoNothing(p: Page): Promise<void> {
     await expect(p.locator('dialog[data-search-palette][open]'), `${where}: no search`).toHaveCount(0);
     await expect(p.locator('[data-toast-undo]'), `${where}: no toast (E, Z)`).toHaveCount(0);
     await expect(p.locator('kbd[data-shortcut-hint]').filter({ visible: true }), `${where}: no keycaps`).toHaveCount(0);
-    await expect(p.locator('[data-shortcut-map-button]').filter({ visible: true }), `${where}: no keyboard button`).toHaveCount(0);
   };
   await p.goto(world.url);
   await expect(p.locator('[data-thread-id]').filter({ visible: true }).first()).toBeVisible();
@@ -1185,9 +1188,8 @@ test('a desktop window narrower than 768 px keeps every single key (the phone la
     await p.goto(`${world.url}#thread=${checkout}`);
     await expect(p.locator('section.ib-pane')).toBeVisible();
     await p.locator('section.ib-pane h2.ib-subject').focus();
-    // No keycaps and no keyboard button: the phone layout draws none.
+    // No keycaps: the phone layout draws none (its Help menu has no Keyboard shortcuts: phoneSidebarSheet.test.tsx).
     await expect(p.locator('kbd[data-shortcut-hint]').filter({ visible: true })).toHaveCount(0);
-    await expect(p.locator('[data-shortcut-map-button]').filter({ visible: true })).toHaveCount(0);
     // O opens a file, ] steps to the next.
     await p.keyboard.press('o');
     const file = p.locator('[data-attachment-pane]').filter({ visible: true });

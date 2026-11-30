@@ -179,7 +179,7 @@ export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction,
       initialFocus={firstTab === 'questions' ? '[data-feedback-tab="questions"]' : undefined}
       onClose={() => (sending ? undefined : close())}
       ownKeys
-      // On a phone the opener (the Feedback row) was in the drawer, which closed: focus goes to the page heading, not <body>.
+      // On a phone the opener (Feedback in the Help menu) was in the drawer, which closed: focus goes to the page heading, not <body>.
       fallbackFocus={pageHeading}
       className={`ib-fbk${phone ? ' ib-fbk-phone' : ''}`}
     >

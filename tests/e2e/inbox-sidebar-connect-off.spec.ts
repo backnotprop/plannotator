@@ -5,7 +5,7 @@
  *
  *  - Agents first wrote 11 hours ago: the pill reads "Connect agent" at the top of the sidebar's foot, nothing stamped.
  *  - Agents first wrote two days ago: the Inbox turned the pill's sidebar switch off at start. No pill, the foot starts
- *    at Feedback as when the person hides it, and Customize sidebar shows Connect agent's switch off. Turned back on
+ *    at Settings' row as when the person hides it, and Customize sidebar shows Connect agent's switch off. Turned back on
  *    there, it shows at once and is still there after a reload (the switch-off never runs again).
  *
  * Build the binary first (see inbox.spec.ts). PNGs (light, 1440 wide) land in
@@ -101,7 +101,7 @@ test('a day after: the pill has left through its own switch, Customize shows it 
   await expect(page.locator('[data-connect-prompt]')).toHaveCount(0);
   // Nothing else moved: the foot is the default's without the pill (Usage shows only where a `cswap` is on the PATH,
   // as the runner's stub is: agent-cli-stubs.ts).
-  expect((await footItems(page)).filter((item) => item !== 'usage')).toEqual(['feedback', 'settings']);
+  expect((await footItems(page)).filter((item) => item !== 'usage')).toEqual(['settings']);
   const stamp = savedConfig(dataDir).inboxSidebarConnectOff;
   expect(stamp).toEqual({ at: expect.stringMatching(/^\d{4}-/), rev: 1, first: true });
   expect(savedConfig(dataDir).inboxSidebar.hidden).toEqual(['copy-prompt']);
