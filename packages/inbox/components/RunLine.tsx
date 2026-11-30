@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { inboxRunInHerdr, inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { INBOX_HERDR_STARTED, inboxHerdrFallbackWords, inboxHerdrMayRunWords, inboxHerdrNotConnectedWords, inboxHerdrStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
@@ -165,10 +166,15 @@ export function RunLine({
   const inRex = inboxRunInRex(run);
   const rexLine = inRex ? run.rex!.line : null;
   // In Rex, Stop closes its tab: only when the Inbox knows that tab.
-  const stopHere = inRex && !run.rex!.stops ? null : stop;
+  // Started in Herdr: the same as Rex (its tab is the way in; Stop ends its terminal when the Inbox knows it).
+  const inHerdr = inboxRunInHerdr(run);
+  const herdrAway = run.state === 'starting' || run.state === 'working' ? inboxHerdrFallbackWords(run.herdr) : null;
+  const stopHere = (inRex && !run.rex!.stops) || (inHerdr && !run.herdr!.stops) ? null : stop;
   switch (run.state) {
     case 'starting':
-      text = run.again ? `Starting ${name} again…` : inOrca ? (
+      text = run.again ? `Starting ${name} again…` : inHerdr ? (
+        run.herdr!.started ? <span data-run-herdr="">{INBOX_HERDR_STARTED}</span> : inboxHerdrStartingWords(name)
+      ) : inOrca ? (
         run.orca!.started ? <span data-run-orca="">{INBOX_ORCA_STARTED}</span> : inboxOrcaStartingWords(name)
       ) : inT3 ? (
         run.t3!.started ? (
@@ -343,9 +349,11 @@ export function RunLine({
       // `cause`: the host's words for a stop that was not the person's (`LaunchHost.stoppedNote`). Anyone's reply starts it again.
       // In Rex, a reply waiting while its old process may still run: never "Your reply starts it again" meanwhile.
       text =
-        run.rex?.held === 'may_run'
+        run.herdr?.held === 'may_run'
+          ? inboxHerdrMayRunWords(name)
+          : run.rex?.held === 'may_run'
           ? `${name} may still be running in Rex. Your reply waits for it to connect, or starts it again in a minute or two.`
-          : run.rex?.held === 'still_runs'
+          : run.rex?.held === 'still_runs' || run.herdr?.held === 'still_runs'
             ? // The process found may be in its tab or wherever the person resumed it: never says which.
               `${name} is still running. Your reply waits for it.`
             : run.stopped_by_person && run.since
@@ -402,6 +410,8 @@ export function RunLine({
         <>
           {inRex && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? (
             <b>{name} opened in Rex but hasn't connected to the Inbox.</b>
+          ) : inHerdr && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? (
+            <b>{inboxHerdrNotConnectedWords(name)}</b>
           ) : inT3 && run.cause === INBOX_RUN_T3_NOT_CONNECTED ? (
             <b>{name} opened in T3 Code but hasn't connected to the Inbox.</b>
           ) : inOrca && run.cause === INBOX_ORCA_IN_TERMINAL ? (
@@ -442,7 +452,7 @@ export function RunLine({
               Trust folder
             </button>
           )}
-          {canOpen && !inRex && !inT3 && openTerminal}
+          {canOpen && !inRex && !inT3 && !inHerdr && openTerminal}
           {/* An agent T3 Code runs that never connected: the Inbox can start nothing again, so no Try again. */}
           {!run.no_retry && (
             <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
@@ -486,6 +496,11 @@ export function RunLine({
           {orcaAway && (
             <span className="ib-run-sub" data-run-orca-away="">
               {orcaAway}
+            </span>
+          )}
+          {herdrAway && (
+            <span className="ib-run-sub" data-run-herdr-away="">
+              {herdrAway}
             </span>
           )}
           {run.t3?.refused && (run.state === 'starting' || run.state === 'working') && (

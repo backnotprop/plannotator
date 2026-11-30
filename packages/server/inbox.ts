@@ -294,6 +294,7 @@ import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
+import { createInboxHerdrFor, type InboxHerdr } from "./inbox-herdr";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
 import { withRexMark, withRexStatus } from "./inbox-rex-status";
@@ -577,6 +578,8 @@ export interface InboxServerOptions {
   dataDir?: string;
   /** This computer's Rex (inbox-rex.ts). Default: where Rex's server listens on this system (inbox-rex-where.ts; under a sandboxed test, only the socket it names). */
   rex?: InboxRex;
+  /** This computer's Herdr Core (inbox-herdr.ts). Default: its socket by Herdr's own rules (under test, only the one a sandbox names). */
+  herdr?: InboxHerdr;
   liveReviewCommand?: string[];
   /** The running binary's version; `dev` for a source run. */
   version?: string;
@@ -5643,6 +5646,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const rexHeadless = process.env.PLANNOTATOR_TEST_SANDBOX ? process.env.PLANNOTATOR_TEST_REX_HEADLESS === "1" : inboxRexHeadless(process.platform);
   const rex = options.rex ?? createInboxRex({ socketPath: rexSocket, headless: rexHeadless, version, sessionsFile: join(store.dir, "rex-sessions.json") });
   rexVersion = rex.version;
+  // Herdr Core (herdr.dev): where agents start when "Start new agents in" says Herdr. Only an existing core is ever
+  // reached (never started). Under test no Herdr is reached but one a test names: `options.herdr`, or a sandbox's
+  // PLANNOTATOR_TEST_HERDR_SOCKET (its stand-in, which also counts as installed). The person's own core never is.
+  const herdr = options.herdr ?? createInboxHerdrFor(process.env, homedir(), process.platform, process.getuid?.() ?? null, (line) => process.stderr.write(`${line}\n`));
   rexWatch = () => rex.watch(rexHints([...live.placedSessions(), ...(launch.rexPanes()?.keys() ?? [])]));
   /**
    * Where the given live sessions say they live (their polls' place hints). While "Start new agents in" is Rex: every
@@ -5729,6 +5736,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let shipLaunchMoved: (() => void) | null = null;
   const launch = createInboxLaunch({
     rex,
+    herdr,
     rexStatus: (session) => rexStatusOf(session),
     placeOf: (session) => live.placeOf(session),
     store,

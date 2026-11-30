@@ -309,3 +309,5 @@ export function launchChoiceLine(choice: InboxLaunchChoice | null | undefined, s
 // Orca as a place new agents start (inbox-orca.ts), through this subpath: core 0.25.37 is published, and a new
 // subpath would need a core release (packages/ui smoke:package).
 export * from "./inbox-orca";
+// Herdr the same way (inbox-herdr.ts).
+export * from "./inbox-herdr";
