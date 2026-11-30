@@ -266,7 +266,7 @@ for (const full of [false, true]) {
 
 test.skipIf(!hasDom)('where the gutter is short the rail yields and the Contents button opens the sheet', async () => {
   await renderPane(PLAN);
-  // A 676 px page, its column ending 24 px from the edge: under the rail's 68 px.
+  // A 676 px page, its column ending 24 px from the edge: under the rail's 60 px.
   await layOutPage(676, 652);
   expect(railOf()).toBeNull();
   click(host!.querySelector('[data-contents-open]'));

@@ -242,14 +242,15 @@
  * never shorter than the tick's rest). Drawn by the same scale as the open
  * panel's lines, so opening grows them from these lengths to the panel's.
  *
- * Closed, each tick is centred in the dock (the owner, 2026-11-30, on the
- * short ticks at the dock's left edge: "it should be a little bit more to the
- * right. Probably centered within that little red box ... it shouldn't be so
- * close to the content"): the line's middle on the dock's middle, whatever
- * its length, so a focused tick grows evenly both ways (16 px: 10 px to 26 px
- * into a 36 px dock). The open panel's lines start 4 px into the dock as
- * before; opening slides each to there as it grows (no motion under reduced
- * motion, below). */
+ * Closed, the ticks sit in the middle of the dock (the owner, 2026-11-30, on
+ * the short ticks at the dock's left edge: "it should be a little bit more to
+ * the right. Probably centered within that little red box ... it shouldn't be
+ * so close to the content"): every tick starts where the 6 px one is centred
+ * (15 px into a 36 px dock), so they share one left edge as the open panel's
+ * lines do, stay on whole pixels, and a focused tick grows away from the text
+ * (16 px: to 31 px into the dock). The open panel's lines start 4 px into the
+ * dock as before; opening slides them there together as they grow (no motion
+ * under reduced motion, below). */
 .pn-contents-rail-marker[data-depth="1"] {
   --pn-contents-rest: 5;
 }
@@ -266,7 +267,7 @@
   --pn-contents-closed: max(var(--pn-contents-rest), var(--pn-contents-near));
 
   /* The tick starts the line 4 px into the dock; the scale keeps its left end. */
-  transform: translateX(calc(var(--pn-contents-dock-width) / 2 - 4px - var(--pn-contents-closed) * 0.5px))
+  transform: translateX(calc(var(--pn-contents-dock-width) / 2 - 4px - 6px / 2))
     scaleX(calc(var(--pn-contents-closed) / var(--pn-contents-line-units)));
 }
 

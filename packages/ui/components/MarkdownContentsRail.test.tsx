@@ -268,8 +268,17 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     expect(resolveContentsRailGeometry(1000, 960, 32, 700)).toEqual({ left: 956, top: 382 });
     expect(canShowContentsRail(800, 1120, 858)).toBe(true);
     expect(canShowContentsRail(479, 1000, 800)).toBe(false);
-    expect(canShowContentsRail(800, 1120, 1053)).toBe(false);
     expect(canShowContentsRail(480, 1000, 932)).toBe(true);
+  });
+
+  test('in a narrower gutter the dock keeps 8px from the edge and comes nearer the column, down to 16px (2026-11-30)', () => {
+    // A 62px gutter: the dock 8px inside the edge, 18px right of the column.
+    expect(resolveContentsRailGeometry(1000, 938, 32, 700)).toEqual({ left: 956, top: 382 });
+    expect(canShowContentsRail(800, 1000, 938)).toBe(true);
+    // 60px is the least: 8 + the 36px dock + 16.
+    expect(canShowContentsRail(800, 1000, 940)).toBe(true);
+    expect(canShowContentsRail(800, 1000, 941)).toBe(false);
+    expect(canShowContentsRail(800, 1120, 1053)).toBe(true);
   });
 
   test('keeps the dock after content while the fixed panel opens left over it', async () => {
@@ -291,8 +300,22 @@ describe.if(hasDom)('Markdown Contents rail', () => {
   // pane's right edge IS the column's edge. With comments open the gutter is
   // 64px at a 1440 window (the rail hides) and 70px at 1600 (it fits, clear of
   // the column and its resize edge).
-  test('hides beside an open comments column at 1440', async () => {
+  test('fits beside an open comments column at 1440 (a 64px gutter) since 2026-11-30, clear of its resize edge', async () => {
     const fixture = mountRail({ viewportLeft: 275, viewportWidth: 877, contentRight: 1088 });
+    await settleRail();
+    const nav = railElement();
+    expect(nav).not.toBeNull();
+    const dockLeft = Number.parseFloat(nav!.style.left) + 256 + 6;
+    // 8px inside the scroll surface's edge, 20px right of the column.
+    expect(dockLeft).toBe(275 + 877 - 8 - 36);
+    expect(dockLeft - 1088).toBe(20);
+    // The column starts at 1152; the 16px resize edge straddles it by 8px.
+    expect(dockLeft + 36).toBeLessThanOrEqual(1152 - 8);
+    act(() => fixture.root.unmount());
+  });
+
+  test('hides beside an open comments column where the gutter is under 60px', async () => {
+    const fixture = mountRail({ viewportLeft: 275, viewportWidth: 877, contentRight: 1093 });
     await settleRail();
     expect(railElement()).toBeNull();
     act(() => fixture.root.unmount());

@@ -1,7 +1,9 @@
 /**
  * An open plan in the real Inbox shows its Contents. On a desktop it is ui's
  * contents rail (Workspaces' rail, moved into @plannotator/ui): ticks in the
- * page's right gutter, 24 px right of the reading column, never in the
+ * page's right gutter, the dock 24 px right of the reading column (16 px or
+ * more where the column narrows for it), the short closed ticks in the
+ * dock's middle and the keyboard's grown ones too, never in the
  * comments column and clear of the Select / Markup toolstrip and the
  * full-screen comments drawer. A tick opens the Contents panel to the left; a
  * heading picked there scrolls the document to it and is the one marked.
@@ -139,7 +141,24 @@ for (const layout of ['side', 'full'] as const) {
       // Closed, the ticks are the Inbox thread rail's short ones: 6 px for the top heading, a pixel less per level
       // below it (H1, H2, H2, H3, H2, H2). Opened, the panel's lines keep their longer lengths.
       const lineWidths = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().width)));
+      const lineLefts = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().left)));
       expect(await lineWidths()).toEqual([6, 5, 5, 4, 5, 5]);
+      // In the middle of the 36 px dock (the owner, 2026-11-30: "centered within that little red box"): every tick
+      // starts where the 6 px one is centred, 15 px in, so at least 16 + 15 px clear of the text.
+      const dock = (await rail.locator('.pn-contents-rail-dock').boundingBox())!;
+      expect(new Set((await lineLefts()).map((left) => Math.round(left - dock.x)))).toEqual(new Set([15]));
+      expect(Math.min(...(await lineLefts())) - (column.x + column.width)).toBeGreaterThanOrEqual(31);
+      // Keyboard focus on a closed tick grows it to 16 px and its neighbours to 12, 9 and 7 (never under their
+      // rest), away from the text: same left edge, inside the dock. The panel stays closed.
+      await page.keyboard.press('Shift');
+      await ticks.nth(2).focus();
+      await expect.poll(lineWidths).toEqual([9, 12, 16, 12, 9, 7]);
+      expect(new Set((await lineLefts()).map((left) => Math.round(left - dock.x)))).toEqual(new Set([15]));
+      const grownRight = await rail.locator('.pn-contents-rail-line').evaluateAll((lines) => Math.max(...lines.map((line) => line.getBoundingClientRect().right)));
+      expect(grownRight).toBeLessThanOrEqual(dock.x + dock.width - 5);
+      await expect(rail).not.toHaveAttribute('data-revealed', '');
+      await ticks.nth(2).evaluate((el) => (el as HTMLElement).blur());
+      await expect.poll(lineWidths).toEqual([6, 5, 5, 4, 5, 5]);
       if (layout === 'side') {
         await shot(page, 'final-side-1680-light');
       } else {
@@ -149,8 +168,10 @@ for (const layout of ['side', 'full'] as const) {
       await ticks.nth(4).click();
       await expect(rail).toHaveAttribute('data-revealed', '');
       await expect(rail.locator('.pn-contents-rail-label')).toHaveText(HEADINGS);
-      // The top heading's line at the open panel's rest (16 px), the picked one at its full 22 px (an H2).
+      // The top heading's line at the open panel's rest (16 px), the picked one at its full 22 px (an H2), every
+      // line 4 px into the dock, as before the closed ticks moved.
       await expect.poll(async () => { const open = await lineWidths(); return [open[0], open[4]]; }).toEqual([16, 22]);
+      expect(new Set((await lineLefts()).map((left) => Math.round(left - dock.x)))).toEqual(new Set([4]));
       // Every heading's breadcrumb names it.
       await expect(rail.getByRole('button', { name: 'Go to Refund worker plan / Design / Idempotency keys' })).toBeVisible();
       if (layout === 'side') await shot(page, 'final-side-1680-open-light');
@@ -210,11 +231,16 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
       await expect(pane.locator('[data-contents-open], [data-contents-show]')).toHaveCount(0);
       const { column, content } = await columnOf(pane);
       const today = todaysColumn(content);
-      // The left edge where it is today; the column narrower than today's, never wider.
+      // The left edge where it is today; the column narrower than today's, never wider: it stops 60 px short of
+      // the page's right edge (the 24 px padding + 37 px; 68 px before the ticks were short and centred).
       expect(Math.abs(column.x - today.left)).toBeLessThan(1);
       expect(column.width).toBeLessThan(today.width);
-      // The dock clear of the text: 24 px right of the column, inside the page.
-      expect(lane.x).toBeGreaterThanOrEqual(column.x + column.width + 23);
+      expect(Math.round(content.left + content.width - (column.x + column.width))).toBe(37);
+      // The dock clear of the text: 16 px or more right of the column, inside the page; the closed ticks at least
+      // 31 px clear of it (the dock's 16 + 15 px into it).
+      expect(lane.x).toBeGreaterThanOrEqual(column.x + column.width + 16);
+      const tickLeft = await ticks.first().locator('.pn-contents-rail-line').evaluate((line) => line.getBoundingClientRect().left);
+      expect(tickLeft - (column.x + column.width)).toBeGreaterThanOrEqual(31);
       const pageBox = (await pane.locator('.ib-docscroll').boundingBox())!;
       expect(lane.x + lane.width).toBeLessThanOrEqual(pageBox.x + pageBox.width);
       // Every tick is on top where it sits (nothing covers it; it is clickable).
@@ -224,7 +250,7 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
         return !el?.closest('.pn-contents-rail');
       }));
       expect(covered).toBe(false);
-      console.log(`side ${width}: text column ${Math.round(column.width)} px (today ${Math.round(today.width)} px), left ${Math.round(column.x)}`);
+      console.log(`side ${width}: text column ${Math.round(column.width)} px (today ${Math.round(today.width)} px), left ${Math.round(column.x)}; ticks ${Math.round(tickLeft - (column.x + column.width))} px right of it`);
       await shot(page, `final-side-${width}-${scheme}`);
     }, scheme);
   });
@@ -355,9 +381,10 @@ test('side by side at 1440: a file without a rail keeps today\'s column', async 
 });
 
 // Side by side always has room once the column narrows (the page is 496 px or more from 960 px up, the folded
-// layout included); a window under 960 px is full screen, whose 760 px column is not narrowed.
-test('full screen at 880 (a gutter under 68 px): the rail yields and the Contents button opens the sheet', async ({ browser }) => {
-  await withPlan(browser, { width: 880, height: 900 }, 'full', async (page, pane) => {
+// layout included); a window under 960 px is full screen, whose 760 px column is not narrowed. At 880 its gutter is
+// 60 px, the rail's least (it shows); at 860 it is 50 px.
+test('full screen at 860 (a gutter under 60 px): the rail yields and the Contents button opens the sheet', async ({ browser }) => {
+  await withPlan(browser, { width: 860, height: 900 }, 'full', async (page, pane) => {
     const open = pane.locator('[data-contents-open]');
     await expect(open).toBeVisible();
     await expect(pane.locator('nav[aria-label="Document contents"]')).toHaveCount(0);
