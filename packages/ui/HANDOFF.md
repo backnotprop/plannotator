@@ -3414,3 +3414,20 @@ configurePlannotatorUI({ commentDraftStore: store }); // null removes it
 - **Default:** none. Without a store every box keeps its words in this window's memory exactly as before; plan review, annotate, code review and the Inbox pass nothing. The Inbox keeps its server-kept global comment (`CommentDraftHostContext`) and its own reply drafts unchanged.
 
 Pinned by `components/commentDrafts.reset.test.tsx` (words, a picture box and a diagram part: `set` under the key, nothing in memory, `get` on reopening, `delete` on Comment, Save and the bin; `reset` from `resetCommentDrafts()`).
+
+## Picture comments for a reader who may only look: `imageRegionComments` with `readOnly` (next ui release after 0.69.0; no API change, a test pins it)
+
+A host whose reader may look at picture comments but not make them does not need to withhold `imageRegionComments`. Pass it with `readOnly` (or `answerOnly`, with or without `textComments`): the `Viewer` hands the large-picture view `LightboxRegionComments.canCreate: false`, the same switch an `ImageLightbox` host sets itself.
+
+```tsx
+<Viewer imageRegionComments readOnly … />
+// one level down:
+<ImageLightbox regions={{ annotations, canCreate: false, onAdd }} … />
+```
+
+- **What shows:** every comment box on the picture, the count button and the list of comments; a card in the list picks its box, and a box picks its card. Cards have no Delete or Edit (the `Viewer` passes no `onDelete` / `onEdit` / `onAskAI` when authoring is off).
+- **What does not:** the Move | Region switch (`RegionToolStrip` draws only the count without `canDraw`), so a drag on the picture moves it and never draws a box; Enter on the stage draws nothing; the empty list says "No comments on this image".
+- **Keyboard:** nothing Tab reaches is disabled or makes a comment.
+- **Default:** without `readOnly` or `answerOnly` the Region tool is there, as before.
+
+Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx`.
