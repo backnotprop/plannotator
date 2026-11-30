@@ -310,7 +310,23 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     act(() => root!.render(<Box floating />));
     await type('Same as [[rate');
     expect(list()).not.toBeNull();
-    expect(list()!.closest('.ib-rf-layer')).toBe(layer);
+    // The layer itself holds the list's anchor (not the `.pn-inbox` the box draws inside the layer).
+    expect(list()!.closest('.ib-skanchor')?.parentElement).toBe(layer);
+  });
+
+  test('a pick made for a query that has grown since (dictation, not yet through React) writes nothing', async () => {
+    draw();
+    await type('Same as [[rate');
+    key('ArrowDown');
+    act(() => {
+      const el = field();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, 'Same as [[rated');
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    key('Enter');
+    expect(field().value).not.toContain('Rate limit');
+    expect(words).not.toContain('Rate limit');
+    expect(tokens()).toEqual([]);
   });
 
   test('Escape closes the list and keeps the words; it opens on no digit, no space and never inside a word', async () => {

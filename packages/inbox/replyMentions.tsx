@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { createPortal } from 'react-dom';
 import type { SkillReferenceToken } from '@plannotator/ui/utils/skillReferences';
 import { replaceUndoably } from '@plannotator/ui/utils/undoableEdit';
+import { findThreadTrigger } from './threadPicker';
 import type { InboxReplyMention } from '@plannotator/core/inbox-types';
 import { useInboxQueryClient } from './data/client';
 import { knownMentionRef, resolveMentionRef } from './data/threadMentionRefs';
@@ -256,6 +257,11 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       // The `[[query` is read from the words the picker saw; when the field has moved on since (dictation, an edit not
       // yet through React), it is no longer at `[from, to)`, and nothing is written.
       if (over && now.slice(over.from, over.to) !== over.typed) return false;
+      // Nor when it has grown since (`[[rate` became `[[rated`): the `[[query` at the caret now must be the one picked for.
+      if (over) {
+        const live = findThreadTrigger(now, field.selectionEnd ?? now.length);
+        if (!live || live.start !== over.from || `[[${live.query}` !== over.typed) return false;
+      }
       const there = new Set(mentionsFor(threadId, now).map((m) => m.thread_id));
       const seen = new Set<string>();
       const fresh = refs.filter((ref) => ref.id !== threadId && !there.has(ref.id) && !seen.has(ref.id) && seen.add(ref.id));

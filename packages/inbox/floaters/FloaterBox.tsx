@@ -287,16 +287,20 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       }
       const savedAs = await draft.claim();
       claimed = true;
-      const words = textRef.current.trim();
+      // The words read once, before anything is awaited: an edit while the skills are read is not this Send's.
+      const raw = textRef.current;
+      const words = raw.trim();
+      // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
+      // Written from the words as they stand (a mention's place counts from their start), then trimmed.
+      const sent = replyWordsWithMentions(threadId, raw).trim();
+      const mentioned = mentionsFor(threadId, raw).map((m) => `${m.thread_id}@${m.at}`).join(',');
       const skills = await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter);
       const feedback = withSkillsBlock('', skills);
       const uploads = files.draftFiles().map((file) => file.upload_id);
-      // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
-      // Written from the words as they stand (a mention's place counts from their start), then trimmed.
-      const sent = replyWordsWithMentions(threadId, textRef.current).trim();
-      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words, or a mention of
-      // another thread under the same title, are a new reply.
-      const content = `${sent}\u0000${uploads.join(',')}`;
+      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words, files, or a mention
+      // of another thread under the same title, are a new reply. Not the mention list's generated words: they say
+      // whether a linked machine's agent can read the thread, which can change between a lost answer and its retry.
+      const content = `${words}\u0000${mentioned}\u0000${uploads.join(',')}`;
       if (sendKey.current?.content !== content) sendKey.current = { key: crypto.randomUUID(), content };
       const answer = await inboxApi.reply(target.id, {
         idempotency_key: sendKey.current.key,
