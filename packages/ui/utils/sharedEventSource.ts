@@ -26,12 +26,30 @@
  * these streams have no cursor, so a fresh connection is the catch-up.
  *
  * Where Web Locks or BroadcastChannel is missing (an older browser, an
- * insecure context such as a remote session over plain http) each tab opens
- * its own stream, as before.
+ * insecure context such as a remote session over plain http), or the browser
+ * refuses them (a lock request rejected, say where the site may not store
+ * data; a channel that cannot be made), each tab opens its own stream, as
+ * before.
+ *
+ * A leader can be suspended without closing (a background tab frozen by the
+ * browser, mobile Safari): it keeps the lock and sends nothing. So followers
+ * ping the leader over the channel every few seconds; a hidden but running
+ * leader answers (a message wakes it where its own timers would be throttled)
+ * and any frame counts as an answer. A follower that hears nothing for
+ * SILENT_MS takes a second lock, `ifAvailable`, and the one that gets it
+ * stands in: it opens its own stream and relays it like a leader, until the
+ * leader is heard again; then it steps down and asks for fresh first frames.
+ * The lock is never stolen: a stolen leader would go on relaying when it
+ * wakes. Each tab holds at most one connection per URL.
  */
 
 /** Lock and channel name prefix; the URL follows. Locks and channels are per origin. */
 export const SHARED_EVENT_SOURCE_PREFIX = 'plannotator-sse:';
+
+/** How often a follower pings the tab that relays the stream. */
+export const PING_MS = 5_000;
+/** A follower whose ping has gone unanswered this long stands in for the leader. */
+export const SILENT_MS = 15_000;
 
 /** The part of an EventSource the review pages use. */
 export interface EventSourceLike {
@@ -44,8 +62,26 @@ export interface EventSourceLike {
 export type EventSourceCtorLike = new (url: string) => EventSourceLike;
 
 interface LockManagerLike {
-  request(name: string, options: { signal?: AbortSignal }, callback: () => Promise<unknown>): Promise<unknown>;
+  request(
+    name: string,
+    options: { signal?: AbortSignal; ifAvailable?: boolean },
+    callback: (lock: unknown) => Promise<unknown>,
+  ): Promise<unknown>;
 }
+
+/** Time and a repeating timer; tests pass a fake clock. */
+export interface ClockLike {
+  now(): number;
+  every(ms: number, fn: () => void): () => void;
+}
+
+const realClock: ClockLike = {
+  now: () => Date.now(),
+  every: (ms, fn) => {
+    const id = setInterval(fn, ms);
+    return () => clearInterval(id);
+  },
+};
 
 interface ChannelLike {
   postMessage(message: unknown): void;
@@ -58,13 +94,19 @@ export interface SharedEventSourceEnv {
   locks: LockManagerLike | null;
   channel: ((name: string) => ChannelLike) | null;
   open: (url: string) => EventSourceLike;
+  clock?: ClockLike;
 }
+
+/** Who relays: the lock holder, or a follower standing in for a silent one. */
+type Role = 'leader' | 'deputy';
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 type Wire =
-  | { v: 1; kind: 'frame'; type: string; data: string; lastEventId: string }
-  | { v: 1; kind: 'error' }
-  | { v: 1; kind: 'join'; types: string[] };
+  | { v: 1; kind: 'frame'; type: string; data: string; lastEventId: string; from?: Role }
+  | { v: 1; kind: 'error'; from?: Role }
+  | { v: 1; kind: 'join'; types: string[] }
+  | { v: 1; kind: 'ping' }
+  | { v: 1; kind: 'pong'; from: Role };
 
 function browserEnv(): SharedEventSourceEnv {
   const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { locks?: LockManagerLike });
@@ -100,27 +142,47 @@ export class SharedEventSource implements EventSourceLike {
   private channel: ChannelLike | null = null;
   private abort: AbortController | null = null;
   private stopLeading: (() => void) | null = null;
+  private stopDeputy: (() => void) | null = null;
+  private stopPinging: (() => void) | null = null;
   private leading = false;
+  private deputy = false;
   private closed = false;
   private rejoin = false;
+  /** When the oldest ping no one has answered went out; null when the relaying tab was heard since. */
+  private unansweredSince: number | null = null;
+  private readonly name: string;
+  private readonly clock: ClockLike;
 
   constructor(url: string, env: SharedEventSourceEnv = browserEnv()) {
     this.url = url;
     this.env = env;
+    this.name = SHARED_EVENT_SOURCE_PREFIX + url;
+    this.clock = env.clock ?? realClock;
     if (!env.locks || !env.channel) {
       this.openSource();
       return;
     }
-    const name = SHARED_EVENT_SOURCE_PREFIX + url;
-    this.channel = env.channel(name);
+    try {
+      this.channel = env.channel(this.name);
+    } catch {
+      // A channel this page may not make: no sharing, its own stream.
+      this.openSource();
+      return;
+    }
     this.channel.onmessage = (event) => this.receive(event.data);
     this.abort = new AbortController();
-    env.locks
-      .request(name, { signal: this.abort.signal }, () => this.lead())
-      .catch(() => {});
+    try {
+      env.locks
+        .request(this.name, { signal: this.abort.signal }, () => this.lead())
+        .catch(() => this.goAlone());
+    } catch {
+      this.goAlone();
+      return;
+    }
+    this.stopPinging = this.clock.every(PING_MS, () => this.ping());
     // Handlers are set right after `new`: ask for the first frames once they are.
     queueMicrotask(() => {
-      if (this.closed || this.leading || !this.wantsFrames()) return;
+      if (this.closed || this.leading || !this.channel || !this.wantsFrames()) return;
       this.post({ v: 1, kind: 'join', types: [...this.types] });
     });
   }
@@ -143,6 +205,8 @@ export class SharedEventSource implements EventSourceLike {
     this.closed = true;
     this.closeSource();
     this.stopLeading?.();
+    this.stopDeputy?.();
+    this.stopPinging?.();
     this.abort?.abort();
     this.channel?.close();
     this.channel = null;
@@ -152,8 +216,14 @@ export class SharedEventSource implements EventSourceLike {
     return this.onmessage !== null || [...this.listeners.values()].some((set) => set.size > 0);
   }
 
+  /** The tab that relays the stream, if this one does. */
+  private role(): Role | null {
+    return this.leading ? 'leader' : this.deputy ? 'deputy' : null;
+  }
+
   private lead(): Promise<void> {
     if (this.closed) return Promise.resolve();
+    this.stopDeputy?.();
     this.leading = true;
     this.openSource();
     return new Promise<void>((resolve) => {
@@ -165,14 +235,76 @@ export class SharedEventSource implements EventSourceLike {
     });
   }
 
+  /**
+   * The browser refused the lock (or the request threw): no sharing for this
+   * tab. It stops listening to the channel and opens its own stream, so its
+   * handlers, the polling fallbacks and the client lease work as before.
+   */
+  private goAlone(): void {
+    if (this.closed || this.leading) return;
+    this.stopPinging?.();
+    this.stopPinging = null;
+    this.stopDeputy?.();
+    this.channel?.close();
+    this.channel = null;
+    if (!this.source) this.openSource();
+  }
+
+  /** A follower's ping; stands in for a leader silent for SILENT_MS. */
+  private ping(): void {
+    if (this.closed || this.leading || !this.channel) return;
+    const now = this.clock.now();
+    if (!this.deputy && this.unansweredSince !== null && now - this.unansweredSince >= SILENT_MS) {
+      this.unansweredSince = null;
+      this.standIn();
+    }
+    if (this.unansweredSince === null) this.unansweredSince = now;
+    this.post({ v: 1, kind: 'ping' });
+  }
+
+  /** Relay the stream while the leader is silent, if no other follower already does. */
+  private standIn(): void {
+    const locks = this.env.locks;
+    if (!locks) return;
+    try {
+      locks
+        .request(`${this.name}:deputy`, { ifAvailable: true }, (lock) => {
+          // Another follower stands in already: it answers the next ping.
+          if (lock === null || this.closed || this.leading || !this.channel) return Promise.resolve();
+          this.deputy = true;
+          this.openSource();
+          return new Promise<void>((resolve) => {
+            this.stopDeputy = () => {
+              this.deputy = false;
+              this.stopDeputy = null;
+              if (!this.leading) this.closeSource();
+              resolve();
+            };
+          });
+        })
+        .catch(() => {});
+    } catch {
+      // No second lock: keep following.
+    }
+  }
+
+  /** The leader is back: stop relaying and have it connect again, so every tab gets fresh first frames. */
+  private stepDown(): void {
+    this.stopDeputy?.();
+    this.unansweredSince = null;
+    if (this.wantsFrames()) this.post({ v: 1, kind: 'join', types: [...this.types] });
+  }
+
   private openSource(): void {
+    this.closeSource();
     const source = this.env.open(this.url);
     this.source = source;
     this.attached.clear();
     source.onmessage = (event) => this.fromSource('message', event);
     source.onerror = () => {
       if (this.source !== source) return;
-      this.post({ v: 1, kind: 'error' });
+      const from = this.role();
+      if (from) this.post({ v: 1, kind: 'error', from });
       this.deliverError();
     };
     for (const type of this.types) this.attach(type);
@@ -199,14 +331,21 @@ export class SharedEventSource implements EventSourceLike {
   private fromSource(type: string, event: MessageEvent): void {
     const data = typeof event.data === 'string' ? event.data : String(event.data);
     const lastEventId = event.lastEventId ?? '';
-    this.post({ v: 1, kind: 'frame', type, data, lastEventId });
+    const from = this.role();
+    // A tab alone (refused the lock) does not relay: other tabs have their leader.
+    if (from) this.post({ v: 1, kind: 'frame', type, data, lastEventId, from });
     this.deliver(type, data, lastEventId);
   }
 
   private receive(value: unknown): void {
     if (this.closed || !isWire(value)) return;
+    const role = this.role();
+    if (value.kind === 'ping') {
+      if (role) this.post({ v: 1, kind: 'pong', from: role });
+      return;
+    }
     if (value.kind === 'join') {
-      if (!this.leading) return;
+      if (!role || !Array.isArray(value.types)) return;
       for (const type of value.types) {
         if (typeof type !== 'string' || type === 'message') continue;
         this.types.add(type);
@@ -215,8 +354,15 @@ export class SharedEventSource implements EventSourceLike {
       this.scheduleReopen();
       return;
     }
-    // A leader hears only its own stream: anything else is an old leader's last frame.
+    // A leader hears only its own stream: anything else is an old leader's last frame, or a deputy's.
     if (this.leading) return;
+    const fromLeader = (value as { from?: unknown }).from !== 'deputy';
+    if (this.deputy) {
+      // Relaying its own stream; the leader is back once it is heard.
+      if (fromLeader) this.stepDown();
+      return;
+    }
+    this.unansweredSince = null;
     if (value.kind === 'error') this.deliverError();
     else if (value.kind === 'frame' && typeof value.type === 'string' && typeof value.data === 'string') {
       this.deliver(value.type, value.data, typeof value.lastEventId === 'string' ? value.lastEventId : '');
@@ -233,8 +379,7 @@ export class SharedEventSource implements EventSourceLike {
     this.rejoin = true;
     queueMicrotask(() => {
       this.rejoin = false;
-      if (this.closed || !this.leading) return;
-      this.closeSource();
+      if (this.closed || !this.role()) return;
       this.openSource();
     });
   }

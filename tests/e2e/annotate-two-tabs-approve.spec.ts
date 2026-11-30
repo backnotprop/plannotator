@@ -98,3 +98,64 @@ test('annotate gate open in two tabs: Approve in the second tab completes (#4218
     await removeInboxScratch(root);
   }
 });
+
+/**
+ * The second tab reads the first tab's streams over a BroadcastChannel (real
+ * Web Locks and channel here, not the unit test's fakes): an agent's note
+ * posted before it opened (the first frames, after its join), one posted while
+ * both are open, and one posted after the first tab closed (the stream moves
+ * to the second tab) all reach its panel.
+ */
+test('annotate gate open in two tabs: the second tab gets every external note, before, during and after the first tab (#4218)', async ({ browser }) => {
+  expect(existsSync(binary), 'build the scratch binary first').toBe(true);
+  const root = inboxScratch('plannotator-annotate-two-tabs-notes-e2e-');
+  writeFileSync(join(root, 'plan.md'), '# Harbor release plan\n\n1. Move the berth schedule to the new table.\n2. Keep the old export for one release.\n');
+  const ready = join(root, 'ready.jsonl');
+  let child: ChildProcess | null = null;
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    child = spawn(binary, ['annotate', 'plan.md', '--gate', '--json'], { cwd: root, stdio: 'ignore', env: childEnv(root, ready) });
+    await expect.poll(() => existsSync(ready) ? readFileSync(ready, 'utf8') : '', { timeout: 20_000 }).toContain('"url"');
+    const url = JSON.parse(readFileSync(ready, 'utf8').trim().split('\n')[0]!).url as string;
+    await context.addCookies(SEEN_COOKIES.map(([name, value]) => ({ name: name!, value: value!, url })));
+    const note = async (text: string) => {
+      const res = await fetch(`${url}/api/external-annotations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ source: 'harbor-bot', text }),
+      });
+      expect(res.status).toBe(201);
+    };
+
+    await note('Harbor note one, before tab two');
+    const first = await context.newPage();
+    const firstStreams = trackStreams(first);
+    await first.goto(url);
+    await expect(first.locator('[data-decision-primary]')).toBeVisible();
+    await expect.poll(() => new Set(firstStreams).size).toBe(STREAM_PATHS.length);
+
+    const second = await context.newPage();
+    const secondStreams = trackStreams(second);
+    await second.goto(url);
+    const panel = second.locator('[data-annotation-panel]');
+    await expect(panel).toContainText('Harbor note one, before tab two');
+
+    await note('Harbor note two, both tabs open');
+    await expect(panel).toContainText('Harbor note two, both tabs open');
+    await expect(first.locator('[data-annotation-panel]')).toContainText('Harbor note two, both tabs open');
+    expect(secondStreams).toEqual([]);
+
+    await first.close();
+    // The second tab takes the streams over.
+    await expect.poll(() => new Set(secondStreams).size).toBe(STREAM_PATHS.length);
+    await note('Harbor note three, after tab one closed');
+    await expect(panel).toContainText('Harbor note three, after tab one closed');
+  } finally {
+    await context.close();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      // inbox-guard: own child (only the annotate CLI this test spawned).
+      child.kill('SIGKILL');
+    }
+    await removeInboxScratch(root);
+  }
+});
