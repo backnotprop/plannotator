@@ -326,8 +326,10 @@ test.skipIf(!hasDom)('a rail hidden before the tip came, then shown again from �
 test.skipIf(!hasDom)('a keyboard press on the tip puts focus somewhere: Keep it back where it came from, Hide it on the thread’s ⋯', async () => {
   await render(railed(), settingsWith(true, true), true);
   await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip');
-  // Tab from a tick into the card, then Enter on Keep it (a keyboard click: no pointer press).
-  const tick = rail()!.querySelector<HTMLButtonElement>('button[tabindex="0"]')!;
+  // Tab from a tick into the card, then Enter on Keep it (a keyboard click: no pointer press). A tick that is not the
+  // rail's tab stop, so "back where it came from" cannot pass as "back to the rail".
+  const tick = rail()!.querySelector<HTMLButtonElement>('button[tabindex="-1"]')!;
+  expect(tick).not.toBeNull();
   act(() => tick.focus());
   const keep = document.querySelector<HTMLButtonElement>('[data-thread-ticks-tip-keep]')!;
   act(() => keep.focus());

@@ -49,7 +49,8 @@ test.skipIf(!hasDom)("keyboard focus on the foot's Reload as the line goes moves
   act(() => footReload(page)!.focus());
   draw({ phone: true, stacked: false, dead: false });
   expect(footReload(page) === null).toBe(true);
-  expectFocusOn(page.querySelector('.ib-pfoot textarea'), 'the reply box');
+  // The reply box's own field, found the way ReconnectingLine finds it.
+  expectFocusOn(page.querySelector('.ib-pfoot .ib-rbox textarea'), 'the reply box');
 });
 
 test.skipIf(!hasDom)('a stacked window (no list beside the thread) has it at the foot too; beside the list the pane has none', async () => {

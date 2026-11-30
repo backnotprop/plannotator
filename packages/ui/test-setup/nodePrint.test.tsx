@@ -29,6 +29,18 @@ test.skipIf(!hasDom)('a React-rendered node prints as one short line', async () 
   expect(Bun.inspect(button)).toBe('<button> "Item 7"');
   expect(Bun.inspect(host).split('\n')).toHaveLength(1);
   expect(Bun.inspect(document)).toBe('#document');
+
+  // The real claim: a failing toBe between two rendered nodes fails with a short message naming both.
+  let message = '';
+  try {
+    expect(host.querySelector('[aria-label="Item 3"]')).toBe(button);
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  expect(message).toContain('<button> "Item 7"');
+  expect(message).toContain('<button> "Item 3"');
+  expect(message.split('\n').length).toBeLessThan(10);
+  expect(message.length).toBeLessThan(500);
   act(() => root.unmount());
   host.remove();
 });
