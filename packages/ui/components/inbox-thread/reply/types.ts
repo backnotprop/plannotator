@@ -554,13 +554,18 @@ export interface ReplyEngines<Drafts extends ReplyDraftEngine = ReplyDraftEngine
 }
 
 /**
- * What the controller's host (`ReplyComposerHost`, moved to `reply/replyComposerHost.ts` in stage 1) gains: it extends
- * this. Absent `engines`: `NO_DRAFTS` and `NO_FILES`. Absent `words`: `REPLY_BOX_WORDS`; the controller hands them to
- * the box and reads `sendFailed` and `uploading` itself.
+ * What the controller's host (`ReplyComposerHost`, `reply/replyComposerHost.ts`) gains: it extends this. Absent
+ * `engines`: `NO_DRAFTS` and `NO_FILES`. Absent `words`: `REPLY_BOX_WORDS`; the controller hands them to the box and
+ * reads `sendFailed` and `uploading` itself. `parts` and `textSize` go to the box as they are; `parts` is typed over
+ * the drafts engine's scope, so a part that needs a richer scope is refused here, beside a plainer engine.
  */
 export interface ReplyComposerHostSeams<Drafts extends ReplyDraftEngine = ReplyDraftEngine, Files extends ReplyFilesEngine = ReplyFilesEngine> {
   engines?: ReplyEngines<Drafts, Files>;
   words?: Partial<ReplyBoxWords>;
+  /** What the box draws from the host (`ReplyBoxProps.parts`). Absent: none of them. */
+  parts?: ReplyBoxParts<ReplyDraftScope<Drafts>>;
+  /** The row re-measures when it changes (`ReplyBoxProps.textSize`). */
+  textSize?: string | number;
 }
 
 // ── The box ───────────────────────────────────────────────────────────────────────────────────────────────────────

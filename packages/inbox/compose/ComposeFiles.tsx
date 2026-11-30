@@ -101,10 +101,8 @@ export interface DraftPastedFile {
   pasted: InboxDraftPasted;
 }
 
-/** Which long pastes a draft holds (their upload ids, in order): a change of them alone is saved. */
-export function pastedSignature(files: readonly { upload_id: string }[]): string {
-  return files.map((file) => file.upload_id).join(',');
-}
+/** Which long pastes a draft holds: in ui with the reply box's controller (inbox-thread/reply/fileSignature.ts). */
+export { pastedSignature } from '@plannotator/ui/components/inbox-thread/reply';
 
 /** What a paste attached, as a screen reader hears it: "Attached notes.png", "Attached 2 files: a.png, b.png". */
 export function attachedAnnouncement(names: readonly string[]): string {

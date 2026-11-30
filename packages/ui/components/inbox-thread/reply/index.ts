@@ -92,4 +92,29 @@ export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient
 export { labelOf, shortLabel } from './recipients/sessionLabel';
 export { quietWord, recipientWords, type RecipientWords } from './recipients/words';
 
-// The controller and its engines.
+// The controller and its engines. Its hook (useReplyComposer.tsx) resolves by its own path.
+export { ANSWERED_IN_REPLY_LINE, InboxApiError, readJson } from './apiError';
+export { codeOf } from './codeOf';
+export { NO_DRAFTS, NO_FILES } from './engines';
+export { pastedSignature } from './fileSignature';
+export type {
+  ReplyComposerDraft,
+  ReplyComposerHost,
+  ReplyComposerOwned,
+  ReplyComposerRecipients,
+  ReplyComposerSlots,
+  ReplyComposerSlotsOf,
+  ReplyDraftConflict,
+  ReplySendResult,
+} from './replyComposerHost';
+export { hostSeams, NO_MENTION_REFS } from './replyComposerSeams';
+export type {
+  ReplyComposerWiredHost,
+  ReplyComposerWiring,
+  ReplyComposerWiringView,
+  ReplyDraftHookOf,
+  ReplyDraftOptionsOf,
+  ReplyDraftPageOf,
+  ReplyFilesHookOf,
+  ReplyFilesOptionsOf,
+} from './replyComposerWiring';
