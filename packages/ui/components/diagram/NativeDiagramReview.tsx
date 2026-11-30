@@ -12,6 +12,7 @@ import {
   type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference, type PinFrame,
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
+import { onCommentDraftsReset } from '../../utils/commentDraftStore';
 import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
 import './nativeDiagramReview.css';
 
@@ -230,6 +231,12 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   const [asking, setAsking] = useState(false);
   const [notice, setNotice] = useState('');
   const drafts = useRef(new Map<string, string>());
+  // `resetCommentDrafts()` (a host's change of person): the editors' unsent words go, and an open editor starts over.
+  const [draftEra, setDraftEra] = useState(0);
+  useEffect(() => onCommentDraftsReset(() => {
+    drafts.current.clear();
+    setDraftEra((n) => n + 1);
+  }), []);
   const focusSaved = useRef<{ id?: string; previous: Set<string>; anchor: NativeDiagramAnchor; text: string } | null>(null);
   useLayoutEffect(() => {
     const saved = focusSaved.current;
@@ -428,7 +435,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
-        {card.mode === 'write' ? <TextEditor key={card.commentId ?? 'new'} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
+        {card.mode === 'write' ? <TextEditor key={`${card.commentId ?? 'new'}:${draftEra}`} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
           onChange={value => drafts.current.set(commentKey, value)}
           label={`Comment on ${activePart.title}`} original={selectedComment?.text}
           onSubmit={text => selectedComment ? onEditComment!(selectedComment.id, text) : onCreateComment!(card.anchor, text)}
@@ -461,7 +468,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         </>}
       </FloatingCard>}
       {asking && onAskAI && <AskDrawer title={title} part={activePart ?? undefined} onClose={endAsk}>
-        <TextEditor ask={askDestination} initial={drafts.current.get(askKey) ?? ''} label="Question about the diagram" onCancel={endAsk}
+        <TextEditor key={draftEra} ask={askDestination} initial={drafts.current.get(askKey) ?? ''} label="Question about the diagram" onCancel={endAsk}
           onChange={value => drafts.current.set(askKey, value)} onDone={() => { drafts.current.delete(askKey); endAsk(); }}
           onSubmit={question => onAskAI({ question, title, assetId, description: diagram.description, part: activePart ?? undefined })} />
       </AskDrawer>}
