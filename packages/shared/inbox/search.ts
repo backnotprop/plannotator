@@ -56,6 +56,7 @@ import {
 } from "@plannotator/core/inbox-search";
 import { findQuestionBlocks, QUESTION_ANSWERS_HEADING, type QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_STILL_OPEN_LINE } from "@plannotator/core/inbox-questions";
+import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import {
   displayInboxSubject,
@@ -240,7 +241,8 @@ function replyWordsMarkdown(body: string, message?: { reask?: readonly string[] 
 
 /** replyWordsMarkdown for a body whose skills block is already gone (a windowed long reply). */
 function replyWordsOf(body: string): string {
-  const lines = body.split(/\r?\n/);
+  // Not the action items' report either (its first sentence and its section: each mark and its note).
+  const lines = withoutInboxActionsSection(body).split(/\r?\n/);
   // The answers section, or the still-open line the store writes before it (folding.ts replyWords cuts the same).
   const at = lines.findIndex((line) => ANSWERS_HEADING_LINE.test(line.trim()) || INBOX_STILL_OPEN_LINE.test(line.trim()));
   const kept = (at >= 0 ? lines.slice(0, at) : lines).join("\n");
@@ -1068,7 +1070,11 @@ export class InboxSearchIndex {
    * Answer a query. The index must be built (`ensureBuilt`); lines since the
    * last flush are re-indexed first.
    */
-  search(query: InboxSearchQuery): InboxSearchAnswer {
+  /**
+   * `reader` "agent" (the agents' search, here or from a linked computer): a person's reply that can still be taken
+   * back is left out (`store.takeBackable`), so "<Agent> never got it" stays true; once delivered or read it is found.
+   */
+  search(query: InboxSearchQuery, reader: "person" | "agent" = "person"): InboxSearchAnswer {
     const started = this.now();
     this.flush();
     const q = query.q.trim();
@@ -1108,6 +1114,7 @@ export class InboxSearchIndex {
       if (query.project && !this.store.sameProject(doc.projectId, query.project)) return null;
       // A combined project is found through the project it went into: only that one has a page.
       if (doc.type === "project" && this.store.canonicalProjectId(doc.ref) !== doc.ref) return null;
+      if (reader === "agent" && doc.type === "message" && doc.from === "me" && this.store.takeBackable(doc.ref)) return null;
       let group: InboxSearchGroupId;
       switch (doc.type) {
         case "thread":

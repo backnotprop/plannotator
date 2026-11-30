@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor, InboxQuestion } from "@plannotator/core/inbox-types";
 import type { DecisionExportV1 } from "@plannotator/core/inbox-decisions";
+import { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { localRouteFetch } from "../../apps/hook/server/inbox-route-fetch";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
@@ -60,7 +61,7 @@ function answered(options: { body?: string } = {}) {
   const { reply } = store.sendReply(asked.id, { idempotency_key: "k1", words: "Ship it Friday.", questions });
   const context = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
   const tools = () => (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
-  return { store, asked, key: q?.key ?? "", reply, tools };
+  return { store, asked, key: q?.key ?? "", reply, tools, context };
 }
 
 const now = (store: InboxStore, messageId: string, key: string): InboxQuestion => store.questionsOf(messageId).find((q) => q.key === key)!;
@@ -94,7 +95,7 @@ describe("a read that shows a sent answer ends its reply's take-back", () => {
     expect(store.takeBackable(reply.id)).toBe(true);
   });
 
-  test("a linked computer's read of the thread marks the reply read (no session); a plain reply it shows is left as before", async () => {
+  test("a linked computer's read of the thread marks the reply read (no session); a plain reply too when it shows it, not when it does not", async () => {
     const door = (store: InboxStore, search: string) => agentReadDoorAnswer({ store, stepsOn: () => false }, new URL(`http://door.local/api/inbox/device/agent-read${search}`));
     const held = answered();
     const answer = (await (await door(held.store, `?thread_id=${held.asked.thread_id}&before=${held.reply.id}`)).json()) as { result: { thread: { messages: { id: string }[] } } };
@@ -106,9 +107,58 @@ describe("a read that shows a sent answer ends its reply's take-back", () => {
     await door(full.store, `?thread_id=${full.asked.thread_id}&format=full`);
     expect(full.store.takeBackable(full.reply.id)).toBe(false);
 
+    // A plain reply the far read shows in full, windowed or whole, is the agent's, as after a local read.
     const plain = answered({ body: "The ledger export is ready." });
-    await door(plain.store, `?thread_id=${plain.asked.thread_id}`);
-    expect(plain.store.takeBackable(plain.reply.id)).toBe(true);
+    const shown = (await (await door(plain.store, `?thread_id=${plain.asked.thread_id}`)).json()) as { result: { thread: { messages: { id: string; body?: string }[] } } };
+    expect(shown.result.thread.messages.map((m) => m.id)).toContain(plain.reply.id);
+    expect(plain.store.takeBackable(plain.reply.id)).toBe(false);
+    expect(plain.store.message(plain.reply.id)?.read_by_agent?.session).toBeNull();
+    const whole = answered({ body: "The ledger export is ready." });
+    await door(whole.store, `?thread_id=${whole.asked.thread_id}&format=full`);
+    expect(whole.store.takeBackable(whole.reply.id)).toBe(false);
+    // Outside the window, it is not shown: still the person's to take back.
+    const before = answered({ body: "The ledger export is ready." });
+    await door(before.store, `?thread_id=${before.asked.thread_id}&before=${before.reply.id}`);
+    expect(before.store.takeBackable(before.reply.id)).toBe(true);
+  });
+});
+
+describe("an agent's search never finds a reply that can still be taken back", () => {
+  const searchOf = async (setup: ReturnType<typeof answered>, query: string) => {
+    const index = new InboxSearchIndex(setup.store);
+    try {
+      await index.ensureBuilt();
+      setup.context.searchIndex = index;
+      const found = await setup.tools().search!.handler({ query, all_projects: true }, {});
+      const agent = (found.structuredContent!.results as { message_id: string; snippet: string }[]).map((r) => ({ id: r.message_id, snippet: r.snippet }));
+      const person = (index.search({ q: query, group: "messages" }).groups?.messages ?? []).map((r) => r.id);
+      return { agent, person };
+    } finally {
+      index.dispose();
+    }
+  };
+
+  test("held: the person's search finds it, an agent's does not; once delivered, an agent's search finds it", async () => {
+    const held = answered({ body: "The ledger export is ready." });
+    const before = await searchOf(held, "Friday");
+    expect(before.person).toEqual([held.reply.id]);
+    expect(before.agent).toEqual([]);
+    held.store.recordDelivery(held.reply.id, { host: "claude-code", session: "ses_a" });
+    expect((await searchOf(held, "Friday")).agent.map((r) => r.id)).toEqual([held.reply.id]);
+  });
+
+  test("an action items' report is never in a reply's words: no mark or note is found or shown, by anyone", async () => {
+    const asked = answered({ body: `${QUESTION}\n\n:::action\nApprove the deploy on Vercel\n:::` });
+    const item = asked.store.questionsOf(asked.asked.id).find((q) => q.kind === "action")!;
+    asked.store.markAction(asked.asked.id, item.key, { outcome: "done", note: "Promoted the zephyr build." });
+    const [report] = asked.store.settleActions(0);
+    asked.store.recordDelivery(report!.id, { host: "claude-code", session: "ses_a" });
+    expect(report!.body).toContain("zephyr");
+    const found = await searchOf(asked, "zephyr");
+    expect(found).toEqual({ agent: [], person: [] });
+    // The person's own words in the reply before it are found as ever (delivered, so an agent's search too).
+    asked.store.recordDelivery(asked.reply.id, { host: "claude-code", session: "ses_a" });
+    expect((await searchOf(asked, "Friday")).agent.map((r) => r.id)).toEqual([asked.reply.id]);
   });
 });
 

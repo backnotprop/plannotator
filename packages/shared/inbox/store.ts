@@ -8002,7 +8002,10 @@ export class InboxStore {
   /** Whether `takeBack(messageId)` would take it back now. */
   takeBackable(messageId: string): boolean {
     const message = this.messages.get(messageId);
-    return !!message && !message.taken_back_at && this.takeBackBlock(message) === null;
+    if (!message || message.taken_back_at || message.author.kind !== "person") return false;
+    // An agent has most replies: that answer first, before the refusal's reads (agent search asks per hit).
+    if (this.heldBy(message) ?? this.handover.holder(message)) return false;
+    return this.takeBackBlock(message) === null;
   }
 
   /**

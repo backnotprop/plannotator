@@ -618,7 +618,7 @@ describe("this computer's own rows, with no far rows merged", () => {
     const projects = [studio.store.projectByRoot(studio.folder("ledger"))!, studio.store.projectByRoot(studio.folder("ledger-old"))!];
     studio.context.findProjects = (async () => ({ projects, unresolved: false })) as never;
     // Main's search: project by project, in the scope's order, then cut.
-    const expected = projects.flatMap((p) => (studio.index.search({ q: "rollout", project: p.id, group: "messages", offset: 0, limit: 10 }).groups?.messages ?? []).map((r) => (r as { thread_id: string }).thread_id));
+    const expected = projects.flatMap((p) => (studio.index.search({ q: "rollout", project: p.id, group: "messages", offset: 0, limit: 10 }, "agent").groups?.messages ?? []).map((r) => (r as { thread_id: string }).thread_id));
     expect(expected[0]).toBe(older);
     expect(expected.slice(1).every((id) => id === stronger)).toBe(true);
     // The ranks alone would put the stronger match first: this test tells the two orders apart.

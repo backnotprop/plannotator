@@ -117,7 +117,7 @@ export function registerInboxSearchTool(server: McpServer, context: InboxMcpCont
           }
           // The caller's project (and the one an older Inbox kept for its worktree, threadReadScope), or every project.
           for (const project of projectIds ?? [null]) {
-            const answer = index.search({ q, project, group: "messages", offset: 0, limit, scores: true });
+            const answer = index.search({ q, project, group: "messages", offset: 0, limit, scores: true }, "agent");
             total += answer.totals?.messages ?? 0;
             const scores = answer.scores?.messages ?? [];
             (answer.groups?.messages ?? []).forEach((row, i) => {

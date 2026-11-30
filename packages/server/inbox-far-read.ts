@@ -139,8 +139,8 @@ const refusal = (error: unknown): Response => {
 
 /**
  * `GET agent-read` on B: read_thread's read of one of its threads, as data. Nothing is settled, and only one thing is
- * marked: a reply whose sent answers it shows is read by an agent (no session), as a local read marks it, so Take back
- * no longer says the agent never got it (inbox-mcp-read-answers.ts).
+ * marked: each of the person's replies it shows, and each whose sent answers it shows, is read by an agent (no
+ * session), as a local read marks them, so Take back no longer says the agent never got it (inbox-mcp-read-answers.ts).
  * `reader`: the name a message forwarded by the reading computer records here, from its door token
  * (`inboxMachineRecordName`); with the query's `shown_as`, each message's "sent from" line is worded from the reader's
  * side (inbox-sent-from-reader.ts).
@@ -156,13 +156,13 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
       if (!records) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       // Each record's view and place as their lines, as a local full read gives them, the place from the reader's side.
       const full = { ...records, messages: records.messages.map((m) => inboxFullReadLines(inboxMessageForReader(m, farReader))) };
-      store.recordAgentRead(repliesOfShownAnswers(store, records), null);
+      store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], null);
       // With the store's cursor as it was read: a Combine's archive there is skipped after an Unarchive since (inbox-combine-guard.ts).
       return Response.json({ thread_id: threadId, full, cursor: store.cursor() } satisfies FarReadAnswer, { headers: { "Cache-Control": "no-store" } });
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
-    const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader }, "");
-    store.recordAgentRead(repliesOfWindowAnswers(store, result), null);
+    const { result, order, shown } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader }, "");
+    store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], null);
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(host, threadId, null);
     const answer: FarReadAnswer = {
