@@ -290,6 +290,11 @@ describe("words", () => {
     expect([gridRounded(32 * GRID_MIN), gridRounded(95 * GRID_MIN), gridRounded(130 * GRID_MIN), gridRounded(30 * GRID_HOUR), gridRounded(3 * GRID_DAY)]).toEqual(["32 min", "1.5 h", "2 h", "1 d", "3 d"]);
     expect([gridExact(40 * GRID_MIN), gridExact(130 * GRID_MIN), gridExact(4 * GRID_HOUR + 5 * GRID_MIN)]).toEqual(["40 min", "2 h 10 min", "4 h"]);
     expect([gridSpoken("1.5 h"), gridSpoken("1 h"), gridSpoken("32 min"), gridSpoken("3 d")]).toEqual(["1.5 hours", "1 hour", "32 minutes", "3 days"]);
+    // The whole number decides: "11 h" and "21 d" are plural, only exactly 1 is singular, minutes too.
+    const spoken = ["11 h", "21 d", "1 min", "1 d", "31 min", "0 min", "23.5 h", "2 h 1 min", "1 h 10 min"].map(gridSpoken);
+    expect(spoken).toEqual(["11 hours", "21 days", "1 minute", "1 day", "31 minutes", "0 minutes", "23.5 hours", "2 hours 1 minute", "1 hour 10 minutes"]);
+    // What a line actually says, spoken: every length gridRounded can make.
+    expect([gridRounded(11 * GRID_HOUR), gridRounded(21 * GRID_DAY), gridRounded(GRID_MIN)].map(gridSpoken)).toEqual(["11 hours", "21 days", "1 minute"]);
   });
 
   test("each line says how long it has been where it is: waiting, working, quiet, or since it ended", () => {
