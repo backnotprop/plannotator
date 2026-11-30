@@ -76,16 +76,20 @@ const outside = (path: string) => !path || path === ".." || path.startsWith(`..$
 
 /**
  * A file named relative to `folder`, once it is certain to be a file inside it (a link out of the folder isn't), with
- * the realpath it is read at. A hidden folder inside the project (`.github/`) is read, as before.
+ * the realpath it is read at. A hidden folder inside the project (`.github/`) is read, as before, unless `hidden` is
+ * false (a cloud agent's walkthrough, inbox-no-local-reads.ts): then a hidden name, as named or where it leads, is
+ * no file, decided before anything is looked at for the name as given.
  */
-function fileInFolder(folder: string, file: string): { full: string; real: string; path: string } | null {
+function fileInFolder(folder: string, file: string, hidden = true): { full: string; real: string; path: string } | null {
   const full = resolve(folder, file);
   const path = relative(folder, full);
-  if (outside(path)) return null;
+  const named = (rel: string) => rel.split(sep).some((part) => part.startsWith("."));
+  if (outside(path) || (!hidden && named(path))) return null;
   let real: string;
   try {
     real = realpathSync(full);
-    if (!statSync(real).isFile() || outside(relative(realpathSync(folder), real))) return null;
+    const inside = relative(realpathSync(folder), real);
+    if (!statSync(real).isFile() || outside(inside) || (!hidden && named(inside))) return null;
   } catch {
     return null;
   }
@@ -210,7 +214,7 @@ const tooLarge = (path: string, max: number) =>
  * agent's own first (it may be a worktree or a subfolder), the project's last. `scan`: the most of one file read
  * (INBOX_WALKTHROUGH_SCAN_MAX_BYTES; a test sets less).
  */
-export function readInboxWalkthrough(guide: unknown, folders: readonly string[], scan = INBOX_WALKTHROUGH_SCAN_MAX_BYTES): InboxWalkthroughRead {
+export function readInboxWalkthrough(guide: unknown, folders: readonly string[], scan = INBOX_WALKTHROUGH_SCAN_MAX_BYTES, hidden = true): InboxWalkthroughRead {
   let raw = guide;
   if (typeof raw === "string") {
     try {
@@ -229,7 +233,7 @@ export function readInboxWalkthrough(guide: unknown, folders: readonly string[],
     const diffs = (section as { diffs: unknown[] }).diffs.map((ref: unknown) => {
       if (!ref || typeof ref !== "object" || typeof (ref as { file?: unknown }).file !== "string") return ref;
       const { lines, ...kept } = ref as { file: string; lines?: unknown };
-      const found = folders.map((folder) => fileInFolder(folder, kept.file)).find(Boolean);
+      const found = folders.map((folder) => fileInFolder(folder, kept.file, hidden)).find(Boolean);
       if (!found) {
         problems.push(`${kept.file} isn't a file in the project.`);
         return kept;

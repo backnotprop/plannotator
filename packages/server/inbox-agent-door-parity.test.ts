@@ -3,8 +3,8 @@
  * 2026-11-21: "Whatever I can do locally, I should be able to do from a cloud instance"), through the agent door
  * (inbox-agent-door.ts) on a store, with no Inbox running and no server: the door's own handler, a stub device and
  * pairing. Its files are the bytes it sent (inbox-no-local-reads.ts; inbox-agent-door-content.test.ts guards what it
- * cannot reach). The failures these guard: a cloud agent's project_path, localhost prototype or walkthrough refused, or
- * handled by a rule a local agent does not get; a path it attaches read from the person's disk; a picture it sent
+ * cannot reach). The failures these guard: a cloud agent's project_path naming a project, a web prototype or a
+ * walkthrough in its project refused; a path it attaches read from the person's disk; a picture it sent
  * as bytes shown from a file of the same name on the person's disk; a place on the person's computer left out of what
  * it reads; a card call aimed at the agent's own place instead of the card's project; a repository's git address not
  * finding its project (or making a new one); a command's window route not reached, or reached beyond its routes.
@@ -136,7 +136,7 @@ describe("a folder and a file on the person's computer, named as a local agent n
     expect(w.store.message(guide.structuredContent!.message_id as string)!.inline_images ?? []).toEqual([]);
   });
 
-  test("a running app on the person's computer as a question's prototype is checked there, as for a local agent", async () => {
+  test("a running app on the person's computer as a question's prototype is not checked; a web page is, as for a local agent", async () => {
     const checked: string[] = [];
     const w = world({
       checkPrototypeApps: async (apps) => {
@@ -144,9 +144,10 @@ describe("a folder and a file on the person's computer, named as a local agent n
         return [];
       },
     });
-    const body = [":::question", "Which checkout?", "- [ ] A · Classic", "    Prototype: http://localhost:4000/checkout", "- [ ] B · Total first", ":::"].join("\n");
-    expect(w.error(await w.call("send_message", { project: "ledger", body }))).toBeNull();
-    expect(checked).toEqual(["http://localhost:4000/checkout"]);
+    const question = (target: string) => [":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${target}`, "- [ ] B · Total first", ":::"].join("\n");
+    expect(w.error(await w.call("send_message", { project: "ledger", body: question("http://localhost:4000/checkout") }))).toEndWith("this Inbox shows no running app.");
+    expect(w.error(await w.call("send_message", { project: "ledger", body: question("https://example.com/checkout") }))).toBeNull();
+    expect(checked).toEqual(["https://example.com/checkout"]);
   });
 });
 

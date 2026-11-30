@@ -194,6 +194,98 @@ describe("a cloud agent's change to a routine the person turned on", () => {
   });
 });
 
+/** A stand-in app on 127.0.0.1 that records every request, and a probe that asks it, as the live engine's does. */
+function standIn() {
+  const seen: string[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (seen.push(new URL(req.url).pathname), new Response("<html></html>", { headers: { "Content-Type": "text/html" } })) });
+  const checkPrototypeApps = async (apps: readonly { target: string }[]) => {
+    for (const app of apps) await fetch(app.target);
+    return [];
+  };
+  return { seen, url: `http://127.0.0.1:${server.port}/checkout`, checkPrototypeApps, stop: () => server.stop(true) };
+}
+
+describe("a cloud agent names projects the Inbox has, and checks no address on this computer", () => {
+  test("a link to a file is not checked: the answer is the same for a file that is there and one that is not", async () => {
+    const w = contentWorld();
+    const answers = [];
+    for (const path of [w.decoy.txt, w.decoy.missing]) answers.push(Object.keys((await w.call("send_message", { project: "ledger", body: `See [it](${path}).` })).structuredContent!).sort());
+    expect(answers[0]).toEqual(answers[1]!);
+    expect(answers[0]).not.toContain("links_not_found");
+    expect((await w.localCall("send_message", { project_path: w.ledger.root, body: `See [it](${w.decoy.missing}).` })).structuredContent!.links_not_found).toBeDefined();
+  });
+
+  test("a question's running app on localhost is refused without a request; a local agent's is probed", async () => {
+    const app = standIn();
+    try {
+      const w = contentWorld({ checkPrototypeApps: app.checkPrototypeApps as never });
+      const body = [":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${app.url}`, "- [ ] B · Total first", ":::"].join("\n");
+      expect(w.error(await w.call("send_message", { project: "ledger", body }))).toEndWith(`The prototype ${app.url} cannot be shown: this Inbox shows no running app.`);
+      expect(app.seen).toEqual([]);
+      expect((await w.localCall("send_message", { project_path: w.ledger.root, body })).isError ?? false).toBe(false);
+      expect(app.seen).toEqual(["/checkout"]);
+    } finally {
+      app.stop();
+    }
+  });
+
+  test("a folder no project has is refused alike, there or not, with no lookup and no project made; its own place still works", async () => {
+    const looked: string[] = [];
+    const w = contentWorld({
+      projectRootOf: async (path) => (looked.push(path), { root: path, folder: path, worktree: null, settled: true }) as never,
+      findProjects: async (path) => (looked.push(path), { projects: [], unresolved: false }),
+    });
+    const projects = w.store.listProjects().length;
+    const answers = new Set<string | null>();
+    const outside = join(w.root, "outside");
+    for (const path of [outside, join(w.root, "nowhere")]) {
+      answers.add(w.error(await w.call("send_message", { project_path: path, body: "Hi." })));
+      answers.add(w.error(await w.call("read_thread", { project_path: path })));
+      answers.add(w.error(await w.call("search", { project_path: path, query: "pay" })));
+      answers.add(w.error(await w.call("submit_guide", { project_path: path, guide: { title: "T", intent: "I.", sections: [] }, patch: "x" })));
+    }
+    expect([...answers].map((answer) => answer?.split(":")[0])).toEqual(["project_not_found", "project_not_found"]);
+    expect([w.store.listProjects().length, w.resolved, looked]).toEqual([projects, [], []]);
+    // Its own place, made a project on its first thread, as pairing set it up; and a project by name.
+    expect(w.error(await w.call("send_message", { body: "My own note." }))).toBeNull();
+    expect(w.error(await w.call("send_message", { project_path: w.ledger.root, body: "Pay." }))).toBeNull();
+    expect(w.store.listProjects().map((project) => project.name).sort()).toEqual(["Fixer", "ledger"]);
+    // An agent on this computer still names any folder.
+    expect((await w.localCall("send_message", { project_path: outside, body: "Hi." })).isError ?? false).toBe(false);
+    expect(w.resolved).toEqual([outside]);
+  });
+
+  test("a routine's folder is a project's root, or refused before anything is looked at", async () => {
+    const created: unknown[] = [];
+    const scheduled = { list: () => [], create: async (input: unknown) => void created.push(input) };
+    const w = contentWorld({ scheduledOn: () => true, scheduled: () => scheduled as never });
+    for (const path of [join(w.root, "outside"), join(w.root, "nowhere")]) {
+      expect(w.error(await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", folder: { path } }))).toStartWith("project_not_found:");
+    }
+    expect(created).toEqual([]);
+  });
+
+  test("a walkthrough reads only inside its project, never a hidden folder; a local agent's reads one", async () => {
+    const w = contentWorld({ codeReviewOn: () => true });
+    mkdirSync(join(w.ledger.root, ".hidden"));
+    writeFileSync(join(w.ledger.root, ".hidden", "notes.ts"), "export const hidden = 1;\n");
+    const guide = (file: string) => ({ title: "Pay", intent: "How pay works.", sections: [{ title: "Pay", overview: "The constant.", diffs: [{ file, summary: "It." }] }] });
+    const answers = [];
+    for (const file of [".hidden/notes.ts", ".hidden/gone.ts", "../outside/decoy.txt"]) answers.push(w.error(await w.call("submit_guide", { project: "ledger", guide: guide(file), walkthrough: true }))!.replace(file, "<file>"));
+    expect(new Set(answers)).toEqual(new Set(["invalid_guide: <file> isn't a file in the project."]));
+    expect(w.error(await w.call("submit_guide", { project: "ledger", guide: guide("src/pay.ts"), walkthrough: true }))).toBeNull();
+    expect((await w.localCall("submit_guide", { project_path: w.ledger.root, guide: guide(".hidden/notes.ts"), walkthrough: true })).isError ?? false).toBe(false);
+  });
+
+  test("a capability is not turned on or off through the door's route; the list still reads", async () => {
+    const seen: string[] = [];
+    const w = contentWorld({}, async (req) => (seen.push(`${req.method} ${new URL(req.url).pathname}`), Response.json({ ok: true })));
+    for (const on of [true, false]) expect(w.error(await w.call("route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on } }))).toStartWith("validation_error: method, path:");
+    expect(w.error(await w.call("route", { method: "GET", path: "/api/inbox/capability" }))).toBeNull();
+    expect(seen).toEqual(["GET /api/inbox/capability"]);
+  });
+});
+
 describe("an agent on this computer, given the same calls", () => {
   test("still attaches a path and shows a picture its body names by a path", async () => {
     const w = contentWorld();

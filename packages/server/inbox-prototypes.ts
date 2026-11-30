@@ -100,8 +100,11 @@ export async function checkSendPrototypes(
   }
   const apps = targets.filter((t) => t.kind === "app");
   if (apps.length === 0) return { liveSites: [] };
-  if (!options.checkApps) {
-    throw new InboxError("validation_error", `body: ${prototypePlace(apps[0]!)}: The prototype ${apps[0]!.target} cannot be shown: this Inbox shows no running app.`, { field: "body" });
-  }
+  if (!options.checkApps) throw noRunningAppRefusal(apps[0]!);
   return { liveSites: await options.checkApps(apps, options.probing) };
+}
+
+/** A running app this Inbox does not check or show (none here, or a cloud agent's: inbox-no-local-reads.ts). */
+export function noRunningAppRefusal(app: PrototypeAppTarget): InboxError {
+  return new InboxError("validation_error", `body: ${prototypePlace(app)}: The prototype ${app.target} cannot be shown: this Inbox shows no running app.`, { field: "body" });
 }

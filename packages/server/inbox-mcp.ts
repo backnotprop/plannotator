@@ -1036,9 +1036,9 @@ export async function sendAgentMessage(
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
   const notPlayed = context.noLocalReads ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
-  // Links to a file that opens nothing in the window (a session on another computer names its own disk: not checked).
+  // Links to a file that opens nothing in the window (a session on another computer names its own disk, a cloud agent none here: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
-  const notFound = farAuthor ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
+  const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
   const questionMedia = questionMediaNotShown(input.body);
   const bigPages = pagesNotShown(message.attachments);
   // Pictures sent only as attachments (tiles at the bottom, away from the words about them):

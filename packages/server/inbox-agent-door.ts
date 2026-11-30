@@ -18,6 +18,8 @@ import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import { firstPathIn, notSentFileRefusal } from "./inbox-no-local-reads";
+import { noRunningAppRefusal } from "./inbox-prototypes";
+import { isWebPrototype } from "./inbox-web-prototypes";
 
 export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
@@ -110,14 +112,23 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       ...local,
       noLocalReads: true,
       inlineImageFiles: uploads,
-      resolveProject: async (path) => store.projectByRoot(path) ?? (path === homeRoot ? agents.home(agent) : local.resolveProject(path)),
-      projectRootOf: local.projectRootOf ? (path) => (path === homeRoot || path === EVERY_PROJECT ? Promise.reject(new Error("no root")) : local.projectRootOf!(path)) : undefined,
+      // Projects the Inbox has, and its own place: no folder is looked up, and none is made a project.
+      resolveProject: async (path) => store.projectByRoot(path) ?? (path === homeRoot ? agents.home(agent) : Promise.reject(projectNotFound(path))),
+      projectRootOf: local.projectRootOf ? (path) => (store.projectByRoot(path) && path !== homeRoot ? local.projectRootOf!(path) : Promise.reject(new Error("no root"))) : undefined,
       findProjects: async (path) => {
         if (path === EVERY_PROJECT) return { projects: [], unresolved: false, every: true };
         const known = store.projectByRoot(path);
-        if (known || path === homeRoot || !local.findProjects) return { projects: known ? [known] : [], unresolved: false };
-        return local.findProjects(path);
+        return { projects: known ? [known] : [], unresolved: false };
       },
+      // A running app on the person's computer is not checked for it, with the words a send gets where none is shown;
+      // a web page is checked as for any agent.
+      checkPrototypeApps: local.checkPrototypeApps
+        ? async (apps, probing) => {
+            const app = apps.find((candidate) => !isWebPrototype(candidate.target));
+            if (app) throw noRunningAppRefusal(app);
+            return local.checkPrototypeApps!(apps, probing);
+          }
+        : undefined,
       // Only the files it sent as bytes in this send, each once, in its order: a path is never opened here.
       recordAttachments: async (items) => {
         const path = items.findIndex((item) => typeof item !== "string" || !sent.has(item));
@@ -160,10 +171,16 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const byRemote = context.mcp.branches?.projectOfRemote?.(value.trim()) ?? null;
     if (byRemote) return byRemote;
     if (sameName(agents.homeName(agent), value)) return agents.home(agent);
-    throw new DoorRefusal("project_not_found", `No project is named ${JSON.stringify(value.trim())}. Projects: ${projectNames().join(", ") || "none yet"}.`);
+    throw projectNotFound(value);
   };
 
   const projectNames = () => store.listProjects().map((project) => project.name);
+  const projectNotFound = (value: string) => new InboxError("project_not_found",`No project is named ${JSON.stringify(value.trim())}. Projects: ${projectNames().join(", ") || "none yet"}.`);
+  /** A folder it names (`project_path`, a routine's `folder.path`): a project's root here, or its own place; else refused, with nothing looked up. */
+  const knownFolder = (agent: InboxCloudAgent, value: unknown) => {
+    if (typeof value === "string" && value !== EVERY_PROJECT && (store.projectByRoot(value) || value === agents.homeRoot(agent))) return;
+    throw projectNotFound(typeof value === "string" ? value : "");
+  };
   /**
    * The send's attachments, each a file sent as bytes (`{ name, data }`, or `{ upload }` for one sent in pieces), kept
    * as an upload; a path is refused before anything is kept (inbox-no-local-reads.ts). `items`: the uploads' ids for
@@ -250,7 +267,10 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (has("agent_name")) call.agent_name = agent.name;
     if (has("agent_host")) call.agent_host = inboxCloudHostOf(agent.preset);
     if (projectName !== undefined && call.project_path !== undefined) throw new DoorRefusal("validation_error", "project, project_path: pass one of them.");
-    // A folder it names is the local agent's project_path, as it is; with none, the project it names or its default.
+    if (call.project_path !== undefined) knownFolder(agent, call.project_path);
+    const folder = tool === "routine" && call.folder && typeof call.folder === "object" ? (call.folder as { path?: unknown }).path : undefined;
+    if (folder !== undefined) knownFolder(agent, folder);
+    // A folder it names is a project's root, as it is; with none, the project it names or its default.
     if (has("project_path") && call.project_path === undefined) {
       const named = projectName === undefined ? null : projectNamed(agent, projectName);
       if (tool === "search") {
@@ -289,7 +309,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (far) return far;
     const fetched = await inboxAgentFetchAction(store, agent.session, tool, args);
     if (fetched) return fetched;
-    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name, project: () => agents.home(agent).id }, tool, args);
+    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name }, tool, args);
     if (routed) return routed;
 
     const tools = await servedTools(contextFor(agent, []));

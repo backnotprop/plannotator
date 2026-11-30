@@ -706,7 +706,9 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
         const walkthrough = codeReviewOn && ((input as { walkthrough?: boolean }).walkthrough === true || (!!replyThread && !!context.walkthroughThread?.(replyThread)));
         let submitted: { snapshot?: unknown; guide?: unknown; patch?: string } = input;
         if (walkthrough && input.snapshot === undefined && input.guide !== undefined) {
-          const read = readInboxWalkthrough(input.guide, [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder)));
+          // A cloud agent's: inside the project only (its project_path names one), never a hidden folder.
+          const folders = context.noLocalReads ? [project.root] : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
+          const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
           if (!read.ok) throw new InboxError("invalid_guide", read.error);
           submitted = { guide: read.guide, patch: read.patch };
         }
