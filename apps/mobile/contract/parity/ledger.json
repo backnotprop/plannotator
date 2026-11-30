@@ -24667,6 +24667,20 @@
       }
     },
     {
+      "id": "undecided-window-api-inbox-reviews-local-comments",
+      "title": "window:/api/inbox/reviews/local/comments",
+      "surface": [
+        "window:/api/inbox/reviews/local/comments"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-setting-thread-ticks",
       "title": "setting:thread_ticks",
       "surface": [
