@@ -10,6 +10,7 @@ import { harbor } from '../../test-setup/harborDiagram';
 import { FRAME_FIT, frameHeight } from './nativeDiagramFrame';
 import { fitWidthInHost } from './useDiagramViewport';
 import { getRefCardTransport, setRefCardTransport } from '../../utils/refCard';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8, end: 12 } as const;
 const link = { kind: 'link', title: 'Protocol', url: 'https://example.org/protocol' } as const;
@@ -297,7 +298,7 @@ describe.if(hasDom)('native diagram review', () => {
     expect(host.querySelector('textarea')).toBeNull();
     let edited = '';
     await show({ ...props, comments: [{ id: 'annotation', ...saved[0] }], onEditComment: (id, text) => { edited = id + text; } });
-    expect(document.activeElement).toBe(button('Comment 1 on Client'));
+    expectFocusOn(button('Comment 1 on Client'));
     await click('Comment 1 on Client');
     expect(host.querySelector('[role=dialog]')?.textContent).toContain('Rename this part');
     await click('Edit'); await type('New label'); await click('Save');
