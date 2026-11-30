@@ -32,6 +32,10 @@
 .ndr-bubble svg { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .3)); }
 .ndr-bubble path { fill: var(--annotation-comment, var(--primary)); stroke: white; stroke-width: 1.65; }
 .ndr-bubble span { position: relative; transform: translate(-.5px, -1.5px); color: white; font: 700 10px/1 system-ui, sans-serif; }
+/* A drawing that continues past the frame's top or bottom fades out there, under the pins and the controls. */
+.ndr-more { position: absolute; left: 0; right: 0; z-index: 1; height: 48px; pointer-events: none; }
+.ndr-more[data-native-more=below] { bottom: 0; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--background) 90%, transparent)); }
+.ndr-more[data-native-more=above] { top: 0; background: linear-gradient(to top, transparent, color-mix(in srgb, var(--background) 90%, transparent)); }
 .ndr [data-diagram-zoom-strip], .ndr .ndr-ask-button {
   position: absolute;
   bottom: max(16px, env(safe-area-inset-bottom));

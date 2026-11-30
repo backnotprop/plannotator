@@ -8,7 +8,7 @@ import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { AskDrawer, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type SubmitResult } from './NativeDiagramCard';
 import {
-  anchorOnPart, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
+  anchorOnPart, othersWords, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
   type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference, type PinFrame,
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
@@ -367,6 +367,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const selectedPin = pins.find(p => p.comment.id === card?.commentId);
     const anchorRect = selectedPin ? { left: selectedPin.x - 13, top: selectedPin.y - 13, width: 26, height: 26 } :
       activePart ? screenRect(activePart, viewport) : null;
+    // In a frame that hugs the drawing, a drawing taller than the frame fades out at an edge it continues past.
+    const drawingTop = viewport.y, drawingBottom = viewport.y + diagram.height * viewport.scale;
+    const moreAbove = !!frame && !!frameSize && drawingTop < -1;
+    const moreBelow = !!frame && !!frameSize && drawingBottom > frameSize.height + 1;
     const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
     const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
     return <>
@@ -407,11 +411,15 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         aria-expanded={card?.commentId === comment.id} onClick={() => showComment(comment)}>
         <svg viewBox="0 0 26 25" aria-hidden="true"><path d={BUBBLE} /></svg><span>{comment.number ?? index + 1}</span>
       </button>)}
+      {moreAbove && <div className="ndr-more" data-native-more="above" aria-hidden="true" />}
+      {moreBelow && <div className="ndr-more" data-native-more="below" aria-hidden="true" />}
       {onOpenLatest && <Button type="button" data-native-latest="" data-diagram-control="" className="absolute z-10 top-3 left-3 rounded-full" size="xs" variant="secondary" onClick={onOpenLatest}>Open latest</Button>}
       {onAskAI && !asking && <Button data-native-ask="" className="ndr-ask-button" variant="outline" onClick={ask}><MessageCircleQuestion />Ask AI</Button>}
       {card && activePart && anchorRect && !asking && <FloatingCard key={partKey(activePart) + (card.commentId ?? '')}
         pinBounds={selectedPin ? pins.map(p => ({ left: p.x - 16, top: p.y - 16, width: 32, height: 32 })) : undefined}
-        part={selectedPin ? partFace(activePart, viewport) : undefined} anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
+        part={selectedPin ? partFace(activePart, viewport) : undefined} others={selectedPin ? othersWords(activePart, parts, viewport) : undefined}
+        onPan={handle.panBy && (dy => handle.panBy!(0, dy))}
+        anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <TextEditor key={card.commentId ?? 'new'} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
           onChange={value => drafts.current.set(commentKey, value)}

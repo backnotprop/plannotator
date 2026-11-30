@@ -135,62 +135,154 @@ function pinCovers(x: number, y: number, box: ScreenRect | null): boolean {
     y + PIN_SIZE / 2 > box.top && y - PIN_SIZE / 2 < box.top + box.height;
 }
 
+type Point = { x: number; y: number };
+/** One way a part's pins stack: `perLine` pins `step` apart from `origin`, then the next line `wrap` further on. */
+interface PinStack { origin: Point; step: Point; wrap: Point; perLine: number }
 /**
- * Where a pin goes in a frame of a known size, for a part that shows in it: the first spot that is wholly inside the
- * frame, clear of the other pins and off the part's words. It tries the part's corner, then along the row above the
- * part (toward the side with room first), then down the part's right side and its left side. With no such spot it
- * keeps clear of the other pins only.
+ * Pin `i` of `count` in a stack. A line that runs leftward is numbered left to right, so it ends at `origin`. With no
+ * count, the spots come nearest `origin` first.
  */
-function framedSpot(part: DiagramPart, view: Viewport, frame: PinFrame, clear: (x: number, y: number) => boolean) {
+const stackSpot = (s: PinStack, i: number, count?: number): Point => {
+  const line = Math.floor(i / s.perLine);
+  const inLine = count === undefined ? 0 : Math.min(s.perLine, count - line * s.perLine);
+  const k = count !== undefined && s.step.x < 0 ? inLine - 1 - (i % s.perLine) : i % s.perLine;
+  return { x: s.origin.x + k * s.step.x + line * s.wrap.x, y: s.origin.y + k * s.step.y + line * s.wrap.y };
+};
+
+/**
+ * The ways one part's pins can stack, preferred first. Every spot is off the part's words, and none depends on where
+ * the part is on screen, so a stack moves with its part. A panel or tile: a row along its top edge from the corner
+ * leftward, as many as its width holds, then more rows above; else down its right side, down its left side, or a row
+ * under it. A connection: a row rightward from its label (or line), else leftward from the label.
+ */
+function pinStacks(part: DiagramPart, view: Viewport): PinStack[] {
+  const corner = pinPoint(part, view);
   const face = partFace(part, view);
-  // Half a pin, and 2 px more so its shadow is not cut at the frame's edge.
-  const half = PIN_SIZE / 2 + 2;
-  const inside = (x: number, y: number) => ({
-    x: Math.min(Math.max(x, half), Math.max(half, frame.width - half)),
-    y: Math.min(Math.max(y, half), Math.max(half, frame.height - half)),
-  });
-  const point = pinPoint(part, view);
-  // Steps are counted from the corner as it fits in the frame, so the pins at a frame's edge sit one step apart.
-  const corner = inside(point.x, point.y);
-  const words = partWords(part, view);
-  const candidates: { x: number; y: number }[] = [corner];
-  const rightFirst = corner.x + PIN_STEP + half <= frame.width;
-  const across = Math.ceil(frame.width / PIN_STEP) + 1;
-  for (let k = 1; k <= across; k++) {
-    for (const side of rightFirst ? [1, -1] : [-1, 1]) candidates.push({ x: corner.x + side * k * PIN_STEP, y: corner.y });
+  if (part.kind === 'link') {
+    const before = part.labelBox ? { x: face.left - PIN_SIZE / 2 - 2, y: corner.y } : corner;
+    return [
+      { origin: corner, step: { x: PIN_STEP, y: 0 }, wrap: { x: 0, y: PIN_STEP }, perLine: 3 },
+      { origin: before, step: { x: -PIN_STEP, y: 0 }, wrap: { x: 0, y: PIN_STEP }, perLine: 3 },
+    ];
   }
-  const down = Math.ceil(frame.height / PIN_STEP) + 1;
-  for (const x of [corner.x, face.left - half + 2]) {
-    for (let k = 1; k <= down; k++) candidates.push({ x, y: corner.y + k * PIN_STEP });
+  // As many as the part's width (or height) holds, and at least two.
+  const across = Math.max(2, Math.ceil((face.width + PIN_SIZE / 2) / PIN_STEP));
+  const down = Math.max(2, Math.ceil((face.height + PIN_SIZE / 2) / PIN_STEP));
+  const beside = PIN_SIZE / 2 - 2;
+  return [
+    { origin: corner, step: { x: -PIN_STEP, y: 0 }, wrap: { x: 0, y: -PIN_STEP }, perLine: across },
+    { origin: corner, step: { x: 0, y: PIN_STEP }, wrap: { x: PIN_STEP, y: 0 }, perLine: down },
+    { origin: { x: face.left - beside, y: corner.y }, step: { x: 0, y: PIN_STEP }, wrap: { x: -PIN_STEP, y: 0 }, perLine: down },
+    { origin: { x: corner.x, y: face.top + face.height + beside }, step: { x: -PIN_STEP, y: 0 }, wrap: { x: 0, y: PIN_STEP }, perLine: across },
+  ];
+}
+
+const within = (a: DiagramPart, b: DiagramPart) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+function overlapArea(a: ScreenRect, b: ScreenRect): number {
+  const w = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+  const h = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+/** The words of the parts a pin of `part` could be mistaken for: not a group, nor a part inside it or around it. */
+export function othersWords(part: DiagramPart, parts: ReadonlyMap<string, DiagramPart>, view: Viewport): ScreenRect[] {
+  const out: ScreenRect[] = [];
+  for (const other of parts.values()) {
+    if (other === part || other.kind === 'group') continue;
+    if (other.kind !== 'link' && part.kind !== 'link' && (within(other, part) || within(part, other))) continue;
+    const words = partWords(other, view);
+    if (words) out.push(words);
   }
-  const spots = candidates.map(c => inside(c.x, c.y));
-  return spots.find(s => clear(s.x, s.y) && !pinCovers(s.x, s.y, words)) ?? spots.find(s => clear(s.x, s.y));
+  return out;
+}
+
+/** How far to move a run of centres from `min` to `max` so that it lies within [lo, hi]; the low end wins if it cannot. */
+function shiftInto(min: number, max: number, lo: number, hi: number): number {
+  let shift = 0;
+  if (max > hi) shift = hi - max;
+  if (min + shift < lo) shift = lo - min;
+  return shift;
 }
 
 /**
- * One pin per comment at its part's corner; a pin that would touch another steps along until both stay reachable at
- * every zoom. With `frame`, a pin whose part shows in the frame is kept wholly inside it, still off its part's words.
+ * One pin per comment. A part's pins stack together (`pinStacks`), a lone pin at its corner, and the stack moves as one: in
+ * a frame of a known size, the stack of a part that shows in it is slid just far enough to lie wholly inside, so while
+ * the drawing pans each pin goes with its part or stands at the frame's edge, and never hops. The first stack that
+ * fits, stays off its part's words and clears the pins of earlier parts is used; with none, each pin takes the nearest
+ * spot that does (or that only clears the other pins).
  */
 export function placeCommentPins(comments: readonly NativeDiagramComment[], parts: ReadonlyMap<string, DiagramPart>, view: Viewport, frame?: PinFrame) {
-  const pins: { comment: NativeDiagramComment; index: number; part: DiagramPart; x: number; y: number }[] = [];
-  const clear = (x: number, y: number) => !pins.some(p => Math.abs(p.x - x) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1);
+  type Pin = { comment: NativeDiagramComment; index: number; part: DiagramPart; x: number; y: number };
+  const placed: Pin[] = [];
+  const clear = (x: number, y: number) => !placed.some(p => Math.abs(p.x - x) < PIN_SIZE + 1 && Math.abs(p.y - y) < PIN_SIZE + 1);
+  const groups = new Map<string, { part: DiagramPart; members: { comment: NativeDiagramComment; index: number }[] }>();
   comments.forEach((comment, index) => {
-    const part = parts.get(partKey(comment.anchor));
+    const key = partKey(comment.anchor);
+    const part = parts.get(key);
     if (!part) return;
+    const group = groups.get(key) ?? { part, members: [] };
+    group.members.push({ comment, index });
+    groups.set(key, group);
+  });
+  // Half a pin, and 2 px more so its shadow is not cut at the frame's edge.
+  const half = PIN_SIZE / 2 + 2;
+  for (const { part, members } of groups.values()) {
     const face = partFace(part, view);
     const shows = !!frame && frame.width > 0 && frame.height > 0 && face.left < frame.width && face.left + face.width > 0 &&
       face.top < frame.height && face.top + face.height > 0;
-    const spot = shows ? framedSpot(part, view, frame, clear) : undefined;
-    if (spot) { pins.push({ comment, index, part, ...spot }); return; }
-    // A part off screen (or no frame known): its pin goes with it.
-    const { x, y } = pinPoint(part, view);
-    let left = x;
-    let step = 0;
-    while (!clear(left, y)) {
-      step++;
-      left = x + Math.ceil(step / 2) * PIN_STEP * (step % 2 ? 1 : -1);
+    const words = partWords(part, view);
+    const fits = (s: Point) => !shows || (s.x >= half - .01 && s.x <= frame!.width - half + .01 && s.y >= half - .01 && s.y <= frame!.height - half + .01);
+    const good = (s: Point) => fits(s) && clear(s.x, s.y) && !pinCovers(s.x, s.y, words);
+    // A stack over fewer of the other parts' words goes first, so a pin is not read as a neighbour's. This is judged
+    // where the stack stands beside its part, not where the frame's edge holds it, so panning never changes it.
+    const others = othersWords(part, parts, view);
+    const box = (s: Point): ScreenRect => ({ left: s.x - PIN_SIZE / 2, top: s.y - PIN_SIZE / 2, width: PIN_SIZE, height: PIN_SIZE });
+    const covered = (stack: PinStack) => members.reduce((sum, _, i) => {
+      const pin = box(stackSpot(stack, i, members.length));
+      return sum + others.reduce((area, words) => area + overlapArea(pin, words), 0);
+    }, 0);
+    const stacks = pinStacks(part, view);
+    const ranked = stacks.map((stack, order) => ({ stack, order, cost: Math.round(covered(stack)) }))
+      .sort((a, b) => a.cost - b.cost || a.order - b.order).map(r => r.stack);
+    let spots: Point[] | undefined;
+    for (const stack of ranked) {
+      let run = members.map((_, i) => stackSpot(stack, i, members.length));
+      if (shows) {
+        const xs = run.map(s => s.x), ys = run.map(s => s.y);
+        const dx = shiftInto(Math.min(...xs), Math.max(...xs), half, frame!.width - half);
+        const dy = shiftInto(Math.min(...ys), Math.max(...ys), half, frame!.height - half);
+        run = run.map(s => ({ x: s.x + dx, y: s.y + dy }));
+      }
+      // Each spot is checked against the pins of earlier parts and of this stack alike.
+      const before = placed.length;
+      const ok = run.every((s, i) => {
+        if (!good(s)) return false;
+        placed.push({ ...members[i], part, ...s });
+        return true;
+      });
+      placed.length = before;
+      if (ok) { spots = run; break; }
     }
-    pins.push({ comment, index, part, x: left, y });
-  });
-  return pins;
+    if (!spots) {
+      // A crowded spot or a tight frame: pin by pin, the nearest spot of any stack, each held inside the frame.
+      const reach = members.length + (shows ? Math.ceil(frame!.width / PIN_STEP) + Math.ceil(frame!.height / PIN_STEP) : 0) + 4;
+      const inside = (s: Point) => shows ? { x: Math.min(Math.max(s.x, half), Math.max(half, frame!.width - half)),
+        y: Math.min(Math.max(s.y, half), Math.max(half, frame!.height - half)) } : s;
+      const candidates: Point[] = [];
+      for (let i = 0; i < reach; i++) for (const stack of ranked) candidates.push(inside(stackSpot(stack, i)));
+      spots = [];
+      for (const member of members) {
+        let spot = candidates.find(good) ?? candidates.find(s => clear(s.x, s.y));
+        // Off screen with every spot taken: step along the row until it is clear (this always ends).
+        for (let k = 1; !spot; k++) {
+          const s = { x: candidates[0].x + Math.ceil(k / 2) * PIN_STEP * (k % 2 ? 1 : -1), y: candidates[0].y };
+          if (clear(s.x, s.y)) spot = s;
+        }
+        spots.push(spot);
+        placed.push({ ...member, part, ...spot });
+      }
+      placed.length -= members.length;
+    }
+    spots.forEach((s, i) => placed.push({ ...members[i], part, ...s }));
+  }
+  return placed.sort((a, b) => a.index - b.index);
 }

@@ -142,7 +142,7 @@ test('a pin on a part at the frame’s top edge stays inside the frame, beside t
   }
 });
 
-test('a comment’s note opens beside its part, never over it, inside the frame; a phone’s full-width note goes below or above', async () => {
+test('a comment’s note opens beside its part, never over it or the controls, inside the frame; on a phone the drawing may move up to make room', async () => {
   const drawing = await renderDiagram(harbor);
   const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
   // In a message (686 px), beside an open file (372 px) and on a phone (358 px): a frame under 640 px has full-width notes.
@@ -156,15 +156,16 @@ test('a comment’s note opens beside its part, never over it, inside the frame;
       const [pin] = placeCommentPins([comment], parts, view);
       const face = partFace(part, view);
       const note = placeNativeNote(pinBox(pin), face, cardWidth, 90, width, Math.max(height, 192), [pinBox(pin)], controls);
-      const card = { ...note, width: cardWidth, height: 90 };
+      const card = { left: note.left, top: note.top, width: cardWidth, height: 90 };
       expect(note.left).toBeGreaterThanOrEqual(8);
       expect(note.left + cardWidth).toBeLessThanOrEqual(width - 8);
       expect(note.top).toBeGreaterThanOrEqual(8);
       expect(note.top + 90).toBeLessThanOrEqual(Math.max(height, 192) - 8);
-      expect(overlapArea(card, face)).toBe(0);
-      expect(overlapArea(card, pinBox(pin))).toBe(0);
-      // A control is either clear of the note or wholly under it (a phone's note sheet at the frame's foot), never cut in half.
-      for (const control of controls) expect([0, control.width * control.height]).toContain(overlapArea(card, control));
+      // Where the note asks the drawing to move (a phone), the part and its pin are judged where they then are.
+      const dy = note.pan ?? 0;
+      expect(overlapArea(card, { ...face, top: face.top + dy })).toBe(0);
+      expect(overlapArea(card, { ...pinBox(pin), top: pinBox(pin).top + dy })).toBe(0);
+      for (const control of controls) expect(overlapArea(card, control)).toBe(0);
     }
   }
 });
@@ -593,6 +594,37 @@ describe.if(hasDom)('native diagram review', () => {
     } finally {
       restore();
     }
+  });
+
+  test('a drawing taller than its frame fades out at each edge it runs past, and not once all of it shows', async () => {
+    const W = 686, H = 512;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? H : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, width: W, height: H }) : (base(this) as () => DOMRect).call(this);
+    } }));
+    const edges = () => [...host.querySelectorAll('[data-native-more]')].map(e => e.getAttribute('data-native-more')).sort();
+    try {
+      await show({ source: JSON.stringify(tall), inline: true, frame: 'inline' });
+      await until(() => host.querySelector('[data-native-focus]') !== null);
+      // The first view shows the drawing's top; it runs on below the frame.
+      expect(edges()).toEqual(['below']);
+      const canvas = host.querySelector<HTMLElement>('[data-diagram-canvas]')!;
+      for (let i = 0; i < 3; i++) await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+      expect(edges()).toEqual(['above', 'below']);
+      await click('Fit diagram');
+      expect(edges()).toEqual([]);
+    } finally {
+      restore();
+    }
+    // A drawing the frame holds whole, and a host with no frame, show none.
+    await render(<NativeDiagramReview key="harbor" source={JSON.stringify(harbor)} inline frame="inline" />);
+    await until(() => host.querySelector('[data-native-focus]') !== null);
+    expect(edges()).toEqual([]);
+    await render(<NativeDiagramReview key="tall-no-frame" source={JSON.stringify(tall)} inline />);
+    await until(() => host.querySelector('[data-native-focus]') !== null);
+    expect(edges()).toEqual([]);
   });
 
   test('a file opened beside a thread in a short window ends above the window’s edge, so its zoom strip and Ask AI show', async () => {

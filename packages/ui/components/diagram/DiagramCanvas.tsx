@@ -92,6 +92,8 @@ export interface DiagramCanvasHandle {
   readonly viewport: Viewport;
   readonly hostRef: React.RefObject<HTMLDivElement | null>;
   readonly panIntoView: ReturnType<typeof useDiagramViewport>['panIntoView'];
+  /** Moves the drawing by `dx`, `dy` screen pixels, as a drag would. */
+  readonly panBy?: ReturnType<typeof useDiagramViewport>['panBy'];
 }
 
 /** What an Escape on the canvas did: `consumed` closed something the viewer
@@ -519,7 +521,7 @@ export function DiagramCanvas({
     [fit, onEscape, panBy, zoomBy],
   );
 
-  const handle = useMemo<DiagramCanvasHandle>(() => ({ viewport, hostRef, panIntoView }), [panIntoView, viewport]);
+  const handle = useMemo<DiagramCanvasHandle>(() => ({ viewport, hostRef, panIntoView, panBy }), [panBy, panIntoView, viewport]);
 
   return (
     <div
