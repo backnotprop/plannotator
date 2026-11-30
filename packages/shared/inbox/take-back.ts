@@ -75,7 +75,7 @@ export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestio
 
 /**
  * A question or action item a taken-back reply carried, as it reads once that reply is gone: unsent, its pick (an
- * answer, a note, Other's words, an action item's mark) kept as the person's pick again, so the next Send carries
+ * answer, a note, Other's words, an action item's mark, staged) kept as the person's pick again, so the next Send carries
  * it. A question the reply only skipped ("Skip them": it was open) is open again. The revision goes up, so a window
  * holding the sent card answers again from this one. `earlier`: the Send before it (`inboxSentLinkBefore`), whose
  * answer the agent may have: the record names it again, as it did before the taken-back Send. The same record a
@@ -84,11 +84,15 @@ export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestio
  */
 export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSentLink = NOT_SENT): InboxQuestionRecord {
   const skippedByReply = record.answer?.skipped === true && record.answer.by_reply === true;
+  // A mark the timer sent (the phone door, an older window) waits in the draft now, as a staged mark does: the timer
+  // (`settleActions`) never sends it again, only the person's next Send.
+  const timed = record.action_result?.by === "person" && !record.action_result.staged;
   return {
     ...record,
     revision: record.revision + 1,
     sent_revision: earlier.sent_revision,
     sent_reply_id: earlier.sent_reply_id,
     ...(skippedByReply ? { answer: null, picked_by: null, picked_at: null } : {}),
+    ...(timed ? { action_result: { ...record.action_result!, staged: true } } : {}),
   };
 }

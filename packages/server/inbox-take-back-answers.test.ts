@@ -155,6 +155,32 @@ describe("Take back a reply that sent answers", () => {
     expect(seen(store, asked.thread_id, asked.id)).toEqual(before);
   });
 
+  test("a report the timer sent: taken back, nothing sends it again by itself (a restart, another timed mark settling); the next Send sends it once", async () => {
+    const { store, dir, asked, action, takeBack } = setup();
+    // The phone door's Done: not staged, sent once its Undo window passes.
+    store.markAction(asked.id, action.key, { outcome: "done", note: "Promoted at 3:12." });
+    const [report] = store.settleActions(0);
+    expect(now(store, asked.id, action.key)).toMatchObject({ state: "sent", sent_reply_id: report!.id });
+    expect((await takeBack(report!.id)).status).toBe(200);
+    const item = now(store, asked.id, action.key);
+    expect(item).toMatchObject({ state: "picked", sent_reply_id: null, action_result: { outcome: "done", note: "Promoted at 3:12." } });
+    expect(inboxActionInDraft(item)).toBe(true);
+
+    expect(store.settleActions(0)).toEqual([]);
+    expect(InboxStore.open(dir).settleActions(0)).toEqual([]);
+    // Another message's timed Done settles: only its own report goes.
+    const other = store.sendMessage({ project_id: asked.project_id, author: AGENT, body: ":::action\nRotate the key\n:::", wakes: true }).message;
+    const otherItem = store.questionsOf(other.id)[0]!;
+    store.markAction(other.id, otherItem.key, { outcome: "done" });
+    expect(store.settleActions(0).map((r) => [r.reply_to, r.action_report?.length])).toEqual([[other.id, 1]]);
+    expect(now(store, asked.id, action.key).state).toBe("picked");
+
+    const again = store.sendReply(asked.id, { idempotency_key: "k2", words: "", actions: [{ key: action.key }] }).reply;
+    expect(now(store, asked.id, action.key)).toMatchObject({ state: "sent", sent_reply_id: again.id });
+    expect(store.settleActions(0)).toEqual([]);
+    expect(InboxStore.open(dir).settleActions(0)).toEqual([]);
+  });
+
   test("answered by an earlier Send and again by this one: the earlier Send's link stands, the new pick waits unsent, as before this Send", async () => {
     const { store, dir, asked, format, takeBack } = setup();
     pick(store, asked.id, format.key, { selected: ["CSV"] });
