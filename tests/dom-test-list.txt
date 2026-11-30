@@ -140,6 +140,10 @@ packages/inbox/threadTickRail.test.tsx
 packages/inbox/threadTickRailHide.test.tsx
 packages/inbox/threadNameMeta.test.tsx
 packages/inbox/components/stalePageNotice.test.tsx
+packages/inbox/components/reconnectingLine.test.tsx
+packages/inbox/thread/reconnectFoot.test.tsx
+packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
 packages/inbox/components/FieldVoiceShows.test.tsx
 packages/inbox/threadHeader.test.tsx
@@ -352,6 +356,7 @@ packages/inbox/themeToggle.test.tsx
 packages/inbox/sidebarUpdateDot.test.tsx
 packages/inbox/sidebarSections.test.tsx
 packages/inbox/sidebarCustomize.test.tsx
+packages/inbox/sidebarReviewsCapability.test.tsx
 packages/inbox/listGroups.test.tsx
 packages/inbox/listLocalUnchanged.test.tsx
 packages/inbox/listTaggedSection.test.tsx

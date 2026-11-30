@@ -31,6 +31,15 @@ export interface InboxSidebarItemSpec {
   stack?: InboxSidebarStack;
   /** False for Inbox (the way home) and Settings (the way back to everything, this panel included). */
   hideable: boolean;
+  /**
+   * The capability this row is (the owner, 2026-11-30: "If a user toggles reviews off via the customize sidebar, it
+   * should ALSO turn off the capability"). Hiding the row turns the capability off through its Settings switch, and
+   * the row shows whenever the capability is on: a layout never keeps it hidden (`inboxSidebarRead` drops it from
+   * `hidden`, `inboxSidebarSetShown` leaves the layout as it is), so the capability is the one truth. The window's menu
+   * and Customize panel list it while the capability is off, its switch off, and switching it on there turns the
+   * capability on (the owner: "Line stays with its switch off"; packages/inbox/sidebarShow.ts).
+   */
+  capability?: 'code_review';
 }
 
 /** Every item, in the default order: the top stack's, the middle's, then the bottom's. */
@@ -44,7 +53,7 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'board', label: 'Board', place: 'stack', stack: 'top', hideable: true },
   { id: 'scheduled', label: 'Routines', place: 'stack', stack: 'top', hideable: true },
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
-  { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true },
+  { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'drafts', label: 'Drafts', place: 'stack', stack: 'top', hideable: true },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
@@ -69,7 +78,7 @@ export interface InboxSidebarLayout {
   top: InboxSidebarItem[];
   /** The bottom stack's items, in order (stack items only). */
   bottom: InboxSidebarItem[];
-  /** The hidden items, in registry order (never Inbox or Settings). */
+  /** The hidden items, in registry order (never Inbox, Settings or a capability's row: Reviews). */
   hidden: InboxSidebarItem[];
 }
 
@@ -83,6 +92,10 @@ export const isInboxSidebarItem = (value: unknown): value is InboxSidebarItem =>
 const isStackItem = (id: string): id is InboxSidebarItem => SPECS.get(id)?.place === 'stack';
 export const inboxSidebarHideable = (id: InboxSidebarItem): boolean => SPECS.get(id)?.hideable === true;
 export const inboxSidebarMovable = (id: InboxSidebarItem): boolean => SPECS.get(id)?.place === 'stack';
+/** The capability whose row this is (Reviews: Code review), or null: hiding it turns that off instead of saving it hidden. */
+export const inboxSidebarCapability = (id: InboxSidebarItem): 'code_review' | null => SPECS.get(id)?.capability ?? null;
+/** Whether a layout may keep the item hidden: a hideable item that is not a capability's row. */
+const keptHidden = (id: InboxSidebarItem): boolean => inboxSidebarHideable(id) && inboxSidebarCapability(id) === null;
 
 /** Today's sidebar, unchanged. */
 export const INBOX_SIDEBAR_DEFAULT: InboxSidebarLayout = Object.freeze({
@@ -138,7 +151,9 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
   }
   const named = new Set(strings(raw.hidden));
   if (FOLDED_INTO_HELP.every((name) => named.has(name))) named.add('help');
-  const hidden = IDS.filter((id) => named.has(id) && inboxSidebarHideable(id));
+  // A capability's row is never kept hidden (`inboxSidebarCapability`). A layout saved before that rule (Reviews hidden
+  // with Code review on) shows the row again and leaves Code review as it was: an upgrade never turns a feature off.
+  const hidden = IDS.filter((id) => named.has(id) && keptHidden(id));
   return { top, bottom, hidden };
 }
 
@@ -169,9 +184,12 @@ export function inboxSidebarSame(a: InboxSidebarLayout, b: InboxSidebarLayout): 
 export const inboxSidebarShown = (layout: InboxSidebarLayout, id: InboxSidebarItem): boolean => !layout.hidden.includes(id);
 export const inboxSidebarStackOf = (layout: InboxSidebarLayout, id: InboxSidebarItem): InboxSidebarStack => (layout.bottom.includes(id) ? 'bottom' : 'top');
 
-/** Shows or hides an item. Inbox and Settings never hide: the layout comes back unchanged. */
+/**
+ * Shows or hides an item. Inbox and Settings never hide, and a capability's row (Reviews) is hidden by turning its
+ * capability off, never in the layout: the layout comes back unchanged.
+ */
 export function inboxSidebarSetShown(layout: InboxSidebarLayout, id: InboxSidebarItem, shown: boolean): InboxSidebarLayout {
-  if (!inboxSidebarHideable(id) || inboxSidebarShown(layout, id) === shown) return layout;
+  if (!keptHidden(id) || inboxSidebarShown(layout, id) === shown) return layout;
   const hidden = new Set(layout.hidden);
   if (shown) hidden.delete(id);
   else hidden.add(id);

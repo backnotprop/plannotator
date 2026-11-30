@@ -24,6 +24,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
+  footNote?: ReactNode;
   thread: InboxThread;
   machine?: MachineView | null;
   onMachineUpdate?: (machineId: string) => void;

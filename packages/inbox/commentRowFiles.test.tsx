@@ -13,6 +13,7 @@ import type { InboxAnnotationRecord, InboxAttachmentState, InboxUpload } from '@
 import type { CommentFilesHost } from './commentFiles';
 import { imageCommentAnnotation } from './attachments';
 import { clearFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 import type { InboxToastModel } from './components/Toast';
 
 const hasDom = typeof document !== 'undefined';
@@ -464,6 +465,30 @@ test.skipIf(!hasDom)('a save that fails keeps the words and the files in the row
   await settle();
   expect((saved()[0]!.images as { name: string }[]).map((i) => i.name)).toEqual(['legend']);
   expect(tiles()).toHaveLength(0);
+});
+
+// The page's Reload (stalePage.ts `flushBeforeReload`) asks fileCommentsUnsaved.ts: the row lives in the page's memory only.
+test.skipIf(!hasDom)("files pasted into a file's comment row with no words stop the page's Reload; the row emptied lets it go", async () => {
+  await render(<Harness attachment={shot} />);
+  expect(fileCommentsUnsaved()).toBe(false);
+  expect(await pasteOn($<HTMLTextAreaElement>('[data-image-composer] textarea')!, [picture('image.png')])).toBe(true);
+  expect(tiles()).toHaveLength(1);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
+  await act(async () => tiles()[0]!.querySelector<HTMLButtonElement>('button')!.click());
+  expect(fileCommentsUnsaved()).toBe(false);
+});
+
+test.skipIf(!hasDom)("a drawing whose save failed waits in the row with no words: the page's Reload stops for it", async () => {
+  await render(<Harness attachment={shot} />);
+  failSaves = true;
+  await openAndDraw();
+  await press('Enter');
+  await settle();
+  expect(saved()).toHaveLength(0);
+  expect($('[data-image-composer] .ib-markup') !== null).toBe(true);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
 });
 
 test.skipIf(!hasDom)('the ✓ with words while a file uploads drops nothing: the files stay in the row for the next comment', async () => {

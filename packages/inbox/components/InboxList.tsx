@@ -142,10 +142,10 @@ export interface InboxListProps {
   /** The column's id: the Inbox's own list is `ib-list`, the skip link's target (App.tsx). */
   columnId?: string;
   /**
-   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…", gone with the
-   * stream's next frame. The live region says it (App.tsx), so the line itself is not live.
+   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…" with its Reload
+   * (ReconnectingLine.tsx), gone with the stream's next frame. The live region says it (App.tsx), so the line itself is not live.
    */
-  reconnecting?: boolean;
+  reconnecting?: ReactNode;
   /** The project shown (null: every project). A phone opens another project's list at its top, as a mail app opens another mailbox. */
   scope?: string | null;
   /** Opens search: on a phone, the list header's search icon (inbox.css shows it there only). */
@@ -1215,11 +1215,7 @@ export function InboxList(props: InboxListProps) {
         </ThreadRowMenu>
       {pick.sheet}
       <HeldNoticeSaid words={bar.words} place={`${props.scope ?? ''}\n${props.title}`} />
-      {props.reconnecting && (
-        <p className="ib-relink" data-inbox-reconnecting="">
-          Reconnecting…
-        </p>
-      )}
+      {props.reconnecting}
       {resizable && <ListColumnEdge controls={columnId} onCollapse={props.onHide} />}
     </section>
   );

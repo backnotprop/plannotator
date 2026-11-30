@@ -138,6 +138,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ) : null}
             </>
           }
+          // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
+          footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
           codeReview={settings?.code_review?.on === true}

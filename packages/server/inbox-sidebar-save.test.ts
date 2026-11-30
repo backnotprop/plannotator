@@ -4,10 +4,11 @@
  * not name), or such a save is reported as "not saved" because the read-back puts `plans` back.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_SIDEBAR_DEFAULT } from "@plannotator/core/inbox-sidebar";
+import { loadConfig } from "@plannotator/shared/config";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
 
 let dataDir = "";
@@ -60,4 +61,15 @@ test("Grid off (its experimental switch): a Customize save never writes `grid` i
   expect(names(stored())).toContain("plans");
   saveInboxSidebar(reordered, { off: inboxSidebarOff([plans], true) });
   expect(stored().top).toEqual(reordered.top);
+});
+
+test("Reviews hidden in a config.json from before the rule: it reads shown and Code review stays as it was; no save ever stores it hidden", () => {
+  // Saved by an earlier build: the person hid Reviews in Customize while Code review was on.
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxCodeReview: true, inboxSidebar: { top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["reviews", "usage"] }, inboxSidebarRev: 3 }));
+  expect(inboxSidebarState().sidebar!.hidden).toEqual(["usage"]);
+  // An older window still open sends it hidden: stored without it, and nothing turns Code review off.
+  const answer = saveInboxSidebar({ top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["reviews", "usage"] }, { off: [] });
+  expect(stored().hidden).toEqual(["usage"]);
+  expect(answer.sidebar.hidden).toEqual(["usage"]);
+  expect(loadConfig().inboxCodeReview).toBe(true);
 });
