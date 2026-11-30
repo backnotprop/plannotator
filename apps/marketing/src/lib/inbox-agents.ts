@@ -1578,7 +1578,7 @@ export const AGENTS: Agent[] = [
         do: 'In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Paste the variable under Environment variables, set Network access to Limited and paste the allowed domains. Then Save changes. Add the last line to the routine’s instructions.',
       },
       {
-        do: 'In the routine on claude.ai/code: Edit → add an API trigger → Generate token. In Settings → Cloud agents press Add wake address and paste the Fire URL and the token.',
+        do: 'In the routine on claude.ai/code: Edit → add an API trigger → Generate token. In Settings → Cloud agents press Done, then Add wake address and paste the Fire URL and the token.',
         see: 'Send a test answers `A run started.` with Open the run. Once that run has read the Inbox, Settings shows `Connected · last seen` and when.',
       },
     ],
@@ -1594,10 +1594,15 @@ export const AGENTS: Agent[] = [
     },
     trouble: [
       noCloudSettings,
-      cloudConnectFail('The routine'),
+      {
+        // cloudConnectFail's words, but a routine gets the pairing as a `PLANNOTATOR_PAIRING` line, not a message.
+        symptom: 'The routine says it couldn’t connect',
+        fix: 'It names a code. `invalid_pairing`: the pairing was cut off, so press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `pairing_removed` or `pairing_without_relay`: press New pairing and paste the new `PLANNOTATOR_PAIRING` line under the routine’s Environment variables, whole. `relay_unreachable`: the network it runs on blocks the relay’s host. `computer_asleep`: your computer is asleep or offline, and the setup is fine.',
+        src: 'CA:41-50; CL:237-242; packages/inbox/cloud/CloudSetup.tsx:43-47; packages/inbox/cloud/CloudAgentCard.tsx:25-35,71-73',
+      },
       {
         symptom: 'The routine says `relay_unreachable`',
-        fix: 'Its cloud environment blocks the relay. Add the hosts Settings showed under Network access, Allowed domains, and Save changes.',
+        fix: 'Its cloud environment blocks the relay. Add the hosts Settings showed under Network access, Allowed domains, and Save changes. Or press New pairing to see them again, and paste its new `PLANNOTATOR_PAIRING` line too: the old one stops working.',
         src: 'CA:48; CL:237-242',
       },
       {
@@ -1622,14 +1627,13 @@ export const AGENTS: Agent[] = [
       },
       { symptom: 'The thread says `… is at its hourly limit`', fix: 'The routine refused more runs for now. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
       { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
-      { symptom: 'claude.ai shows Scheduled tasks, not Routines', fix: 'Anthropic now calls routines scheduled tasks. The steps are the same.', src: 'code.claude.com/docs/en/routines (Where the name routines still appears)' },
       inboxLog,
     ],
     limits: [
       { text: 'A chat on claude.ai can’t reach the Inbox. A routine on claude.ai/code can.', src: 'inbox-agents.ts other-mcp-agents trouble (HAR:183); CA:23,60' },
       { text: 'Routines are a research preview on claude.ai’s paid plans. A routine takes up to 30 runs an hour.', src: 'code.claude.com/docs/en/routines (Usage and limits); routines-fire (vendor)' },
       { text: 'A thread wakes the routine at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:306' },
-      { text: 'Files you attach in the Inbox don’t reach the routine. A wake says how many there are.', src: 'CL:126; NA:305,311' },
+      { text: 'A wake says how many files you attached. The routine fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; apps/hook/server/cli.ts:750,756; packages/server/inbox-agent-files.ts' },
       { text: 'Your computer must be awake for the routine to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
     ],
     examples: [
