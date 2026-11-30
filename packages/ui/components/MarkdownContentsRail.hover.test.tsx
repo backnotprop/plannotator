@@ -7,8 +7,9 @@
  * over the rail holds the hover off; a closed rail's dot shows its card and
  * does not open the panel. In a long document (the closed rail shows 10 of
  * its headings, the open list all) the rested-on row opens under the pointer
- * and a press just after the open only pins. Escape on an unpinned panel
- * leaves the key to the host.
+ * and a press just after the open only pins; the lit row is the one under
+ * the pointer. Escape on an unpinned panel closes it and uses the key (one
+ * Escape, one layer), as on a pinned one.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -145,6 +146,11 @@ const nav = () => document.querySelector<HTMLElement>('nav[aria-label="Document 
 const ticks = () => [...document.querySelectorAll<HTMLButtonElement>('[data-contents-index]')];
 const surface = () => document.querySelector<HTMLElement>('.pn-contents-rail-surface')!;
 const list = () => document.querySelector<HTMLElement>('.pn-contents-rail-list')!;
+/** The lit row's heading (its item index), or null. */
+const lit = () => {
+  const row = document.querySelector<HTMLElement>('[data-contents-index][data-highlighted]');
+  return row === null ? null : Number(row.dataset.contentsIndex);
+};
 const tickFor = (item: number) => document.querySelector<HTMLButtonElement>(`[data-contents-index="${item}"]`)!;
 const escape = () => {
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -208,7 +214,7 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
   test('a mouse resting on a tick opens the panel after the delay, not before', async () => {
     const root = mountRail();
     await wait(25);
-    moveOnto(ticks()[1]!, null);
+    moveOnto(ticks()[1]!, null, { clientY: closedSlotY(1, 5) });
     await wait(HOVER_OPEN_DELAY - 80);
     expect(open()).toBe(false);
     expect(ticks()[1]!.getAttribute('aria-expanded')).toBe('false');
@@ -364,14 +370,20 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     act(() => root.unmount());
   });
 
-  test('Escape closes a hover-opened panel and leaves the key to the host; resting on does not reopen it until the pointer leaves', async () => {
+  test('Escape closes a hover-opened panel and only it; resting on does not reopen it until the pointer leaves', async () => {
     const root = mountRail();
     await wait(25);
     moveOnto(ticks()[1]!, null);
     await wait(HOVER_OPEN_DELAY + 40);
     expect(open()).toBe(true);
-    // Unpinned: closed, and not used (full screen's Escape leaves full screen on this same press).
-    expect(escape().defaultPrevented).toBe(false);
+    expect(peeking()).toBe(true);
+    // Unpinned too, the key is used: a host's own Escape (the Inbox's file beside a thread, its full screen) sees that.
+    const hostEscapes: string[] = [];
+    const host = (event: KeyboardEvent) => hostEscapes.push(event.defaultPrevented ? 'used' : 'host');
+    window.addEventListener('keydown', host);
+    expect(escape().defaultPrevented).toBe(true);
+    window.removeEventListener('keydown', host);
+    expect(hostEscapes).toEqual(['used']);
     expect(open()).toBe(false);
     pointer(ticks()[1]!, 'pointermove', { clientY: 310 });
     await wait(HOVER_OPEN_DELAY + 60);
@@ -406,6 +418,7 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     expect(peeking()).toBe(true);
     expect(ticks()).toHaveLength(60);
     expect(openRowAt(y, 60)).toBe(item);
+    expect(lit()).toBe(item);
     // The click the person aimed at the tick lands now, on whatever row is there: it pins, and goes nowhere.
     pointer(tickFor(item + 3), 'pointerdown', { buttons: 1, clientY: y });
     pointer(tickFor(item + 3), 'pointerup', { clientY: y });
@@ -431,6 +444,45 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     expect(scrollTo).toHaveBeenCalledTimes(1);
     expect(peeking()).toBe(false);
     act(() => root.unmount());
+  });
+
+  test('a list that fits without scrolling lights the row under the pointer, and a click after the window goes there', async () => {
+    const markdown = LONG_MARKDOWN.split('\n## ').slice(0, 25).join('\n## ');
+    const root = mountRail({}, markdown);
+    await wait(25);
+    expect(ticks()).toHaveLength(10);
+    const rested = Number(ticks()[1]!.dataset.contentsIndex);
+    const y = closedSlotY(1);
+    moveOnto(ticks()[1]!, null, { clientY: y });
+    await wait(HOVER_OPEN_DELAY + 40);
+    expect(peeking()).toBe(true);
+    expect(ticks()).toHaveLength(25);
+    // The list fits, so it cannot scroll the rested-on row to the pointer: another row is there, and it is the lit one.
+    const under = openRowAt(y, 25);
+    expect(under).not.toBe(rested);
+    expect(lit()).toBe(under);
+    await wait(HOVER_PRESS_PINS_ONLY);
+    pointer(tickFor(under), 'pointerdown', { buttons: 1, clientY: y });
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(tickFor(under).dataset.current).toBe('');
+    act(() => root.unmount());
+  });
+
+  test('a long document’s end ticks, where the list cannot scroll far enough, light the row under the pointer', async () => {
+    for (const slot of [0, 9]) {
+      const root = mountRail({}, LONG_MARKDOWN);
+      await wait(25);
+      const rested = Number(ticks()[slot]!.dataset.contentsIndex);
+      const y = closedSlotY(slot);
+      moveOnto(ticks()[slot]!, null, { clientY: y });
+      await wait(HOVER_OPEN_DELAY + 40);
+      expect(peeking()).toBe(true);
+      const under = openRowAt(y, 60);
+      expect(under).not.toBe(rested);
+      expect(lit()).toBe(under);
+      act(() => root.unmount());
+      document.body.innerHTML = '';
+    }
   });
 
   test('a long document: resting on a closed row’s “more” opens the list at that row, under the pointer', async () => {

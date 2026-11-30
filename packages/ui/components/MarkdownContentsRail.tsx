@@ -48,14 +48,14 @@
 //   leaving the rail closes it after HOVER_CLOSE_GRACE. The timings are the
 //   app's dwell-then-open preview's (hooks/useHoverPreview). A pointer only
 //   passing over the 36 px dock (to the scrollbar, to a comment) does not stay
-//   that long. A hover open puts the rested-on row under the pointer (a long
-//   document's closed rail shows 10 of its headings, the open list all of
-//   them). A press in the unpinned panel (a row, a dot) or focus in it pins
-//   it; a press within HOVER_PRESS_PINS_ONLY of the hover open only pins it
-//   and goes nowhere. Pinned, it closes as a clicked-open panel does (Escape,
-//   a press outside, focus leaving, the host's Hide); unpinned, Escape closes
-//   it and leaves the key to the host. A click on a closed rail opens and pins
-//   it at once. A dot's own card wins over
+//   that long. A hover open scrolls the rested-on row as near the pointer as
+//   the list allows (a long document's closed rail shows 10 of its headings,
+//   the open list all of them) and lights the row that is under the pointer.
+//   A press in the unpinned panel (a row, a dot) or focus in it pins it; a
+//   press within HOVER_PRESS_PINS_ONLY of the hover open only pins it and
+//   goes nowhere. It closes as a clicked-open panel does (Escape, which it
+//   uses, a press outside, focus leaving, the host's Hide). A click on a
+//   closed rail opens and pins it at once. A dot's own card wins over
 //   the panel: resting on a closed rail's dot shows its card and does not open
 //   the panel, as a click on it selects its annotation and does not open the
 //   panel either. No hover open for touch or pen (pointerType), with a button
@@ -786,10 +786,12 @@ export function MarkdownContentsRail({
     }
   }, [activeIndex, titlesVisible, visible]);
 
-  // Opened by a rest: the hovered tick's row goes where the pointer is (the
-  // list as it will be once grown: the nav stays centred on railGeometry.top),
-  // so the row under a pointer that does not move is the one it rested on.
-  // After the active heading's scroll above, in the same commit.
+  // Opened by a rest: the hovered tick's row goes as near the pointer as the
+  // list's scroll allows (the list as it will be once grown: the nav stays
+  // centred on railGeometry.top). Where it cannot reach (a list that fits, an
+  // end tick of a long one), the row that IS under the pointer is lit, so the
+  // lit row is the one a click goes to; with none under it, the rested-on row
+  // stays lit. After the active heading's scroll above, in the same commit.
   useEffect(() => {
     const list = listRef.current;
     const place = hoverPlaceRef.current;
@@ -797,8 +799,13 @@ export function MarkdownContentsRail({
     hoverPlaceRef.current = null;
     const contentHeight = items.length * ROW_HEIGHT;
     const listHeight = Math.min(contentHeight, openListMaxHeight());
-    const rowMiddle = railGeometry.top - listHeight / 2 + place.index * ROW_HEIGHT + ROW_HEIGHT / 2;
-    list.scrollTop = Math.max(0, Math.min(contentHeight - listHeight, rowMiddle - place.y));
+    const listTop = railGeometry.top - listHeight / 2;
+    const rowMiddle = listTop + place.index * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const scrollTop = Math.max(0, Math.min(contentHeight - listHeight, rowMiddle - place.y));
+    list.scrollTop = scrollTop;
+    if (place.y < listTop || place.y >= listTop + listHeight) return;
+    const under = Math.floor((place.y - listTop + scrollTop) / ROW_HEIGHT);
+    if (under >= 0 && under < items.length) setInteractionIndex(under);
   }, [items.length, railGeometry.top, titlesVisible, visible]);
 
   useEffect(
@@ -872,17 +879,12 @@ export function MarkdownContentsRail({
     // rail (a tick press never takes focus). Not while focus is in an editable
     // control, a dialog, a menu or a listbox: that Escape is theirs. preventDefault, never
     // stopPropagation, so a host's own Escape (a full-screen view's) sees it was used.
-    // A panel open only by a rest (not pinned) was never asked for: it closes and
-    // the key stays the host's, so full screen's Escape still leaves on this press.
+    // A panel open by a rest is the same: one Escape takes off one layer, the panel.
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
       const inRail = focused instanceof Node && railRef.current?.contains(focused) === true;
       if (!inRail && focused instanceof HTMLElement && ownsEscape(focused)) return;
-      if (peekingRef.current && !inRail) {
-        closeTitles();
-        return;
-      }
       event.preventDefault();
       if (inRail && focused instanceof HTMLElement) focused.blur();
       closeTitles();
