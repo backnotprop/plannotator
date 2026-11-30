@@ -734,7 +734,12 @@ by the next pass that finds it new enough: a later start, or a connecting run
 (where a session that polled since the start counts). Rule in `packages/server/inbox-claude-code-floor.ts` and
 `claudeCodeTooOld` in `inbox-agents.ts`; `CLAUDE_CODE_MOD_MIN_VERSION` in
 `packages/core/inbox-types.ts` is the one copy of the floor in code; see
-`/api/inbox/agents` in `server-and-storage.md`. New message uses the same
+`/api/inbox/agents` in `server-and-storage.md`. The same signal opens the
+Inbox window's one-time "Update Claude Code to use the Inbox" dialog, once
+ever per computer, but only after the Inbox has run 3 minutes with no Claude
+Code poll (longer than the bridge's 60 s backoff cap, `BRIDGE_RETRY_MS.max`, so
+sessions reconnecting after an update or restart count) ("The \"Update Claude
+Code\" alert" in `inbox-window.md`). New message uses the same
 floor on its own signal, the `claude` a Start would run: below it, with the
 plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
 and the note says why, whether or not another Claude Code has polled

@@ -1,5 +1,5 @@
 /**
- * A fake `claude` (the CLI of Claude Code 2.1.314; `--version` says 2.1.326) for the launch tests: the CLI
+ * A fake `claude` (Claude Code 2.1.314's behaviour; `--version` says 2.1.326) for the launch tests: the CLI
  * contract recorded in .ops/work/bg-test/RESULTS.md and bg-perm-test/RESULTS.md,
  * and the Plannotator mod's bridge poll for the session it "starts". The real
  * Claude Code is never run. Node-safe CommonJS, run by the test runtime's own
@@ -235,8 +235,9 @@ function main() {
   const cfg = config();
   if (args[0] === "--version" || args[0] === "-v") {
     record({});
-    // By default the first Claude Code Plannotator's mod loads in (CLAUDE_CODE_MOD_MIN_VERSION): below it, with the
-    // plugin and its mod on, New message holds Start. A spec about an older one says its own `version`.
+    // Default: Plannotator's mod floor (CLAUDE_CODE_MOD_MIN_VERSION, packages/core/inbox-types.ts), at or above
+    // launch's own (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314), so no spec meets "Claude Code too old for the mod" (Settings →
+    // Agents, the "Update Claude Code" dialog, New message holding Start) unless it asks for an older version.
     process.stdout.write(`${cfg.version || "2.1.326"} (Claude Code)\n`);
     return;
   }

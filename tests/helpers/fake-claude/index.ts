@@ -20,7 +20,7 @@ const SCRIPT = resolve(__dirname, "fake-claude.cjs");
 export const FAKE_LOGIN_CLAUDE_VALUE = { name: "CLAUDE_CODE_FAKE_LOGIN_ONLY", value: "from-the-login-shell" } as const;
 
 export interface FakeClaudeConfig {
-  /** `claude --version` (default 2.1.326, CLAUDE_CODE_MOD_MIN_VERSION: below it New message holds Start). */
+  /** `claude --version` (default 2.1.326, the mod's floor `CLAUDE_CODE_MOD_MIN_VERSION`; launch's own is 2.1.314). */
   version?: string;
   /** `untrusted`: `--bg` fails with Claude's untrusted-folder error. `slow`: it never answers in time. */
   fault?: "untrusted" | "slow" | null;
