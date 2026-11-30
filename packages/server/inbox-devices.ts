@@ -435,6 +435,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^combine$/, window: () => "/api/inbox/combine", machineOnly: true },
   { method: "POST", route: /^combine$/, window: () => "/api/inbox/combine", machineOnly: true },
   { method: "POST", route: /^combine\/(cmb_[^/]+)\/(cancel|undo)$/, window: (m) => `/api/inbox/combine/${m[1]}/${m[2]}`, machineOnly: true },
+  // Fallen behind on this Inbox's threads from a linked machine's window (mark `behind`, inbox-behind-merged.ts): the
+  // rows its rule gives here, and a press's Nudge or Resume, checked again here. Phones have no Fallen behind yet.
+  { method: "GET", route: /^behind$/, window: () => "/api/inbox/behind", machineOnly: true },
+  { method: "POST", route: /^behind\/nudge$/, window: () => "/api/inbox/behind/nudge", machineOnly: true },
   // A linked computer's Combine that holds some of this Inbox's threads marks them busy here while it waits, and lets go
   // (approval "inbox-combine-across-computers"; inbox-combine-across.ts). A machine's token only: the route knows which.
   { method: "POST", route: /^combine\/hold$/, window: () => "/api/inbox/combine/hold", machineOnly: true },

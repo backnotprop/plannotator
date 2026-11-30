@@ -2,6 +2,8 @@
  * Fallen behind (owner-approved 2026-11-30, design M1; piece 1: by a press only). Bun only: the Pi server has no Inbox.
  *
  *   GET  /api/inbox/behind          → { serverSession, count, rows: InboxBehindRow[] }
+ *     (`machines=1`, the window's: each online linked computer's rows too, each with `machine`; inbox-behind-merged.ts.
+ *     A linked machine reaches both routes through its door, and a far row's press goes there through the forward.)
  *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key, resume?: true } → { serverSession, nudged, skipped, count, rows }
  *     (`resume: true`: one row's Resume press, exactly one thread; without it a press never writes to an ended session)
  *
@@ -24,6 +26,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
 import { behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 
 /** One row of the answer: the verdict. */
@@ -69,6 +72,13 @@ export interface InboxBehindDeps {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   now?: () => number;
+  /**
+   * `machines=1` (the window's): each linked computer's rows, read through its door (inbox-behind-merged.ts). Absent,
+   * the list is this Inbox's own.
+   */
+  far?: () => Promise<readonly (readonly MergedBehindRow[])[]>;
+  /** This store holds the thread (a far row of it is passed over). */
+  holds?: (threadId: string) => boolean;
 }
 
 const ms = (iso: string | null | undefined): number | null => {
@@ -224,7 +234,10 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       if (!isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
         return deps.json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
       }
-      return deps.json(answer());
+      const own = answer();
+      if (url.searchParams.get("machines") !== "1" || !deps.far) return deps.json(own);
+      // The rule ran where each thread lives; the merged list is in the rule's order, counted the same way.
+      return deps.json({ serverSession: own.serverSession, ...mergeBehind(own.rows, await deps.far(), deps.holds ?? (() => false)) });
     }
     if (req.method !== "POST") return deps.json({ error: "Use POST." }, 405);
     const body = await deps.readBody(req);

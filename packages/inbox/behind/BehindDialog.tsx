@@ -184,9 +184,12 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
       )}
       </div>
       <div className="ib-fb-body" role="list">
-        {rows.map((row, at) => (
-          <div key={row.id} role="listitem" className="ib-fb-r" data-fb-row={row.id} data-ended={row.ended || undefined} data-first-ended={at === firstEnded && at > 0 ? '' : undefined} data-nudged={row.action === 'nudged' || undefined} data-stuck={row.action === 'stuck' || undefined}>
-            <span className="ib-fb-c1" data-age={row.age} data-ended-word={row.ended ? BEHIND_WORDS.ended : undefined} data-stuck-word={row.action === 'stuck' ? BEHIND_WORDS.stuck : undefined}>
+        {rows.map((row, at) => {
+          // A linked computer's row names its computer, as the list's label does for its rows (never this computer's).
+          const ended = row.ended ? `${BEHIND_WORDS.ended}${row.machine_name ? ` · ${row.machine_name}` : ''}` : null;
+          return (
+          <div key={row.id} role="listitem" className="ib-fb-r" data-fb-row={row.id} data-machine={row.machine || undefined} data-ended={row.ended || undefined} data-first-ended={at === firstEnded && at > 0 ? '' : undefined} data-nudged={row.action === 'nudged' || undefined} data-stuck={row.action === 'stuck' || undefined}>
+            <span className="ib-fb-c1" data-age={row.age} data-ended-word={ended ?? undefined} data-stuck-word={row.action === 'stuck' ? BEHIND_WORDS.stuck : undefined}>
               <Signal row={row} />
             </span>
             <span className="ib-atiles ib-fb-mk">{row.agent && <span className="ib-atile"><HostMark host={row.agent.host} /></span>}</span>
@@ -194,12 +197,13 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
               <button type="button" className="ib-fb-name" onClick={() => onOpenThread(row.id)} title={row.name}>
                 {row.name}
               </button>
-              {row.ended && <span className="ib-fb-sub">{BEHIND_WORDS.ended}</span>}
+              {ended !== null ? <span className="ib-fb-sub">{ended}</span> : row.machine_name && <span className="ib-fb-sub" data-fb-machine="">{row.machine_name}</span>}
             </span>
             <span className="ib-fb-age">{row.age}</span>
             <span className="ib-fb-act">{action(row)}</span>
           </div>
-        ))}
+          );
+        })}
       </div>
       {error && (
         <p className="ib-error" role="alert">

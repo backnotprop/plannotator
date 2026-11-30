@@ -238,3 +238,44 @@ test.skipIf(!hasDom)("a nudge in its thread is its own quiet line with the agent
   expect(note.textContent).toContain(BEHIND_WORDS.sentTo('Pi'));
   expect(note.querySelector('[data-nudge-words]')!.textContent).toBe(words);
 });
+
+/** A linked computer (Laptop) whose rows the merged list gives with `machine`; its door is reached through the forward. */
+const LAPTOP = 'ibx_01JZ7APT0P0000000000000000';
+const farRows = (): BehindRow[] => [
+  { ...base, id: 'msg_far1', name: 'Broken anchor links', signal: { kind: 'pr', state: 'open', label: '#23', why: 'failing' }, action: 'nudge', machine: LAPTOP, machine_name: 'Laptop' },
+  { ...base, id: 'msg_far2', name: 'Health check endpoint', signal: { kind: 'steps', done: 2, total: 5 }, action: 'nudge', machine: LAPTOP, machine_name: 'Laptop' },
+];
+
+test.skipIf(!hasDom)("a linked computer's rows are listed and counted, name their computer, and their Nudge goes to that computer; Nudge all splits by computer", async () => {
+  rows = [...rows, ...farRows()];
+  await openDialog();
+  expect(posts).toEqual([]);
+  // Named by its computer under its name; this computer's rows name none.
+  expect(q('[data-fb-row="msg_far1"] [data-fb-machine]')!.textContent).toBe('Laptop');
+  expect(q('[data-fb-row="msg_a"] [data-fb-machine]')).toBeNull();
+  await click(q('[data-fb-row="msg_far1"] [data-fb-nudge="msg_far1"]'));
+  expect(posts.map((p) => [p.path, p.body.threads])).toEqual([[`/api/inbox/m/${LAPTOP}/behind/nudge`, ['msg_far1']]]);
+  expect(q('[data-fb-row="msg_far1"] [data-fb-nudged]')).not.toBeNull();
+  posts = [];
+  await click(q('[data-fb-all]'));
+  const sent = Object.fromEntries(posts.map((p) => [p.path, p.body.threads]));
+  expect(sent).toEqual({ '/api/inbox/behind/nudge': ['msg_a', 'msg_b'], [`/api/inbox/m/${LAPTOP}/behind/nudge`]: ['msg_far2'] });
+  // One press, one key on both computers.
+  expect(new Set(posts.map((p) => p.body.idempotency_key)).size).toBe(1);
+  expect(live()).toBe(BEHIND_WORDS.sent(3));
+});
+
+test.skipIf(!hasDom)('Nudge all with a linked computer that could not take it: its rows are never shown as nudged, and only what was sent is announced', async () => {
+  rows = [...rows, ...farRows()];
+  const stand = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/m/')) return new Response(JSON.stringify({ error: 'Laptop is not online.', code: 'machine_offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+    return stand(input, init);
+  }) as typeof fetch;
+  await openDialog();
+  await click(q('[data-fb-all]'));
+  expect(q('[data-fb-row="msg_far1"] [data-fb-nudged]')).toBeNull();
+  expect(q('[data-fb-row="msg_far2"] [data-fb-nudged]')).toBeNull();
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
+  expect(live()).toBe(BEHIND_WORDS.sent(2));
+});

@@ -43,7 +43,7 @@
 .ib-fb-r[data-stuck] .ib-fb-stuck { position: absolute; right: 0; top: 50%; transform: translateY(-50%); pointer-events: none; transition: opacity 120ms ease-out; }
 .ib-fb-r[data-stuck]:hover .ib-fb-stuck, .ib-fb-r[data-stuck]:has(:focus-visible) .ib-fb-stuck { opacity: 0; }
 /* A session that ended: faded marks, the state under the name, its one action always shown. */
-.ib-fb-r[data-ended] { min-height: 52px; }
+.ib-fb-r[data-ended], .ib-fb-r[data-machine] { min-height: 52px; }
 [data-ended] .ib-fb-sig, [data-ended] .ib-fb-mk { opacity: 0.5; }
 [data-ended] .ib-fb-num { font-weight: 500; }
 .ib-fb-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.3; }

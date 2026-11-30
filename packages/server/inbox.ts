@@ -6415,6 +6415,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     readBody,
     json,
+    // `machines=1`: each online linked computer's rows, its rule run there (inbox-behind-merged.ts).
+    far: () => machines.farBehind.read(),
+    holds: (threadId) => !!store.thread(threadId),
   });
   // Tidy (packages/server/inbox-tidy.ts): the list header's and the Board's ⋮ menu.
   const tidy = createInboxTidy({
@@ -6944,10 +6947,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // From another machine a Combine, and a Tidy with the person's words, start only from a press in a window there
       // (`forwardsNow`): its Inbox checked that and marked it; this door trusts its token, never a bare call.
-      if (req.method === "POST" && (path === "/api/inbox/combine" || path === "/api/inbox/tidy")) {
+      if (req.method === "POST" && (path === "/api/inbox/combine" || path === "/api/inbox/tidy" || path === "/api/inbox/behind/nudge")) {
         const door = fromDeviceDoor.get(req);
         if (door && !door.window) {
-          const body = path === "/api/inbox/tidy" ? ((await req.clone().json().catch(() => null)) as Record<string, unknown> | null) : null;
+          const body = path === "/api/inbox/tidy" ?((await req.clone().json().catch(() => null)) as Record<string, unknown> | null) : null;
           if (doorRefusesBare(door, path.slice("/api/inbox/".length), body ?? {})) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
         }
       }
