@@ -1,6 +1,6 @@
 /**
  * The happy-dom preload (./happy-dom.ts) prints a DOM node as one short line. Bun's expect prints a failing value
- * through it: without it, one failing `expect(document.activeElement).toBe(node)` printed the node's document and
+ * through it: without it, one failing focus check that handed an element to `toBe` printed the node's document and
  * React fiber graph, 2.9 million lines, and ran the CI job past its limit.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */

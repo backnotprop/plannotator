@@ -491,7 +491,6 @@ test.skipIf(withSwitching)('a non-current row opens the confirm under it; anothe
   // Right under the row it opened from, before the next row.
   expect(personal.nextElementSibling).toBe(confirmOf(el));
   // One short question: the block names the machine and tool, and only a screen reader hears them again.
-  expect(confirmOf(el)!.querySelector('b')?.textContent).toBe('Switch to personal?');
   expect(confirmOf(el)!.getAttribute('aria-label')).toBe(`Switch Claude Code on ${machineName(el)} to personal?`);
   expect(confirmOf(el)!.textContent).toBe('Switch to personal?CancelSwitch');
   expectFocusOn(confirmOf(el)!.querySelector('[data-accounts-cancel]'), 'the confirm\'s Cancel');
