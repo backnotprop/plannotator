@@ -543,6 +543,8 @@ export interface ReplyFileDrop {
  * `NO_FILES` (stage 1) takes none: no + menu, no drop overlay, no file paste, no long-paste tile.
  */
 export interface ReplyFilesEngine<Options extends ReplyFilesOptions = ReplyFilesOptions, Hook extends ReplyFilesHook = ReplyFilesHook> {
+  /** False: the engine takes no file the person picks, so the box draws no + menu (`NO_FILES`). Absent: it takes them. */
+  readonly attach?: boolean;
   useFiles(initial: readonly InboxDraftFile[], options: Options): Hook;
   useDrop(onFiles: (files: FileList) => void, enabled?: boolean): ReplyFileDrop;
 }
@@ -554,13 +556,18 @@ export interface ReplyEngines<Drafts extends ReplyDraftEngine = ReplyDraftEngine
 }
 
 /**
- * What the controller's host (`ReplyComposerHost`, moved to `reply/replyComposerHost.ts` in stage 1) gains: it extends
- * this. Absent `engines`: `NO_DRAFTS` and `NO_FILES`. Absent `words`: `REPLY_BOX_WORDS`; the controller hands them to
- * the box and reads `sendFailed` and `uploading` itself.
+ * What the controller's host (`ReplyComposerHost`, `reply/replyComposerHost.ts`) gains: it extends this. Absent
+ * `engines`: `NO_DRAFTS` and `NO_FILES`. Absent `words`: `REPLY_BOX_WORDS`; the controller hands them to the box and
+ * reads `sendFailed` and `uploading` itself. `parts` and `textSize` go to the box as they are; `parts` is typed over
+ * the drafts engine's scope, so a part that needs a richer scope is refused here, beside a plainer engine.
  */
 export interface ReplyComposerHostSeams<Drafts extends ReplyDraftEngine = ReplyDraftEngine, Files extends ReplyFilesEngine = ReplyFilesEngine> {
   engines?: ReplyEngines<Drafts, Files>;
   words?: Partial<ReplyBoxWords>;
+  /** What the box draws from the host (`ReplyBoxProps.parts`). Absent: none of them. */
+  parts?: ReplyBoxParts<ReplyDraftScope<Drafts>>;
+  /** The row re-measures when it changes (`ReplyBoxProps.textSize`). */
+  textSize?: string | number;
 }
 
 // ── The box ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -727,6 +734,8 @@ export interface ReplyBoxWords {
   recipientRemove: (name: string) => string;
   recipientAlso: (name: string) => string;
   recipientTagAnother: string;
+  /** An agent with no name and no host, where the list says its agent's name. */
+  recipientUnknownAgent: string;
   /** The joiners of a list of names: "Pi, Codex and OpenCode" (the chip's names and its accessible name). */
   listJoin: string;
   listJoinLast: string;

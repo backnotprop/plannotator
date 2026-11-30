@@ -293,11 +293,14 @@ test("the person's own message takes a comment on a diagram part (approval inbox
   await expect(composer(page)).toHaveCount(0);
 
   // Archived: the agent's message before the archive takes none either.
-  // Archive is in the header's ⋯ menu (no header button); the foot then names the archive.
+  // Archive is in the header's ⋯ menu (no header button); archiving closes the thread (the owner, 2026-11-29),
+  // so it is opened again by its link, where the foot names the archive.
   await page.locator('section.ib-pane [data-thread-more]').click();
   await page.getByRole('menuitem', { name: 'Archive thread' }).click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
   await page.reload();
+  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
   await page.locator(`[data-message-article="${id}"] [data-fold-head]`).first().click();
   await expect(message(page, id).locator('[data-diagram-svg] svg').first()).toBeVisible();
   await expect(message(page, id)).not.toHaveAttribute('data-text-comments', '');

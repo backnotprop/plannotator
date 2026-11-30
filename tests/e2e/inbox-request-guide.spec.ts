@@ -196,7 +196,9 @@ test('an archived thread has no item', async () => {
   await openThread(page, 'archived');
   await page.locator('[data-thread-more]').click();
   await threadMenu(page).locator('[data-thread-archive-item]').click();
-  await expect(page.locator('[data-thread-more]')).toBeVisible();
+  // Archiving closes the thread (the owner, 2026-11-29); its link opens it again, archived.
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await openThread(page, 'archived');
   await page.locator('[data-thread-more]').click();
   await expect(threadMenu(page).getByRole('menuitem', { name: 'Unarchive thread' })).toBeVisible();
   await expect(requestItem(page)).toHaveCount(0);
