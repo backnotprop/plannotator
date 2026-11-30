@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,15 +17,15 @@ import {
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 
 /** A Claude Code that records every call; `plugin list --json` answers from `plugins`, install adds to it. */
-function fakeClaude(input: { version?: string; plugins?: { id: string; scope: string }[]; staleMarketplace?: boolean; installFails?: boolean; noClaude?: boolean; slowMs?: number } = {}) {
+function fakeClaude(input: { version?: string; plugins?: { id: string; scope: string; enabled?: boolean }[]; staleMarketplace?: boolean; staleMessage?: string; installFails?: boolean; installError?: string; noClaude?: boolean; slowMs?: number; platform?: AgentEnvironment["platform"]; env?: Record<string, string> } = {}) {
   const calls: { argv: string[]; env: Record<string, string>; cwd?: string }[] = [];
   const plugins = [...(input.plugins ?? [])];
   let stale = input.staleMarketplace ?? false;
   const ok = (stdout = ""): AgentRunResult => ({ exitCode: 0, timedOut: false, stdout, stderr: "" });
   const environment: AgentEnvironment = {
-    platform: "darwin",
+    platform: input.platform ?? "darwin",
     homeDir: "/home/charlie",
-    env: { PATH: "/fake/bin", CLAUDECODE: "1", HOME: "/home/charlie" },
+    env: input.env ?? { PATH: "/fake/bin", CLAUDECODE: "1", HOME: "/home/charlie" },
     which: (command) => (command === "claude" && !input.noClaude ? "/fake/bin/claude" : null),
     run: async (argv, options) => {
       calls.push({ argv: argv.slice(1), env: { ...(options.env ?? {}) }, cwd: options.cwd });
@@ -38,8 +38,8 @@ function fakeClaude(input: { version?: string; plugins?: { id: string; scope: st
         return ok("updated");
       }
       if (args.startsWith("plugin install plannotator-run@plannotator")) {
-        if (stale) return { exitCode: 1, timedOut: false, stdout: "", stderr: 'Plugin "plannotator-run" not found in marketplace "plannotator".' };
-        if (input.installFails) return { exitCode: 1, timedOut: false, stdout: "", stderr: "network" };
+        if (stale) return { exitCode: 1, timedOut: false, stdout: "", stderr: input.staleMessage ?? 'Plugin "plannotator-run" not found in marketplace "plannotator".' };
+        if (input.installFails) return { exitCode: 1, timedOut: false, stdout: "", stderr: input.installError ?? "network" };
         plugins.push({ id: "plannotator-run@plannotator", scope: "user" });
         return ok("installed");
       }
@@ -219,6 +219,78 @@ describe("a person's own removal of plannotator-run is respected", () => {
       }
       expect(await ensureRunCompanion(nextDay(opts, 2))).toBe("installed");
     }
+  });
+
+  test("the installers' record counts: companionSeen set by an installer, the companion gone: left removed", async () => {
+    const claude = fakeClaude({ plugins: [MAIN] });
+    const opts = options(claude);
+    writeFileSync(join(opts.dataDir, RUN_COMPANION_MARKER), '{"companionSeen":true}\n');
+    expect(await ensureRunCompanion(opts)).toBe("left-removed");
+    expect(claude.commands()).toEqual(["--version", "plugin list --json"]);
+  });
+
+  test("`plannotator uninstall` also gives back the day: an install right after is picked up at once", async () => {
+    const claude = fakeClaude({ plugins: [MAIN] });
+    const opts = options(claude);
+    expect(await ensureRunCompanion(opts)).toBe("installed");
+    removeCompanion(claude);
+    forgetRunCompanion(opts.dataDir);
+    expect(JSON.parse(readFileSync(join(opts.dataDir, RUN_COMPANION_MARKER), "utf-8"))).toEqual({ outcome: "installed" });
+    expect(await ensureRunCompanion({ ...opts, now: () => 1_000_000_000 + 60_000 })).toBe("installed");
+  });
+});
+
+describe("the main plugin disabled by the person", () => {
+  test("`enabled: false` (as `claude plugin list --json` prints it after `claude plugin disable`): nothing installed, the record kept", async () => {
+    const claude = fakeClaude({ plugins: [{ ...MAIN, enabled: false }] });
+    const opts = options(claude);
+    writeFileSync(join(opts.dataDir, RUN_COMPANION_MARKER), '{"companionSeen":true}\n');
+    expect(await ensureRunCompanion(opts)).toBe("main-plugin-disabled");
+    expect(claude.commands()).toEqual(["--version", "plugin list --json"]);
+    expect(JSON.parse(readFileSync(join(opts.dataDir, RUN_COMPANION_MARKER), "utf-8")).companionSeen).toBe(true);
+  });
+
+  test("`enabled: true` installs as before", async () => {
+    const claude = fakeClaude({ plugins: [{ ...MAIN, enabled: true }] });
+    expect(await ensureRunCompanion(options(claude))).toBe("installed");
+  });
+});
+
+describe("what the check runs and logs", () => {
+  test.each([
+    ["does not exist in", 'Plugin "plannotator-run" does not exist in marketplace "plannotator"'],
+    ["unknown to", "Error: unknown plugin plannotator-run in marketplace plannotator"],
+  ])("an install whose output says the plugin is %s the marketplace: one marketplace update, then the install", async (_name, staleMessage) => {
+    const claude = fakeClaude({ plugins: [MAIN], staleMarketplace: true, staleMessage });
+    expect(await ensureRunCompanion(options(claude))).toBe("installed");
+    expect(claude.commands().slice(2)).toEqual(["plugin install plannotator-run@plannotator --scope user", "plugin marketplace update plannotator", "plugin install plannotator-run@plannotator --scope user"]);
+  });
+
+  test("a failure logs one line of why: the output's last line, control characters stripped, 120 characters at most", async () => {
+    const lines: string[] = [];
+    const long = `Error: \u001b[31mblocked\u001b[0m by your organisation's plugin allowlist ${"x".repeat(200)}`;
+    const claude = fakeClaude({ plugins: [MAIN], installFails: true, installError: `Installing...\n${long}\n\n` });
+    expect(await ensureRunCompanion(options(claude, { log: (line) => lines.push(line) }))).toBe("failed");
+    expect(lines).toHaveLength(1);
+    const reason = lines[0]!.slice("plannotator-run: failed: ".length);
+    expect(lines[0]!.startsWith("plannotator-run: failed: Error: [31mblocked[0m by your organisation")).toBe(true);
+    expect(reason).toHaveLength(120);
+    expect(lines[0]).not.toMatch(/[\u0000-\u001f\u007f]/);
+  });
+
+  test("the marker is written whole: no temp file is left in the data dir", async () => {
+    const claude = fakeClaude({ plugins: [MAIN] });
+    const opts = options(claude);
+    expect(await ensureRunCompanion(opts)).toBe("installed");
+    forgetRunCompanion(opts.dataDir);
+    expect(readdirSync(opts.dataDir)).toEqual([RUN_COMPANION_MARKER]);
+  });
+
+  test("on Windows CLAUDECODE is cleared whatever its case", async () => {
+    const claude = fakeClaude({ plugins: [MAIN], platform: "win32", env: { Path: "C:\\fake", ClaudeCode: "1", USERPROFILE: "C:\\Users\\charlie" } });
+    expect(await ensureRunCompanion(options(claude))).toBe("installed");
+    for (const call of claude.calls) expect(Object.keys(call.env).map((key) => key.toUpperCase())).not.toContain("CLAUDECODE");
+    expect(claude.calls[0]!.env.Path).toBe("C:\\fake");
   });
 });
 
