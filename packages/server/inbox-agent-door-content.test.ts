@@ -1,7 +1,6 @@
 /**
  * A paired cloud agent works from content (inbox-no-local-reads.ts): through the agent door's own handler, on a store,
- * with no Inbox running. A file outside every project (`decoy`) is never read for it, at send or later, and a path's
- * answer is the same whether a file is there or not. An agent on this computer, given the same call, still reads it.
+ * with no Inbox running. A file outside every project (`elsewhere`) is never read for it, at send or later. An agent on this computer, given the same call, still reads it.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -48,10 +47,10 @@ export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: R
   // Outside every project: a picture and a text file, with bytes no other file here has.
   const outside = join(root, "outside");
   mkdirSync(outside);
-  const decoyBytes = Buffer.concat([PNG, Buffer.from("decoy-picture")]);
-  const decoy = { png: join(outside, "decoy.png"), txt: join(outside, "decoy.txt"), missing: join(outside, "missing.png") };
-  writeFileSync(decoy.png, decoyBytes);
-  writeFileSync(decoy.txt, "decoy-text\n");
+  const elsewhereBytes = Buffer.concat([PNG, Buffer.from("elsewhere-picture")]);
+  const elsewhere = { png: join(outside, "elsewhere.png"), txt: join(outside, "elsewhere.txt"), missing: join(outside, "missing.png") };
+  writeFileSync(elsewhere.png, elsewhereBytes);
+  writeFileSync(elsewhere.txt, "elsewhere-text\n");
   const agent: InboxCloudAgent = { session: "cloud.0123456789ab", name: "Fixer", preset: "other", url: null, key: null, project_id: null, created_at: "2026-11-21T00:00:00.000Z", key_set_at: null, key_rejected_at: null, device_id: "dev_1" };
   const place = join(store.dir, "cloud-agents", agent.session, "Fixer");
   mkdirSync(place, { recursive: true });
@@ -94,34 +93,34 @@ export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: R
     return (mcpAnswerOfResponse(response.status, await response.text())!.result as { tools: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[] }).tools;
   };
   const error = (result: Result) => (result.isError ? result.content[0]!.text : null);
-  /** Whether the decoy's bytes are anywhere the Inbox keeps a file. */
-  const decoyKept = () => existsSync(inboxBlobPath(store.dir, sha(decoyBytes))) || existsSync(inboxBlobPath(store.dir, sha(Buffer.from("decoy-text\n"))));
-  return { root, store, ledger, agent, place, decoy, decoyBytes, resolved, call, localCall, tools, error, decoyKept };
+  /** Whether the elsewhere's bytes are anywhere the Inbox keeps a file. */
+  const elsewhereKept = () => existsSync(inboxBlobPath(store.dir, sha(elsewhereBytes))) || existsSync(inboxBlobPath(store.dir, sha(Buffer.from("elsewhere-text\n"))));
+  return { root, store, ledger, agent, place, elsewhere, elsewhereBytes, resolved, call, localCall, tools, error, elsewhereKept };
 }
 
 describe("a cloud agent's files are the bytes it sent", () => {
-  test("a path in attachments is refused before anything is kept, with the same answer for a file that is there and one that is not", async () => {
+  test("a path in attachments is refused before anything is kept, with one answer for every path", async () => {
     const w = contentWorld();
     const before = w.store.listRows({}).length;
     for (const tool of ["send_message", "submit_guide"]) {
       const answers = new Set<string | null>();
-      for (const path of [w.decoy.txt, w.decoy.missing, "src/pay.ts"]) answers.add(w.error(await w.call(tool, { project: "ledger", body: "Notes.", attachments: [{ name: "a.md", data: Buffer.from("# a\n").toString("base64") }, path] })));
+      for (const path of [w.elsewhere.txt, w.elsewhere.missing, "src/pay.ts"]) answers.add(w.error(await w.call(tool, { project: "ledger", body: "Notes.", attachments: [{ name: "a.md", data: Buffer.from("# a\n").toString("base64") }, path] })));
       expect([...answers]).toHaveLength(1);
       expect([...answers][0]).toStartWith(tool === "send_message" ? "validation_error: attachments[1]: not a file sent to this computer." : "validation_error: attachments[1]: ");
     }
-    expect([w.store.listRows({}).length, w.decoyKept()]).toEqual([before, false]);
+    expect([w.store.listRows({}).length, w.elsewhereKept()]).toEqual([before, false]);
   });
 
   test("a picture its body names by a path is never read, at send, on the window's request or by the capture on open; a guide's intent too", async () => {
     const w = contentWorld();
-    const sent = await w.call("send_message", { project: "ledger", body: `See ![a](${w.decoy.png}) and ![b](${w.decoy.missing})` });
+    const sent = await w.call("send_message", { project: "ledger", body: `See ![a](${w.elsewhere.png}) and ![b](${w.elsewhere.missing})` });
     expect(w.error(sent)).toBeNull();
     const id = sent.structuredContent!.message_id as string;
     expect(w.store.message(id)!.inline_images ?? []).toEqual([]);
     const sentNothing = await w.call("send_message", { project: "ledger", body: "Plain." });
     // The send's own answer says nothing a plain send does not: the missing picture and the present one read alike.
     expect(Object.keys(sent.structuredContent!).sort()).toEqual(Object.keys(sentNothing.structuredContent!).sort());
-    for (const path of [w.decoy.png, w.decoy.missing]) {
+    for (const path of [w.elsewhere.png, w.elsewhere.missing]) {
       const url = new URL(`http://127.0.0.1/api/inbox/messages/${id}/image?path=${encodeURIComponent(path)}`);
       expect((await inboxMessageImageRoute(new Request(url), url, w.store))!.status).toBe(404);
     }
@@ -130,11 +129,11 @@ describe("a cloud agent's files are the bytes it sent", () => {
     await capture.idle();
     capture.stop();
     expect(w.store.message(id)!.inline_images ?? []).toEqual([]);
-    const guide = await w.call("submit_guide", { project: "ledger", guide: { title: "Pay", intent: `How pay works. ![scan](${w.decoy.png})`, sections: [{ title: "Pay", overview: "One.", diffs: [{ file: "src/pay.ts", summary: "Pay." }] }] }, patch: "diff --git a/src/pay.ts b/src/pay.ts\n--- a/src/pay.ts\n+++ b/src/pay.ts\n@@ -1 +1 @@\n-export const pay = 0;\n+export const pay = 1;\n" });
+    const guide = await w.call("submit_guide", { project: "ledger", guide: { title: "Pay", intent: `How pay works. ![scan](${w.elsewhere.png})`, sections: [{ title: "Pay", overview: "One.", diffs: [{ file: "src/pay.ts", summary: "Pay." }] }] }, patch: "diff --git a/src/pay.ts b/src/pay.ts\n--- a/src/pay.ts\n+++ b/src/pay.ts\n@@ -1 +1 @@\n-export const pay = 0;\n+export const pay = 1;\n" });
     expect(w.error(guide)).toBeNull();
     expect(w.store.message(guide.structuredContent!.message_id as string)!.inline_images ?? []).toEqual([]);
-    expect(w.error(await w.call("fetch_file", { message_id: id, file: "decoy.png" }))).not.toBeNull();
-    expect(w.decoyKept()).toBe(false);
+    expect(w.error(await w.call("fetch_file", { message_id: id, file: "elsewhere.png" }))).not.toBeNull();
+    expect(w.elsewhereKept()).toBe(false);
   });
 
   test("the person's reply quoting its message shows only the person's own pictures, whole or with words selected", async () => {
@@ -169,8 +168,8 @@ describe("a cloud agent's files are the bytes it sent", () => {
     const calls: unknown[] = [];
     const scheduled = { list: () => [], create: async (input: unknown) => void calls.push(input), update: async (...args: unknown[]) => void calls.push(args) };
     const w = contentWorld({ scheduledOn: () => true, scheduled: () => scheduled as never });
-    expect(w.error(await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", attachments: [w.decoy.txt] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
-    expect(w.error(await w.call("routine", { op: "update", id: "sch_1", attachments: [w.decoy.missing] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(w.error(await w.call("routine", { op: "create", name: "T", prompt: "T.", agent: "claude-code", attachments: [w.elsewhere.txt] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    expect(w.error(await w.call("routine", { op: "update", id: "sch_1", attachments: [w.elsewhere.missing] }))).toBe("validation_error: attachments[0]: not a file sent to this computer.");
     expect(calls).toEqual([]);
   });
 
@@ -289,13 +288,13 @@ describe("a routine runs for a cloud agent only as the person turned it on", () 
     const before = w.store.scheduledThread(id)!;
     const cloud = { host: INBOX_CLOUD_HOSTS.other, session: w.agent.session };
     // Kept from before cloud agents could name files: one it made, and one whose files its change line names.
-    const made = w.store.putScheduledThread({ ...before, id: "sch_made", attachments: [w.decoy.txt], made_by: { ...cloud, thread_id: "" }, approved_sha256: undefined });
-    const changed = w.store.putScheduledThread({ ...before, id: "sch_changed", attachments: [w.decoy.txt], approved_sha256: undefined });
+    const made = w.store.putScheduledThread({ ...before, id: "sch_made", attachments: [w.elsewhere.txt], made_by: { ...cloud, thread_id: "" }, approved_sha256: undefined });
+    const changed = w.store.putScheduledThread({ ...before, id: "sch_changed", attachments: [w.elsewhere.txt], approved_sha256: undefined });
     w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "agent", ...cloud, name: "Fixer" }, body: "Changed the routine.", scheduled_change: { scheduled_id: changed.id, name: changed.name, op: "update", fields: ["attachments"] } });
     const reads = (record: typeof made) => inboxScheduledFilesRead(record, record.approved_sha256 === inboxScheduledContentSha(record), () => w.store.scheduledChangeLines(record.id));
     expect([reads(made), reads(changed)]).toEqual([false, false]);
     // A local agent's files, and the same files once the person approved them, are read.
-    const local = w.store.putScheduledThread({ ...before, id: "sch_local", attachments: [w.decoy.txt], made_by: { host: "claude-code", session: "ses-local", thread_id: "" }, approved_sha256: undefined });
+    const local = w.store.putScheduledThread({ ...before, id: "sch_local", attachments: [w.elsewhere.txt], made_by: { host: "claude-code", session: "ses-local", thread_id: "" }, approved_sha256: undefined });
     expect([reads(local), reads({ ...changed, approved_sha256: inboxScheduledContentSha(changed) })]).toEqual([true, true]);
   });
 
@@ -374,16 +373,16 @@ function standIn() {
 }
 
 describe("a cloud agent names projects the Inbox has, and checks no address on this computer", () => {
-  test("a link to a file is not checked: the answer is the same for a file that is there and one that is not", async () => {
+  test("a link to a file is not checked on this computer", async () => {
     const w = contentWorld();
     const answers = [];
-    for (const path of [w.decoy.txt, w.decoy.missing]) answers.push(Object.keys((await w.call("send_message", { project: "ledger", body: `See [it](${path}).` })).structuredContent!).sort());
+    for (const path of [w.elsewhere.txt, w.elsewhere.missing]) answers.push(Object.keys((await w.call("send_message", { project: "ledger", body: `See [it](${path}).` })).structuredContent!).sort());
     expect(answers[0]).toEqual(answers[1]!);
     expect(answers[0]).not.toContain("links_not_found");
-    expect((await w.localCall("send_message", { project_path: w.ledger.root, body: `See [it](${w.decoy.missing}).` })).structuredContent!.links_not_found).toBeDefined();
+    expect((await w.localCall("send_message", { project_path: w.ledger.root, body: `See [it](${w.elsewhere.missing}).` })).structuredContent!.links_not_found).toBeDefined();
   });
 
-  test("a question's running app on localhost is refused without a request; a local agent's is probed", async () => {
+  test("a question's app on this computer is not shown for it; a local agent's is checked as before", async () => {
     const app = standIn();
     try {
       const w = contentWorld({ checkPrototypeApps: app.checkPrototypeApps as never });
@@ -439,7 +438,7 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
     writeFileSync(join(w.ledger.root, ".hidden", "notes.ts"), "export const hidden = 1;\n");
     const guide = (file: string) => ({ title: "Pay", intent: "How pay works.", sections: [{ title: "Pay", overview: "The constant.", diffs: [{ file, summary: "It." }] }] });
     const answers = [];
-    for (const file of [".hidden/notes.ts", ".hidden/gone.ts", "../outside/decoy.txt"]) answers.push(w.error(await w.call("submit_guide", { project: "ledger", guide: guide(file), walkthrough: true }))!.replace(file, "<file>"));
+    for (const file of [".hidden/notes.ts", ".hidden/gone.ts", "../outside/elsewhere.txt"]) answers.push(w.error(await w.call("submit_guide", { project: "ledger", guide: guide(file), walkthrough: true }))!.replace(file, "<file>"));
     expect(new Set(answers)).toEqual(new Set(["invalid_guide: <file> isn't a file in the project."]));
     expect(w.error(await w.call("submit_guide", { project: "ledger", guide: guide("src/pay.ts"), walkthrough: true }))).toBeNull();
     expect((await w.localCall("submit_guide", { project_path: w.ledger.root, guide: guide(".hidden/notes.ts"), walkthrough: true })).isError ?? false).toBe(false);
@@ -454,13 +453,13 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
       const above = w.store.ensureProject({ name: "above", root: w.root }).name;
       const guide = (file: string) => ({ title: "Notes", intent: "The notes.", sections: [{ title: "Notes", overview: "One.", diffs: [{ file, summary: "It." }] }] });
       const answers = new Set<string | null>();
-      for (const [project, file] of [[home, "decoy.txt"], [home, "gone.txt"], [above, "outside/decoy.txt"], [above, "ledger/src/pay.ts"]] as const) {
+      for (const [project, file] of [[home, "elsewhere.txt"], [home, "gone.txt"], [above, "outside/elsewhere.txt"], [above, "ledger/src/pay.ts"]] as const) {
         answers.add(w.error(await w.call("submit_guide", { project, guide: guide(file), walkthrough: true }))!.replace(file, "<file>"));
       }
       expect([...answers]).toEqual(["invalid_guide: <file> isn't a file in the project."]);
       // A project below the home folder reads as before; an agent on this computer reads the home folder's.
       expect(w.error(await w.call("submit_guide", { project: "ledger", guide: guide("src/pay.ts"), walkthrough: true }))).toBeNull();
-      expect((await w.localCall("submit_guide", { project_path: join(w.root, "outside"), guide: guide("decoy.txt"), walkthrough: true })).isError ?? false).toBe(false);
+      expect((await w.localCall("submit_guide", { project_path: join(w.root, "outside"), guide: guide("elsewhere.txt"), walkthrough: true })).isError ?? false).toBe(false);
     } finally {
       if (kept === undefined) delete process.env.HOME;
       else process.env.HOME = kept;
@@ -560,9 +559,9 @@ describe("a cloud agent's question is exported as the window shows it", () => {
 
   test("a picture its question names by a path, outside the project or in it, is not in the download; one it sent as bytes is", async () => {
     const w = exportWorld();
-    for (const src of [w.decoy.png, "../outside/decoy.png"]) {
+    for (const src of [w.elsewhere.png, "../outside/elsewhere.png"]) {
       const got = await w.exported(await w.call("send_message", { project: "ledger", body: w.question(src) }));
-      expect([src, got.pictures, got.text.includes(w.decoyBytes.toString("base64"))]).toEqual([src, 0, false]);
+      expect([src, got.pictures, got.text.includes(w.elsewhereBytes.toString("base64"))]).toEqual([src, 0, false]);
     }
     const sentAsBytes = await w.exported(await w.call("send_message", { project: "ledger", body: w.question("layout.png"), attachments: [{ name: "layout.png", data: PNG.toString("base64") }] }));
     expect(sentAsBytes.pictures).toBe(1);
@@ -570,7 +569,7 @@ describe("a cloud agent's question is exported as the window shows it", () => {
 
   test("a local agent's question still shows the picture it names by a path", async () => {
     const w = exportWorld();
-    expect((await w.exported(await w.localCall("send_message", { project_path: w.ledger.root, body: w.question(w.decoy.png) }))).pictures).toBe(1);
+    expect((await w.exported(await w.localCall("send_message", { project_path: w.ledger.root, body: w.question(w.elsewhere.png) }))).pictures).toBe(1);
   });
 
   test("decisions are not posted on a pull request through the door; the download still answers", async () => {
@@ -606,9 +605,9 @@ function linkedWorld(mcp: Partial<InboxMcpContext> = {}) {
 }
 
 describe("a cloud agent's reply into a thread on a linked computer", () => {
-  test("reads nothing here and sends no file of this disk, whatever its body names, even to a computer that does not know who wrote it", async () => {
+  test("reads nothing here and sends only the files it sent as bytes, to any linked computer", async () => {
     const w = linkedWorld();
-    for (const body of [`See ![k](${w.decoy.png}).`, `See ![k](${w.decoy.txt}).`, "See ![k](src/pay.ts).", `See ![k](${w.decoy.missing}).`]) {
+    for (const body of [`See ![k](${w.elsewhere.png}).`, `See ![k](${w.elsewhere.txt}).`, "See ![k](src/pay.ts).", `See ![k](${w.elsewhere.missing}).`]) {
       const answer = await w.call("send_message", { reply_to: FAR_THREAD, project_path: w.ledger.root, body });
       expect(w.error(answer)).toStartWith("validation_error: body: ");
     }
@@ -627,9 +626,9 @@ describe("a cloud agent's reply into a thread on a linked computer", () => {
 
   test("an agent on this computer still sends the file its body shows from this disk", async () => {
     const w = linkedWorld();
-    const answer = await w.localCall("send_message", { reply_to: FAR_THREAD, project_path: w.ledger.root, body: `See ![k](${w.decoy.png}).` });
+    const answer = await w.localCall("send_message", { reply_to: FAR_THREAD, project_path: w.ledger.root, body: `See ![k](${w.elsewhere.png}).` });
     expect(answer.isError ?? false).toBe(false);
-    expect(w.read).toEqual([w.decoy.png]);
+    expect(w.read).toEqual([w.elsewhere.png]);
     expect(w.held).toHaveLength(1);
   });
 });
@@ -640,7 +639,7 @@ describe("a cloud agent's message carried here from a linked computer", () => {
     try {
       const w = contentWorld({ checkPrototypeApps: app.checkPrototypeApps as never });
       const root = w.store.sendMessage({ project_id: w.ledger.id, author: { kind: "person" }, body: "Which checkout?" }).message;
-      const body = [`Shown: ![k](${w.decoy.png})`, ":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${app.url}`, "- [ ] B · Total first", ":::"].join("\n");
+      const body = [`Shown: ![k](${w.elsewhere.png})`, ":::question", "Which checkout?", "- [ ] A · Classic", `    Prototype: ${app.url}`, "- [ ] B · Total first", ":::"].join("\n");
       const base = { store: w.store, baseUrl: () => "http://localhost:1/", checkPrototypeApps: app.checkPrototypeApps } as unknown as InboxMcpContext;
       const send = (session: string, host: string) => farSendMessage(base, { machine: "mac_laptop", machine_name: "Laptop", session, host, name: "Fixer", args: { reply_to: root.id, body, idempotency_key: `k-${session}` } } as never);
       await expect(send(w.agent.session, INBOX_CLOUD_HOSTS.other)).rejects.toThrow("this Inbox shows no running app.");
@@ -658,11 +657,11 @@ describe("a cloud agent's HTML page", () => {
   test("shows no picture from outside its own folder, framed or opened on its own; another page still does", async () => {
     const w = contentWorld();
     const page = join(w.ledger.root, "page.html");
-    const html = `<html><body><img src="${w.decoy.png}"><img src="../outside/decoy.png"></body></html>`;
+    const html = `<html><body><img src="${w.elsewhere.png}"><img src="../outside/elsewhere.png"></body></html>`;
     writeFileSync(page, html);
     const assets = createInboxHtmlAssets();
     const served = async (text: string) => {
-      const urls = [...text.matchAll(/\/api\/html-assets\/[A-Za-z0-9]+\/decoy\.png/g)].map((match) => match[0]);
+      const urls = [...text.matchAll(/\/api\/html-assets\/[A-Za-z0-9]+\/elsewhere\.png/g)].map((match) => match[0]);
       return Promise.all(urls.map(async (url) => (await assets.handle(new Request(`http://127.0.0.1${url}`), new URL(`http://127.0.0.1${url}`)))!.status));
     };
     expect(await served(assets.rewriteHtml(html, page, true))).toEqual([]);
@@ -676,10 +675,10 @@ describe("a cloud agent's HTML page", () => {
 describe("an agent on this computer, given the same calls", () => {
   test("still attaches a path and shows a picture its body names by a path", async () => {
     const w = contentWorld();
-    const sent = await w.localCall("send_message", { project_path: w.ledger.root, body: `See ![a](${w.decoy.png})`, attachments: [w.decoy.txt] });
+    const sent = await w.localCall("send_message", { project_path: w.ledger.root, body: `See ![a](${w.elsewhere.png})`, attachments: [w.elsewhere.txt] });
     expect(sent.isError ?? false).toBe(false);
     const message = w.store.message(sent.structuredContent!.message_id as string)!;
-    expect(readFileSync(message.attachments![0]!.path, "utf8")).toBe("decoy-text\n");
-    expect(message.inline_images!.map((image) => image.size)).toEqual([w.decoyBytes.length]);
+    expect(readFileSync(message.attachments![0]!.path, "utf8")).toBe("elsewhere-text\n");
+    expect(message.inline_images!.map((image) => image.size)).toEqual([w.elsewhereBytes.length]);
   });
 });
