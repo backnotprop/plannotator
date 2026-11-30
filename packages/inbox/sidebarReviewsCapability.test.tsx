@@ -35,15 +35,20 @@ let host: HTMLElement | null = null;
 /** The window's Settings → Capabilities → Code review switch, as App hands it to Settings. */
 let settingsSwitch: ((on: boolean) => Promise<void>) | null = null;
 
+/** The Code review save fails as offline (the fetch throws); the window's re-read of its settings does nothing. */
+let failCodeReview = false;
+
 beforeEach(() => {
   stored.clear();
   writes.length = 0;
+  failCodeReview = false;
   serverRev = 0;
   setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
   // The Inbox's settings route: a Code review save answers its switch, a sidebar save the layout it stored.
   globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
     const body = JSON.parse(init?.body ?? '{}') as Record<string, unknown>;
     writes.push(body);
+    if (failCodeReview && body.code_review !== undefined) throw new TypeError('Failed to fetch');
     const answer = body.code_review !== undefined ? { code_review: body.code_review } : { sidebar: body.sidebar, sidebar_rev: ++serverRev };
     return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -67,9 +72,12 @@ afterEach(() => {
 
 const noop = () => {};
 
-/** The window as App draws it: the settings, their saves, and Reviews drawn while Code review is on. */
-function Window({ codeReview, reviewOnly }: { codeReview: boolean; reviewOnly: boolean }) {
-  const [settings, setSettings] = useState<SettingsModel | null>({ code_review: { on: codeReview } } as SettingsModel);
+/**
+ * The window as App draws it: the settings, their saves, and Reviews drawn while Code review is on. `codeReview`
+ * null: never decided (no `code_review` in the settings). Its settings re-read fails (`refresh`), as offline.
+ */
+function Window({ codeReview, reviewOnly, board = true }: { codeReview: boolean | null; reviewOnly: boolean; board?: boolean }) {
+  const [settings, setSettings] = useState<SettingsModel | null>((codeReview === null ? {} : { code_review: { on: codeReview } }) as SettingsModel);
   const saves = useSettingsSaves({ setSettings, setError: noop, refresh: async () => undefined, adoptStore: noop, readStore: noop, refreshList: async () => undefined });
   settingsSwitch = saves.toggleCodeReview;
   const on = settings?.code_review?.on === true || reviewOnly;
@@ -89,21 +97,21 @@ function Window({ codeReview, reviewOnly }: { codeReview: boolean; reviewOnly: b
         onSettings={noop}
         onUpdate={noop}
         onWhatsNew={noop}
-        onBoard={noop}
+        onBoard={board ? noop : undefined}
         onPulls={on ? noop : undefined}
         reviewOnly={reviewOnly}
       />
-      <SidebarCustomizer drawn={drawnSidebarItems({ board: true, reviews: on, usage: false, phone: false, reviewOnly })} reviewOnly={reviewOnly} />
+      <SidebarCustomizer drawn={drawnSidebarItems({ board, reviews: on, usage: false, phone: false, reviewOnly })} reviewOnly={reviewOnly} />
     </SidebarProvider>
   );
 }
 
-function draw(codeReview = true, reviewOnly = false) {
+function draw(codeReview: boolean | null = true, reviewOnly = false, board = true) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Window codeReview={codeReview} reviewOnly={reviewOnly} />));
+  act(() => root!.render(<Window codeReview={codeReview} reviewOnly={reviewOnly} board={board} />));
 }
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -118,38 +126,108 @@ async function click(el: Element | null) {
   await flush();
 }
 
-test.skipIf(!hasDom)('Customize sidebar: Reviews off turns Code review off through its Settings save; the row goes; Code review on in Settings brings it back', async () => {
+const topLines = () => [...document.querySelectorAll<HTMLElement>('[data-sidebar-customizer] [data-sbc-zone="top"] [data-sbc-row]')].map((row) => row.dataset.sbcRow);
+const openMenu = () =>
+  act(async () => void document.querySelector('[data-inbox-nav]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 120 })));
+
+test.skipIf(!hasDom)('Customize sidebar: Reviews off turns Code review off through its Settings save; the line stays, switch off, focus on it; on again brings the row back', async () => {
   draw();
   await act(async () => openSidebarCustomizer(null));
+  const places = topLines();
   expect(reviewsRow()).not.toBeNull();
-  expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('true');
+  const sw = reviewsSwitch()!;
+  expect(sw.getAttribute('aria-checked')).toBe('true');
 
-  await click(reviewsSwitch());
+  act(() => sw.focus());
+  await click(sw);
   // The same write as Settings → Capabilities → Code review, and nothing saved in the layout.
   expect(codeReviewWrites()).toEqual([{ on: false }]);
   expect(sidebarWrites()).toEqual([]);
-  // Off: the row is gone from the sidebar and from the panel, as with Code review turned off in Settings.
+  // Off: the row is gone from the sidebar; the panel's line stays in its place with its switch off, focus still on it.
   expect(reviewsRow()).toBeNull();
-  expect(panelRow()).toBeNull();
+  expect(topLines()).toEqual(places);
+  expect(reviewsSwitch()).toBe(sw);
+  expect(sw.getAttribute('aria-checked')).toBe('false');
+  expect(document.activeElement).toBe(sw);
 
-  // The way back: Code review on in Settings, and the row is there again, its switch on.
-  await act(async () => void (await settingsSwitch!(true)));
-  await flush();
+  // Switching it on there is the same save with on: the row comes back.
+  await click(sw);
   expect(codeReviewWrites()).toEqual([{ on: false }, { on: true }]);
   expect(reviewsRow()).not.toBeNull();
-  expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('true');
+  expect(sw.getAttribute('aria-checked')).toBe('true');
+  expect(document.activeElement).toBe(sw);
+
+  // Code review off in Settings: the panel's line follows, still listed.
+  await act(async () => void (await settingsSwitch!(false)));
+  await flush();
+  expect(reviewsRow()).toBeNull();
+  expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('false');
 });
 
-test.skipIf(!hasDom)('the right-click menu: unticking Reviews turns Code review off the same way', async () => {
+for (const [state, codeReview] of [['off', false], ['never decided', null]] as const) {
+  test.skipIf(!hasDom)(`Code review ${state}: the panel lists Reviews with its switch off; switching it on sends the Settings save and the row appears`, async () => {
+    draw(codeReview);
+    expect(reviewsRow()).toBeNull();
+    await act(async () => openSidebarCustomizer(null));
+    // In its saved place (the default's: after Artifacts, before Drafts).
+    const lines = topLines();
+    expect(lines.slice(lines.indexOf('reviews') - 1, lines.indexOf('reviews') + 2)).toEqual(['artifacts', 'reviews', 'drafts']);
+    expect(panelRow()!.hasAttribute('data-off')).toBe(true);
+    expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('false');
+    await click(reviewsSwitch());
+    expect(codeReviewWrites()).toEqual([{ on: true }]);
+    expect(sidebarWrites()).toEqual([]);
+    expect(reviewsRow()).not.toBeNull();
+    expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('true');
+  });
+}
+
+test.skipIf(!hasDom)('a failed save (offline: the re-read fails too) puts the switch back to the real state, either way', async () => {
   draw();
-  await act(async () => void document.querySelector('[data-board-nav]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 120 })));
-  const box = document.querySelector('[data-sidebar-toggle="reviews"]');
-  expect(box!.getAttribute('aria-checked')).toBe('true');
+  failCodeReview = true;
+  await act(async () => openSidebarCustomizer(null));
+  await click(reviewsSwitch());
+  expect(codeReviewWrites()).toEqual([{ on: false }]);
+  expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('true');
+  expect(reviewsRow()).not.toBeNull();
+
+  act(() => root!.unmount());
+  draw(null);
+  failCodeReview = true;
+  await act(async () => openSidebarCustomizer(null));
+  await click(reviewsSwitch());
+  expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('false');
+  expect(reviewsRow()).toBeNull();
+});
+
+test.skipIf(!hasDom)('the right-click menu: unticking Reviews turns Code review off the same way; it stays listed, unticked, focus on it; ticking turns it on', async () => {
+  draw();
+  await openMenu();
+  const box = document.querySelector<HTMLElement>('[data-sidebar-toggle="reviews"]')!;
+  expect(box.getAttribute('aria-checked')).toBe('true');
+  act(() => box.focus());
   await click(box);
   expect(codeReviewWrites()).toEqual([{ on: false }]);
   expect(sidebarWrites()).toEqual([]);
   expect(reviewsRow()).toBeNull();
-  expect(document.querySelector('[data-sidebar-toggle="reviews"]')).toBeNull();
+  expect(document.querySelector('[data-sidebar-toggle="reviews"]')).toBe(box);
+  expect(box.getAttribute('aria-checked')).toBe('false');
+  expect(document.activeElement).toBe(box);
+  await click(box);
+  expect(codeReviewWrites()).toEqual([{ on: false }, { on: true }]);
+  expect(reviewsRow()).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('Board and Routines keep the old rule: with their capability off they are in neither the panel nor the menu', async () => {
+  draw(false, false, false);
+  await act(async () => openSidebarCustomizer(null));
+  expect(topLines()).not.toContain('board');
+  expect(topLines()).not.toContain('scheduled');
+  expect(topLines()).toContain('reviews');
+  await openMenu();
+  expect(document.querySelector('[data-sidebar-toggle="board"]')).toBeNull();
+  expect(document.querySelector('[data-sidebar-toggle="scheduled"]')).toBeNull();
+  expect(document.querySelector('[data-sidebar-toggle="reviews"]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a layout saved with Reviews hidden (before this rule), with Code review on: the row shows and Code review stays on', async () => {

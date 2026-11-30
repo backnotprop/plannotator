@@ -12,10 +12,10 @@
  */
 import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, inboxSidebarShown, inboxSidebarSpec, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, inboxSidebarSpec, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { Icon } from '../icons';
 import { openSidebarCustomizer, writeSidebarLayout } from '../sidebarLayout';
-import { setSidebarItemShown, sidebarItemLocked } from '../sidebarShow';
+import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 /** A touch (or a long press a phone turns into `contextmenu`) never opens the menu. */
 const TOUCH_WINDOW_MS = 1500;
@@ -65,11 +65,13 @@ export function useSidebarMenu(aside: RefObject<HTMLElement | null>, enabled = t
 
 /**
  * The items the menu offers, as the sidebar reads top to bottom: the logo, the top stack, Starred, Tags, Agents,
- * Projects, the bottom stack, the Settings row's buttons. Not a locked one (sidebarShow.ts: Reviews while code review only).
+ * Projects, the bottom stack, the Settings row's buttons. A hidden one too, unticked, as Reviews with Code review off
+ * (sidebarShow.ts `sidebarListedItems`). Not a locked one (sidebarShow.ts: Reviews while code review only).
  */
 export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<InboxSidebarItem>, reviewOnly = false): InboxSidebarItem[] {
   const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'tags', 'agents', 'projects', ...layout.bottom, 'help', 'theme'];
-  return order.filter((item) => drawn.has(item) && !sidebarItemLocked(item, reviewOnly));
+  const listed = sidebarListedItems(drawn, reviewOnly);
+  return order.filter((item) => listed.has(item) && !sidebarItemLocked(item, reviewOnly));
 }
 
 export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu: SidebarMenuState; layout: InboxSidebarLayout; drawn: ReadonlySet<InboxSidebarItem>; reviewOnly?: boolean }) {
@@ -94,14 +96,14 @@ export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu:
             <Menu.Group>
               <Menu.GroupLabel className="ib-pm-glabel">Show in sidebar</Menu.GroupLabel>
               {items.map((item) => {
-                const on = inboxSidebarShown(layout, item);
+                const on = sidebarItemOn(item, layout, drawn);
                 return (
                   <Menu.CheckboxItem
                     key={item}
                     className="ib-pmi"
                     checked={on}
                     closeOnClick={false}
-                    // Reviews: unticked turns Code review off, as its Settings switch does (sidebarShow.ts).
+                    // Reviews: unticked or ticked turns Code review off or on, as its Settings switch does (sidebarShow.ts).
                     onCheckedChange={(next: boolean) => setSidebarItemShown(item, next)}
                     data-sidebar-toggle={item}
                   >

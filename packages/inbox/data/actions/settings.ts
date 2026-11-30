@@ -15,7 +15,14 @@ export interface SettingsHost {
 }
 
 export function settingsSaver(host: SettingsHost) {
-  return async <A>(change: (current: SettingsModel) => SettingsModel, save: () => Promise<A>, adopt: (current: SettingsModel, saved: A) => SettingsModel, landed?: () => void): Promise<void> => {
+  /** `undo`: put back what the switch showed when the save fails, so it is right even if the read again fails too (offline). */
+  return async <A>(
+    change: (current: SettingsModel) => SettingsModel,
+    save: () => Promise<A>,
+    adopt: (current: SettingsModel, saved: A) => SettingsModel,
+    landed?: () => void,
+    undo?: (current: SettingsModel) => SettingsModel,
+  ): Promise<void> => {
     host.setError(null);
     host.setSettings((current) => (current ? change(current) : current));
     try {
@@ -23,6 +30,7 @@ export function settingsSaver(host: SettingsHost) {
       landed?.();
       host.setSettings((current) => (current ? adopt(current, saved) : current));
     } catch (cause) {
+      if (undo) host.setSettings((current) => (current ? undo(current) : current));
       host.setError(cause instanceof Error ? cause.message : 'The setting was not saved.');
       void host.refresh();
     }
@@ -65,9 +73,16 @@ export function useSettingsSaves(
 
   const toggleSteps = (next: boolean) => saveSetting((s) => ({ ...s, steps: { on: next } }), () => inboxApi.saveSteps(next), (s, saved) => ({ ...s, steps: saved.steps }));
 
+  // A failed save puts the switch back (here, in the sidebar's menu and in Customize sidebar's Reviews line).
   const toggleCodeReview = (next: boolean) =>
-    saveSetting((s) => ({ ...s, code_review: { on: next } }), () => inboxApi.saveCodeReview(next), (s, saved) => ({ ...s, code_review: saved.code_review }), reloadSkillCatalog);
-  // Hiding the Reviews row (the sidebar's menu, Customize sidebar) is this same switch turned off (sidebarShow.ts).
+    saveSetting(
+      (s) => ({ ...s, code_review: { on: next } }),
+      () => inboxApi.saveCodeReview(next),
+      (s, saved) => ({ ...s, code_review: saved.code_review }),
+      reloadSkillCatalog,
+      (s) => ({ ...s, code_review: { on: !next } }),
+    );
+  // The Reviews line (the sidebar's menu, Customize sidebar) is this same switch (sidebarShow.ts).
   setCodeReviewSwitch(toggleCodeReview);
 
   /** Full Inbox (reviewOnly.ts): off is the Inbox for code review only; the answer carries Code review, which stays on. */

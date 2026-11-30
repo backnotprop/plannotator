@@ -35,7 +35,9 @@ export interface InboxSidebarItemSpec {
    * The capability this row is (the owner, 2026-11-30: "If a user toggles reviews off via the customize sidebar, it
    * should ALSO turn off the capability"). Hiding the row turns the capability off through its Settings switch, and
    * the row shows whenever the capability is on: a layout never keeps it hidden (`inboxSidebarRead` drops it from
-   * `hidden`, `inboxSidebarSetShown` leaves the layout as it is), so the capability is the one truth.
+   * `hidden`, `inboxSidebarSetShown` leaves the layout as it is), so the capability is the one truth. The window's menu
+   * and Customize panel list it while the capability is off, its switch off, and switching it on there turns the
+   * capability on (the owner: "Line stays with its switch off"; packages/inbox/sidebarShow.ts).
    */
   capability?: 'code_review';
 }
