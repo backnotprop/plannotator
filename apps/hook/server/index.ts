@@ -386,6 +386,13 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
+{
+  const args = rawArgs;
+  if (args[0] === "diagram") {
+    const { runDiagramCommand } = await import("./diagram-command");
+    process.exit(await runDiagramCommand(args.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
+  }
+}
 // `plannotator system …`: System's drawing of a project (system-command.ts;
 // unreleased, HIDDEN_SUBCOMMANDS), for the agents that draw it and the launchd
 // job that keeps it current. Before the strict-annotate parse: it takes its own
