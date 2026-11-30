@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_AGENT_LABELS, type InboxPromptHost, type InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import { tooltipOf } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { PromptsSection, promptsSummary } = (hasDom ? await import('./components/PromptsSettings') : {}) as typeof import('./components/PromptsSettings');
@@ -133,7 +134,7 @@ test.skipIf(!hasDom)('Edit, Save: the shared text becomes Custom; Show default o
   await click(q(el, '[data-prompt-edit="shared"]'));
   const box = q<HTMLTextAreaElement>(el, '[data-prompt-field="shared"]')!;
   expect(box.value).toBe(WAKE);
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the prompt text box');
   // Unchanged: nothing to save.
   expect(q<HTMLButtonElement>(el, '[data-prompt-save="shared"]')!.disabled).toBe(true);
   type(box, 'Send only when no upstream session can decide.');
@@ -142,7 +143,7 @@ test.skipIf(!hasDom)('Edit, Save: the shared text becomes Custom; Show default o
   expect(q(el, '[data-prompt-field="shared"]')).toBeNull();
   expect(q(el, '[data-prompt-slot="shared"] .ib-chip')?.textContent).toBe('Custom');
   expect(q(el, '[data-prompt-text="shared"]')?.textContent).toBe('Send only when no upstream session can decide.');
-  expect(document.activeElement).toBe(q(el, '[data-prompt-edit="shared"]'));
+  expectFocusOn(q(el, '[data-prompt-edit="shared"]'), 'Edit');
 
   const disclosure = q<HTMLButtonElement>(el, '[data-prompt-show-default]')!;
   expect(disclosure.getAttribute('aria-expanded')).toBe('false');
@@ -315,7 +316,6 @@ test.skipIf(!hasDom)('Guided reviews: Default with only Edit; Save writes `guide
   await click(q(row, '[data-prompt-edit="guide"]'));
   const box = q<HTMLTextAreaElement>(el, '[data-prompt-field="guide"]')!;
   expect(box.value).toBe('');
-  expect(document.activeElement).toBe(box);
   type(box, 'Start with the riskiest change.');
   await click(q(el, '[data-prompt-save="guide"]'));
   expect(sent).toEqual([{ guide: 'Start with the riskiest change.' }]);

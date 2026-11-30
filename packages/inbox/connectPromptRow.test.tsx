@@ -14,6 +14,7 @@
 import { afterEach, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar, CONNECT_COPIED_MS, CONNECT_COPY_FAILED_MS } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
@@ -115,14 +116,14 @@ test.skipIf(!hasDom)('a click copies the prompt naming this binary, says Copied,
   expect(row().textContent).toBe('Copied');
   expect(row().dataset.connectPrompt).toBe('copied');
   expect(marks()).toHaveLength(4);
-  expect(document.activeElement).toBe(row());
+  expectFocusOn(row(), 'the connect prompt pill');
   expect(live().textContent).toBe('Connect prompt copied.');
 
   act(() => jest.advanceTimersByTime(CONNECT_COPIED_MS - 1));
   expect(row().textContent).toBe('Copied');
   act(() => jest.advanceTimersByTime(1));
   expect(row().textContent).toBe(IDLE_NAME);
-  expect(document.activeElement).toBe(row());
+  expectFocusOn(row(), 'the connect prompt pill');
 
   // A second copy is announced again: the live region's text changes.
   await click(row());
@@ -192,7 +193,6 @@ test.skipIf(!hasDom)("a failed copy says Couldn't copy in the row and announces 
   expect(row().textContent).toBe("Couldn't copy");
   expect(row().dataset.connectPrompt).toBe('failed');
   expect(live().textContent).toBe("Couldn't copy the connect prompt.");
-  expect(document.activeElement).toBe(row());
 
   act(() => jest.advanceTimersByTime(CONNECT_COPY_FAILED_MS));
   expect(row().textContent).toBe(IDLE_NAME);

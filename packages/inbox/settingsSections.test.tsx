@@ -26,6 +26,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -183,14 +184,10 @@ async function renderApp(hash: string) {
   return host;
 }
 
-// A section's heading: on its own, or in the title row with a control beside it (Accounts' Refresh, Agents' Connect agent pill).
-const headingEl = (el: ParentNode) => el.querySelector<HTMLElement>('.ib-spg > h1, .ib-spg > .ib-spg-h > h1');
+// A section's own heading, the one the page focuses (tabindex -1), on its own or in a title row beside a control;
+// never another h1 inside the section's content.
+const headingEl = (el: ParentNode) => el.querySelector<HTMLElement>('[data-settings-section] h1[tabindex="-1"]');
 const heading = (el: ParentNode) => headingEl(el)?.textContent ?? null;
-// Where focus is, in a few words. Never hand a rendered element to expect(): a failure prints its React fiber graph, millions of lines, and the lane runs out of time.
-const focusName = () => {
-  const at = document.activeElement;
-  return at === null ? 'nothing' : at.tagName === 'H1' ? `h1 ${at.textContent}` : `${at.tagName.toLowerCase()}.${at.className}`;
-};
 const navLink = (el: ParentNode, section: string) => el.querySelector(`.ib-snav a[data-settings-link="${section}"]`) as HTMLAnchorElement;
 const sidebarState = (el: ParentNode) => el.querySelector('[data-collapsible]')?.getAttribute('data-state') ?? null;
 const switchNamed = (el: ParentNode, name: string) =>
@@ -233,8 +230,7 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
     await until(() => window.location.hash === `#settings/${section}`, `#settings/${section}`);
     await until(() => navLink(el, section).getAttribute('aria-current') === 'page', `${section} marked current`);
     expect(el.querySelectorAll('.ib-snav a[aria-current]').length).toBe(1);
-    expect(headingEl(el)).not.toBeNull();
-    expect(document.activeElement === headingEl(el) ? 'its heading' : focusName()).toBe('its heading');
+    expectFocusOn(headingEl(el), `the ${section} heading`);
   }
   act(() => root?.unmount());
   host?.remove();

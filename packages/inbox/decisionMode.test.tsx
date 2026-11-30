@@ -21,6 +21,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxDecisionsModel, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusNotOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -557,7 +558,7 @@ test.skipIf(!hasDom)('Escape in a filled text box lets go of it first; the next 
   // Still open, the words kept, and focus left the box.
   expect(dialog()).not.toBeNull();
   expect((cardEl()!.querySelector('fieldset[data-question-key] textarea') as HTMLTextAreaElement).value).toBe('refunds-v2');
-  expect(document.activeElement).not.toBe(box);
+  expectFocusNotOn(box, 'the text box');
   // Again: closed, nothing asked, the words saved, nothing sent.
   escapeOn(document.activeElement && dialog()!.contains(document.activeElement) ? document.activeElement : dialog()!);
   await until(() => dialog() === null, 'the dialog to close');

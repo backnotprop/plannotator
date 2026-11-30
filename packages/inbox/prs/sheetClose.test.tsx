@@ -22,6 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
 import type { SheetPageProps } from './SheetPage';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('./SheetPage') : {}) as typeof import('./SheetPage');
@@ -395,7 +396,7 @@ test('Undo leaves picks made since alone; with none, it picks what reopened; the
   click($('[data-pr-close]')!);
   await answerAll([[200, { ok: true, key: key(7), url: '' }]]);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.activeElement).toBe($('[data-pr-closed-undo]'));
+  expectFocusOn($('[data-pr-closed-undo]'), 'the line\'s Undo');
   // Something else picked since: Undo reopens #7 and leaves the picks as they are.
   click(tile(key(9))!);
   click($('[data-pr-closed-undo]')!);
@@ -403,7 +404,7 @@ test('Undo leaves picks made since alone; with none, it picks what reopened; the
   expect(rows('reopened')).toEqual(['Reopened #7.']);
   expect(pickedTiles()).toEqual([key(9)]);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.activeElement).toBe($('[data-pr-select="done"]'));
+  expectFocusOn($('[data-pr-select="done"]'), 'Done');
   // Nothing picked: what reopened is picked again.
   click($('[data-pr-close]')!);
   await answerAll([[200, { ok: true, key: key(9), url: '' }]]);

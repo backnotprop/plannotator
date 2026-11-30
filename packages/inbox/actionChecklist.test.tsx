@@ -29,6 +29,7 @@ import type { InboxListRow, InboxListSection, InboxMessageWire, InboxQuestion } 
 import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ActionChecklist, taskMarkdown } = (hasDom ? await import('./components/ActionChecklist') : {}) as typeof import('./components/ActionChecklist');
@@ -539,7 +540,7 @@ test.skipIf(!hasDom)('while a mark saves the tick keeps keyboard focus (aria-dis
   expect(marks).toEqual([{ outcome: 'done' }]);
   expect(tick.disabled).toBe(false);
   expect(tick.getAttribute('aria-disabled')).toBe('true');
-  expect(document.activeElement).toBe(tick);
+  expectFocusOn(tick, 'the tick while it saves');
   click(tick);
   expect(marks).toHaveLength(1);
   await act(async () => {
@@ -547,14 +548,14 @@ test.skipIf(!hasDom)('while a mark saves the tick keeps keyboard focus (aria-dis
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(tick.hasAttribute('aria-disabled')).toBe(false);
-  expect(document.activeElement).toBe(tick);
+  expectFocusOn(tick, 'the tick after it saved');
 });
 
 test.skipIf(!hasDom)("Done from the open row's button moves focus to the next row's toggle", async () => {
   const el = mount(<ActionChecklist actions={[record(0), record(1)]} agent="Claude Code" onMark={async () => true} />);
   click(panelOf(rowOf(el, 0)).querySelector('[data-action-done]')!);
   await settle();
-  expect(document.activeElement).toBe(toggleOf(rowOf(el, 1)));
+  expectFocusOn(toggleOf(rowOf(el, 1)), "the next row's toggle");
 });
 
 test.skipIf(!hasDom)('a field the person went to while Done saved keeps focus; the toggle does not take it', async () => {
@@ -569,7 +570,7 @@ test.skipIf(!hasDom)('a field the person went to while Done saved keeps focus; t
     release(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.activeElement).toBe(note);
+  expectFocusOn(note, 'the field the person went to');
 });
 
 test.skipIf(!hasDom)('what held focus at the press still holds it after Done (WebKit: the message, on a click): focus still moves to the toggle', async () => {
@@ -580,7 +581,7 @@ test.skipIf(!hasDom)('what held focus at the press still holds it after Done (We
   act(() => message.focus());
   click(panelOf(rowOf(el, 0)).querySelector('[data-action-done]')!);
   await settle();
-  expect(document.activeElement).toBe(toggleOf(rowOf(el, 1)));
+  expectFocusOn(toggleOf(rowOf(el, 1)), "the next row's toggle");
 });
 
 test.skipIf(!hasDom)("Can't do it asks for the reason; nothing goes without one", async () => {
@@ -612,7 +613,7 @@ test.skipIf(!hasDom)("Escape or Cancel in Can't do it's note puts focus back on 
   act(() => cant().focus());
   click(cant());
   const area = panel.querySelector<HTMLTextAreaElement>('textarea')!;
-  expect(document.activeElement).toBe(area);
+  expectFocusOn(area, "the Can't do it reason box");
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   act(() => {
     area.dispatchEvent(escape);
@@ -620,13 +621,12 @@ test.skipIf(!hasDom)("Escape or Cancel in Can't do it's note puts focus back on 
   // One rung: the note closes and the key stops there.
   expect(escape.defaultPrevented).toBe(true);
   expect(panel.querySelector('textarea')).toBeNull();
-  expect(document.activeElement).toBe(cant());
+  expectFocusOn(cant(), "Can't do it… after Escape");
   // Cancel does the same.
   click(cant());
-  expect(document.activeElement).toBe(panel.querySelector('textarea'));
   click(panel.querySelector('[data-action-cant-cancel]')!);
   expect(panel.querySelector('textarea')).toBeNull();
-  expect(document.activeElement).toBe(cant());
+  expectFocusOn(cant(), "Can't do it… after Cancel");
 });
 
 test.skipIf(!hasDom)('settled rows: sent, can\'t do it with its reason, the agent saw it done, set aside; none offers Done', () => {

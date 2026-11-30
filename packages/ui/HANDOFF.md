@@ -2450,6 +2450,8 @@ New module `utils/askSessionSetupHint` (`askSessionSetupHint(origin, providers)`
 
 New optional `refRepo?: { display: string; host?: string } | null` on `Viewer`: the repository bare `#123` / `@user` refs link into (#1840), without the repo badge `repoInfo` also draws. It wins over `repoInfo` for links only; `null` and absent both fall back to `repoInfo`, so links follow `repoInfo?.display` / `repoInfo?.host` exactly as before, so Plannotator's plan and review apps are unchanged. The Inbox passes it per message (a badge on every message would be noise).
 
+**`users` (next ui release after 0.69.0; additive, no core change).** `refRepo` also takes `users?: boolean`. `users: false` leaves every `@name` in that Viewer unlinked, for a host app where `@name` means a person, not a forge account: it draws exactly as it does with no repository known (the same `<span>`, no link), while bare `#123`, GitLab `!45` and `owner/repo#7` still link into the repository. It covers every block that draws inline text (paragraphs, headings, lists, quotes, tables, callouts, question cards); e-mail addresses and `@` inside code are unaffected. Absent or `true` links `@name` to the host's user page, as before, and `repoInfo` alone (no `refRepo`) is unchanged. The Viewer provides it to `InlineMarkdown` through `RefUserLinksContext` (default `true`).
+
 ---
 
 ## Block quotes render their content (ui 0.53.0; parser output change, no API change)
@@ -3384,3 +3386,78 @@ Two tabs of one Plannotator review held two connections per event stream, and a 
 - **A suspended leader.** A leader tab the browser freezes keeps its lock and sends nothing. Followers ping it every 5 s over the channel; after 15 s with no answer one follower (a second lock, `ifAvailable`, never `steal`) opens its own stream and relays it until the leader is heard again, then steps down and asks for fresh first frames. A stand-in role granted after a relayer was heard is let go at once. If the stand-in is suspended too (30 s with no answer and the role refused), a tab opens its own stream and relays it to no one until a relayer is heard. Each relayed connection has an id announced before its frames, and a tab takes frames of the connection it follows only, so a woken leader's queued frames are not applied twice. A tab holds at most one connection per URL.
 
 Pinned by `utils/sharedEventSource.test.ts` and the e2e `tests/e2e/annotate-two-tabs-approve.spec.ts`.
+
+## `resetCommentDrafts()`: forget every unsent comment (next ui release after 0.69.0; additive, a no-op until a host calls it, no core change)
+
+The words of a comment not sent yet outlive its box, in this window's memory. Before, nothing a host could call cleared them; `utils/commentDraftShelf`'s `resetCommentDraftShelf()` cleared only where the "Draft" marks go. A host that ends one person's session and starts another's in the same window could show the next person the last person's words.
+
+```ts
+import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover"; // also "@plannotator/ui/utils/commentDraftStore"
+
+resetCommentDrafts(): void
+restoreCommentDraft(draftKey: string, text: string, images?: ImageAttachment[], openedAt?: number): void // openedAt is new
+commentDraftEpoch(): number
+```
+
+**What a host does on an in-place change of person:** call `resetCommentDrafts()`. No remount is needed for anything ui keeps. Also clear what the host keeps itself: its `CommentDraftHostContext` store (the global comment's server-kept draft), if it has one.
+
+**What it clears, mounted or not:**
+- every `CommentPopover` box's words and pictures (a comment on words, a picture region, a code line, an HTML page, a global comment), in memory or through the host store's `reset()` (below);
+- every diagram part card's words (`DiagramComposer`), and a native diagram's comment and Ask AI editors' words (`NativeDiagramReview`);
+- where each visible draft was (the shelf), and a mounted `Viewer`'s "Draft" marks and badges, at once;
+- a box **open** at the reset: its words go from the screen, and what is typed next is kept as the new session's;
+- a host-kept global draft's pending write (`CommentDraftHostContext`, written 400 ms after typing stops) is cancelled, including the write a box makes as it unmounts;
+- `restoreCommentDraft` after a save that failed: words a box sent before the reset are not put back after it. A host that saves on its own can pass `openedAt`, the `commentDraftEpoch()` it read as its save began, for the same rule.
+
+**Default:** nothing calls it, so plan review, annotate, code review and the Inbox keep their drafts exactly as before. The stores moved into `utils/commentDraftStore` (`commentBoxDrafts`, `diagramCardDrafts`); `restoreCommentDraft` and `hasCommentDraft` read and write the same store as before. `onCommentDraftsReset(listener)` is how ui's own parts hear of a reset.
+
+Pinned by `components/commentDrafts.reset.test.tsx` (the same words, picture box and diagram part open empty after a reset; a mounted Viewer's Draft marks go; an open box empties and keeps what is typed next; the host global draft's write is cancelled; a failed save after a reset puts nothing back) and `components/diagram/NativeDiagramReview.reset.test.tsx` (the native diagram's comment and Ask AI editors).
+
+## `configurePlannotatorUI({ commentDraftStore })`: the host keeps every comment box's unsent words (next ui release after 0.69.0; additive, opt-in, no core change)
+
+`CommentDraftHostContext` (above, "Comment card: files, a host tool slot and a host-kept draft") is asked only for a global comment. This seam is for every box: a comment on words, a picture region, a code line, an HTML page, a global comment, and a diagram part's comment card. With a store installed, those boxes read and write their unsent words through it and the in-memory maps are not used. A native diagram's editors (`NativeDiagramReview`) keep their words per mount, not in this store.
+
+```ts
+import { configurePlannotatorUI, type CommentDraftStore, type StoredCommentDraft } from "@plannotator/ui/configure";
+
+interface StoredCommentDraft { text: string; images: ImageAttachment[] }
+interface CommentDraftStore {
+  get(key: string): StoredCommentDraft | undefined;
+  set(key: string, draft: StoredCommentDraft): void;
+  delete(key: string): void;
+  reset(): void;
+}
+
+configurePlannotatorUI({ commentDraftStore: store }); // null removes it; a second call replaces it (drafts are not moved)
+```
+
+- **Synchronous, and called often.** `set` runs on every change of the words or pictures (each keystroke) and when a box closes holding some; `get` runs at least twice as a box opens, again when its target changes, and once per visible draft as a `Viewer` mounts (`hasCommentDraft`). Keep the store cheap: a host that persists should write through to memory and debounce its own persistence. Nothing async is read in render.
+- **A store that throws never breaks a box.** On a throw (a full local storage, a private window that refuses writes), ui warns once (`console.warn`, `[plannotator]`) and keeps that key's words in this window's memory until the next `resetCommentDrafts()`; typing goes on.
+- **When `delete` and `reset` are called.** `delete` when the words are sent, discarded (the card's bin), taken by Ask AI or a spending extra action, or emptied; `reset` from `resetCommentDrafts()`, which still clears the in-memory maps and the marks too. A diagram card's draft is `{ text, images: [] }`, and a diagram card keeps a draft only with `commentCard` on, as before.
+- **The payload is small.** `images` holds references only, `{ path, name, kind? }` (the uploaded file's path), never file bytes.
+- **Keys** carry no document text: `comment:<hash>.<length>` for a comment box and `diagram:<hash>.<length>` for a diagram part's card. `<hash>` is a 53-bit hash (cyrb53, base 36) of the box's own in-memory key, and `<length>` that key's length in base 36; `commentDraftHostKey(kind, key)` in `utils/commentDraftStore` computes it. The in-memory key is the one the box used before: for words, the Viewer's draft scope (a file's path, the host's `sourceInfo`, else the document's first 120 characters), the selection's positions and the selected words; for a picture region, the picture's address and the box; for a diagram part, the draft scope, the diagram's line, the part's id, ends, kind and label. The same box on the same thing gets the same key across mounts and reloads. It is not encryption: the words of a short key could be found by trying candidates.
+- **Keys are not unique across documents, people or versions.** Known cases: some keys name no document (a plan diff's `plan-diff:<index>:…`, an HTML page's global comment by its address); a code block's key is its block number, so after an edit above it a kept draft can show on another block (a diagram card's key holds its line, the same way); a selection's key holds its positions, so after an edit above it the draft is simply not found; two documents with no path and no `sourceInfo` and the same first 120 characters share a global comment's draft. So pass every `Viewer` a unique `sourceInfo` (a document id), and keep one store per document and per person on your side (the store is global, so namespace inside it by what the host knows is open).
+- **Draft marks after a reload.** Where each "Draft" mark goes (the shelf) stays in this window's memory even with a host store: after a reload the words wait in the store and come back when the same words are selected again, but no mark shows until then.
+- **Default:** none. Without a store every box keeps its words in this window's memory exactly as before; plan review, annotate, code review and the Inbox pass nothing. The Inbox keeps its server-kept global comment (`CommentDraftHostContext`) and its own reply drafts unchanged.
+
+Pinned by `components/commentDrafts.reset.test.tsx` (words, a picture box and a diagram part: `set` under the key, nothing in memory, `get` on reopening, `delete` on Comment, Save and the bin; `reset` from `resetCommentDrafts()`; a store whose `set` or `get` throws).
+
+## `Viewer` `imageRegionCreate`: picture comments a reader may see but not make (next ui release after 0.69.0; additive, opt-in, no core change)
+
+`readOnly` and `answerOnly` already hand the large-picture view `LightboxRegionComments.canCreate: false`, but they take more off the page than a host whose readers comment on words but not on pictures can give up: `readOnly` turns the highlighter off (`selectionCommentsOn` false, so no marks on commented words and no selection toolbar), and `answerOnly` also drops the document actions (Copy, Global comment) and the annotation header. `imageRegionCreate` turns off making picture comments alone. It is a `Viewer` prop next to `imageRegionComments`, as the lightbox's own switch is a field (`canCreate`) on its `regions`.
+
+```tsx
+imageRegionCreate?: boolean // default true
+
+<Viewer imageRegionComments imageRegionCreate={false} … />
+// the Viewer passes: canCreate: !readOnly && !answerOnly && imageRegionCreate
+```
+
+- **What shows:** every comment box on the picture, the count button and the list of comments; a card in the list picks its box, and a box picks its card. Edit and Delete on a card follow `onEditAnnotation` / `onDeleteAnnotation` as before (a host that wants them off withholds them; under `readOnly` or `answerOnly` they are off).
+- **What does not:** the Move | Region switch (`RegionToolStrip` draws only the count without `canDraw`), so a drag on the picture moves it and never draws a box; Enter on the stage draws nothing; the empty list says "No comments on this image".
+- **Keyboard:** nothing Tab reaches is disabled or makes a comment.
+- **The rest of the page is untouched:** marks on commented words, the selection toolbar and comment box, Copy, the header.
+- **It only turns creating off:** `true` never turns it on under `readOnly` or `answerOnly`, which keep doing what they did.
+- **Default:** absent or true, exactly as before.
+
+Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).

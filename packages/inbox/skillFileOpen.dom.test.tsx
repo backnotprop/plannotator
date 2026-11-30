@@ -20,6 +20,7 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { composeInboxSkillsBlock } from '@plannotator/core/inbox-skills-compose';
 import { INBOX_REPLY_SKILL_AUDIENCE } from '@plannotator/core/skill-reference-block';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -261,7 +262,7 @@ test.skipIf(!hasDom)("the chip's button (Enter, Space) opens the skill's SKILL.m
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await settle(() => document.activeElement === chip('picture-it'));
   expect(pane()).toBeNull();
-  expect(document.activeElement).toBe(chip('picture-it'));
+  expectFocusOn(chip('picture-it'), 'the picture-it chip');
 });
 
 test.skipIf(!hasDom)("a skill's file takes no comments: selecting its words offers no comment tools", async () => {
@@ -357,7 +358,7 @@ test.skipIf(!hasDom)("the name on the skills line opens that skill too, named as
   await act(async () => pane()!.querySelector<HTMLButtonElement>('button[aria-label="Close readback"]')!.click());
   await settle(() => document.activeElement === lineName('readback'));
   expect(pane()).toBeNull();
-  expect(document.activeElement).toBe(lineName('readback'));
+  expectFocusOn(lineName('readback'), 'the readback name');
 });
 
 test.skipIf(!hasDom)("the browser's Back, or another thread, forgets what opened the file: a later close sends focus nowhere stale", async () => {
@@ -369,7 +370,7 @@ test.skipIf(!hasDom)("the browser's Back, or another thread, forgets what opened
   expect(skillOpenerNow()).toBeNull();
   await act(async () => pane()!.querySelector<HTMLButtonElement>('button[aria-label="Close picture-it"]')!.click());
   for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 20)));
-  expect(document.activeElement).not.toBe(chip('picture-it'));
+  expectFocusNotOn(chip('picture-it'), 'the picture-it chip');
 
   await act(async () => chip('picture-it')!.click());
   await settle(() => pane()?.querySelector('[data-skill-doc]') !== null);

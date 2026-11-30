@@ -63,7 +63,13 @@ async function existingEnvOf(path: string, run: LoginRunner): Promise<Record<str
 /** One argument of a systemd ExecStart line: quoted, with `%` doubled (systemd's specifiers). */
 const unitArg = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
 
-/** The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries are carried over; the generated data dir stays authoritative. */
+/**
+ * The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries
+ * are carried over; the generated data dir stays authoritative. `ProcessType` is `Interactive`: the Inbox is a server a
+ * person's window waits on, and `Background` (or `Standard`, the same as none) has launchd throttle its CPU and disk,
+ * so a busy Mac made every thread open slowly (#4257). It is written on every Inbox start while routines are on, so an
+ * older `Background` file is replaced and launchd uses the new one from the next login.
+ */
 export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; log: string }, env: Record<string, string> = {}): string {
   const string = (s: string) => `<string>${xml(s)}</string>`;
   const merged: Record<string, string> = { ...env, PLANNOTATOR_DATA_DIR: o.dataDir };
@@ -83,7 +89,7 @@ export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; l
     ...envEntries,
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
-    "  <key>ProcessType</key><string>Background</string>",
+    "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key>${string(o.log)}`,
     `  <key>StandardErrorPath</key>${string(o.log)}`,
     "</dict>",
