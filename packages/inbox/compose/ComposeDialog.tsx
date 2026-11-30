@@ -1340,8 +1340,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const lacks = grouped && !blockOf((picked.project as MachineLaunchProject).machine ?? null)?.agents.some((a) => a.agent === picked.agent);
     const project = (lacks ? projectWithAgent(groupsFor(picked.agent).groups, picked.project) : null) ?? (picked.project as MachineLaunchProject);
     setStartPick({ agent: picked.agent, projectId: project.id, machine: project.machine ?? null });
-    // Reads the login shell ahead, so the Send need not wait on it (answer unused; a phone is refused).
-    void inboxApi.launchSettingsRead(true).catch(() => {});
+    // Reads the login shell ahead, so the Send need not wait on it (answer unused; a phone is refused). Held: no Send to read for.
+    if (!heldStartOf(blockOf(project.machine ?? null), picked.agent)) void inboxApi.launchSettingsRead(true).catch(() => {});
     setChosen(null);
     setPicker(false);
     setError(null);

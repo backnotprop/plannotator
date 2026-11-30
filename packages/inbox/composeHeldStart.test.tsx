@@ -21,6 +21,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let notReady: Record<string, unknown>[];
 let sends: Record<string, unknown>[];
+let fetched: string[];
 
 const model = () => ({
   serverSession: 's',
@@ -37,9 +38,13 @@ beforeEach(() => {
   if (!hasDom) return;
   notReady = [{ agent: 'claude-code', name: 'Claude Code', code: 'too_old', held: HELD }];
   sends = [];
+  fetched = [];
   savedFetch = globalThis.fetch;
-  // The login shell read ahead (`launchSettingsRead`): its answer is unused.
-  globalThis.fetch = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+  // The login shell read ahead (`launchSettingsRead`): its answer is unused; each request is noted.
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetched.push(String(input instanceof Request ? input.url : input));
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -112,6 +117,8 @@ async function pick(agent: string) {
 }
 
 const text = (selector: string) => (inDialog(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** The picks that read the person's login shell ahead of a Send (`/launch/settings?ahead=1`). */
+const aheadReads = () => fetched.filter((url) => url.includes('/launch/settings') && url.includes('ahead=1')).length;
 
 test.skipIf(!hasDom)('Claude Code too old for the plugin: offered, and picking it says why and holds Start; a press sends nothing', async () => {
   await open();
@@ -126,11 +133,15 @@ test.skipIf(!hasDom)('Claude Code too old for the plugin: offered, and picking i
     await new Promise((r) => setTimeout(r, 50));
   });
   expect(sends).toEqual([]);
+  // No Send can follow a held pick, so it never runs the person's login shell ahead of one.
+  expect(aheadReads()).toBe(0);
 });
 
 test.skipIf(!hasDom)('another agent is not held: no note, and Send starts it', async () => {
   await open();
   await pick('codex');
+  // A pick that can Send reads the login shell ahead of it.
+  await until(() => aheadReads() === 1, 'the read ahead');
   expect(inDialog('[data-compose-note="held"]')).toBeNull();
   expect(text('[data-compose-status]')).not.toContain('Update');
   type('Add the backoff cap to the retry worker.');
