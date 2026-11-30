@@ -190,7 +190,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const code = join(root, 'code');
+  // The projects in the agents' home: a sandboxed Inbox shows a folder with `~` against that home (displayPath with
+  // its agent environment's homeDir, `<dataDir>/agents-home`), so the resume command reads `cd ~/code/...`.
+  const code = join(agentsHome, 'code');
   const billing = scratchProject(code, 'billing-api');
   const plannotator = scratchProject(code, 'plannotator');
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
