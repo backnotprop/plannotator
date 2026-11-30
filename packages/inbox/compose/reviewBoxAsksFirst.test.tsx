@@ -7,7 +7,8 @@
  *  - a phone's two ways stacked, or Cancel twice (the bar has it);
  *  - a folder the Inbox has not seen offered to an agent (its changes are unknown: only Open the diff, which opens it
  *    whole, as the Reviews +'s "Another folder…" does);
- *  - focus landing nowhere when the first step opens (its first stop is the choice in force, Local);
+ *  - focus landing nowhere when the first step opens (its first stop is the choice in force, Local), or when it goes
+ *    (Walkthrough and Review with an agent: the words, as today's box; back on Local: the Local choice);
  *  - a box reopened on kept words (today's box, no first step) losing To's move to an agent with changes.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -215,6 +216,34 @@ test.skipIf(!hasDom)('the first step opens with focus on its first stop: the cho
   open([]);
   await settle();
   expect(document.activeElement).toBe(el('[data-review-choice="local"]'));
+});
+
+test.skipIf(!hasDom)('Walkthrough from the first step lands in the words (they were not there at the click)', async () => {
+  open([]);
+  await settle();
+  await click('[data-review-choice="walkthrough"]');
+  await settle();
+  expect(document.activeElement).toBe(el('[data-compose-text] textarea'));
+});
+
+test.skipIf(!hasDom)('back on Local from the words, it asks again with focus on the Local choice, not lost to the page', async () => {
+  open([]);
+  await settle();
+  await click('[data-review-choice="walkthrough"]');
+  await settle();
+  act(() => el('[data-compose-text] textarea').focus());
+  await click('[data-review-choice="local"]');
+  await settle();
+  expect(has('[data-compose-text]')).toBe(false);
+  expect(document.activeElement).toBe(el('[data-review-choice="local"]'));
+});
+
+test.skipIf(!hasDom)("Review with an agent lands in the words, as a box opened on today's box does", async () => {
+  open([]);
+  await settle();
+  await click('[data-review-with-agent]');
+  await settle();
+  expect(document.activeElement).toBe(el('[data-compose-text] textarea'));
 });
 
 test.skipIf(!hasDom)('a folder the Inbox has not seen ("Another folder…"): only Open the diff, which opens it whole; nothing is offered to an agent, nothing sent', async () => {

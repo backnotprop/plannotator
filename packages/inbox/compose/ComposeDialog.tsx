@@ -475,7 +475,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }, [trustInfoOpen]);
 
   // New review's first step (ReviewFirst.tsx): the folder picked stands for To's project until an agent is chosen.
-  const first = useReviewFirst(box, typed, reviewKind, model, current);
+  const first = useReviewFirst(box, typed, reviewKind, model, current, { dialog: dialogRef, words: textRef });
   // New review opens with To filled in (a plain New message never does): the choice above it already says what it is for.
   // `toFilled`: To is the box's own choice, not the person's, so it may move to an agent with changes to review (below).
   const [toFilled, setToFilled] = useState(false);
@@ -1435,8 +1435,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
     const to = first.folder?.kind === 'project' ? reviewToIn(composeTargets(projects), launch, first.folder, lastSent) : null;
     if (to) ('session' in to ? setChosen(to.session) : setStartPick({ ...to, machine: null }));
-    first.toAgent();
-    requestAnimationFrame(() => textRef.current?.focus());
+    first.toAgent(); // Focus moves to the words as the step goes (useReviewFirst).
   }} /> : (
     <>
       <div className="ib-cp-body">

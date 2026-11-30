@@ -6,7 +6,7 @@
  * branch's Start a review) opens on today's box as before. Pull request and Walkthrough are today's box unchanged.
  * What it picks and where each way goes: reviewFirstModel.ts.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../icons';
 import { openLocal } from '../pulls/localNav';
 import type { LocalOpen } from '../pulls/localRoute';
@@ -19,8 +19,11 @@ import { reviewAsksFirst, reviewFolderDefault, reviewFolderOfPath, reviewFolders
  * The box's step for the plain door. `asking`: Local's first step is showing (Folder, Changes, the two buttons).
  * `holdsTo`: To is the person's from the folder they picked, so the box never fills it with another project's agent.
  * Leaving Local and coming back asks again.
+ * Focus follows the step: leaving it for the words (Walkthrough, Review with an agent) lands in them, as today's box
+ * does, since they were not there to focus at the click; Pull request leaves it on its choice, as today; coming back
+ * asks again from the Local choice, since the words that held it are gone.
  */
-export function useReviewFirst(box: ReviewBoxRequest | null | undefined, kept: { body: string; threadName: string | null }, kind: ReviewKind, model: ReviewFolderSource | null | undefined, current: { id: string | null } | null) {
+export function useReviewFirst(box: ReviewBoxRequest | null | undefined, kept: { body: string; threadName: string | null }, kind: ReviewKind, model: ReviewFolderSource | null | undefined, current: { id: string | null } | null, focus: { dialog: RefObject<HTMLElement | null>; words: RefObject<HTMLElement | null> }) {
   const asks = useRef(reviewAsksFirst(box, kept)).current;
   const projects = useMemo(() => reviewFolders(model), [model]);
   const [step, setStep] = useState<'what' | 'agent'>('what');
@@ -30,6 +33,14 @@ export function useReviewFirst(box: ReviewBoxRequest | null | undefined, kept: {
   }, [kind]);
   const folder = picked ?? reviewFolderDefault(projects, current);
   const asking = asks && kind === 'local' && step === 'what';
+  const wasAsking = useRef(asking);
+  useEffect(() => {
+    if (wasAsking.current === asking) return;
+    wasAsking.current = asking;
+    if (asking) focus.dialog.current?.querySelector<HTMLElement>('[data-review-choice="local"]')?.focus();
+    else if (kind !== 'pr') focus.words.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking]);
   return {
     asking,
     holdsTo: asks && kind === 'local',
