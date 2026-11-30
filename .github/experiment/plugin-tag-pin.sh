@@ -54,6 +54,17 @@ inspect() {
   echo "--- plugin cache folders"
   ls -la "$cfg/plugins/cache/plannotator/plannotator/" 2>/dev/null || echo "(none)"
   sha=$(jq -r '.plugins["plannotator@plannotator"][0].gitCommitSha // "none"' "$cfg/plugins/installed_plugins.json" 2>/dev/null || echo "none")
+  # The marketplace clone itself: which commit it sits on decides what a
+  # later `plugin update` sees (once main's plugin.json says 0.29.9).
+  mloc=$(jq -r '.plannotator.installLocation // ""' "$cfg/plugins/known_marketplaces.json" 2>/dev/null || echo "")
+  mhead="none"
+  if [ -n "$mloc" ] && [ -d "$mloc" ]; then
+    mhead="$(git -C "$mloc" rev-parse --short=10 HEAD 2>/dev/null || echo '?') branch=$(git -C "$mloc" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?') describe=$(git -C "$mloc" describe --tags --exact-match 2>/dev/null || echo '-')"
+    echo "--- marketplace clone $mloc: $mhead"
+    git -C "$mloc" log -1 --format='%H %cs %s' 2>&1 || true
+  fi
+  mainsha=$(git ls-remote "https://github.com/$repo" refs/heads/main 2>/dev/null | cut -c1-10)
+  note "[$version] $label: marketplace clone HEAD=$mhead (origin main is $mainsha)"
   content=""
   for d in "$ip" "$rf"; do
     [ -n "$d" ] || continue
