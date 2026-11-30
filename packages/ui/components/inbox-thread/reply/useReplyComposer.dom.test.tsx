@@ -5,7 +5,8 @@
  * that reaches the host twice, untrimmed, or for an empty box the host carries nothing for; a rejected Send that drops
  * the words or shows no line (its own message, else the "not sent" words, a host's own when it gives them);
  * ⌘/Ctrl+Enter not sending; `to` past `maxRecipients: 1`, or not empty for a host's "Everyone" row or no one chosen; a
- * + menu or file drop with no files engine, a dropped file the browser could open over the words, a pasted file taken,
+ * + menu or file drop with no files engine, a dropped file the browser could open over the words (also an image dragged
+ * from another page), a file not refused from its dragenter on, a pasted file taken,
  * a + menu decided by which object the engine is rather than what it says; a drafts engine accepted with no store
  * (types only); and anything
  * written to localStorage or sessionStorage, or any fetch, by a box with no engines.
@@ -355,6 +356,35 @@ test('with no files engine a file dragged or dropped on the box is refused, so t
   pressSend(el);
   await settle();
   expect(calls[0]!.files).toEqual([]);
+  nothingKept();
+});
+
+test('with no files engine a file is refused from its dragenter on, and an image dragged from another page is refused on the field too', async () => {
+  if (!hasDom) return;
+  const { send } = fakeSend();
+  const el = mount({ threadId: THREAD, send, browserStorage: false });
+  typeIn(el, 'Words that must stay');
+  const entered = dragEvent(['Files']);
+  act(() => last!.props.dropHandlers.onDragEnter(entered as never));
+  expect(entered.defaultPrevented).toBe(true);
+  expect(entered.dataTransfer.dropEffect).toBe('none');
+  // Chrome's list for an <img> dragged out of another page: the file beside its address and markup.
+  const image = ['Files', 'text/uri-list', 'text/html'];
+  const steps = [dragEvent(image), dragEvent(image), dragEvent(image)];
+  act(() => {
+    last!.props.dropHandlers.onDragEnter(steps[0] as never);
+    last!.props.dropHandlers.onDragOver(steps[1] as never);
+    last!.props.dropHandlers.onDrop(steps[2] as never);
+  });
+  expect(steps.map((step) => step.defaultPrevented)).toEqual([true, true, true]);
+  expect(steps.map((step) => step.dataTransfer.dropEffect)).toEqual(['none', 'none', 'none']);
+  // Words dragged in are still the field's.
+  const words = dragEvent(['text/plain']);
+  act(() => last!.props.dropHandlers.onDragEnter(words as never));
+  expect(words.defaultPrevented).toBe(false);
+  expect(last!.props.dropOver).toBe(false);
+  expect(last!.props.files).toEqual([]);
+  expect(last!.handle.replyText.get()).toBe('Words that must stay');
   nothingKept();
 });
 

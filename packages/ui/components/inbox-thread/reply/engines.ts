@@ -69,6 +69,9 @@ const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types 
 /**
  * Over the box a dragged file shows it cannot go there, and a dropped one is refused: the browser never opens the
  * file in the page in place of the box (the words would be lost with it). Dragged words are left to the field.
+ * Refused from the drag's first event on (dragenter too), so the drag stays the box's and its dragover and drop reach
+ * it. An image dragged from another page carries `Files` beside its address (`text/uri-list`, `text/html`): it is
+ * refused as a file, and the page does not go to the image.
  */
 const refuseFile = (event: DragEvent) => {
   if (!carriesFiles(event)) return;
@@ -78,7 +81,7 @@ const refuseFile = (event: DragEvent) => {
 
 const NO_DROP: ReplyFileDrop = Object.freeze({
   over: false,
-  handlers: Object.freeze({ onDragOver: refuseFile, onDragEnter: NOTHING, onDragLeave: NOTHING, onDrop: refuseFile }),
+  handlers: Object.freeze({ onDragOver: refuseFile, onDragEnter: refuseFile, onDragLeave: NOTHING, onDrop: refuseFile }),
 });
 
 /** No files: see the note above. `attach: false` tells the controller so, whichever copy of this module a host has. */
