@@ -128,23 +128,52 @@ test("the first agent heard while the Inbox runs starts the day: the check a day
   w.at(NOW + CONNECT_PILL_OFF_AFTER_MS);
   expect(w.off.check()).toBe(true);
   expect(shown()).toBe(false);
+  // Turned back on, another day later it stays on.
+  panelSave(inboxSidebarSetShown(inboxSidebarState().sidebar!, "copy-prompt", true));
+  w.at(NOW + 2 * CONNECT_PILL_OFF_AFTER_MS);
+  expect(w.off.check()).toBe(false);
+  expect(w.saves).toHaveLength(1);
+  expect(shown()).toBe(true);
 });
 
-test("a layout that cannot be saved changes nothing and is tried again", () => {
+test("a layout that cannot be saved changes nothing, is tried and warned once while the Inbox runs, and again at the next start", () => {
   const first = ago(2 * CONNECT_PILL_OFF_AFTER_MS);
   let fail = true;
-  const off = createConnectPillOff({
-    firstAgentAt: () => first,
-    saveSidebar: (layout) => {
-      if (fail) throw new Error("config.json could not be saved");
-      return panelSave(layout);
-    },
-    now: () => NOW,
-  });
-  expect(off.check()).toBe(false);
-  expect(savedConfig(dataDir).inboxSidebarConnectOff).toBeUndefined();
-  fail = false;
-  expect(off.check()).toBe(true);
+  let attempts = 0;
+  const create = () =>
+    createConnectPillOff({
+      firstAgentAt: () => first,
+      saveSidebar: (layout) => {
+        attempts += 1;
+        if (fail) throw new Error("config.json could not be saved");
+        return panelSave(layout);
+      },
+      now: () => NOW,
+    });
+  const warnings: unknown[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  try {
+    const off = create();
+    for (let i = 0; i < 20; i += 1) {
+      off.heard(ago(3 * CONNECT_PILL_OFF_AFTER_MS));
+      expect(off.check()).toBe(false);
+    }
+    expect(attempts).toBe(1);
+    expect(warnings).toHaveLength(1);
+    // Not stamped: the failure does not count as having run.
+    expect(savedConfig(dataDir).inboxSidebarConnectOff).toBeUndefined();
+    expect(shown()).toBe(true);
+    // Still failing, the same Inbox does not try again even once the save would work.
+    fail = false;
+    expect(off.check()).toBe(false);
+    expect(attempts).toBe(1);
+  } finally {
+    console.warn = realWarn;
+  }
+  // The next start tries again and switches it off.
+  expect(create().check()).toBe(true);
+  expect(attempts).toBe(2);
   expect(shown()).toBe(false);
 });
 

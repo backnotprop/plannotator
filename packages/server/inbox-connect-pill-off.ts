@@ -80,6 +80,9 @@ export function createConnectPillOff(deps: {
   const now = deps.now ?? Date.now;
   let first: string | null = null;
   let done = false;
+  // A save that threw (config.json not valid JSON, or read-only): not tried again while this Inbox runs, so it is
+  // not retried and warned on every agent message and settings read. Not stamped: a later start tries again.
+  let failed = false;
   const earlier = (at: string) => {
     if (first === null || Date.parse(at) < Date.parse(first)) first = at;
   };
@@ -88,7 +91,7 @@ export function createConnectPillOff(deps: {
       if (!done && Number.isFinite(Date.parse(at))) earlier(at);
     },
     check() {
-      if (done) return false;
+      if (done || failed) return false;
       const config = loadConfig();
       if (config.inboxSidebarConnectOff !== undefined) {
         done = true;
@@ -114,8 +117,10 @@ export function createConnectPillOff(deps: {
         // Not written (a read-only data dir): tried again at the next check, which finds the item already hidden.
         done = saveConfig({ inboxSidebarConnectOff: stamp });
         return saved;
-      } catch {
-        // The layout could not be saved (config.json unreadable): nothing changed; the next check tries again.
+      } catch (error) {
+        // The layout could not be saved: nothing changed. Warned once; the next start tries again.
+        failed = true;
+        console.warn(`[plannotator] The Connect agent pill could not be switched off: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       }
     },
