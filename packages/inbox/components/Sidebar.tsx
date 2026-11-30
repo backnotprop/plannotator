@@ -46,6 +46,8 @@ import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { PlansNav } from '../plans/PlansNav';
 import { useStickyHeadings } from './stickyHeadings';
 import { BehindPill } from '../behind/BehindPill';
+/** Fallen behind's dialog, drawn by the window outside the sidebar (a phone's sheet closes as it opens). */
+export { BehindDialogHost } from '../behind/BehindDialogHost';
 import { useBehind } from '../behind/useBehind';
 import { writeRoute } from '../app/writeRoute';
 
@@ -621,7 +623,7 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'fallen-behind':
-        return <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => pick(() => writeRoute({ page: 'inbox', project: null, thread }))()} />;
+        return <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => pick(() => writeRoute({ page: 'inbox', project: null, thread }))()} onOpen={() => setOpenMobile(false)} />;
       case 'copy-prompt':
         return <CopyConnectPrompt mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':

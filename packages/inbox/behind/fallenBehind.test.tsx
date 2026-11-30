@@ -13,6 +13,7 @@ import type { BehindAnswer, BehindRow } from './behindApi';
 
 const hasDom = typeof document !== 'undefined';
 const { BehindPill } = (hasDom ? await import('./BehindPill') : {}) as typeof import('./BehindPill');
+const { BehindDialogHost, closeBehindDialog } = (hasDom ? await import('./BehindDialogHost') : {}) as typeof import('./BehindDialogHost');
 const { useBehind, BEHIND_SETTLE_MS } = (hasDom ? await import('./useBehind') : {}) as typeof import('./useBehind');
 const { BEHIND_WORDS } = (hasDom ? await import('./behindWords') : {}) as typeof import('./behindWords');
 const { TidyNote } = (hasDom ? await import('../components/Tidy') : {}) as typeof import('../components/Tidy');
@@ -71,6 +72,8 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  act(() => closeBehindDialog());
+  sheetClosed = 0;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -78,9 +81,17 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
 });
 
-function Harness({ cursor }: { cursor: number; tick?: object }) {
+let sheetClosed = 0;
+
+/** The window: the sidebar's pill (gone while a phone's sheet is closed: `sheet: false`) and the dialog's host outside it. */
+function Harness({ cursor, sheet = true }: { cursor: number; tick?: object; sheet?: boolean }) {
   const behind = useBehind(true, cursor);
-  return <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => opened.push(thread)} />;
+  return (
+    <>
+      {sheet && <BehindPill answer={behind.answer} onAnswer={behind.set} onOpenThread={(thread) => opened.push(thread)} onOpen={() => (sheetClosed += 1)} />}
+      <BehindDialogHost />
+    </>
+  );
 }
 
 const settle = async (ms = 0) => {
@@ -121,6 +132,17 @@ test.skipIf(!hasDom)('the pill counts what the person can act on, and opens the 
   expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('4');
   expect(q('[data-dialog="fallen-behind"]')).not.toBeNull();
   expect(document.activeElement?.classList.contains('ib-fb-name')).toBe(true);
+});
+
+test.skipIf(!hasDom)("opening it closes a phone's sidebar sheet, and the dialog stays over the list once the sheet (and its pill) is gone", async () => {
+  await openDialog();
+  expect(sheetClosed).toBe(1);
+  act(() => root!.render(<Harness cursor={1} sheet={false} />));
+  await settle();
+  expect(q('[data-fallen-behind]')).toBeNull();
+  expect(q('[data-dialog="fallen-behind"]')).not.toBeNull();
+  await click(q('[data-fb-nudge="msg_a"]'));
+  expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)("Nudge on a row nudges that thread alone, and says so", async () => {

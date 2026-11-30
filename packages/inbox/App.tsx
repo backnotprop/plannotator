@@ -105,7 +105,7 @@ import { ReviewWelcome, reviewWelcomeClear, useReviewOnly, useReviewWelcome } fr
 import { plural, shortAgentName, tildePath } from './format';
 import { copyMarkdown, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
-import { Sidebar } from './components/Sidebar';
+import { BehindDialogHost, Sidebar } from './components/Sidebar';
 import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider, useAccounts } from './useAccounts';
@@ -5496,7 +5496,6 @@ function Inbox() {
       },
     },
   );
-
   return (
     <NativeDiagramProvider>
     <InitiativeTagsContext.Provider value={initiativeTags}>
@@ -5947,6 +5946,7 @@ function Inbox() {
       )}
       {/* System → Set up a project: B2's System button and B1's Set up call `openSystemSetup()` (system/opener.ts). */}
       <SystemSetupHost settings={settings} phone={phone} showToast={showToast} />
+      <BehindDialogHost />
       {feedbackOpen && (
         <FeedbackDialog
           version={latest?.version ?? settings?.version ?? 'dev'} tab={feedbackOpen}

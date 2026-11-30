@@ -5,7 +5,7 @@
 
 /* The dialog: a column; the head and foot stay, the rows scroll. */
 .pn-inbox dialog.ib-fb-dlg { width: min(640px, calc(100vw - 24px)); overflow: visible; }
-.pn-inbox dialog.ib-fb-dlg .ib-dlg-in { display: flex; flex-direction: column; max-height: calc(100vh - 48px); position: relative; }
+.pn-inbox dialog.ib-fb-dlg .ib-dlg-in { display: flex; flex-direction: column; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); position: relative; }
 .ib-fb-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 12px 12px 0 20px; }
 .ib-fb-head h2 { margin: 0 4px 0 0; font-size: var(--ib-fs-15, 15px); font-weight: 600; }
 .ib-fb-sp { flex: 1 1 auto; }
@@ -14,12 +14,13 @@
 .ib-fb-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 6px; display: flex; flex-direction: column; }
 
 /* Rows: signal | agent | thread | age | action, in aligned columns. */
-.ib-fb-r { display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) 30px 164px; align-items: center; column-gap: 12px; min-height: 44px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; }
-.ib-fb-r + .ib-fb-r { box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
+.ib-fb-r { position: relative; flex: none; display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) 30px 164px; align-items: center; column-gap: 12px; min-height: 44px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; }
+/* The hairline between rows: a straight line across the row (a box-shadow would bend up with the row's corners). */
+.ib-fb-r + .ib-fb-r::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--ib-hair, var(--border)); pointer-events: none; }
 /* Keyboard focus only (`:focus-visible`): the focus the dialog puts on the first name when opened by a press draws nothing. */
-.ib-fb-r:hover, .ib-fb-r:has(:focus-visible) { background: var(--muted); box-shadow: none; }
-.ib-fb-r:hover + .ib-fb-r, .ib-fb-r:has(:focus-visible) + .ib-fb-r { box-shadow: none; }
-.ib-fb-r[data-first-ended] { margin-top: 10px; box-shadow: none; }
+.ib-fb-r:hover, .ib-fb-r:has(:focus-visible) { background: var(--muted); }
+.ib-fb-r:hover::before, .ib-fb-r:has(:focus-visible)::before, .ib-fb-r:hover + .ib-fb-r::before, .ib-fb-r:has(:focus-visible) + .ib-fb-r::before, .ib-fb-r[data-first-ended]::before { display: none; }
+.ib-fb-r[data-first-ended] { margin-top: 10px; }
 .ib-fb-sig { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-fb-num { color: var(--foreground); font-weight: 550; font-variant-numeric: tabular-nums; }
 .ib-fb-sig .ib-prc, .ib-fb-sig .ib-stpie { flex: none; }
@@ -65,8 +66,8 @@
 .ib-fb-crit li + li { margin-top: 3px; }
 
 /* Phone: a sheet from the bottom; each row on two lines, Nudge always shown. */
-.pn-inbox dialog.ib-fb-dlg.ib-fb-phone { inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: 88vh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; font-size: 15px; }
-.pn-inbox dialog.ib-fb-dlg.ib-fb-phone .ib-dlg-in { max-height: 88vh; }
+.pn-inbox dialog.ib-fb-dlg.ib-fb-phone { inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: 88vh; max-height: 88dvh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; font-size: 15px; }
+.pn-inbox dialog.ib-fb-dlg.ib-fb-phone .ib-dlg-in { max-height: 88vh; max-height: 88dvh; }
 .pn-inbox dialog.ib-fb-dlg.ib-fb-phone .ib-dlg-in::before { content: ''; display: block; flex: none; width: 36px; height: 5px; border-radius: 3px; background: var(--border); margin: 8px auto 0; }
 .ib-fb-phone .ib-fb-head { padding: 6px 8px 0 16px; }
 .ib-fb-phone .ib-fb-body { padding: 6px 16px; }
