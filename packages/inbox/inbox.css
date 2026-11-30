@@ -5036,6 +5036,19 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* To as a sentence: "New Claude Code session ▾ in <project> ▾". */
 .ib-cp-startin { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .ib-cp-in { color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+/* A new session's words are a field to name it in (compose/StartName.tsx): today's words, as they looked, are its
+   placeholder; the arrow beside it opens the list. The field is as wide as its words (the sizer after it), cut with
+   an ellipsis past 16em so the arrow and "in <project>" stay on the line. */
+.ib-cp-toname { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 34px; padding: 7px 0 7px 8px; border-radius: 7px; font-size: var(--ib-fs-14, 14px); line-height: var(--ib-cp-tdlh, 20px); }
+.ib-cp-toname:hover, .ib-cp-toname:has(> [aria-expanded="true"], > [data-launch-tip]) { background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-cp-tomark { display: inline-flex; flex: none; align-self: center; margin-right: 5px; cursor: text; }
+.ib-cp-namebox { display: inline-grid; grid-template-columns: minmax(0, max-content); flex: 0 1 auto; min-width: 5ch; max-width: 16em; }
+.ib-cp-namebox::after { content: attr(data-value); grid-area: 1 / 1; height: 0; padding: 0 2px; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 650; }
+.pn-inbox .ib-cp-namein { grid-area: 1 / 1; width: 100%; min-width: 0; height: var(--ib-cp-tdlh, 20px); padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: var(--foreground); font: inherit; font-weight: 650; line-height: inherit; text-overflow: ellipsis; }
+.pn-inbox .ib-cp-namein::placeholder { color: var(--foreground); opacity: 1; }
+.pn-inbox .ib-cp-namein:focus::placeholder { color: var(--muted-foreground); }
+.pn-inbox .ib-cp-namein:focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-cp-toname > .ib-cp-tobtn { flex: none; align-self: center; margin: -7px 0; padding-left: 5px; background: transparent; }
 /* Compose's model and effort button and menu (compose/LaunchChoiceMenu.tsx). */
 .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn { align-self: center; gap: 4px; height: 30px; padding: 5px 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn:hover, .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn[aria-expanded="true"] { color: var(--foreground); }

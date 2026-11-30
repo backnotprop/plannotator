@@ -384,7 +384,7 @@ test.skipIf(!hasDom)("an agent only Mac mini has: this computer says it is not t
   await until(() => inDialog('[data-compose-folder]') !== null, 'the project in To');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_infra');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder-machine')).toBe(MINI);
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('Pi');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
   write('Rotate the staging password.');
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => sent.length === 1, 'the send');

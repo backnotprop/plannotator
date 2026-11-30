@@ -596,13 +596,13 @@ test.skipIf(!hasDom)('Add agent opens New message with "New … session" chosen:
   const inDialog = (selector: string) => document.querySelector('dialog[data-compose]')?.querySelector<HTMLElement>(selector) ?? null;
   open('pi', { id: 'prj_bill', root: '/Users/me/code/billing-svc', name: 'billing-svc' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project looked at in To');
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Pi session');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
   expect(document.activeElement).toBe(inDialog('textarea'));
   unmountAll();
   // Nothing started yet, no project looked at: the first agent in the most recently active project.
   open(null, null);
   await until(() => inDialog('[data-compose-folder="prj_web"]') !== null, 'the first project in To');
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Claude Code session');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Claude Code session');
 });
 
 const ART = Object.fromEntries((motion.AGENT_FACES ?? []).filter((face) => face !== 'agent').map((face) => [face, `<i data-art="${face}"></i>`])) as Parameters<typeof motion.setAgentFaceArt>[0];

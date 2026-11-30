@@ -315,7 +315,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await page.keyboard.press('Enter');
 
   // 02: To reads as one sentence; no status line; the button is on, no Save draft.
-  await expect(d.locator('[data-compose-to="start"]')).toHaveText(/New Claude Code session/);
+  await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code session');
   await expect(d.locator(`[data-compose-folder="${plannotatorId}"]`)).toHaveText('plannotator');
   const words = 'The Settings search should match fuzzy, not prefix. Look at how the command palette does it and use the same scorer.';
   await d.getByRole('textbox', { name: 'Message' }).fill(words);

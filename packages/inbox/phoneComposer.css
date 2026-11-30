@@ -122,6 +122,10 @@
 /* Where a new session starts, on a line over the row: "New Claude Code session in [acme-web ⌄]". */
 .ib-cp-startline { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; min-height: 30px; padding: 0 18px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); white-space: nowrap; }
 .ib-cp-startline > span { flex: none; }
+/* Its first words are the field that names the session (compose/StartName.tsx), a pill as the folder is; 16px, so iOS does not zoom. */
+.ib-cp-startline > .ib-cp-namebox { flex: 0 1 auto; max-width: 68%; }
+.ib-cp-startline > .ib-cp-namebox::after { padding: 0 9px; font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
+.pn-inbox .ib-cp-startline .ib-cp-namein { height: 30px; padding: 0 9px; border-radius: 999px; background: var(--ib-fill); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
 .ib-cp-startlineb { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--ib-fill); color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
 .ib-cp-startlineb::after { content: ''; position: absolute; inset: -7px 0; }
 .ib-cp-startlineb > :is(bdi, s, .ib-cp-on) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

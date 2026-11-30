@@ -43,6 +43,9 @@ import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
+import { StartNameField, startNameOf } from './StartName';
+import { composeToName } from './toName';
+import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
 import { isLongPaste } from './pastedText';
 import { useComposeSessions, type ComposeSessionsLoader } from './useComposeSessions';
@@ -272,6 +275,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // The thread's name (its chip): follows the message until the person types in it (ThreadNameChip).
   const [nameState, setNameState] = useState<ThreadNameState>(() => threadNameStateOf(request.draft ?? (request.threadName ?? (box && typed.threadName) ? { thread_name: request.threadName ?? typed.threadName! } : null)));
   const [chosen, setChosen] = useState<string | null>(opening.chosen);
+  // The name typed over To's "New <agent> session" (StartName.tsx): kept while the person switches agents.
+  const [startName, setStartName] = useState('');
   // A paste is said in the dialog's own polite region (the window's is outside the modal dialog).
   const [pasteSaid, setPasteSaid] = useState('');
   const say = (words: string) => {
@@ -640,7 +645,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // A phone has no To line: the card stands over the foot's row, where To is.
       const row = phone ? footRef.current : toRowRef.current;
       if (!dialog || !row) return;
-      setTipPlace(launchTipPlace({ phone, viewportWidth: window.innerWidth, dialog: dialog.getBoundingClientRect(), row: row.getBoundingClientRect(), to: toRef.current?.getBoundingClientRect() ?? null }));
+      setTipPlace(launchTipPlace({ phone, viewportWidth: window.innerWidth, dialog: dialog.getBoundingClientRect(), row: row.getBoundingClientRect(), to: (toRef.current?.closest('.ib-cp-toname') ?? toRef.current)?.getBoundingClientRect() ?? null }));
     };
     measure();
     window.addEventListener('resize', measure);
@@ -802,6 +807,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setNameError(named.error);
       return;
     }
+    const given = start ? startNameOf(startName) : null;
+    if (given && 'error' in given) return setError(given.error);
     setBusy('send');
     try {
       // A save on its way lands first: the Send takes the draft the Inbox holds (none once deleted), and none lands after.
@@ -857,6 +864,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
       // A launch's answer names its launch (the window's own startThread; a transport never starts one).
       const launchId = (result as { launch?: { id: string } }).launch?.id ?? null;
+      // A name typed over "New <agent> session": the started agent's given name, as its Rename… keeps it.
+      if (launchId && given && 'name' in given) keepStartedAgentName(launchId, given.name, machine);
       const sentTo = start
         ? {
             // The placeholder the root is addressed to until the start settles: `launch:<launch id>`.
@@ -1188,15 +1197,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
-  const toName = target
-    ? `To: ${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${targetMachineName ? `, on ${targetMachineName}` : ''}. Change`
-    : start
-      ? `To: a new ${start.name} session. Change`
-      : endedNote
-        ? `To: ${hostLabel(endedNote.host)}, ended. Pick a session`
-        : loading
-          ? 'To: looking for live agents'
-          : 'To: choose an agent';
+  const toName = composeToName({ target, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRow = phone ? null : (
@@ -1208,50 +1209,48 @@ export function ComposeDialog(props: ComposeDialogProps) {
           No agent is running
         </span>
       ) : (
-        <button
-          ref={toRef}
-          type="button"
-          className="ib-cp-tobtn"
-          data-compose-to={toValue}
-          aria-haspopup="listbox"
-          aria-expanded={picker}
-          aria-label={toName}
-          aria-disabled={loading || undefined}
-          // The Launch tip's line describes To while it is up; To wears its own hover fill, never a ring.
-          aria-describedby={tip === 'shown' ? tipLineId : undefined}
-          data-launch-tip={tip === 'shown' ? '' : undefined}
-          data-loading={loading ? '' : undefined}
-          // Focusable while the sessions are read (Tab still reaches it); it opens once they are.
-          onClick={() => !loading && setPicker((open) => !open)}
-          disabled={!loading && !anyLive && !canStart && !endedNote}
-        >
-          {start ? (
-            <>
-              <HostMark host={start.agent} />
-              <b>New {start.name} session</b>
-            </>
-          ) : target ? (
-            <>
-              <HostMark host={target.host} agent={target.session} />
-              <b>{hostLabel(target.host, target.runtime)}</b>
-              {/* Another machine's agent names its machine, as a start there does ("· kiln-render · Atlas"). */}
-              <SessionDetail name={target.project.name} root={target.project.root} label={target.label} suffix={targetMachineName ?? undefined} />
-            </>
-          ) : endedNote ? (
-            <>
-              <HostMark host={endedNote.host} agent={endedNote.session} />
-              <s>{hostLabel(endedNote.host)}</s>
-              {endedNote.project_name ? (
-                <SessionDetail name={endedNote.project_name} root={endedNote.project_root} suffix="ended" />
-              ) : (
-                <span className="ib-cp-tod">· ended</span>
-              )}
-            </>
-          ) : (
-            <span className="ib-cp-tod">{model ? 'Choose an agent' : 'Looking for live agents…'}</span>
-          )}
-          <Icon name="chevD" size={15} />
-        </button>
+        // A new session: its words are a field to name it in (StartName.tsx); this button is the arrow beside it.
+        <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()}>
+          <button
+            ref={toRef}
+            type="button"
+            className="ib-cp-tobtn"
+            data-compose-to={toValue}
+            aria-haspopup="listbox"
+            aria-expanded={picker}
+            aria-label={toName}
+            aria-disabled={loading || undefined}
+            // The Launch tip's line describes To while it is up; To wears its own hover fill, never a ring.
+            aria-describedby={tip === 'shown' ? tipLineId : undefined}
+            data-launch-tip={tip === 'shown' ? '' : undefined}
+            data-loading={loading ? '' : undefined}
+            // Focusable while the sessions are read (Tab still reaches it); it opens once they are.
+            onClick={() => !loading && setPicker((open) => !open)}
+            disabled={!loading && !anyLive && !canStart && !endedNote}
+          >
+            {start ? null : target ? (
+              <>
+                <HostMark host={target.host} agent={target.session} />
+                <b>{hostLabel(target.host, target.runtime)}</b>
+                {/* Another machine's agent names its machine, as a start there does ("· kiln-render · Atlas"). */}
+                <SessionDetail name={target.project.name} root={target.project.root} label={target.label} suffix={targetMachineName ?? undefined} />
+              </>
+            ) : endedNote ? (
+              <>
+                <HostMark host={endedNote.host} agent={endedNote.session} />
+                <s>{hostLabel(endedNote.host)}</s>
+                {endedNote.project_name ? (
+                  <SessionDetail name={endedNote.project_name} root={endedNote.project_root} suffix="ended" />
+                ) : (
+                  <span className="ib-cp-tod">· ended</span>
+                )}
+              </>
+            ) : (
+              <span className="ib-cp-tod">{model ? 'Choose an agent' : 'Looking for live agents…'}</span>
+            )}
+            <Icon name="chevD" size={15} />
+          </button>
+        </StartNameField>
       )}
       {tipCard}
       {start && (
@@ -1298,7 +1297,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   );
   const phoneStartIn = phone && start && (
     <div className="ib-cp-startline" data-compose-start-line="">
-      <span>New {start.name} session in</span>
+      <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()} phone />
+      <span>in</span>
       {folderButton('ib-cp-startlineb', 13)}
       {launchChoice.button('ib-cp-startlineb')}
     </div>

@@ -2608,7 +2608,7 @@ function Inbox() {
   });
   // A linked machine's agent's face that waits for that machine, or that it refused (agents/agentFaces.ts).
   useEffect(() => {
-    onAgentFaceRefused((cause) => showToast(errorToast(cause, 'The picture did not change.')));
+    onAgentFaceRefused((cause, fallback) => showToast(errorToast(cause, fallback ?? 'The picture did not change.')));
     return () => onAgentFaceRefused(null);
   });
   useEffect(() => () => {
