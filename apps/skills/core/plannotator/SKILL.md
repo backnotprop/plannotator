@@ -222,6 +222,8 @@ plannotator feedback --stdin [--category <bug|idea|other>] [--contact '<text>'] 
 <the message, exactly as the person approved it>
 PLANNOTATOR_FEEDBACK_END
 plannotator theme add <file> | use <id> [--light | --dark] | list [--json] | remove <id>
+plannotator diagram new <name | path.diagram.json>
+plannotator diagram render <input.diagram.json> -o <output.svg>
 plannotator update [--check]
 plannotator uninstall [--purge] [--yes] [--dry-run]
 plannotator improve-context
