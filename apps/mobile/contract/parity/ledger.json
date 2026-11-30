@@ -1846,7 +1846,7 @@
     },
     {
       "id": "window-137",
-      "title": "Soft look: rounded floating panes, 8 px gutters, tinted badges, quiet buttons; corner scale",
+      "title": "Soft look: rounded floating panes, 4 px gutters, tinted badges, quiet buttons; corner scale",
       "surface": [],
       "flows": [],
       "mobile": "rethink",
@@ -2630,7 +2630,7 @@
     },
     {
       "id": "window-198",
-      "title": "An open file covers its thread, full screen, under 920 px (944 with gutters); its toolbar leads with \"Back to the thread\"",
+      "title": "An open file covers its thread, full screen, under 920 px (932 with gutters); its toolbar leads with \"Back to the thread\"",
       "surface": [],
       "flows": [],
       "mobile": "later",

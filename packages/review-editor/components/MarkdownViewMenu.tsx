@@ -75,11 +75,13 @@ export const MarkdownViewMenu: React.FC<MarkdownViewMenuProps> = ({
     : `Show this Markdown file as Source, Changes or Read.${hints ? ' P: next view' : ''}`;
 
   const trigger = touch ? (
-    // Drawn 36 px; the ::after box makes the hit area 44 px (4 px past each
-    // edge), which the 44 px compact header leaves room for.
+    // Drawn 28 px tall, as the compact file header's other controls; its hit
+    // area is the header's full 32 px height and at least 44 px wide
+    // (theme.css, data-file-header-compact).
     <button
       type="button"
-      className={`relative ml-1 flex h-9 flex-none items-center gap-1 rounded-md px-2 text-xs transition-colors after:absolute after:-inset-1 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 disabled:opacity-50 ${
+      data-pn-touch-target=""
+      className={`relative ml-1 flex h-7 flex-none items-center gap-1 rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 disabled:opacity-50 ${
         rendered ? 'bg-primary/10 text-primary' : 'text-muted-foreground'
       }`}
     />
