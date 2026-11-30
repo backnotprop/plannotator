@@ -45,6 +45,20 @@ export const BEHIND_NUDGED_HOLD_MS = BEHIND_IDLE_MS;
  * ("Nudged 3×", it waits for the person). Movement on the stuck thing starts it over.
  */
 export const BEHIND_AUTO_GAPS_MS: readonly number[] = [0, 8 * BEHIND_HOUR, BEHIND_DAY];
+/**
+ * The window "At most 3" holds over, whatever the anchor: "Nudge on its own" never sends a thread a 4th nudge within
+ * it (a person's own press still can). It is also how far back a thread with nothing of its own to count from (a PR
+ * whose forge gives no push time, finished work left open) counts its nudges.
+ */
+export const BEHIND_AUTO_WINDOW_MS = 7 * BEHIND_DAY;
+/**
+ * How old a PR read "Nudge on its own" may act on. Older is not known: the thread is passed over for PR reasons (its
+ * checklist may still count). The clock's own list read asks the PR reader for a new read each tick (30 minutes), so
+ * the read the last tick asked for still counts; a read a closed window left hours ago does not.
+ */
+export const BEHIND_AUTO_READ_MS = 40 * BEHIND_MIN;
+/** The idempotency key every "Nudge on its own" note starts with (inbox-behind-auto.ts): how its nudges are told apart. */
+export const BEHIND_AUTO_KEY_PREFIX = "auto-";
 
 export interface BehindPullIn {
   /** `#212` (or the key when the number is not known). */
@@ -59,6 +73,11 @@ export interface BehindPullIn {
   pushedAt?: number | null;
   /** The review asks for changes now (`reviewDecision`), and when that latest request was made, ms; null otherwise. */
   changesRequestedAt?: number | null;
+  /**
+   * "Nudge on its own" only: the reader's answer is older than `BEHIND_AUTO_READ_MS`. Not known for PR reasons (never
+   * stuck, never done), but no bar to the thread's checklist either.
+   */
+  stale?: boolean;
 }
 
 /** One thread as the rule reads it. Times are ms on the server's clock. */
@@ -86,6 +105,10 @@ export interface BehindThreadIn {
   pulls: readonly BehindPullIn[];
   /** When each nudge was sent, oldest first. */
   nudges: readonly number[];
+  /** Which of `nudges` "Nudge on its own" sent (`BEHIND_AUTO_KEY_PREFIX`), oldest first. */
+  autoNudges?: readonly number[];
+  /** The person's last message here (the Inbox's notes read past), or null: what a thread with no anchor counts from. */
+  personMovedAt?: number | null;
   /**
    * The newest message is the agent's and the person has not read it (`last_author` agent, `unseen` above 0): what
    * is left is the person's reading, not the agent's work, so finished work left open is not listed for it.
@@ -155,6 +178,8 @@ const inPlay = (pull: BehindPullIn) => pull.state === "open" || pull.state === "
 
 /** A PR's facts as the card names them: a conflict, changes requested with no push since, no push for a day (green or not). */
 function pullWhy(pull: BehindPullIn, now: number): Extract<BehindSignal, { kind: "pr" }>["why"] | null {
+  // An old read ("Nudge on its own"): what it said may no longer be true.
+  if (pull.stale) return null;
   if (pull.checks === "failing") return "failing";
   if (pull.conflict === true) return "conflict";
   const pushedAt = pull.pushedAt ?? null;
@@ -172,7 +197,8 @@ const PULL_WHY_ORDER = ["failing", "conflict", "changes", "green", "quiet"] as c
  * The one signal that makes the thread behind and when that began (what the age counts from), or null when nothing
  * does. PRs lead, then the checklist, then done-not-closed. `moved`: when the stuck thing itself last moved, which
  * nudges are counted from (a PR's last push; for changes requested, the request; the checklist's last change), or null
- * to count from the thread's last movement. So an agent that answers each nudge without moving it reaches "Nudged 3×".
+ * when it has none (`judge` then counts from the person's last message, never an agent's). So an agent that answers each
+ * nudge without moving it reaches "Nudged 3×".
  */
 function signalOf(t: BehindThreadIn, now: number): { signal: BehindSignal; since: number; moved: number | null } | null {
   const quiet = now - t.movedAt;
@@ -213,7 +239,8 @@ export function behindNever(t: BehindThreadIn, now: number): boolean {
   if (t.session === "none" || !t.agent) return true;
   // A PR whose state is unknown (gh missing or signed out since it was added) may be open with checks running: unknown
   // never counts, so no other rule (the checklist, done-not-closed) may list the thread meanwhile.
-  if (t.pulls.some((pull) => pull.state === "unknown" || (inPlay(pull) && (!pull.known || pull.checks === "running")))) return true;
+  // An old read ("Nudge on its own") is passed over here: it is no PR reason (`pullWhy`), and the checklist may still count.
+  if (t.pulls.some((pull) => pull.state === "unknown" || (inPlay(pull) && !pull.stale && (!pull.known || pull.checks === "running")))) return true;
   return t.agentMovedAt !== null && now - t.agentMovedAt < BEHIND_IDLE_MS;
 }
 
@@ -225,7 +252,8 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
 /**
  * Whether "Nudge on its own" sends this thread a nudge now: its row offers Nudge (a live session, not just nudged, not
  * nudged 3 times; never an ended session) and the schedule's wait since its last nudge is over (`BEHIND_AUTO_GAPS_MS`).
- * The nudges are the record, so a restart or a computer that slept sends at most the one that is due.
+ * The nudges are the record, so a restart or a computer that slept sends at most the one that is due. Never a 4th of its
+ * own within `BEHIND_AUTO_WINDOW_MS`, whatever moved meanwhile (`judge` reads that thread as "Nudged 3×").
  */
 export function behindAutoDue(t: BehindThreadIn, now: number): boolean {
   const judged = judge(t, now);
@@ -241,8 +269,12 @@ function judge(t: BehindThreadIn, now: number): { verdict: BehindVerdict; after:
   if (!found) return null;
   const { signal } = found;
   const quietMs = Math.max(0, now - found.since);
-  const since = found.moved ?? Math.max(t.movedAt, t.agentMovedAt ?? 0);
+  // Nothing of its own to count from: the person's last message, at most a window back. An agent's reply never starts
+  // the count over, so one that answers each nudge in words still reaches "Nudged 3×".
+  const since = found.moved ?? Math.max(t.personMovedAt ?? 0, now - BEHIND_AUTO_WINDOW_MS);
   const after = t.nudges.filter((at) => at > since);
+  // The backstop: 3 of "Nudge on its own" in the window (a future-stamped one counts too) is 3×, whatever the anchor.
+  const ownRecent = (t.autoNudges ?? []).filter((at) => at > now - BEHIND_AUTO_WINDOW_MS).length;
   const last = after.length > 0 ? after[after.length - 1]! : null;
   const ended = t.session === "ended";
   const justNudged = last !== null && now - last < BEHIND_NUDGED_HOLD_MS;
@@ -255,10 +287,10 @@ function judge(t: BehindThreadIn, now: number): { verdict: BehindVerdict; after:
         : "resume"
     : justNudged
       ? "nudged"
-      : after.length >= BEHIND_NUDGES_MAX
+      : after.length >= BEHIND_NUDGES_MAX || ownRecent >= BEHIND_NUDGES_MAX
         ? "stuck"
         : "nudge";
-  return { verdict: { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: after.length, reason: behindReason(signal, quietMs) }, after };
+  return { verdict: { id: t.id, name: t.name, agent: t.agent, signal, quietMs, age: behindAge(quietMs), action, ended, nudged: Math.max(after.length, ownRecent), reason: behindReason(signal, quietMs) }, after };
 }
 
 /** The rule's order: the live ones by how long they have been quiet (longest first), the ended ones last. */

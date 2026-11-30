@@ -170,7 +170,7 @@ export interface ThreadPullStates {
    * the checks and review are null, unless `kept`: then the last answer's, for a surface that shows them beside the
    * problem (the window's card, `threadPullsAnswer`). An agent's text and Grid never take them as current.
    */
-  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; signals?: ThreadPullSignals | null; problem?: ThreadPullFailure["problem"] } | undefined;
+  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; signals?: ThreadPullSignals | null; problem?: ThreadPullFailure["problem"]; at?: number } | undefined;
   /**
    * What another thread knows of these PRs, written now on the couplings that lack it (no read, no gh): an `unknown`
    * coupling takes the state another thread holds, and any coupling takes merged. The records as they now are.
@@ -426,7 +426,8 @@ export function createThreadPullStates(options: {
     live(key, { kept = false } = {}) {
       const hit = cache.get(key);
       // Fallen behind's facts only from a current read: after a failure they are not known.
-      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review, signals: hit.read.signals ?? null };
+      // `at`: when it was read, so "Nudge on its own" can leave an old read alone.
+      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review, signals: hit.read.signals ?? null, at: hit.at };
       if (!hit?.failure) return undefined;
       // A failed read: the last answer's checks and review only where why it failed is shown beside them.
       const last = kept ? hit.known : undefined;

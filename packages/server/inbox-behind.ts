@@ -24,8 +24,8 @@
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNote, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
+import { BEHIND_AUTO_KEY_PREFIX, BEHIND_AUTO_READ_MS, behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { INBOX_ANSWER_IN_THREAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
@@ -49,6 +49,8 @@ export interface InboxBehindDeps {
     tidyNotes(): InboxMessage[];
     threadOwner(threadId: string, isLive?: (session: string) => boolean): { host: string | null; session: string } | null;
     sendTidy(input: { run: string; to: { host: string; session: string }; threadIds: readonly string[]; body: string; idempotency_key: string }): { notes: InboxMessage[]; replayed: boolean };
+    /** The thread's messages, oldest first: the person's last one is what a thread with no anchor counts nudges from. */
+    thread?(threadId: string): { messages: readonly InboxMessage[] } | null;
   };
   /** This Inbox's own list rows, archived left out, snoozed kept (each with its `snoozed`). */
   rows: () => InboxListRow[];
@@ -62,7 +64,7 @@ export interface InboxBehindDeps {
    */
   pullLive: (
     key: string,
-  ) => { checks: BehindPullIn["checks"]; review?: string | null; signals?: { conflict: boolean | null; pushedAt: string | null; changesRequestedAt: string | null } | null; problem?: unknown } | null | undefined;
+  ) => { checks: BehindPullIn["checks"]; review?: string | null; signals?: { conflict: boolean | null; pushedAt: string | null; changesRequestedAt: string | null } | null; problem?: unknown; at?: number } | null | undefined;
   isSessionLive: (session: string) => boolean;
   /** The session's connection polls busy now (mid-turn). */
   busy: (session: string) => boolean;
@@ -122,9 +124,18 @@ export function behindPullLabel(key: string): string {
 export function createInboxBehind(deps: InboxBehindDeps) {
   const { store } = deps;
   const now = () => deps.now?.() ?? Date.now();
+  /** The person's last message in the thread, the Inbox's own notes read past (a thread no session owns is never read). */
+  const lastPersonAt = (threadId: string): number | null => {
+    const messages = store.thread?.(threadId)?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!;
+      if (message.author.kind === "person" && !isInboxNote(message)) return ms(message.created_at);
+    }
+    return null;
+  };
 
-  /** Every thread as the rule reads it. */
-  const inputs = (t: number): BehindThreadIn[] => {
+  /** Every thread as the rule reads it. `onItsOwn`: for "Nudge on its own", whose PR reads older than `BEHIND_AUTO_READ_MS` are not known. */
+  const inputs = (t: number, onItsOwn = false): BehindThreadIn[] => {
     const latest = new Map<string, InboxSteps>();
     const waiting = new Set<string>();
     // The Checklist switch off: no checklist is read, so none is a reason, a pie or a nudge's words.
@@ -142,13 +153,16 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       else pulls.set(pull.thread_id, [pull]);
     }
     const nudges = new Map<string, number[]>();
+    const autoNudges = new Map<string, number[]>();
     for (const note of store.tidyNotes()) {
       if (!isInboxNudgeRun(note.tidy?.id)) continue;
       const at = ms(note.created_at);
       if (at === null) continue;
-      const list = nudges.get(note.thread_id);
-      if (list) list.push(at);
-      else nudges.set(note.thread_id, [at]);
+      for (const into of note.idempotency_key?.startsWith(BEHIND_AUTO_KEY_PREFIX) ? [nudges, autoNudges] : [nudges]) {
+        const list = into.get(note.thread_id);
+        if (list) list.push(at);
+        else into.set(note.thread_id, [at]);
+      }
     }
     const reach = deps.reachFor();
     return deps.rows().map((row): BehindThreadIn => {
@@ -161,7 +175,9 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         const read = deps.pullLive(pull.pull);
         const known = !!read && read.problem === undefined;
         const facts = known ? (read?.signals ?? null) : null;
+        const stale = onItsOwn && known && typeof read?.at === "number" && t - read.at > BEHIND_AUTO_READ_MS;
         return {
+          ...(stale ? { stale } : {}),
           label: behindPullLabel(pull.pull),
           state: pull.state,
           known,
@@ -195,6 +211,8 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         steps: progress ? { done: progress.done, total: progress.total, at: ms(steps?.updated_at) } : null,
         pulls: ins,
         nudges: nudges.get(row.thread_id) ?? [],
+        autoNudges: autoNudges.get(row.thread_id) ?? [],
+        personMovedAt: owner ? lastPersonAt(row.thread_id) : null,
         // Nudges are Inbox notes: `last_author` and `unseen` read past them.
         unreadAgentLast: row.last_author === "agent" && row.unseen > 0,
       };
@@ -215,7 +233,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
    * (which starts it again). Any other press is Nudge or Nudge all: a thread whose session ended since the list was read
    * is skipped, and the answer's rows draw it as ended. One note per thread, each with its own reason.
    */
-  const nudge = (body: Record<string, unknown>, auto = false): { nudged: string[]; skipped: string[] } => {
+  const nudge = (body: Record<string, unknown>, auto = false, onItsOwn = auto): { nudged: string[]; skipped: string[] } => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key || key.length > 128) throw new InboxError("validation_error", "idempotency_key: required, at most 128 characters.", { field: "idempotency_key" });
     const ids = Array.isArray(body.threads) ? body.threads : null;
@@ -224,7 +242,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
     const press: BehindPress = auto ? "auto" : body.resume === true ? "resume" : "nudge";
     if (press === "resume" && ids.length !== 1) throw new InboxError("validation_error", "threads: a Resume names exactly one thread.", { field: "threads" });
     const t = now();
-    const all = inputs(t);
+    const all = inputs(t, onItsOwn);
     const byId = new Map(behindList(all, t).map((v) => [v.id, v]));
     const due = auto ? new Set(all.filter((input) => behindAutoDue(input, t)).map((input) => input.id)) : null;
     // A replayed press answers what it did: the notes it wrote carry its key.
@@ -251,12 +269,14 @@ export function createInboxBehind(deps: InboxBehindDeps) {
   /**
    * "Nudge on its own" (inbox-behind-auto.ts), through `nudge` as a press goes. `all` (the switch just turned on): what
    * Nudge all would press now, every row that offers Nudge. Otherwise one tick: each thread the schedule makes due
-   * (`behindAutoDue`), at most one per session ("One note per agent"; the next goes on a later tick). Reads only what
-   * the list reads (no forge call); with nothing due it writes nothing.
+   * (`behindAutoDue`), at most one per session ("One note per agent"; the next goes on a later tick). Either way a PR
+   * read older than `BEHIND_AUTO_READ_MS` is not known: no window may have read the list for hours. Reads what the list
+   * reads; that list read (`rows`) is also what asks the PR reader for new reads (its own call, as a window's list read
+   * does, off this pass), so the next tick acts on them. With nothing due it writes nothing.
    */
   const autoNudge = (all: boolean, key: string): { nudged: string[]; skipped: string[] } => {
     const t = now();
-    const ins = inputs(t);
+    const ins = inputs(t, true);
     const sessions = new Set<string>();
     const picked: string[] = [];
     for (const verdict of behindList(ins, t)) {
@@ -272,7 +292,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       picked.push(verdict.id);
     }
     if (picked.length === 0) return { nudged: [], skipped: [] };
-    return nudge({ threads: picked.slice(0, 500), idempotency_key: key }, !all);
+    return nudge({ threads: picked.slice(0, 500), idempotency_key: key }, !all, true);
   };
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {

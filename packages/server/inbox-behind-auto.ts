@@ -5,8 +5,8 @@
  * The switch is config.json `inboxBehindNudge` (`true`, else off), written by `POST /api/inbox/settings
  * { behind_nudge: { on } }` and read on every request. It is one of the one set of switches across linked computers
  * (inbox-capability-set.ts): a flip on one computer turns it on every linked one, and each computer nudges only its own
- * threads (its rule runs where the thread lives). It is not a Settings → Capabilities row nor an agent's capability
- * command: it is drawn only in the dialog.
+ * threads (its rule runs where the thread lives). It is drawn in the dialog and as a Settings → Capabilities row
+ * (packages/inbox/behind/BehindSettingsRow.tsx); never an agent's capability command.
  *
  * Turning it on (here, or taken from a linked computer) nudges at once what Nudge all would press now. From then on a
  * clock checks every 30 minutes, as Routines' clock follows its switch (inbox-scheduled.ts `sync`): a timer only while
@@ -15,6 +15,7 @@
  * nothing twice and a computer that slept sends each thread at most the one nudge that is due. A session that ended is
  * never nudged or started again by it. Under a test or the test sandbox no clock runs unless the caller gives one.
  */
+import { BEHIND_AUTO_KEY_PREFIX } from "@plannotator/shared/inbox/behind";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** How often the clock checks while the switch is on. */
@@ -54,7 +55,7 @@ export function createBehindAuto(deps: {
   const run = (all: boolean): void => {
     if (!on()) return;
     try {
-      deps.nudge(all, `auto-${all ? "on" : "tick"}-${now().toString(36)}-${++seq}`);
+      deps.nudge(all, `${BEHIND_AUTO_KEY_PREFIX}${all ? "on" : "tick"}-${now().toString(36)}-${++seq}`);
     } catch (error) {
       deps.log?.(`Inbox Fallen behind: nudging on its own failed (${error instanceof InboxError ? error.code : error instanceof Error ? error.name : "error"})`);
     }
