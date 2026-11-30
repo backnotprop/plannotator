@@ -387,10 +387,11 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
 });
 
 /**
- * Every action the agent door answers a cloud agent, with what it may reach on this computer for one: files outside
- * the Inbox's own copies (`paths`), a local address (`localhost`), and a program it starts (`exec`), and the fields
- * that name a place. A new action, a new place-like field or a new carried route fails below until it is declared here
- * and its reach is guarded like the rest of this file.
+ * Every action the agent door answers a cloud agent, with notes on what it may reach on this computer (`paths`,
+ * `localhost`, `exec`: notes for the reader, not checked) and the fields that name a place (checked). A new action, a
+ * new place-like field or a new carried route fails below until it is listed here; what it reaches is guarded only by
+ * the behaviour tests above, one per place a cloud agent's content could be read from. The body (pictures, links,
+ * prototypes), `pulls` and `branch` are not place-like fields: their tests are above.
  */
 const DOOR_ACTIONS: Record<string, { paths: boolean; localhost: boolean; exec: boolean; places: string[] }> = {
   whoami: { paths: false, localhost: false, exec: false, places: [] },
@@ -411,7 +412,10 @@ const DOOR_ACTIONS: Record<string, { paths: boolean; localhost: boolean; exec: b
   card: { paths: false, localhost: false, exec: false, places: ["project_path"] },
   steps: { paths: false, localhost: false, exec: false, places: [] },
 };
-/** The window routes the door carries (inbox-agent-routes.ts ROUTES), each a read or a change that reaches no file, address or program. */
+/**
+ * The window routes the door carries (inbox-agent-routes.ts ROUTES). A list, not a proof: a new route fails here until
+ * it is added, so whoever adds it writes the behaviour test for what it reaches (the decisions download: above).
+ */
 const DOOR_ROUTES = [
   "GET ^\\/api\\/inbox\\/settings$",
   "POST ^\\/api\\/inbox\\/settings$",
