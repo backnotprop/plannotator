@@ -403,6 +403,7 @@ import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, inboxPullUrlOf
 import { inboxThreadPullsSummary, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { readInboxReviewChanges } from "./inbox-review-changes";
 import { BranchDiffTooLarge, createInboxLocalWork, localBranchInPull } from "./inbox-local-work";
+import { createInboxLocalReviews, localReviewCommentsRoute } from "./inbox-local-review";
 import { createInboxLocalRefs, localFolderFormOk } from "./inbox-local-refs";
 import { createInboxBranchService } from "./inbox-branch-service";
 import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports";
@@ -1721,6 +1722,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     (!!lastReviewsRead && localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head)) ||
     (branchReviewsOn() && branchService.reported(projectId, branch));
   const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: localProjects, skip: localSkip });
+  // The person's comments on that work in the review page, kept with no thread (inbox-local-review.ts).
+  const localReviews = createInboxLocalReviews(dataDir);
   // Its + (inbox-local-refs.ts): any branch or worktree folder of a project, or a folder New message's folder opener
   // accepts by its own rules (`launch.pickedFolder`); what the person opened is read again with the list (`keep`).
   const localRefs = createInboxLocalRefs({
@@ -7235,8 +7238,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // Reviews' "On this computer" (inbox-local-work.ts): this computer's work in no PR, and a row's diff, read only.
       // The window's own reads: never through the door, never a program without the window's same-origin mark.
-      if (path === "/api/inbox/reviews/local" || path === "/api/inbox/reviews/local/diff" || path === "/api/inbox/reviews/local/refs") {
-        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (path === "/api/inbox/reviews/local" || path === "/api/inbox/reviews/local/diff" || path === "/api/inbox/reviews/local/refs" || path === "/api/inbox/reviews/local/comments") {
+        const comments = path === "/api/inbox/reviews/local/comments";
+        if (req.method !== "GET" && !(comments && req.method === "POST")) return json({ error: comments ? "Use GET or POST." : "Use GET." }, 405);
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
@@ -7262,6 +7266,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!answer) return json({ error: "This project's folder isn't a git repository on this computer.", code: "not_git" }, 404);
           return json({ serverSession, ...answer });
         }
+        // The person's comments on a piece of local work, with no thread and no agent (inbox-local-review.ts).
+        if (comments) {
+          const write = req.method === "POST";
+          const body = write ? (((await readBody(req)) as Record<string, unknown> | null) ?? {}) : null;
+          if (body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+          const answer = localReviewCommentsRoute(localReviews, body ?? Object.fromEntries(url.searchParams), write, (id) => !!store.project(id), inboxPullSafeBranch);
+          return json(answer.status === 200 ? { serverSession, ...answer.body } : answer.body, answer.status);
+        }
         const projectId = url.searchParams.get("project");
         const project = store.project(projectId ?? "");
         const branch = url.searchParams.get("branch");
@@ -7279,9 +7291,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             return json({ error: cause instanceof Error ? cause.message : "The diff could not be read.", code: "git_failed" }, 500);
           }
         }
-        if (!project || (branch !== null && !inboxPullSafeBranch(branch))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
+        // `changes=last` (the review page, LocalReview.tsx): the checked-out commit's own diff, with no branch.
+        const last = url.searchParams.get("changes") === "last";
+        if (!project || (branch !== null && (last || !inboxPullSafeBranch(branch)))) return json({ error: "A project, and a branch or none.", code: "validation_error" }, 400);
         try {
-          const answer = await localWork.diff(project, branch);
+          const answer = await localWork.diff(project, branch, last);
           if (!answer) return json({ error: "This project's folder isn't a git repository on this computer.", code: "not_git" }, 404);
           return json({ serverSession, ...answer });
         } catch (cause) {
