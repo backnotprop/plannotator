@@ -2,10 +2,11 @@
 
 Where Claude Code runs hooks modules ("Claude Mods": function hooks, CLI only),
 the plugin's `hooks/hooks.json` also loads `apps/hook/hooks/mod/register.ts`.
-**The mod needs Claude Code 2.1.326 or later** (#3915): it hooks `tool.run` by
-name, and Claude Code 2.1.287-2.1.325 refuses the whole module for that; there
-the rest of the plugin runs as without mods (see "Version skew", Claude Code
-part). No Plannotator session then holds a tool
+**The mod loads on every Claude Code with hooks modules (2.1.287 and later).**
+Its one hook that needs a newer Claude Code, `tool.run` by name (#3915), lives
+in a second plugin from the same marketplace, `plannotator-run`
+(`apps/hook-run`), which Claude Code before 2.1.326 refuses on its own (see
+"Behind Claude Code's guard" and "Version skew"). No Plannotator session then holds a tool
 call open: the mod starts the CLI detached, returns at once, and delivers the
 reviewer's decision later as a plugin turn (`$.prompt.submit`, read by Claude
 as a message from the `plannotator` plugin). The UX spec is an
@@ -32,7 +33,10 @@ with the mod or the classic hook exactly as above.
 **Inert without mods.** Checked live: Claude Code 2.1.150 (no hooks modules)
 validates and loads the plugin with the `modules` key, ignores it, and runs the
 classic PermissionRequest command hook (the blocking review) exactly as before;
-2.1.288 with modules on runs the mod and never reaches that command hook. The mod
+2.1.288 with modules on runs the mod and never reaches that command hook (the
+engine harness loads the mod's module on 2.1.287 and 2.1.325; there the
+companion plugin `plannotator-run`, if installed, is refused alone and changes
+nothing). The mod
 stands down by itself (every hook passes through) only for Plannotator's own Ask
 AI child (`PLANNOTATOR_ASK_AI_CHILD=1`: Plannotator's agent must never get
 Plannotator's tools or reach the person's Inbox), where the user turned it off
@@ -133,8 +137,7 @@ value stays unmarked (`planSwitchAction`). Binaries 0.28.52 and later honor the
 switch, so no binary change is needed; with an older binary (see "Version
 skew") Orca shows both plan UIs, as before this change. Orca also shows both
 when the switch never reaches the hook: the mod off, a Claude Code that does
-not load the mod (before 2.1.326: no hooks modules before 2.1.287, the mod's
-module refused from 2.1.287 to 2.1.325), or a managed-settings `env` that names
+not load the mod (before 2.1.287: no hooks modules), or a managed-settings `env` that names
 `PLANNOTATOR_PLAN_REVIEW` (the mod's `env.set` is then refused).
 
 Everything the session starts inherits both variables: a `claude -p` from
@@ -358,12 +361,14 @@ cases in `apps/hook/tests/register.test.ts`.
 runs only from hooks the mod has anyway, and never changes an answer: no
 wildcard hook and no hook on another tool's permission (the engine refuses a
 second matcherless `tool.*` hook, and the guard test in `register.test.ts`
-allows no glob; the run hook is `tool.run` by name, matched on Bash and the mod's tool). A
+allows one glob, the run hook's `tool.*` matched on Bash and the mod's tool). A
 question: the `tool.call` hook sees an `AskUserQuestion` call (its dialog is
 inside the call) until the call settles, on every engine. A permission: Bash
 only, where the Bash-matched `tool.check` hook reads a verdict of `ask`, until
 the run hook sees that call's `tool.run` or the call settles. It is told only in
-a process that has seen `tool.run` fire (Claude Code 2.1.326+, and not where a
+a process that has seen `tool.run` fire (Claude Code 2.1.326-2.1.328 through the
+mod's `tool.*` hook, or 2.1.326+ with the companion plugin `plannotator-run`,
+which reports each run it hears through `$.plannotatorRun.open`; and not where a
 guard sends `tool.run` past the user tier): elsewhere an approved call's run is
 unseen and would read as "asking" for its whole run, so no permission is told
 there at all. Another tool's permission prompt is never seen, so never told. A
@@ -700,17 +705,33 @@ linked documents, every message in multi-message annotate-last;
 `collectSubmittedAnnotations` in `packages/editor/feedbackDocuments.ts`), so
 `annotationCount` matches the feedback text.
 
-**Version skew.** Claude Code first: the mod needs **Claude Code 2.1.326 or
-later** (#3915; "Behind Claude Code's guard"). Claude Code 2.1.287-2.1.325 runs
-hooks modules but has no `tool.run`, so it refuses the mod's module ("hooks
-module did not load: ... "tool.run" is not an event"; a debug-log line, or a
-dim transcript line where the plugin folder hot-reloads). What is left there:
-the `/plannotator-*` skills, which the installer puts in the user's skills
-folder, not the plugin, and the CLI. The classic PermissionRequest hook (the
-blocking plan review) is declared in the same hooks.json as the module and is
-expected to keep running, but nothing tests that on those engines: the test
-kit runs no command hook. No `plannotator` tool, no
-`plannotator_inbox` tool, no Inbox reply wake there. Settings → Agents in the
+**Version skew.** Claude Code first: the mod loads on **Claude Code 2.1.287 or
+later**, the first with hooks modules. What each range gets:
+- Before 2.1.287: no hooks modules ("Inert without mods"): the classic
+  PermissionRequest hook, the `/plannotator-*` skills (the installer puts them
+  in the user's skills folder, not the plugin) and the CLI. No `plannotator`
+  tool, no `plannotator_inbox` tool, no Inbox reply wake.
+- 2.1.287-2.1.325: the whole mod. These engines have no `tool.run` and refuse a
+  module that names it, so the mod names none; the companion plugin
+  `plannotator-run`, if installed, is refused alone ("hooks module did not
+  load: ... "tool.run" is not an event"; a debug-log line, or a dim transcript
+  line where the plugin folder hot-reloads) and the mod is unaffected. The
+  installers never install it there (they read `claude --version`).
+- 2.1.326-2.1.328: the whole mod; behind Claude Code's guard its `tool.*` hook
+  opens a held call, and the companion, when installed, may hear it too: it
+  opens once ("Behind Claude Code's guard").
+- 2.1.329 and later: the whole mod, but behind the guard (Team and Enterprise
+  logins, managed settings) a held `plannotator` call or taken-over Bash
+  command opens only with the companion installed; without it the call reaches
+  "no hook answered this call" (the tool) or runs as written (Bash). Where no
+  guard holds calls the companion changes nothing.
+
+The two plugins have no `dependencies` link: on 2.1.287 a `plugin update` that
+adds a dependency does not install it and marks the main plugin "failed to
+load". The installers add the companion on Claude Code 2.1.326 or later
+(`claude plugin install plannotator-run@plannotator --scope user`, or `plugin
+update` when it is there) and leave it alone below that or when the version is
+unknown; it is never uninstalled. Settings → Agents in the
 Inbox says so (Claude Code "Not connected", the version and the floor as the
 reason) only when all of these hold: Plannotator's plugin is enabled and the
 mod on; no Claude Code session has polled this Inbox since it started (live
@@ -743,9 +764,11 @@ Code\" alert" in `inbox-window.md`). New message uses the same
 floor on its own signal, the `claude` a Start would run: below it, with the
 plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
 and the note says why, whether or not another Claude Code has polled
-(`inbox-launch.md`, "Claude Code too old for the mod: Start held"). Before 2.1.287 there are
-no hooks modules ("Inert without mods"). The CI engine harness proves only the
-refusal on 2.1.287 and 2.1.325, not that the classic hook and skills run there.
+(`inbox-launch.md`, "Claude Code too old for the mod: Start held"; the held
+note names 2.1.314, launch's own floor, since that is what makes Start work).
+With the floor at 2.1.287 these three fire only where there are no hooks
+modules at all. The CI engine harness runs the mod's suite on every engine
+from 2.1.287 ("Behind Claude Code's guard"), not the classic hook and skills.
 Do not add an `engines` range to the manifest: it is honoured only from 2.1.323
 and it breaks the manifest on Claude Code 2.0.15-2.1.75.
 
@@ -1097,32 +1120,50 @@ takes over a Bash command by the same rule as `tool.call`. It never answers
 hides the call's words from it (writing the arguments to a file would, and the
 mod must not).
 
-It is registered by name in register.ts, `on('tool.run', RUN_MATCHER, async
-($, e, next) => { ... })`: the event a string literal and the hook a function
-literal, since the engine reads the module's source and refuses anything else
-in `on()` (a constant such as `RUN_EVENT` there made 2.1.330 refuse the
-module), and `$` goes only to functions declared at the top of the file.
-`RUN_MATCHER` is `Bash` and `mcp__<server>__plannotator`. Until #3915 it was
-`on('tool.*', RUN_MATCHER, ...)`, acting only when `next.event` was
-`tool.run` (it served no other tool event); from Claude Code 2.1.329 the engine
-raises `tool.run` for no glob (`tool.*`, `*` and a negation were tried in CI:
-on 2.1.330 none opened a held call, and on 2.1.327 `*` put the mod in other
-events' chains, where the guard reported its hooks skipped), so every
-call passed on reached the plugin tools' "no hook answered this call" and
-nothing opened. It is the one hook on `tool.run`, so a call is opened once on
-every engine. The cost is the floor: an engine before 2.1.326 has no
-`tool.run`, reads a module's source (and every file it imports) before loading
-it, and refuses the whole module that names it ("hooks module did not load:
-... "tool.run" is not an event"), whatever `try` is around the call; a plugin
-has one hooks module, and the manifest's `engines` range is honoured only from
-2.1.323. So the mod needs Claude Code 2.1.326 or later (the owner's decision on
-#3915; "Version skew"). The glob also had a
-cost the name does not: the engine picks a module's hooks for an event by
-pattern, so it put the mod in the chain of every `tool.*` event, and where the
-guard sends `tool.describe` or `tool.offer` past the user tier (an
-organization's own tools) Claude Code printed "plannotator: its tool.describe
-hook was skipped", matcher or not. "its tool.check hook was skipped" can still
-print, from the Bash-matched skip-rm-prompts hook. Costs on a
+**Two hearers at `tool.run`, two plugins (#3915).** From Claude Code 2.1.329
+the engine raises `tool.run` only for a hook registered by that name (`tool.*`,
+`*` and a negation were tried in CI: on 2.1.330 none opened a held call, and on
+2.1.327 `*` put the mod in other events' chains, where the guard reported its
+hooks skipped). An engine before 2.1.326 has no `tool.run`, reads a module's
+source (and every file it imports) before loading it, and refuses the whole
+module that names it ("hooks module did not load: ... "tool.run" is not an
+event"), whatever `try` is around the call; a plugin has one hooks module,
+registration happens only during `register()`, and the manifest's `engines`
+range is honoured only from 2.1.323. So no one module can load on 2.1.287 and
+hear `tool.run` on 2.1.329. (#4222 named `tool.run` in the mod, which cut off
+2.1.287-2.1.325; it was never released.) The split:
+- The mod (register.ts) hooks `on('tool.*', RUN_MATCHER, ...)`, acting only
+  when `next.event` is `tool.run` (as in 0.29.8), so every engine with hooks
+  modules loads it. It hears `tool.run` on 2.1.326-2.1.328.
+- The companion plugin `plannotator-run` (`apps/hook-run`, the same
+  marketplace) has one module with one hook, `on('tool.run', { tool: [...] },
+  ...)` on the same tools, which calls `$.plannotatorRun.open({ e, sessionId })`
+  and otherwise passes the call on untouched (no main plugin, the mod off, a
+  call the mod does not serve). Before 2.1.326 only this module is refused.
+- `$.plannotatorRun.open` is a named action the mod adds to `$` in an
+  `engine.create` hook (`openForCompanion`). Each plugin's module has its own
+  global, so a value on `globalThis` does not cross (seen in CI on 2.1.287-2.1.330);
+  the engine's `$` does. It opens the call with the instance of the session the
+  call is in (`tool.call` made it), else answers `undefined`.
+- Both paths go through `openAtRunOnce`, keyed by `tool_use_id`: the first to
+  hear a call opens it, and the other (2.1.326-2.1.328, where both are in the
+  chain) gets the first's answer and launches nothing, in either order and when
+  both hold it at once. The check and the mark have no `await` between them.
+  A review must never open twice.
+
+In both modules the event is a string literal and the hook a function literal,
+since the engine reads the source and refuses anything else in `on()` (a
+constant such as `RUN_EVENT` there made 2.1.330 refuse the module), and `$`
+goes only to functions declared at the top of the file. `RUN_MATCHER` is
+`Bash` and `mcp__<server>__plannotator`. The companion's `register` imports
+nothing (the engine harness loads it as an inline plugin). The glob has a cost
+the name does not: the engine picks a module's hooks for an event by pattern,
+so it puts the mod in the chain of every `tool.*` event, and where the guard
+sends `tool.describe` or `tool.offer` past the user tier (an organization's own
+tools) Claude Code prints "plannotator: its tool.describe hook was skipped",
+matcher or not (as before #4222; the companion's by-name hook is not in that
+chain). "its tool.check hook was skipped" can also print, from the
+Bash-matched skip-rm-prompts hook. Costs on a
 guarded machine: the first launch of each open is refused once, and the open
 then goes through the session's permission decision, which is the guard's
 requirement. At `tool.run` the guard excuses an allowed call's own words for
@@ -1140,23 +1181,32 @@ classic CLI, skills and plan hook run as before mods, and Claude Code then also
 has no `plannotator_inbox` tool and no Inbox reply wake. Tests:
 `apps/hook/hooks/mod/early-run.test.ts` (the real hooks with a stand-in guard
 that refuses every start while a call is held, and an engine whose `tool.check`
-never reaches the mod) and the engine harness's "Claude Code's guard from
-2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on 2.1.287, 2.1.325,
-2.1.327 and 2.1.330 (test.yml's matrix; `scripts/test-claude-code-mod.sh` writes the
-version under test into `tests/engine-under-test.ts`, so 2.1.326+ must raise
-`tool.run`). From 2.1.326 the kit raises a test's `$.tool.call` through the
+never reaches the mod; the chain at `tool.run` per engine range: the companion
+alone, both in either order, both at once, the mod alone, the companion without
+the main plugin or with the mod off) and the engine harness's "Claude Code's
+guard from 2.1.326" (`apps/hook/tests/register.test.ts`), which CI runs on
+2.1.287, 2.1.325, 2.1.326, 2.1.327, 2.1.328, 2.1.329 and 2.1.330 (test.yml's
+matrix; `scripts/test-claude-code-mod.sh` writes the version under test into
+`tests/engine-under-test.ts`, so 2.1.326+ must raise `tool.run`, and stages
+the companion's `register.ts` beside the tests). On every engine the mod's
+module must load and the whole suite pass. From 2.1.326 the companion is loaded
+beside it as an inline plugin (the kit fails a test whose inline plugin an
+older engine refuses), and the kit raises a test's `$.tool.call` through the
 permission check and the plugins' `tool.run` hooks; there a stand-in guard that
 holds each call from `tool.call` to `tool.run` sees the tool and a taken-over
 Bash command each refused once and then opened once, at `tool.run`, and a
 second stand-in that refuses every launch while the tool's call is held sees
-`annotate`, `review` and `last` each opened once there. On 2.1.287 and 2.1.325
-the script expects the module refused: the run must fail, the mod's module
-must be refused with `"tool.run" is not an event`, and no module may be refused
-for another reason (a test that never loads the module may pass). The harness cannot show
-the rest of the plugin there (the kit runs no command hook from hooks.json and
-no skill). The bun tests raise `tool.run` only to a hook registered by that
-name, as 2.1.329+ does, and `hooks/mod/register.test.ts` holds the one
-`tool.run` hook to a literal name in the source.
+`annotate`, `review` and `last` each opened once there. The control, the mod
+alone: opened once by its glob on 2.1.326-2.1.328, never from 2.1.329 (so the
+opens above are the companion's there). The script also runs `claude plugin
+validate` on both plugins: the mod must validate everywhere, the companion must
+be refused with `"tool.run" is not an event` before 2.1.326 and validate from
+it. The harness cannot show the rest of the plugin (the kit runs no command hook
+from hooks.json and no skill), nor installed plugins (`plugin test` loads none).
+`hooks/mod/register.test.ts` holds the mod to no `tool.run` in its source and
+the companion to its one literal `tool.run` hook; `tests/claude-code-plugins.test.ts`
+holds the manifests (no `dependencies`, the companion's version the main one's,
+the marketplace listing both).
 
 **Plan review.** The `tool.call` hook on the main loop's ExitPlanMode resolves
 the plan (the plan file when it is an absolute `.md` regular file within the
@@ -1499,8 +1549,9 @@ unchanged). Engine
 harness: `apps/hook/tests/register.test.ts` via `scripts/test-claude-code-mod.sh`
 (stages the plugin without the CLI, whose bun tests `claude plugin test` would
 otherwise try to load; bun skips `apps/hook/tests/` through `pathIgnorePatterns`;
-CI runs it in the `claude-code-mod` job of `.github/workflows/test.yml`, on the
-Claude Code pinned there, with no login).
+CI runs it in the `claude-code-mod` job of `.github/workflows/test.yml`, on each
+Claude Code of its matrix, 2.1.287 to 2.1.330, with no login; the companion
+plugin's module is staged beside the tests, see "Behind Claude Code's guard").
 Typecheck: `apps/hook/hooks/mod/tsconfig.json` (no DOM, no Node; `globals.d.ts`
 declares the few web APIs a hooks module has). `PLANNOTATOR_MOD_DEBUG=1` writes
 `claude-code-mod/debug.log` in the data dir. The Inbox connection is proved against a REAL Inbox in `apps/hook/hooks/mod/inbox.test.ts`: `plannotator inbox --background` under a temp data dir (the compiled binary when `PLANNOTATOR_INBOX_TEST_BINARY` names one, as `.github/workflows/inbox-claude-code.yml` runs it; the CLI from source otherwise) and the mod's own code on a Host of real processes, HTTP and files (`testing/claude-session.ts`, which simulates the conversation the way `register.ts` feeds it): with no registry the tool comes from the bundled list, nothing polls or writes, and the first call starts the Inbox and lands its message, after which the wake polls; the tool carries what the Inbox's `/mcp` offers, `send_message` lands a thread, the window's Send arrives once as a turn with the stable header and the reply verbatim (delivered, then replied), a typed prompt goes first and takes the reply's turn over, `/clear` follows the new id, two processes deliver once, and a dead Inbox is started by the first call with no browser tab. `apps/hook/hooks/mod/inbox-session-end.test.ts` (a real Inbox in process) proves that another session's or a subagent's `session.end` leaves an idle session's wake running, and that the self-heal makes a disposed instance again and the waiting reply goes in once; `register-self-heal.test.ts` drives the real registered hooks on a fake `$` (the dispose rule, the self-heal armed, rebuilding and armed again, a healed link leaving another process's lease alone), and `self-heal.test.ts` pins the rule and the tick re-arm. `INBOX_PROOF_DIR=<dir>` keeps a transcript per proof. The engine harness (`apps/hook/tests/register.test.ts`) covers the wiring with the engine's own `$`.

@@ -14,6 +14,7 @@ plannotator/
 │   │   ├── hooks/hooks.json      # PermissionRequest hook config, the SessionStart `compact` reminder hook + "modules" (the Claude Code mod)
 │   │   ├── hooks/mod/            # The Claude Code mod: non-blocking plan review/annotate/review/last + Ask this session (see "Claude Code mod")
 │   │   ├── tests/                # `claude plugin test` harness tests (scripts/test-claude-code-mod.sh; bun skips them)
+│   ├── hook-run/                 # Claude Code plugin `plannotator-run`: the mod's one `tool.run` hook, for Claude Code 2.1.326+ (claude-code-mod.md)
 │   │   ├── server/index.ts       # Entry point (plan + review + annotate + archive subcommands)
 │   │   └── dist/                 # Built single-file apps (index.html, review.html)
 │   ├── opencode-plugin/          # OpenCode plugin
@@ -164,6 +165,13 @@ When adding or modifying server endpoints, both implementations must be updated.
 ```
 /plugin marketplace add backnotprop/plannotator
 ```
+
+The marketplace (`.claude-plugin/marketplace.json`) offers two plugins: `plannotator` (`apps/hook`) and
+`plannotator-run` (`apps/hook-run`), the mod's one `tool.run` hook in a plugin of its own, which Claude Code
+before 2.1.326 refuses without affecting the main plugin. Behind Claude Code's guard on 2.1.329 and later a
+held `plannotator` call opens only with it ("Version skew" in `claude-code-mod.md`). No `dependencies` link
+between them; the installers add it on Claude Code 2.1.326+, and its version is bumped with the others
+(`.agents/skills/release/SKILL.md`).
 
 **Local testing:**
 
