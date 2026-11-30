@@ -6,7 +6,7 @@
  * and never answers plays the stuck request.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { decisionSendSignal, sendFailureOf, throwUnreachable } from "./sendFailure";
+import { canRetrySend, decisionSendSignal, describeSendFailure, sendFailureOf, throwUnreachable } from "./sendFailure";
 
 const never = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
 afterAll(() => never.stop(true));
@@ -16,6 +16,17 @@ describe("decision send deadline (#4218)", () => {
     const sent = fetch(`http://127.0.0.1:${never.port}/api/approve`, { method: "POST", body: "{}", signal: decisionSendSignal(100) })
       .catch(throwUnreachable);
     const error = await sent.then(() => null, (caught: unknown) => caught);
+    const failure = sendFailureOf(error);
+    expect(failure).toEqual({ kind: "unreachable", timedOut: true });
+    expect(canRetrySend(failure)).toBe(true);
+    // An unanswered send is told apart from a server that is gone: the person is not sent looking for a stopped server.
+    expect(describeSendFailure(failure)).not.toBe(describeSendFailure({ kind: "unreachable" }));
+  });
+
+  test("a refused connection is still a server that is gone, not a timeout", async () => {
+    const error = await fetch("http://127.0.0.1:1/api/approve", { method: "POST", body: "{}", signal: decisionSendSignal(5000) })
+      .catch(throwUnreachable)
+      .then(() => null, (caught: unknown) => caught);
     expect(sendFailureOf(error)).toEqual({ kind: "unreachable" });
   });
 
