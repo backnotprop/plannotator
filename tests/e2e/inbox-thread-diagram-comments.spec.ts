@@ -244,8 +244,12 @@ test('a part in the thread and in the popout takes a comment; the draft survives
   await shot(page, '03-desktop-reply-list');
   await row.locator('button').first().click();
   await expect(mermaid).toHaveClass(/ib-q-target/);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(1);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(0);
+  // The part is pointed at: its ring pulses (motion is not reduced here), then stops.
+  // Read from the computed animation, not a class name: the pulse is Tailwind's motion-safe variant.
+  const pulsingRings = () =>
+    mermaid.locator('[data-diagram-mark] > div').evaluateAll((rings) => rings.filter((ring) => getComputedStyle(ring).animationName !== 'none').length);
+  await expect.poll(pulsingRings).toBe(1);
+  await expect.poll(pulsingRings).toBe(0);
 
   // Send: the agent reads which part each comment is on.
   if (await page.locator('.ib-annpop').count()) await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
