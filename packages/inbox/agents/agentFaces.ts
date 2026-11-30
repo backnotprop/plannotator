@@ -362,7 +362,7 @@ export async function keepAgentName(agent: AgentFaceRef, name: string | null, on
  * its launch's id as Rename… keeps one, on `machine` (null: this Inbox). A refusal is said as Rename…'s is.
  */
 export function keepStartedAgentName(launchId: string, name: string, machine: string | null): void {
-  keepAgentName(launchId, name, machine).catch((cause) => refused?.(cause, 'The name did not change.'));
+  keepAgentName(launchId, name, machine).catch((cause) => refused?.(cause, 'Started, but the name was not saved.'));
 }
 
 /**

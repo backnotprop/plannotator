@@ -26,6 +26,9 @@ export function startNameOf(value: string): { name: string } | { error: string }
   return checked.ok ? { name: checked.name } : { error: `Nothing sent: the session's name ${checked.message}` };
 }
 
+/** The field in `dialog` (a refused name puts the caret there). */
+export const startNameField = (dialog: Element | null) => dialog?.querySelector<HTMLInputElement>('input[data-compose-start-name]') ?? null;
+
 export function StartNameField(props: {
   /** The new session To starts (its agent, `claude-code`, and that agent's name, "Claude Code"). None: `children` alone. */
   start: { agent: string; name: string } | null;
@@ -42,8 +45,10 @@ export function StartNameField(props: {
   const { start } = props;
   if (!start) return <>{props.children}</>;
   const placeholder = `New ${start.name} session`;
+  const checked = startNameOf(props.value);
   const field = (
-    <span className="ib-cp-namebox" data-value={props.value || placeholder}>
+    // Empty: a phone draws today's plain words under the field (phoneComposer.css, `data-empty`).
+    <span className="ib-cp-namebox" data-value={props.value || placeholder} data-empty={props.value ? undefined : ''}>
       <input
         ref={input}
         type="text"
@@ -52,6 +57,8 @@ export function StartNameField(props: {
         className="ib-cp-namein"
         data-compose-start-name=""
         aria-label={`Name the new ${start.name} session`}
+        // A name the Send would refuse (startNameOf): said as it is typed, and the Send puts the caret here.
+        aria-invalid={checked && 'error' in checked ? true : undefined}
         placeholder={placeholder}
         value={props.value}
         spellCheck={false}
@@ -69,18 +76,24 @@ export function StartNameField(props: {
       />
     </span>
   );
-  if (props.phone) return field;
+  if (props.phone)
+    return (
+      <>
+        {field}
+        <span>in</span>
+      </>
+    );
   return (
-    <span className="ib-cp-toname" data-named={props.value.trim() ? '' : undefined}>
-      {/* The mark is part of the words: a press on it puts the caret in the field. */}
-      <span
-        className="ib-cp-tomark"
-        aria-hidden="true"
-        onMouseDown={(event) => {
-          event.preventDefault();
-          input.current?.focus();
-        }}
-      >
+    <span
+      className="ib-cp-toname"
+      // The whole of the words' hover fill (the mark, the padding round the field) puts the caret in the field; the arrow opens the list.
+      onMouseDown={(event) => {
+        if ((event.target as Element).closest('input, button')) return;
+        event.preventDefault();
+        input.current?.focus();
+      }}
+    >
+      <span className="ib-cp-tomark" aria-hidden="true">
         <HostMark host={start.agent} />
       </span>
       {field}

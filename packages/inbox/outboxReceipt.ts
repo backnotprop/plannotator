@@ -37,6 +37,8 @@ export async function outboxResult<T>(entry: OutboxView, machine: MachineView | 
 
 type PinWatch = { receive: (entry: OutboxView) => void; read: () => void };
 const heldPins = new Set<PinWatch>();
+/** Others that follow a held write to its end the same way (compose/heldStartNames.ts): each frame, and each connect. */
+const outboxHearers = new Set<(entry?: OutboxView) => void>();
 
 /** The Inbox's stream carries the owner's receipt. A reconnect reads it from this Inbox's disk. */
 export function observePinReceipts(entry?: OutboxView): void {
@@ -44,6 +46,12 @@ export function observePinReceipts(entry?: OutboxView): void {
     if (entry) watch.receive(entry);
     else watch.read();
   }
+  for (const hear of outboxHearers) hear(entry);
+}
+
+/** Hears every `outbox` frame, and each connect with no entry (read what you wait for again: a frame may be lost). */
+export function hearOutbox(hear: (entry?: OutboxView) => void): void {
+  outboxHearers.add(hear);
 }
 
 export function waitForPinReceipt(key: string, read: () => Promise<{ entry: OutboxView }>): Promise<OutboxView> {

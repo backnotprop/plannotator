@@ -207,13 +207,31 @@ test.skipIf(!hasDom)('a name the Inbox would refuse stops the Send before anythi
   await until(() => !!inDialog('[data-compose-error]')?.textContent, 'the error');
   expect(inDialog('[data-compose-error]')!.textContent).toBe("Nothing sent: the session's name must not contain bidirectional control characters.");
   expect(starts).toEqual([]);
+  // The field says it is the one refused, and the caret is there to fix it.
+  expect(field()!.getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(field());
   type(field()!, 'Fern api');
+  expect(field()!.hasAttribute('aria-invalid')).toBe(false);
   field()!.focus();
   act(() => {
     field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   });
   expect(document.activeElement).toBe(inDialog('textarea'));
   expect(starts).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a press anywhere on the words (their mark, the padding round the field) puts the caret in the field; the arrow still opens the list', async () => {
+  await open();
+  await pickStart('claude-code');
+  inDialog<HTMLTextAreaElement>('textarea')!.focus();
+  const press = (el: Element) => act(() => void el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+  press(inDialog('.ib-cp-toname')!);
+  expect(document.activeElement).toBe(field());
+  inDialog<HTMLTextAreaElement>('textarea')!.focus();
+  press(inDialog('.ib-cp-tomark')!);
+  expect(document.activeElement).toBe(field());
+  act(() => inDialog('button[data-compose-to]')!.click());
+  expect(inDialog('button[data-compose-to]')!.getAttribute('aria-expanded')).toBe('true');
 });
 
 test.skipIf(!hasDom)("on a phone the words over the foot's row are the field, and a name typed there names the session the same way", async () => {

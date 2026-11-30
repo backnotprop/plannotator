@@ -43,7 +43,8 @@ import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
-import { StartNameField, startNameOf } from './StartName';
+import { StartNameField, startNameField, startNameOf } from './StartName';
+import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
 import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
@@ -808,7 +809,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       return;
     }
     const given = start ? startNameOf(startName) : null;
-    if (given && 'error' in given) return setError(given.error);
+    if (given && 'error' in given) return void (setError(given.error), startNameField(dialogRef.current)?.focus());
     setBusy('send');
     try {
       // A save on its way lands first: the Send takes the draft the Inbox holds (none once deleted), and none lands after.
@@ -862,9 +863,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
       // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
-      // A launch's answer names its launch (the window's own startThread; a transport never starts one).
+      // A launch's answer names its launch (the window's own startThread; a transport never starts one); a name typed over To's words is its given name.
       const launchId = (result as { launch?: { id: string } }).launch?.id ?? null;
-      // A name typed over "New <agent> session": the started agent's given name, as its Rename… keeps it.
       if (launchId && given && 'name' in given) keepStartedAgentName(launchId, given.name, machine);
       const sentTo = start
         ? {
@@ -883,6 +883,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         // That machine's Inbox could not take it now (asleep, or slow): it waits in this Inbox's outbox and starts there
         // when it is back. Compose closes; the window's toast offers Cancel while it has not left.
         if (draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
+        if (start?.machine && given && 'name' in given) holdStartName(cause.outbox.key, given.name, start.machine);
         [props.onHeld, (held: ComposeHeld) => request.onSent?.({ held })].forEach((tell) => tell?.({
           key: cause.outbox.key,
           queued: cause.outbox.state === 'queued',
@@ -1298,7 +1299,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const phoneStartIn = phone && start && (
     <div className="ib-cp-startline" data-compose-start-line="">
       <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()} phone />
-      <span>in</span>
       {folderButton('ib-cp-startlineb', 13)}
       {launchChoice.button('ib-cp-startlineb')}
     </div>
