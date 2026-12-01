@@ -141,6 +141,32 @@ describe("unread and attention are independent", () => {
   });
 });
 
+describe("read and unread work as in a mail client", () => {
+  test("a new agent message is unread; opening it makes it read; a reply makes it read without opening; only a later agent message makes it unread again", async () => {
+    const { send, post, page } = await world();
+    const first = await send({ body: "Starting the worker.", subject: "Worker" });
+    const row = async () => (await page()).conversations.find((c) => c.thread_id === first.thread_id)!;
+    expect((await row()).unread).toBe(true);
+    // Opening it (the window's look) makes it read, and it stays read while nothing new arrives.
+    expect((await post(`/api/inbox/threads/${first.thread_id}/seen`, { opened: true })).status).toBe(200);
+    expect((await row()).unread).toBe(false);
+    expect((await row()).unread).toBe(false);
+    // A new agent message makes it unread again, and only that.
+    const second = await send({ body: "Half way there.", reply_to: first.message_id });
+    expect((await row()).unread).toBe(true);
+    // The person replies without opening the thread first: a reply is a look, so it reads as read.
+    expect((await post(`/api/inbox/messages/${second.message_id}/reply`, { idempotency_key: "mail-1", words: "Thanks, go on." })).status).toBe(200);
+    const replied = await row();
+    expect(replied.unread).toBe(false);
+    expect(replied.message_count).toBe(3);
+    // The agent answers: unread again, the same single row, on top.
+    await send({ body: "Done.", reply_to: first.message_id });
+    const again = await page();
+    expect(again.conversations[0]).toMatchObject({ thread_id: first.thread_id, unread: true, message_count: 4 });
+    expect(again.conversations.filter((c) => c.thread_id === first.thread_id)).toHaveLength(1);
+  });
+});
+
 describe("archive and restore", () => {
   test("an archived thread leaves the list and the counters, keeps its history, and comes back when restored", async () => {
     const { send, post, page, base } = await world();
