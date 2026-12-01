@@ -63,6 +63,30 @@ test("a slow read for the old Inbox, landing after a switch, neither switches ba
   expect(late.sections[0]!.threads.map((row) => row.thread_id)).toEqual(['msg_other']);
 });
 
+test("a change to the old Inbox's list, landing after a switch, is dropped quietly: its caller gets the new Inbox's list, no error", async () => {
+  const held: (() => void)[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const params = new URL(String(input), 'http://localhost').searchParams;
+    const inbox = params.get('inbox')!;
+    if (inbox === OTHER) return new Response(JSON.stringify(listOf(OTHER, 'other')), { status: 200 });
+    // The first Inbox: its whole list first; the next read names it and gets only a change, held until the test lets it land.
+    if (!params.get('since')) return new Response(JSON.stringify(listOf(INBOX_FIRST_ID, 'first')), { status: 200 });
+    const change = { ...listOf(INBOX_FIRST_ID, 'first'), sections: undefined, delta: { since: params.get('since'), rows: [], sections: [], lists: {} } };
+    return new Promise<Response>((resolve) => held.push(() => resolve(new Response(JSON.stringify(change), { status: 200 }))));
+  }) as typeof fetch;
+
+  await inboxApi.list();
+  const slow = inboxApi.list();
+  while (held.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  // The switch forgets the lists held, so the change cannot be put together with the list it names.
+  switchInbox(OTHER);
+  resetListReads();
+  held.shift()!();
+  const late = await slow;
+  expect(currentInbox()).toBe(OTHER);
+  expect(late.sections[0]!.threads.map((row) => row.thread_id)).toEqual(['msg_other']);
+});
+
 test('A → B → A: the read for A from before both switches is not learned; its caller gets a read made after them', async () => {
   const held: (() => void)[] = [];
   let firstReads = 0;

@@ -140,11 +140,19 @@ export function readsInView<T extends object>(read: () => Promise<T>): () => Pro
     // The switch count, not the Inbox: across A → B → A the old read for A is still from before the switches (a move
     // between Inboxes does not move the store's cursor, so nothing else tells it apart).
     const asked = switches;
-    return read().then((model) => {
-      if (switches !== asked) return inView();
-      learnInboxes(model);
-      return model;
-    });
+    return read().then(
+      (model) => {
+        if (switches !== asked) return inView();
+        learnInboxes(model);
+        return model;
+      },
+      (error: unknown) => {
+        // A read out across a switch that fails (a change from the old Inbox's list, which the switch forgot) is
+        // dropped quietly: its caller gets the list of the Inbox now shown, never an error for a list no one shows.
+        if (switches !== asked) return inView();
+        throw error;
+      },
+    );
   };
   return inView;
 }
