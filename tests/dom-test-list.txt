@@ -231,6 +231,7 @@ packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
 packages/inbox/composeStartsIn.test.tsx
 packages/inbox/composeStartsInLinked.test.tsx
+packages/inbox/composeStartsInPlaces.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
@@ -936,6 +937,7 @@ packages/review-editor/components/AnnotatableDescription.forgejo.test.tsx
 packages/inbox/pulls/forgeMedia.test.tsx
 packages/ui/components/InlineMarkdown.imgTags.test.tsx
 packages/inbox/composeMachineSwitch.test.tsx
+packages/inbox/composeLinkedFiles.test.tsx
 packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx

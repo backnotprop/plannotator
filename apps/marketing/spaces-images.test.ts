@@ -10,6 +10,9 @@ const R8 = '/assets/spaces/r8/';
 const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
 const css = readFileSync(join(here, 'public/assets/spaces/r8/front-r11.css'), 'utf8');
 const script = readFileSync(join(here, 'public/assets/spaces/r8/front-r11.js'), 'utf8');
+// The dot fields drawn over front-r11 on desktop; the script adds the agent marks it names.
+const artCss = readFileSync(join(here, 'public/assets/spaces/r8/front-art.css'), 'utf8');
+const artScript = readFileSync(join(here, 'public/assets/spaces/r8/front-art.js'), 'utf8');
 // Every stylesheet and script still served from the folder, the older ones kept for cached pages.
 const served = [
   'front.css',
@@ -23,6 +26,8 @@ const served = [
   'front-r10-3.css',
   'front-r11.css',
   'front-r11.js',
+  'front-art.css',
+  'front-art.js',
 ].map((name) =>
   readFileSync(join(here, 'public/assets/spaces/r8', name), 'utf8'),
 );
@@ -58,7 +63,7 @@ describe('the Spaces front page pictures', () => {
 
   test('every file the markup, stylesheet and script ask for is in public/', () => {
     const asked = new Set(
-      [markup, css, script].flatMap((text) => [...text.matchAll(/\/assets\/spaces\/r8\/[A-Za-z0-9._\/-]+\.[a-z0-9]+/g)].map(([path]) => path)),
+      [markup, css, script, artCss, artScript].flatMap((text) => [...text.matchAll(/\/assets\/spaces\/r8\/[A-Za-z0-9._\/-]+\.[a-z0-9]+/g)].map(([path]) => path)),
     );
     expect(asked.size).toBeGreaterThan(0);
     for (const path of asked) expect(existsSync(join(here, 'public', path)), path).toBe(true);
