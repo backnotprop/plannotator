@@ -9,7 +9,9 @@ import { SwarmSummary } from './SwarmSummary';
 import type { SwarmRemoveHost } from './swarmRemove';
 import type { ReplyBoxRecipients } from '../components/reply/replyBoxSeams';
 import type { TaggableModel } from '../api';
-import type { RecipientPerson } from '../replyRecipients';
+import { RECIPIENTS_MAX, toggleRecipient, type RecipientPerson } from '../replyRecipients';
+import { SwarmSelectAll } from './SwarmSelectAll';
+import { swarmReplyPicks } from './swarmReplyPicks';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),
@@ -89,11 +91,19 @@ export function useThreadSwarm(input: {
 
 /**
  * The reply's recipients in a swarm thread while Swarm is on: the same control, its rows ticked in and out
- * (swarmReplyPicks.ts); `lead` is the agent the reply goes to by itself (Thread's followed session). Otherwise `box` as is.
+ * (swarmReplyPicks.ts) under "Select all" (SwarmSelectAll.tsx), through ui's `many`; `lead` is the agent the reply goes
+ * to by itself (Thread's followed session). Otherwise, or with one recipient at most, `box` as is.
  */
 export function useSwarmReply(thread: { swarm?: InboxThreadSwarm }, lead: string | null, box: ReplyBoxRecipients | undefined): ReplyBoxRecipients | undefined {
   const on = useSwarmSwitch();
-  return box && on && thread.swarm ? { ...box, swarm: { lead } } : box;
+  if (!box || !on || !thread.swarm) return box;
+  const max = box.maxRecipients ?? RECIPIENTS_MAX;
+  if (max <= 1) return box;
+  const { rows, toggle, onChange } = box;
+  const chosen = box.chosen.map((one) => one.session);
+  const alone = (id: string) => rows.find((row) => row.session === id)?.alone !== false;
+  const picks = swarmReplyPicks({ rows, chosen, max, alone, toggle: (row) => (toggle ? toggle(row) : toggleRecipient(chosen, row.session, max, alone)), lead, onChange });
+  return { ...box, many: { ...picks, head: (phone) => <SwarmSelectAll many={picks} phone={phone} /> } };
 }
 
 /** The swarm's members a reply can go to besides the thread's own agents (`useSwarmParticipants`). */

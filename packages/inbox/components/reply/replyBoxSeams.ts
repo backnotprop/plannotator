@@ -7,22 +7,16 @@
  * Who gets the reply and the skills are the contract's (ui inbox-thread/reply/types.ts), re-exported here. The voice
  * stays the Inbox's own, narrower than ui's: its handle is the Inbox's VoiceHandle, its parts the Inbox's VoiceMic.
  */
-import type { ReplyBoxRecipients as SharedReplyBoxRecipients, ReplyBoxVoice as SharedReplyBoxVoice, ReplyVoiceParts as SharedReplyVoiceParts } from '@plannotator/ui/components/inbox-thread/reply';
+import type { ReplyBoxVoice as SharedReplyBoxVoice, ReplyVoiceParts as SharedReplyVoiceParts } from '@plannotator/ui/components/inbox-thread/reply';
 import type { FieldVoiceParts } from '../ComposerFieldBase';
 import type { VoiceMicButton, VoiceStatusLine } from '../VoiceMic';
 import type { VoiceHandle } from '../../voice';
 
-export type { ReplyBoxSkills } from '@plannotator/ui/components/inbox-thread/reply';
-
-/** Who gets the reply: the contract's, with the Inbox's own swarm field. */
-export interface ReplyBoxRecipients extends SharedReplyBoxRecipients {
-  /**
-   * A swarm thread with Swarm on (the Inbox's own wiring only, swarm/useThreadSwarm.tsx `useSwarmReply`): a tap on a
-   * row ticks or unticks it, "Select all" leads the list, and `lead` is the one agent the reply goes to by itself.
-   * Absent: the list as ever (a plain host never sets it).
-   */
-  swarm?: { lead: string | null };
-}
+/**
+ * Who gets the reply. In a swarm thread with Swarm on, its `many` is the Inbox's swarm wiring
+ * (swarm/useThreadSwarm.tsx `useSwarmReply`): a tap on a row ticks or unticks it, under "Select all".
+ */
+export type { ReplyBoxRecipients, ReplyBoxSkills } from '@plannotator/ui/components/inbox-thread/reply';
 /** The reply's voice. Absent from the box: no microphone, no voice line, and no voice code loaded. */
 export interface ReplyBoxVoice extends SharedReplyBoxVoice {
   /** The box's voice session; `others.busy`: another take Send waits for (an Other answer's on a question card). */

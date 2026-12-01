@@ -14,7 +14,7 @@
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
 import { useCallback, useState } from 'react';
-import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
@@ -25,9 +25,7 @@ import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
 import { SwipeToRemove } from './SwipeToRemove';
-import { SwarmSelectAll } from '../swarm/SwarmSelectAll';
 import { SwarmToButton } from '../swarm/SwarmToButton';
-import type { SwarmReplyPicks } from '../swarm/swarmReplyPicks';
 
 
 const AtSign = () => (
@@ -79,10 +77,11 @@ export function PhoneReplyRecipient({
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
   /**
-   * A swarm thread (swarm/swarmReplyPicks.ts): a row's tap ticks it in or out and the sheet stays open, under "Select
-   * all"; several agents show as New message's several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
+   * A swarm thread (swarm/useThreadSwarm.tsx `useSwarmReply`, its rules swarm/swarmReplyPicks.ts): a row's tap ticks it
+   * in or out and the sheet stays open, under its `head` ("Select all"); several agents show as New message's
+   * several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
    */
-  many?: SwarmReplyPicks;
+  many?: RecipientPicks;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -116,7 +115,7 @@ export function PhoneReplyRecipient({
       {/* Escape, the scrim or a drag down with a row's menu or rename field open: that closes first, the sheet stays. */}
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
-          {many && <SwarmSelectAll many={many} phone />}
+          {many?.head?.(true)}
           {rows.map((row) => {
             const on = chosenIds.includes(row.session);
             if (row.start) {

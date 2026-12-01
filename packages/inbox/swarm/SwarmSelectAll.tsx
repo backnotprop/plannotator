@@ -1,6 +1,6 @@
 /**
  * "Select all" at the top of a swarm thread's reply list (swarmReplyPicks.ts): a computer's row in the list over the
- * words (components/ReplyRecipient.tsx), a phone's row in the sheet (PhoneReplyRecipient.tsx). Drawn as the rows under
+ * words (ui's recipients/ReplyRecipient.tsx, as its `many.head`), a phone's row in the sheet (PhoneReplyRecipient.tsx). Drawn as the rows under
  * it are, with the same circle at its end, checked while every agent it ticks is ticked. A checkbox to a screen reader on a computer; on a phone an option of the sheet's list.
  */
 import { Icon } from '../icons';

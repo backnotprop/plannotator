@@ -1,6 +1,7 @@
 /**
  * Who gets a reply in a swarm thread (the owner, 2026-11-28: "just multi-select either select one or multiple agents or
- * select all"). The reply box's list (components/ReplyRecipient.tsx on a computer, PhoneReplyRecipient.tsx on a phone)
+ * select all"). The reply box's list (ui's inbox-thread/reply/recipients/ReplyRecipient.tsx on a computer,
+ * components/PhoneReplyRecipient.tsx on a phone, both through ui's `RecipientPicks`, useThreadSwarm.tsx `useSwarmReply`)
  * keeps its rows, and in a swarm thread a tap on a row ticks or unticks that agent and the list stays open; "Select
  * all" at its top ticks every agent that can be ticked, and pressed while they all are, goes back to the one agent the
  * reply goes to by itself (Thread's followed session, `lead`). The reply goes to exactly the ones ticked: the first
