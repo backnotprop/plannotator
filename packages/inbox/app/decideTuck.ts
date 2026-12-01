@@ -27,7 +27,7 @@ export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: stri
   if (question && !fileId) {
     // A card's "Open the thread": the dialog closes into its pill and the thread (already behind it) lands on that
     // question, its prompt focused. With no question key it lands on the message, as a link to it (`&msg=`) does:
-    // unfolded, centred, focused and ringed. The same thread replaces the entry, as a search result's landing does,
+    // unfolded, centred (a tall one at its top), focused and ringed. The same thread replaces the entry, as a search result's landing does,
     // so Back never stops on the same thread twice.
     deps.decideLanding.current = question.key !== undefined ? { messageId: question.messageId, questionKey: question.key } : null;
     deps.searchLanding.current = null;

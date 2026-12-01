@@ -256,6 +256,7 @@ packages/inbox/composeThread.test.tsx
 packages/inbox/sendNow.test.tsx
 packages/inbox/t3WaitLine.test.tsx
 packages/inbox/agyLinkLine.test.tsx
+packages/inbox/threadLandsAtTop.test.tsx
 packages/inbox/t3AgentGroup.test.tsx
 packages/inbox/takeBack.test.tsx
 packages/inbox/sendWaitsForComments.test.tsx
