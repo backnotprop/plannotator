@@ -30,7 +30,6 @@ let savedFetch: typeof fetch;
 let reads: URL[] = [];
 let heldReviews: { url: URL; answer: () => void }[] = [];
 let pulls: ReturnType<typeof usePulls> | null = null;
-let boardReadFor: string[] = [];
 
 /** One Reviews row per Inbox: the row of the Inbox the read asked for (none named: every Inbox's). */
 const rowsFor = (url: URL) => {
@@ -43,7 +42,6 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   reads = [];
   heldReviews = [];
-  boardReadFor = [];
   pulls = null;
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://inbox.test');
@@ -82,11 +80,7 @@ async function settle() {
 function Window({ on }: { on: boolean }) {
   pulls = usePulls(true, true);
   const refreshList = useCallback(() => undefined, []);
-  const refreshCards = useCallback(async () => {
-    const asked = current.inboxListQuery();
-    await api.inboxApi.cards();
-    boardReadFor.push(new URLSearchParams(asked).get('inbox') ?? 'all');
-  }, []);
+  const refreshCards = useCallback(() => api.inboxApi.cards(), []);
   useInboxWindow(refreshList, null, on, refreshCards);
   return null;
 }
@@ -100,6 +94,8 @@ function mount(on: boolean) {
 }
 
 const reviewReads = () => heldReviews.map((held) => held.url.searchParams.get('inbox') ?? 'all');
+/** The Inbox each Board read sent for, from the request itself (none named: every Inbox's). */
+const boardReadFor = () => reads.filter((url) => url.pathname === '/api/inbox/cards').map((url) => url.searchParams.get('inbox') ?? 'all');
 const rowIds = () => (pulls?.reviews?.rows ?? []).map((row) => row.id);
 
 test.skipIf(!hasDom)('a switch reads Reviews and the Board for the Inbox now shown; a Reviews read on its way for the last one never lands', async () => {
@@ -107,12 +103,12 @@ test.skipIf(!hasDom)('a switch reads Reviews and the Board for the Inbox now sho
   await settle();
   // The first Inbox's Reviews read is on its way (held) when the person switches.
   expect(reviewReads()).toContain(INBOX_FIRST_ID);
-  const boardBefore = boardReadFor.length;
+  const boardBefore = boardReadFor().length;
   act(() => current.switchInbox(HOME));
   await settle();
   // Reviews asked for Home's rows, and the Board read Home's cards.
   expect(reviewReads().at(-1)).toBe(HOME);
-  expect(boardReadFor.slice(boardBefore)).toEqual([HOME]);
+  expect(boardReadFor().slice(boardBefore)).toEqual([HOME]);
   // Home's answer lands; the first Inbox's, answered late, does not replace it.
   for (const held of heldReviews.filter((one) => one.url.searchParams.get('inbox') === HOME)) held.answer();
   await settle();
@@ -127,11 +123,11 @@ test.skipIf(!hasDom)('the feature turned off: Reviews and the Board are read aga
   for (const held of heldReviews) held.answer();
   await settle();
   const reviewsBefore = heldReviews.length;
-  const boardBefore = boardReadFor.length;
+  const boardBefore = boardReadFor().length;
   act(() => current.setInboxesOn(false));
   await settle();
   expect(reviewReads().slice(reviewsBefore)).toEqual(['all']);
-  expect(boardReadFor.slice(boardBefore)).toEqual(['all']);
+  expect(boardReadFor().slice(boardBefore)).toEqual(['all']);
   for (const held of heldReviews.slice(reviewsBefore)) held.answer();
   await settle();
   expect(rowIds()).toEqual(['row-all']);
@@ -143,6 +139,6 @@ test.skipIf(!hasDom)('off from the start: Reviews is read once, the Board not at
   for (const held of heldReviews) held.answer();
   await settle();
   expect(reviewReads()).toEqual(['all']);
-  expect(boardReadFor).toEqual([]);
+  expect(boardReadFor()).toEqual([]);
   expect(reads.some((url) => url.searchParams.has('inbox'))).toBe(false);
 });
