@@ -444,6 +444,7 @@ import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxUndoSettles } from "./inbox-undo-settles";
 import { createInboxEventPayload } from "./inbox-event-payload";
+import { cardStoreOf, personCardMove } from "./inbox-card-move";
 import { createInboxFindProjects } from "./inbox-find-projects";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -2544,49 +2545,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     cards.sort((a, b) => inboxCardColumnIndex(a.column) - inboxCardColumnIndex(b.column) || b.moved_at.localeCompare(a.moved_at) || a.id.localeCompare(b.id));
     return { ...own, cards, threads, initiatives, dropped_unseen: droppedUnseen, self, machines: seen };
-  };
-
-  /**
-   * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
-   * (`column`, any; a move to dropped may carry `reason`), icebox (a window
-   * from before v2: Backlog, where the Icebox folded in), drop (`reason`
-   * optional), restore (back to the column the card left for Dropped).
-   */
-  const personCardMove = (id: string, body: Record<string, unknown>) => {
-    if (!isInboxId("crd", id)) throw new InboxError("validation_error", "A card id (crd_).", { field: "card" });
-    const by = { kind: "person" } as const;
-    const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
-    switch (body.op) {
-      case "move":
-        if (body.column === undefined) throw new InboxError("validation_error", "column: where the card goes.", { field: "column" });
-        return store.updateCard(id, { by, column: body.column, reason: body.column === "dropped" ? reason : undefined });
-      case "icebox":
-        return store.updateCard(id, { by, column: "backlog" });
-      case "drop":
-        return store.updateCard(id, { by, column: "dropped", reason });
-      case "restore":
-        return store.updateCard(id, { by, restore: true });
-      case "edit":
-        // The opened card: the title and the notes (either; notes "" or null clears them).
-        return store.updateCard(id, { by, title: body.title === undefined ? undefined : body.title, notes: body.notes === undefined ? undefined : body.notes ?? "" });
-      case "link":
-        // A thread or a reference (issue, PR) the person links from the opened card.
-        return store.updateCard(id, { by, threads: body.thread_id ? [body.thread_id] : [], refs: body.ref ? [body.ref] : [] });
-      case "unlink":
-        // A link (issue, PR, web link) the person removes from the opened card, by its `url`.
-        return store.unlinkCardRef(id, body.url);
-      case "send":
-        // Sent to an agent: `thread_id` is the thread the window just started for it (compose's Send).
-        return store.sendCard(id, { thread_id: body.thread_id });
-      case "initiative":
-        // The card's initiative (approval "board-initiatives"): an `ini_` id, or null for none. A linked machine's
-        // window names it by `name` instead: the live tag of that name here, made when none is.
-        if (body.initiative === undefined && body.name !== undefined) return store.setCardInitiativeNamed(id, body.name, by);
-        if (body.initiative === undefined) throw new InboxError("validation_error", "initiative: an ini_ id, or null for none.", { field: "initiative" });
-        return store.setCardInitiative(id, body.initiative, by);
-      default:
-        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send or initiative.", { field: "op" });
-    }
   };
 
   /** `?archived=include|exclude` on the list: where archived threads go. Default `include` (in Quiet). */
@@ -8533,7 +8491,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const refused = crossSiteCardRead(req);
         if (refused) return refused;
         if (!boardOn()) return json({ error: "The Board is off.", code: "board_off" }, 409);
-        const card = store.card(faviconMatch[1]!) ?? machines.farCard(faviconMatch[1]!);
+        const card = cardStoreOf(stores, faviconMatch[1]!).card(faviconMatch[1]!) ?? machines.farCard(faviconMatch[1]!);
         if (!card) throw new InboxError("card_not_found", `No card ${faviconMatch[1]}.`);
         const href = url.searchParams.get("url") ?? "";
         const ref = inboxCardRefsOf(card).find((r) => r.url === href && r.source === "web");
@@ -8566,7 +8524,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         const refused = crossSiteCardRead(req);
         if (refused) return refused;
-        const card = store.card(refsMatch[1]!);
+        const card = cardStoreOf(stores, refsMatch[1]!).card(refsMatch[1]!);
         if (!card) throw new InboxError("card_not_found", `No card ${refsMatch[1]}.`);
         return json({ serverSession, refs: await resolveInboxCardRefs(inboxCardRefsOf(card), cardRefResolvers) });
       }
@@ -8576,16 +8534,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (refused) return refused;
         // The opened card: the card and its history, newest first, and (additive) its own
         // project's repo, so `#123` and `owner/repo#123` in its text link as in a thread.
-        const card = store.card(cardMatch[1]!);
+        const own = cardStoreOf(stores, cardMatch[1]!);
+        const card = own.card(cardMatch[1]!);
         if (!card) throw new InboxError("card_not_found", `No card ${cardMatch[1]}.`);
-        const root = store.project(card.project_id)?.root;
-        return json({ serverSession, card: store.cardWire(card), history: store.cardHistory(card.id), repo: root ? repos.get(root) : null });
+        const root = own.project(card.project_id)?.root;
+        return json({ serverSession, card: own.cardWire(card), history: own.cardHistory(card.id), repo: root ? repos.get(root) : null });
       }
       if (cardMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ card: store.cardWire(personCardMove(cardMatch[1]!, body)) });
+        // The person's moves on a card, in the Inbox holding it (inbox-card-move.ts).
+        const moved = personCardMove(stores, cardMatch[1]!, body);
+        return json({ card: moved.store.cardWire(moved.card) });
       }
 
       const threadMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)$/.exec(path);
