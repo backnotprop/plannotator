@@ -7,22 +7,13 @@
  *
  * Off unless the Inbox's settings say `inboxes: { on: true }` (config.json `inboxMultipleInboxes`, config only). Off,
  * nothing here reaches a request (no `?inbox=`, no `inbox` field), the list's `inboxes` is not learned, and nothing is
- * written to the address or to storage. While on, the switch is kept in storage so the next load's first list read
- * already asks for its Inbox; it is removed when the settings say off.
+ * written to the address or to storage. Each page starts off and waits for the settings' word: nothing a browser kept
+ * turns it on, so a browser that once had it on sends what main sends until the settings say on.
  */
 import { INBOX_FIRST_ID, type InboxesWire } from '@plannotator/core/inbox-inboxes';
 
 const STORAGE_KEY = 'plannotator-inbox-current';
-const ON_KEY = 'plannotator-inbox-inboxes-on';
 const ID = /^box_[0-9A-HJKMNP-TV-Z]{26}$/;
-
-function storedOn(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(ON_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 function initial(): string {
   try {
@@ -38,7 +29,7 @@ function initial(): string {
 
 let current = typeof window === 'undefined' ? INBOX_FIRST_ID : initial();
 let wire: InboxesWire | null = null;
-let on = storedOn();
+let on = false;
 /** Every switch counts one (readsInView). */
 let switches = 0;
 const listeners = new Set<() => void>();
@@ -86,12 +77,8 @@ export function inboxesOnIn(settings: object | null | undefined): boolean | null
 export function setInboxesOn(next: boolean): boolean {
   if (next === on) return false;
   on = next;
-  try {
-    if (next) window.localStorage.setItem(ON_KEY, '1');
-    else window.localStorage.removeItem(ON_KEY);
-  } catch {
-    // Kept for this page only.
-  }
+  // The reads now ask for another thing (an Inbox, or none): a list read still out was asked the old way.
+  switches += 1;
   if (!next) {
     wire = null;
     current = INBOX_FIRST_ID;
