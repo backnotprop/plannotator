@@ -398,8 +398,9 @@ export function createInboxScheduled(deps: {
     if (starting.has(id)) throw new InboxError("routine_running", `${found(id).name} is running now.`);
     starting.add(id);
     try {
-      // The routine's Inbox: its run's line, thread and files are written there.
-      const store = homeOf(id);
+      // The routine's Inbox: its run's line, thread and files are written there. Read again after every await: the person
+      // may move its thread (and the routine with it) while the launch is prepared. One Inbox: always the first.
+      let store = homeOf(id);
       // The routine as it was when the run began (its settings start the launch).
       const atStart = found(id);
       const currentForRun = (): InboxScheduledThread => {
@@ -433,6 +434,7 @@ export function createInboxScheduled(deps: {
         const before = currentForRun();
         const project = projectOf(before) ?? (await firstProject(before));
         const record = currentForRun();
+        store = homeOf(id);
         const run = runOf(record);
         log(`Inbox scheduled ${id}: run ${run.run} did not start (${error instanceof InboxError ? error.code : "error"})`);
         if (!project) throw error;
@@ -454,11 +456,17 @@ export function createInboxScheduled(deps: {
       let attachments: InboxAttachment[] = [];
       const filesRead = inboxScheduledFilesRead(record, asApproved(record), () => changeLinesOf(record.id));
       if (!filesRead) log(`Inbox scheduled ${id}: its files were left out (a cloud agent named them, and the person has not turned it on since)`);
-      try {
-        attachments = record.attachments.length > 0 && filesRead ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root, store.dir) : [];
-      } catch (error) {
-        log(`Inbox scheduled ${id}: an attachment was left out (${error instanceof InboxError ? error.code : "error"})`);
+      // Its files are written into the folder of the Inbox its line goes to (read again if it moved meanwhile).
+      for (let tries = 0; tries < 2; tries++) {
+        store = homeOf(id);
+        try {
+          attachments = record.attachments.length > 0 && filesRead ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root, store.dir) : [];
+        } catch (error) {
+          log(`Inbox scheduled ${id}: an attachment was left out (${error instanceof InboxError ? error.code : "error"})`);
+        }
+        if (homeOf(id) === store) break;
       }
+      store = homeOf(id);
       const current = live();
       const previous = threadOf(current) ? (store.scheduledRunOf(current.thread_id!) ?? store.message(current.thread_id!)) : null;
       // The launch's project (the first Inbox's for a folder path); a routine in another Inbox files its line in that

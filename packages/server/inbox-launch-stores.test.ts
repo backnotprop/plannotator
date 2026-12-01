@@ -9,6 +9,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { inboxId } from "@plannotator/core/inbox-types";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
@@ -186,4 +187,26 @@ test("a routine's later run in a second Inbox is the thread's launch: the reply'
   expect(second.id).not.toBe(thread);
   const session = w.box.message(second.id)!.to!.session;
   expect(w.launch.resumes(thread, session)).toBe(true);
+});
+
+test("a routine whose thread the person moves while its run is starting files the run in the Inbox the thread moved to", async () => {
+  const w = world();
+  w.clock.now = Date.parse("2026-11-16T14:00:10.000Z");
+  await w.scheduled.check();
+  const thread = w.box.scheduledThread(w.routine.id)!.thread_id!;
+  const dividers = () => w.stores.forThread(thread).threadMessageIds(thread).map((id) => w.stores.forThread(thread).message(id)!).filter((m) => m.scheduled_run);
+  await until(() => !!dividers()[0]!.launch!.session_ref);
+  // The person moves the thread (and the routine with it) to the first Inbox while the next run's launch is prepared.
+  const prepare = w.launch.prepare.bind(w.launch);
+  w.launch.prepare = async (...args: Parameters<typeof prepare>) => {
+    w.stores.moveThread(thread, INBOX_FIRST_ID);
+    return prepare(...args);
+  };
+  w.clock.now = Date.parse("2026-11-17T14:00:10.000Z");
+  await w.scheduled.check();
+  expect(w.stores.ofThread(thread)).toBe(w.stores.first);
+  expect(dividers()).toHaveLength(2);
+  expect(dividers()[1]!.scheduled_run?.failed).toBeUndefined();
+  expect(w.box.listRows()).toEqual([]);
+  expect(w.stores.first.scheduledThread(w.routine.id)?.thread_id).toBe(thread);
 });
