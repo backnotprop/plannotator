@@ -43,6 +43,7 @@ import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { createInboxContinuations, parseInboxContinues } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
@@ -400,6 +401,8 @@ const finiteMs = (value: unknown): number | null => (typeof value === "number" &
 
 export function createInboxLiveSessions(options: {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread's live sessions are read in the Inbox holding it. Absent: `store` alone. */
+  stores?: Pick<InboxRouter, "forThread">;
   serverSession: string;
   resolveRoot: (path: string) => Promise<string>;
   now?: () => number;
@@ -935,6 +938,7 @@ export function createInboxLiveSessions(options: {
    * the sessions tagged in it): its writers first (the latest writer first), then by start.
    */
   const liveFor = (threadId: string): { project: InboxProject; sessions: InboxLiveSession[] } => {
+    const store = options.stores?.forThread(threadId) ?? options.store;
     const thread = store.thread(threadId);
     if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const project = thread.project;

@@ -43,6 +43,8 @@ export function replyLaunchRefusal(input: { door: ReplyLaunchDoor | null; switch
 
 export function createInboxReplyLaunch(options: {
   store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
+  /** Every Inbox (multiple Inboxes): the answered message is read in the Inbox holding it. Absent: `store` alone. */
+  stores?: { forMessage(messageId: string): { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined } };
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone">;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -57,8 +59,9 @@ export function createInboxReplyLaunch(options: {
     async prepare(messageId: string, body: Record<string, unknown>, door: ReplyLaunchDoor | null): Promise<Prepared | null> {
       if (door && !door.window) throw replyLaunchRefusal({ door, switchOn: true, askerEnded: () => true })!;
       const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
-      if (key && options.store.replyByKey(messageId, key)) return null;
-      const answered = options.store.message(messageId);
+      const own = options.stores?.forMessage(messageId) ?? options.store;
+      if (key && own.replyByKey(messageId, key)) return null;
+      const answered = own.message(messageId);
       if (!answered) throw new InboxError("message_not_found", `No message ${messageId}.`);
       // Only in place of a session that ended, as the window offers it: a session still there gets the reply itself.
       const refused = replyLaunchRefusal({

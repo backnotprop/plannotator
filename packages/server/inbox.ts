@@ -5305,6 +5305,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farLive: (session) => farTags.lists(session),
     farConnection: (session) => farTags.connectionOf(session),
     store,
+    stores,
     serverSession,
     resolveRoot: async (path) => (await projectRoots.resolveNamed(path)).root,
     outdatedOf: (host, plugin, folder) => {
@@ -5817,6 +5818,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const scheduled: InboxScheduled = createInboxScheduled({
     store,
+    stores,
     launch,
     on: scheduledCap.on,
     launchOn: () => launch.enabled(),
@@ -6047,7 +6049,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
   };
   // A reply sent to a new session in place of the one that ended (packages/server/inbox-reply-launch.ts).
-  const replyLaunch = createInboxReplyLaunch({ store, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
+  const replyLaunch = createInboxReplyLaunch({ store, stores, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
   const compose = createInboxCompose({

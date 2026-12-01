@@ -34,6 +34,7 @@ import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 
@@ -62,6 +63,8 @@ const NAME_MAX = 80;
 
 export function createInboxScheduled(deps: {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a reply's checks read the Inbox holding its message. Absent: `store` alone. */
+  stores?: Pick<InboxRouter, "forMessage">;
   launch: InboxLaunch;
   /** The capability switch, read on every call. */
   on: () => boolean;
@@ -625,20 +628,22 @@ export function createInboxScheduled(deps: {
      * started again. `picked`: a session the person chose for the reply, which goes there as it would anywhere.
      */
     checkReply(messageId: string, picked: unknown): void {
-      const message = store.message(messageId);
-      const root = message ? store.message(message.thread_id) : null;
+      // The Inbox holding the message: an unknown message here would skip this check without a word.
+      const own = deps.stores?.forMessage(messageId) ?? store;
+      const message = own.message(messageId);
+      const root = message ? own.message(message.thread_id) : null;
       if (!message || !root?.scheduled_run || picked !== undefined) return;
       const session = message.author.kind === "agent" ? message.author.session : message.author.kind === "person" ? message.to?.session : null;
-      const newest = store.scheduledRunOf(root.id) ?? (root.launch ? root : null);
+      const newest = own.scheduledRunOf(root.id) ?? (root.launch ? root : null);
       if (!session || !newest || newest.to?.session === session) return;
-      const mine = store.threadMessageIds(root.id).find((id) => {
-        const m = store.message(id);
+      const mine = own.threadMessageIds(root.id).find((id) => {
+        const m = own.message(id);
         return m?.scheduled_run?.run !== undefined && m.launch && m.to?.session === session;
       });
       if (!mine) return;
       throw new InboxError(
         "routine_run_ended",
-        `Run ${store.message(mine)!.scheduled_run!.run} has ended, so your reply was not sent. Reply to the latest run (Run ${newest.scheduled_run!.run}) instead.`,
+        `Run ${own.message(mine)!.scheduled_run!.run} has ended, so your reply was not sent. Reply to the latest run (Run ${newest.scheduled_run!.run}) instead.`,
       );
     },
 
