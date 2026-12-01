@@ -49,13 +49,16 @@ type Row = { kind: 'default' } | { kind: 'new' } | { kind: 'item'; item: InboxSt
 /**
  * The second level, in the same column: a "Find a …" field and the runtime's places, read when this opened (a spinner
  * line meanwhile; one quiet line when they could not be read, the default still there to pick). Focus is in the
- * field; arrows move, Enter picks, Escape clears the field, then goes back to the first level.
+ * field; arrows move, Enter picks, Escape clears the field, then goes back to the first level. A phone highlights no
+ * row until a key is used: a filled first row beside another's tick would read as the one picked.
  */
-export function PlaceList({ id, place, read, picked, onPick, onBack }: { id: InboxStartInPlace; place: DefaultPlace; read: StartPlacesRead; picked: InboxDraftStartPlace | null; onPick: (pick: { place: InboxStartPlace; name: string } | null) => void; onBack: () => void }) {
+export function PlaceList({ id, place, read, picked, phone, onPick, onBack }: { id: InboxStartInPlace; place: DefaultPlace; read: StartPlacesRead; picked: InboxDraftStartPlace | null; phone?: boolean; onPick: (pick: { place: InboxStartPlace; name: string } | null) => void; onBack: () => void }) {
   const uid = useId();
   const words = START_PLACE_WORDS[id];
   const [query, setQuery] = useState('');
-  const [hl, setHl] = useState(0);
+  const [at, setHl] = useState(0);
+  const [keyed, setKeyed] = useState(!phone);
+  const hl = keyed ? at : -1;
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => field.current?.focus(), []);
@@ -81,11 +84,14 @@ export function PlaceList({ id, place, read, picked, onPick, onBack }: { id: Inb
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       event.stopPropagation();
-      if (rows.length > 0) setHl((at) => (at + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length);
+      setKeyed(true);
+      // The first arrow on a phone shows the first (or, up, the last) row rather than moving past it.
+      if (rows.length > 0) setHl((now) => (!keyed ? (event.key === 'ArrowDown' ? 0 : rows.length - 1) : (now + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length));
     } else if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       event.stopPropagation();
-      pickRow(rows[hl]);
+      if (keyed) pickRow(rows[hl]);
+      else setKeyed(true);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -93,7 +99,7 @@ export function PlaceList({ id, place, read, picked, onPick, onBack }: { id: Inb
         setQuery('');
         setHl(0);
       } else onBack();
-    }
+    } else setKeyed(true);
   };
   const on = (row: Row) => (row.kind === 'default' ? !picked : row.kind === 'new' ? samePlace(picked?.place, { rex_new_session: true }) : samePlace(picked?.place, row.item.place));
   const rowOf = (row: Row, i: number) => {
@@ -112,7 +118,7 @@ export function PlaceList({ id, place, read, picked, onPick, onBack }: { id: Inb
         aria-expanded="true"
         aria-autocomplete="list"
         aria-controls={`${uid}-rows`}
-        aria-activedescendant={rows.length > 0 ? `${uid}-${hl}` : undefined}
+        aria-activedescendant={rows.length > 0 && hl >= 0 ? `${uid}-${hl}` : undefined}
         aria-label={words.find}
         placeholder={words.find}
         autoComplete="off"

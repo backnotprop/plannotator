@@ -323,6 +323,10 @@ test.skipIf(!hasDom)('a phone shows the list as its own level: Back and the colu
   expect(inDialog('[data-compose-starts-in-runs]')).toBeNull();
   expect(text('.ib-cp-pickhead > span')).toBe('New chat in');
   expect(text('.ib-cp-pickhead .ib-cp-back')).toBe('Back');
+  // No row looks picked by a highlight on a touch screen until a key is used; then the first arrow shows the first row.
+  expect(inDialog('[data-compose-starts-in-list] .ib-hl')).toBeNull();
+  key(inDialog(FIND)!, { key: 'ArrowDown' });
+  expect(inDialog('[data-compose-starts-in-list] .ib-hl')?.getAttribute('data-row')).toBe('0');
   act(() => inDialog<HTMLButtonElement>('.ib-cp-pickhead .ib-cp-back')!.click());
   expect(inDialog(MENU)).not.toBeNull();
   expect(inDialog('[data-compose-starts-in-runs]')).not.toBeNull();

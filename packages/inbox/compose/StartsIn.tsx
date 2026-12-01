@@ -178,7 +178,7 @@ export function StartsInMenu({
           {!phoneList && <div className="ib-cp-cap">{place?.cap ?? 'Place'}</div>}
           {place && runtime ? (
             places.read ? (
-              <PlaceList id={runtime} place={place} read={places.read} picked={places.picked} onPick={(pick) => (places.pick(pick), back())} onBack={places.back} />
+              <PlaceList id={runtime} place={place} read={places.read} picked={places.picked} phone={phone} onPick={(pick) => (places.pick(pick), back())} onBack={places.back} />
             ) : (
               // The default place (ticked with no pick), the pick, and "Choose …" for the runtime's own list.
               <PlaceFirstLevel id={runtime} place={place} picked={places.picked} canChoose={places.canChoose} onDefault={() => (places.pick(null), back())} onKeep={back} onChoose={places.choose} />
