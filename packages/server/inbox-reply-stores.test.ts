@@ -8,6 +8,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_CONTINUES_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 import { launchStoreOf, ownerReadsEverywhere } from "./inbox-launch-stores";
@@ -42,9 +43,17 @@ test("a session's connection is handed its replies waiting in a second Inbox, an
   const live = createInboxLiveSessions({ store: w.stores.first, stores: w.stores, serverSession: "srv", resolveRoot: async (path) => path });
   const reply = w.box.sendReply(w.asked.id, { words: "Yes, once.", idempotency_key: "r1" }).reply;
   expect(live.pendingOf("ses_a").map((item) => item.message.id)).toEqual([reply.id]);
-  expect(live.actingFor("ses_a", reply.id)).toBe("ses_a");
   // ses_a reads the Inbox through MCP only (its message does not wake it): listed for tagging from that Inbox's message.
   expect(live.mcpAgents().map((agent) => agent.session)).toContain("ses_a");
+});
+
+test("a session continuing an ended one acts for it on a reply that waits in a second Inbox", async () => {
+  const w = world();
+  const live = createInboxLiveSessions({ store: w.stores.first, stores: w.stores, serverSession: "srv", resolveRoot: async (path) => path });
+  const reply = w.box.sendReply(w.asked.id, { words: "Yes, once.", idempotency_key: "r1" }).reply;
+  // ses_a never polls (it ended); ses_c's conversation continues it.
+  (await live.pollStarted("ses_c", "claude-code", { [INBOX_CONTINUES_POLL_FIELD]: "ses_a" }))();
+  expect(live.actingFor("ses_c", reply.id)).toBe("ses_a");
 });
 
 test("an owner woken only by a message in another Inbox is known to have ended: a reply away from it takes the thread", () => {

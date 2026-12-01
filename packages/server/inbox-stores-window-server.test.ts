@@ -5,9 +5,11 @@
  * thread is "not found" in the window.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { startInboxServer, type InboxServer } from "./inbox";
 
@@ -24,7 +26,11 @@ afterEach(() => {
 const BOX = "box_01M8PV5Z31XYPWTBAVWNMJYG2W";
 const AGENT = { kind: "agent" as const, host: "claude-code", session: "ses_charlie", name: null };
 
-async function world() {
+/**
+ * `more`: also, in the second Inbox, an agent's guided review, a thread the person started for a session (a New
+ * card's send), and a person's reply handing the agent's thread to another session, still inside its Undo window.
+ */
+async function world(more = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-stores-window-server-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -35,7 +41,29 @@ async function world() {
   const box = before.of(BOX);
   const project = box.ensureProject({ name: "harbor", root: "/work/harbor" });
   const thread = box.sendMessage({ project_id: project.id, author: AGENT, body: "Charlie Dunn: the TLS renewal is due." }).message;
-  const server = await startInboxServer({ dataDir, phones: false });
+  let extra: { guide: InboxMessage; started: InboxMessage; handoff: InboxMessage } | null = null;
+  if (more) {
+    const sha256 = "a".repeat(64);
+    const blob = inboxBlobPath(box.dir, sha256);
+    mkdirSync(dirname(blob), { recursive: true });
+    writeFileSync(blob, "{}");
+    const guide = box.sendMessage({
+      project_id: project.id,
+      author: AGENT,
+      body: "Please review the renewal.",
+      guide: { sha256, input_sha256: "b".repeat(64), bytes: 2, title: "Renewal", sections: 1, files: 1, additions: 1, deletions: 0, review: true },
+    }).message;
+    const started = box.startPersonThread({ project_id: project.id, body: "Rotate the keys.", to: { host: "claude-code", session: "ses_charlie" }, idempotency_key: "k-rotate" }).message;
+    const handoff = box.sendReply(thread.id, {
+      words: "Ada Novak's session takes this.",
+      idempotency_key: "k-hand",
+      to: { host: "claude-code", session: "ses_ada" },
+      handoff: { to: { host: "claude-code", session: "ses_ada" }, from: { host: "claude-code", session: AGENT.session, wakes: false } },
+    }).reply;
+    extra = { guide, started, handoff };
+  }
+  // A long Undo window: the hand-off written before the start is still undoable.
+  const server = await startInboxServer({ dataDir, phones: false, ...(more ? { setAsideDelayMs: 60_000 } : {}) });
   servers.push(server);
   const base = `http://127.0.0.1:${server.port}`;
   const answer = async (method: string, path: string, body?: unknown) => {
@@ -49,7 +77,7 @@ async function world() {
     }
     return { status: res.status, body: parsed as Record<string, any> };
   };
-  return { server, thread, answer };
+  return { server, thread, answer, extra };
 }
 
 describe("a thread in another Inbox, from the window", () => {
@@ -71,5 +99,28 @@ describe("a thread in another Inbox, from the window", () => {
     expect(reply.body.reply.thread_id).toBe(id);
     expect((await w.answer("POST", `/api/inbox/messages/${id}/resolve`, { resolved: true })).status).toBe(200);
     expect(w.server.store.threadIds()).toEqual([]);
+  });
+
+  test("its guided review, a card sent from it and a hand-off's Undo answer from its own Inbox", async () => {
+    const w = await world(true);
+    const { guide, started, handoff } = w.extra!;
+    // The guided review: read, and marked Reviewed.
+    expect((await w.answer("GET", `/api/inbox/messages/${guide.id}/guide`)).status).toBe(200);
+    expect((await w.answer("POST", `/api/inbox/messages/${guide.id}/guide/reviewed`, { reviewed: [true] })).status).toBe(200);
+    // A New card sent with the thread the person started: made in that thread's Inbox, then read, and dropped.
+    const made = await w.answer("POST", "/api/inbox/cards", { title: "Rotate the keys", notes: "Before Friday.", thread_id: started.id, idempotency_key: "k-card" });
+    expect(made.status).toBe(200);
+    const card = made.body.card.id as string;
+    const opened = await w.answer("GET", `/api/inbox/cards/${card}`);
+    expect(opened.status).toBe(200);
+    expect(opened.body.card.id).toBe(card);
+    expect((await w.answer("POST", `/api/inbox/cards/${card}`, { op: "drop" })).status).toBe(200);
+    // The hand-off's Undo, inside its window.
+    const undone = await w.answer("POST", `/api/inbox/messages/${handoff.id}/handoff/undo`, {});
+    expect(undone.status).toBe(200);
+    expect(undone.body.message.handoff.undone_at).toBeString();
+    // Nothing of it in the first Inbox.
+    expect(w.server.store.threadIds()).toEqual([]);
+    expect(w.server.store.listCards()).toEqual([]);
   });
 });

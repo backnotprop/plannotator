@@ -52,7 +52,9 @@ test("a thread's site in a second Inbox is found and annotated there", async () 
   // Past the thread and the site: only the live bridge, which this test starts none of, is missing.
   expect(await read!.json()).toEqual({ code: "live_unavailable" });
   const path = `/api/inbox/threads/${asked.thread_id}/live/${SITE}/annotations`;
-  const saved = await live.route(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ serverSession: "srv", annotation: { id: "ann_1", text: "Wider", url: "http://127.0.0.1:9/" } }) }), path, "local");
-  // Written in the Inbox holding the thread: past its thread and site checks, to the annotation's own (a bare id here).
-  expect(await saved!.json()).toEqual({ code: "validation_error" });
+  const saved = await live.route(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ serverSession: "srv", annotation: { id: "ann_1", type: "COMMENT", text: "Wider", pageUrl: "/" } }) }), path, "local");
+  expect(saved!.status).toBe(200);
+  // Written in the Inbox holding the thread, on its site; nothing in the first.
+  expect(box.annotation("ann_1")).toMatchObject({ thread_id: asked.thread_id, live: { site_id: SITE } });
+  expect(stores.first.annotation("ann_1")).toBeNull();
 });
