@@ -150,6 +150,38 @@ test("a reply's attachment into a second Inbox's thread is kept in that Inbox's 
   expect(w.work.usedBlobs().has(attachment!.sent_sha256)).toBe(true);
 });
 
+test("mid-move (a crash after the copy) a card is listed once, counted once in its initiative, and a say lands on the copy that stays", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-mcp-stores-")));
+  roots.push(root);
+  let at = Date.now();
+  const stores = openInboxStores(join(root, "data"), { now: () => new Date((at += 1000)) });
+  stores.of(WORK);
+  const ledgerRoot = join(root, "ledger");
+  const ledger = stores.first.ensureProject({ name: "ledger", root: ledgerRoot });
+  const context = { store: stores.first, stores, baseUrl: () => "http://localhost:1/", resolveProject: async () => ledger, findProjects: async () => ({ projects: [ledger], unresolved: false }) } as unknown as InboxMcpContext;
+  const agent = { project_path: ledgerRoot, agent_session: "ses_ledger", agent_host: "claude-code" };
+  const thread = stores.first.sendMessage({ project_id: ledger.id, author: { kind: "agent", host: "claude-code", session: "ses_ledger", name: null }, subject: "Key rotation", body: "Rotate now?" }).message;
+  const made = await runCardCall(context, { ...agent, op: "create", title: "Key rotation", thread_id: thread.id, initiative: "Security" });
+  const cardId = String((made.structured.card as { id: string }).id);
+  expect(() =>
+    stores.moveThread(thread.thread_id, WORK, {
+      fault: (stage) => {
+        if (stage === "copied") throw new Error("crash");
+      },
+    }),
+  ).toThrow("crash");
+  expect(stores.first.card(cardId)).not.toBeNull();
+  expect(stores.opened(WORK)!.card(cardId)).not.toBeNull();
+
+  const listed = await runCardCall(context, { ...agent, op: "list", asked_by: "anyone" });
+  expect((listed.structured.cards as { id: string }[]).map((card) => card.id)).toEqual([cardId]);
+  expect(listed.structured.total).toBe(1);
+  expect((listed.structured.initiatives as { cards: number }[]).map((i) => i.cards)).toEqual([1]);
+
+  await runCardCall(context, { ...agent, op: "say", card_id: cardId, say: "Rotated." });
+  expect(stores.forThread(thread.thread_id).card(cardId)!.said).toBe("Rotated.");
+});
+
 test("a new thread from a session whose other thread is in a second Inbox still starts in the first (placement is a later step)", async () => {
   const w = world();
   // The same session as the second Inbox's thread: a new thread never follows the session there before placement.

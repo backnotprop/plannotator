@@ -23,12 +23,18 @@ export function boardStores(router: InboxBoardRouter, shown: string | null, live
   return all.filter((store) => inboxOf(router.boxOf(store), live) === shown);
 }
 
-/** The cards of `stores`, each once with the store it is read in, in the Board's order (one store: its own order). */
-export function boardCards(router: InboxRouter, stores: readonly InboxStore[], filter: Parameters<InboxStore["listCards"]>[0]): { card: InboxCard; store: InboxStore }[] {
-  if (stores.length === 1) return stores[0]!.listCards(filter).map((card) => ({ card, store: stores[0]! }));
+type CardFilter = Parameters<InboxStore["listCards"]>[0];
+
+/**
+ * The cards of `stores`, each once with the store it is read in, in the Board's order (one store: its own order).
+ * `filter`: one for every store, or each store's own (a scope each Inbox names by its own project instances).
+ */
+export function boardCards(router: InboxRouter, stores: readonly InboxStore[], filter: CardFilter | ((store: InboxStore) => CardFilter)): { card: InboxCard; store: InboxStore }[] {
+  const of = (store: InboxStore) => (typeof filter === "function" ? filter(store) : filter);
+  if (stores.length === 1) return stores[0]!.listCards(of(stores[0]!)).map((card) => ({ card, store: stores[0]! }));
   const byId = new Map<string, { card: InboxCard; store: InboxStore }>();
   for (const store of stores)
-    for (const card of store.listCards(filter)) {
+    for (const card of store.listCards(of(store))) {
       const had = byId.get(card.id);
       // Mid-move a card is in two stores: the copy whose store holds its thread is the one said.
       if (!had || (!card.threads.some((id) => router.holds(had.store, id)) && card.threads.some((id) => router.holds(store, id)))) byId.set(card.id, { card, store });

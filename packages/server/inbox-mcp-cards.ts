@@ -30,6 +30,7 @@ import {
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
   type InboxAuthor,
+  type InboxCard,
   type InboxCardColumn,
   type InboxCardWire,
   type InboxProject,
@@ -37,6 +38,8 @@ import {
 import { INBOX_REF_LINK_POINTER } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { boardCards } from "./inbox-board-stores";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete, PROJECT_PATH_DESCRIPTION } from "./inbox-mcp-result";
 import { agentStores, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
@@ -86,10 +89,10 @@ export function cardLineText(card: InboxCardWire, initiativeName: (id: string) =
   return parts.join(" · ");
 }
 
-/** Each initiative's cards as the person sees them on the Board: a cancelled one left out. */
-function initiativeCardCounts(store: InboxStore): Map<string, number> {
+/** Each initiative's cards (`cards`: the store's own) as the person sees them on the Board: a cancelled one left out. */
+function initiativeCardCounts(store: InboxStore, cards: readonly InboxCard[] = store.listCards()): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const card of store.listCards()) {
+  for (const card of cards) {
     if (card.column === "dropped") continue;
     const id = store.cardWire(card).initiative;
     if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -103,10 +106,10 @@ function initiativeCardCounts(store: InboxStore): Map<string, number> {
  * left out), so an agent reuses one instead of making a near-duplicate
  * (INBOX_CARD_INITIATIVE_RULE: "list shows them"). Empty when there are none.
  */
-export function cardInitiativesSummary(store: InboxStore): { line: string; initiatives: { id: string; name: string; cards: number }[] } {
+export function cardInitiativesSummary(store: InboxStore, cards?: readonly InboxCard[]): { line: string; initiatives: { id: string; name: string; cards: number }[] } {
   const live = store.initiatives().filter((initiative) => initiative.deleted_at === null);
   if (live.length === 0) return { line: "", initiatives: [] };
-  const counts = initiativeCardCounts(store);
+  const counts = initiativeCardCounts(store, cards);
   const initiatives = live.map((initiative) => ({ id: initiative.id, name: initiative.name, cards: counts.get(initiative.id) ?? 0 }));
   const line = `Initiatives: ${initiatives.map((i) => `${i.name} (${i.cards} card${i.cards === 1 ? "" : "s"})`).join(", ")}.`;
   return { line, initiatives };
@@ -115,12 +118,14 @@ export function cardInitiativesSummary(store: InboxStore): { line: string; initi
 /**
  * `cardInitiativesSummary` over every Inbox (multiple Inboxes): initiatives of one name are one, as the person's
  * tags are, with their cards added up; the first Inbox's id and spelling, in first-seen order. One Inbox: its own.
+ * Each card is counted once: mid-move, in the store holding its thread (as the Board says it).
  */
-export function cardInitiativesSummaryOf(stores: readonly InboxStore[]): ReturnType<typeof cardInitiativesSummary> {
+export function cardInitiativesSummaryOf(router: InboxRouter, stores: readonly InboxStore[]): ReturnType<typeof cardInitiativesSummary> {
   if (stores.length === 1) return cardInitiativesSummary(stores[0]!);
+  const held = boardCards(router, stores, {});
   const byName = new Map<string, { id: string; name: string; cards: number }>();
   for (const one of stores) {
-    for (const initiative of cardInitiativesSummary(one).initiatives) {
+    for (const initiative of cardInitiativesSummary(one, held.flatMap((read) => (read.store === one ? [read.card] : []))).initiatives) {
       const key = initiative.name.trim().toLowerCase();
       const seen = byName.get(key);
       if (seen) seen.cards += initiative.cards;
@@ -200,13 +205,21 @@ async function cardScope(context: InboxMcpContext, path: string): Promise<{ proj
   return { project: found.projects[0] ?? null, projectIds: new Set(found.projects.flatMap((p) => context.store.projectGroup(p.id))), unresolved: found.unresolved, every: found.every === true };
 }
 
+/** Every Inbox as one router (`store` alone without one). */
+const routerOf = (context: InboxMcpContext): InboxRouter => context.stores ?? oneInbox(context.store);
+
 /**
  * The Inbox a card call is about (multiple Inboxes): the one holding its card, or for a create with a thread, the
  * thread's (a card links only threads of its own Inbox); otherwise the first. With one Inbox: the first.
  */
 function cardCallStore(context: InboxMcpContext, input: CardCallInput): InboxStore {
   const cardId = input.card_id?.trim();
-  if (cardId) return agentStores(context).find((one) => one.card(cardId)) ?? context.store;
+  if (cardId) {
+    const holding = agentStores(context).filter((one) => one.card(cardId));
+    if (holding.length < 2) return holding[0] ?? context.store;
+    // Mid-move a card is in two stores: the copy whose store holds its thread is the one that stays.
+    return holding.find((one) => one.card(cardId)!.threads.some((id) => routerOf(context).holds(one, id))) ?? holding[0]!;
+  }
   if (input.op === "create" && input.thread_id?.trim()) return storeOfId(context, input.thread_id);
   return context.store;
 }
@@ -352,21 +365,20 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  // Every Inbox's cards (multiple Inboxes), the first's first; each Inbox names the scope by its own instances.
+  // Every Inbox's cards (multiple Inboxes) in the Board's order, each once; each Inbox names the scope by its own instances.
   const holder = new Map<InboxCardWire, InboxStore>();
-  const cards = agentStores(context).flatMap((one) =>
-    one.listCards({ projectIds: projectIdsIn(one, store, scope?.projectIds ?? null), columns, agentSession: askedBy === "me" ? session : null }).map((card) => {
-      const wire = one.cardWire(card);
-      holder.set(wire, one);
-      return wire;
-    }),
-  );
+  const filterOf = (one: InboxStore) => ({ projectIds: projectIdsIn(one, store, scope?.projectIds ?? null), columns, agentSession: askedBy === "me" ? session : null });
+  const cards = boardCards(routerOf(context), agentStores(context), filterOf).map(({ card, store: one }) => {
+    const wire = one.cardWire(card);
+    holder.set(wire, one);
+    return wire;
+  });
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")
     ? "\nA card the person put in Backlog is not asked for yet: leave its work alone until they send it to you."
     : "";
-  const summary = cardInitiativesSummaryOf(agentStores(context));
+  const summary = cardInitiativesSummaryOf(routerOf(context), agentStores(context));
   const projectOf = (card: InboxCardWire) => {
     const project = (holder.get(card) ?? store).project(card.project_id);
     return project ? ` · project ${JSON.stringify(project.name)}` : "";
