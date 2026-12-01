@@ -8,11 +8,12 @@
  * - A foot that stays put under the list: "New session in <project>" over one row of quiet agent buttons (mark and
  *   full name). Another computer's agents that can't start there say why under them, in core's words.
  * - Two or more computers: chips choose the computer (approval "inbox-launcher-machine-switch"); typing looks across
- *   every one, the chips aside.
+ *   every one, the chips aside: the foot then has one caption per computer and project the words match, each naming its
+ *   computer ("New session in ledger on Laptop").
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
  *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ walk the sessions, then the agents; Enter picks.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
@@ -21,7 +22,7 @@ import { HostMark, Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
 import { HERE, type ToMachine } from './toMachines';
-import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
+import { whoItems, whoOn, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export function PhoneToSheet({
@@ -71,8 +72,10 @@ export function PhoneToSheet({
   );
   const typing = query.trim() !== '';
   const items = useMemo(() => whoItems({ machines: all, chosen, query, current: start?.current ?? null, last }), [all, chosen, query, start?.current, last]);
-  const starts = items.starts.filter((s): s is Extract<WhoStart, { type: 'start' }> => s.type === 'start');
-  const notReady = items.starts.filter((s): s is Extract<WhoStart, { type: 'notReady' }> => s.type === 'notReady');
+  const startsOf = (list: readonly WhoStart[]) => list.filter((s): s is Extract<WhoStart, { type: 'start' }> => s.type === 'start');
+  const notReadyOf = (list: readonly WhoStart[]) => list.filter((s): s is Extract<WhoStart, { type: 'notReady' }> => s.type === 'notReady');
+  const starts = startsOf(items.starts);
+  const notReady = notReadyOf(items.starts);
   // What ↓ ↑ walk: the sessions that can take a message, then the agents.
   const options = useMemo<(WhoSession | WhoStart)[]>(() => [...items.sessions.filter((s) => !s.machine.asleep), ...starts], [items]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
@@ -88,6 +91,10 @@ export function PhoneToSheet({
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const optionId = (key: string) => `ib-to-o-${uid}-${options.findIndex((o) => o.key === key)}`;
   const hlId = hl >= 0 && options[hl] ? optionId(options[hl]!.key) : undefined;
+  // The filter controls the list that holds the highlight: the sessions, or the foot's agents it is on.
+  const agentsId = (i: number) => `ib-to-agents-${uid}-${i}`;
+  const hlGroup = hl >= 0 && options[hl] && 'type' in options[hl]! ? items.groups.findIndex((g) => g.starts.some((x) => x.key === options[hl]!.key)) : -1;
+  const isOn = (key: string, item: WhoSession | WhoStart) => whoOn(key, item, selected, typing);
   useLayoutEffect(() => {
     if (hlId) document.getElementById(hlId)?.scrollIntoView?.({ block: 'nearest' });
   }, [hlId]);
@@ -108,7 +115,8 @@ export function PhoneToSheet({
     }
   };
   const hasFoot = starts.length > 0 || notReady.length > 0 || items.notice !== null;
-  const footCaption = items.project ? `New session in ${items.project}` : null;
+  // "New session in harbor"; with words and another computer, "… on Laptop" (the chips are aside).
+  const footCaption = (g: WhoStartGroup) => (g.project || items.named ? `${g.project ? `New session in ${g.project}` : 'New session'}${items.named ? ` on ${g.machine.name}` : ''}` : null);
 
   return (
     <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }}>
@@ -120,7 +128,7 @@ export function PhoneToSheet({
             role="combobox"
             aria-expanded="true"
             aria-autocomplete="list"
-            aria-controls={`ib-to-list-${uid}`}
+            aria-controls={hlGroup >= 0 ? agentsId(hlGroup) : `ib-to-list-${uid}`}
             aria-activedescendant={hlId}
             aria-label="Find an agent or project"
             placeholder="Find an agent or project"
@@ -136,14 +144,14 @@ export function PhoneToSheet({
           <div className="ib-sheet-cap" aria-hidden="true">
             {items.none ? 'Nothing running' : 'Running sessions'}
           </div>
-          {!items.none && items.sessions.length === 0 && <div className="ib-sheet-none">{typing ? `Nothing matches “${query.trim()}”` : 'Nothing running'}</div>}
+          {!items.none && items.sessions.length === 0 && <div className="ib-sheet-none">{typing ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
           {items.sessions.map((s) => {
             const { target } = s.row;
             const agent = hostLabel(target.host, target.runtime);
             const time = target.started_at ? whenTime(target.started_at) : null;
             const asleep = s.machine.asleep;
             const state = asleep ? 'asleep' : busyWord(target);
-            const on = whoOn(s.key, s, selected);
+            const on = isOn(s.key, s);
             return (
               <SheetRow
                 key={s.key}
@@ -166,50 +174,63 @@ export function PhoneToSheet({
         </div>
         {hasFoot && (
           <div className="ib-to-foot" data-compose-to-foot="">
-            {footCaption && (
-              <div className="ib-sheet-cap" aria-hidden="true">
-                {footCaption}
-              </div>
-            )}
-            {items.notice && (
+            {items.groups.length === 0 && items.notice && (
               <div className="ib-sheet-none" data-compose-start-notice="">
                 {items.notice}
               </div>
             )}
-            {starts.length > 0 && (
-              <div className="ib-to-agents" role="listbox" aria-label={footCaption ?? 'New session'}>
-                {starts.map((s) => {
-                  const on = whoOn(s.key, s, selected);
-                  const asleep = s.machine.asleep;
-                  return (
-                    <button
-                      key={s.key}
-                      type="button"
-                      role="option"
-                      id={optionId(s.key)}
-                      aria-selected={on}
-                      aria-label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}${asleep ? ", starts when it's back" : ''}`}
-                      className={`ib-to-agent${options[hl]?.key === s.key && hlKey !== null ? ' ib-hl' : ''}`}
-                      data-current={on ? '' : undefined}
-                      data-compose-start={s.start.agent}
-                      data-compose-start-machine={s.machine.key}
-                      data-compose-start-project={s.start.project.name}
-                      onClick={() => pick(s)}
-                    >
-                      <HostMark host={s.start.agent} />
-                      <span>{s.start.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {notReady.map((n) => (
-              <div key={n.key} className="ib-to-notready" data-compose-start-missing={n.agent}>
-                {/* What is wrong on its own line, how to fix it under it (the who panel's not-ready rows). */}
-                <span className="ib-to-nrline">{n.line}</span>
-                {n.fix && <span className="ib-to-nrfix"> {n.fix.replace(/`/g, '')}</span>}
-              </div>
-            ))}
+            {items.groups.map((g, i) => {
+              const caption = footCaption(g);
+              const agents = startsOf(g.starts);
+              return (
+                <Fragment key={g.key}>
+                  {caption && (
+                    <div className="ib-sheet-cap" aria-hidden="true">
+                      {caption}
+                    </div>
+                  )}
+                  {i === 0 && items.notice && (
+                    <div className="ib-sheet-none" data-compose-start-notice="">
+                      {items.notice}
+                    </div>
+                  )}
+                  {agents.length > 0 && (
+                    <div className="ib-to-agents" role="listbox" id={agentsId(i)} aria-label={caption ?? 'New session'}>
+                      {agents.map((s) => {
+                        const on = isOn(s.key, s);
+                        const asleep = s.machine.asleep;
+                        return (
+                          <button
+                            key={s.key}
+                            type="button"
+                            role="option"
+                            id={optionId(s.key)}
+                            aria-selected={on}
+                            aria-label={`New ${s.start.name} session in ${s.start.project.name}${all.length > 1 ? `, on ${s.machine.name}` : ''}${asleep ? ", starts when it's back" : ''}`}
+                            className={`ib-to-agent${options[hl]?.key === s.key && hlKey !== null ? ' ib-hl' : ''}`}
+                            data-current={on ? '' : undefined}
+                            data-compose-start={s.start.agent}
+                            data-compose-start-machine={s.machine.key}
+                            data-compose-start-project={s.start.project.name}
+                            onClick={() => pick(s)}
+                          >
+                            <HostMark host={s.start.agent} />
+                            <span>{s.start.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {notReadyOf(g.starts).map((n) => (
+                    <div key={n.key} className="ib-to-notready" data-compose-start-missing={n.agent}>
+                      {/* What is wrong on its own line, how to fix it under it (the who panel's not-ready rows). */}
+                      <span className="ib-to-nrline">{n.line}</span>
+                      {n.fix && <span className="ib-to-nrfix"> {n.fix.replace(/`/g, '')}</span>}
+                    </div>
+                  ))}
+                </Fragment>
+              );
+            })}
           </div>
         )}
       </div>
