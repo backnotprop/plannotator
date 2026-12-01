@@ -1,7 +1,8 @@
 /**
  * A send's files kept from the store's sweeps until its line lands (sent-files-held.ts), for every send that copies
- * files into a store's folder before it writes: a routine's run, New message (compose), and an agent's answer to a
- * linked computer's thread (its files kept here for the outbox). No Inbox running.
+ * files into a store's folder before it writes: a routine's run, New message (compose), an agent's answer to a
+ * linked computer's thread (its files kept here for the outbox), a comment on a file a message names (open-in's
+ * attach), and Combine across computers' copies onto the new thread. No Inbox running.
  *
  * What can regress: the person deletes another thread while the send is between its copy and its write (a launch's
  * Trust, a routine's later file, the outbox keep): the store is read again and swept, and the copies no message names
@@ -15,11 +16,13 @@ import { inboxId, type InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { createCombineAcross } from "./inbox-combine-across";
 import { createInboxCompose } from "./inbox-compose";
 import { createInboxLaunch } from "./inbox-launch";
 import { farAgentReply, readFarFiles, type FarReplyDeps } from "./inbox-mcp-far-reply";
+import { createInboxOpenInRoute } from "./inbox-open-in";
 import { holdOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxLiveSessions } from "./inbox-sessions";
@@ -187,4 +190,64 @@ test("an agent's answer to a linked computer's thread: the files it read here ar
   };
   await farAgentReply(deps, { body: "The plan is attached.", reply_to: "msg_far_thread", agent_session: "ses_laptop", agent_host: "claude-code", attachments: [join(t.folder, "plan.md")], project_path: t.folder }, async () => "", t.folder);
   expect(kept).toHaveLength(1);
+});
+
+// The two copies below have no wait between their copy and their write: the only window is inside the copy (its
+// awaits), so the copy is passed in and the delete happens at its end, after its file is in place.
+
+test("a comment on a file an agent's message names: the file's sent version is still there when another thread is deleted during its copy", async () => {
+  const t = temp();
+  const store = InboxStore.open(t.dataDir);
+  const project = store.ensureProject({ name: "harbor", root: t.folder });
+  const other = otherThread(store, project.id);
+  const message = store.sendMessage({ project_id: project.id, author: agent, body: "See plan.md.", subject: "Harbor plan" }).message;
+  const route = createInboxOpenInRoute({
+    store,
+    serverSession: "srv",
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+    localOnly: () => Response.json({ code: "local_only" }, { status: 403 }),
+    launcher: { platform: "darwin", apps: () => [], reveal: async () => ({ ok: false }) as never, openWithApp: async () => ({ ok: false }) as never, openWithSystemDefault: async () => ({ ok: false }) as never },
+    codeReviewOn: () => false,
+    repoRoots: () => [],
+    threadPulls: () => [],
+    pullFile: async () => null,
+    home: t.home,
+    recordAttachments: async (dir, paths, options) => {
+      const recorded = await recordInboxAttachments(dir, paths, options);
+      store.deleteThread(other);
+      return recorded;
+    },
+  });
+  const request = new Request("http://127.0.0.1/api/inbox/open-in/file/attach", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: "srv", thread: message.thread_id, message: message.id, path: "plan.md" }) });
+  const answer = (await route(request, "/api/inbox/open-in/file/attach", "local"))!;
+  expect(answer.status).toBe(200);
+  const file = store.message(message.id)!.attachments![0]!;
+  expect(existsSync(inboxBlobPath(store.dir, file.sent_sha256))).toBe(true);
+});
+
+test("Combine across computers: this computer's file copied onto the new thread is still there when another thread is deleted during its copy", async () => {
+  const t = temp();
+  const store = InboxStore.open(t.dataDir);
+  const project = store.ensureProject({ name: "harbor", root: t.folder });
+  const other = otherThread(store, project.id);
+  const attachments = await recordInboxAttachments(store.dir, [join(t.folder, "plan.md")], { base: t.folder, at: new Date().toISOString() });
+  const picked = store.sendMessage({ project_id: project.id, author: agent, body: "The plan.", subject: "Plan", attachments }).message;
+  const made = store.sendMessage({ project_id: project.id, author: agent, body: "Combined.", subject: "Harbor, combined" }).message;
+  const across = createCombineAcross({
+    store,
+    far: () => null,
+    now: () => Date.now(),
+    save: () => {},
+    nameOf: () => "Studio",
+    uploadAttachments: async (...args) => {
+      const copied = await inboxUploadAttachments(...args);
+      store.deleteThread(other);
+      return copied;
+    },
+  });
+  const record = { id: "cmb_harbor", state: "done", at: new Date().toISOString(), threads: [], thread: { id: made.thread_id }, files: [{ local: true as const, from: picked.id, file: attachments[0]!.id, name: "plan.md" }] };
+  await across.finish(record);
+  const file = store.message(made.thread_id)!.attachments![0]!;
+  expect(existsSync(file.path)).toBe(true);
 });

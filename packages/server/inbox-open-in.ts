@@ -70,6 +70,7 @@ import { isShapeProjectPath } from "@plannotator/core/shape";
 import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxStorePath } from "@plannotator/shared/inbox/uploads";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { checkoutOf, holdsCredentials, inboxMessageCandidates, inboxMessagePlaces, inboxPullPaths, pathInside, realpathOrNull, type FileScope } from "./inbox-message-places";
@@ -152,6 +153,8 @@ export interface InboxOpenInRouteContext {
   home?: string;
   /** Who the device door handed this request in for: a linked machine (`window`: a press in a window there); else null. */
   doorOf?: (req: Request) => { window: boolean } | null;
+  /** The attach's copy into the store's folder (tests: a copy with a sweep inside it). Absent: `recordInboxAttachments`. */
+  recordAttachments?: typeof recordInboxAttachments;
 }
 
 // The places a message's path may be, and the credential rule: inbox-message-places.ts (the send's link check reads them
@@ -234,6 +237,7 @@ export async function inboxPullVersion(store: InboxStore, home: string, pulls: I
 
 export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const { store, serverSession, readBody, json, localOnly, launcher, codeReviewOn, repoRoots, threadPulls, pullFile } = context;
+  const recordAttachments = context.recordAttachments ?? recordInboxAttachments;
   const givenHome = context.home ?? homedir();
   const home = realpathOrNull(givenHome) ?? givenHome;
   // Multiple Inboxes: a scope's message (else its thread) is read in the Inbox holding it; one Inbox: `store`, unasked.
@@ -662,9 +666,15 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
       if (!isInboxAnnotatableKind(file.kind)) throw new InboxError("annotation_not_allowed", `${body.path} takes no comments here.`, { field: "path" });
       if (file.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("validation_error", `${body.path} is too large to attach.`, { field: "path" });
     }
-    const [recorded] = held ? [null] : await recordInboxAttachments(holder.dir, [file.path], { base: dirname(file.path), at: new Date().toISOString() });
-    const attachment = recorded ? holder.attachReferencedFile(message.id, recorded) : (holder.message(message.id)?.attachments ?? []).find((a) => a.id === held)!;
-    return json({ attachment: await inboxAttachmentState(attachment, message.id) });
+    // The copied blob is kept from the store's sweeps (a delete elsewhere meanwhile) until the message names it.
+    const hold = holdInboxSentFiles();
+    try {
+      const [recorded] = held ? [null] : await recordAttachments(holder.dir, [file.path], { base: dirname(file.path), at: new Date().toISOString(), held: hold });
+      const attachment = recorded ? holder.attachReferencedFile(message.id, recorded) : (holder.message(message.id)?.attachments ?? []).find((a) => a.id === held)!;
+      return json({ attachment: await inboxAttachmentState(attachment, message.id) });
+    } finally {
+      hold.release();
+    }
   };
 
   /** Launch what the per-kind policy allows and this computer has: the app first, nothing is opened for a refusal. */
