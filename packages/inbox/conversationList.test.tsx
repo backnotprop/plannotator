@@ -74,12 +74,13 @@ test.if(hasDom)('a row: the count shows from two messages, a read row with an op
     ]),
   );
   const of = (id: string) => $(`[data-row="${id}"]`)!;
-  expect(of('a').querySelector('[data-conv-count]')?.textContent).toBe('8');
+  expect(of('a').querySelector('[data-conv-count] [aria-hidden]')?.textContent).toBe('8');
+  expect(of('a').querySelector('[data-conv-count]')?.textContent).toContain('8 messages');
   expect(of('a').querySelector('[data-conv-attention]')?.textContent).toBe('Needs attention');
   expect(of('a').textContent).not.toContain('Unread');
   expect(of('b').querySelector('[data-conv-attention]')).toBeNull();
   expect(of('b').textContent).toContain('Unread');
-  expect(of('b').querySelector('[data-conv-count]')?.getAttribute('aria-label')).toBe('3 messages');
+  expect(of('b').querySelector('[data-conv-count]')?.textContent).toContain('3 messages');
   expect(of('c').querySelector('[data-conv-count]')).toBeNull();
   expect(of('c').querySelector('[data-conv-attention]')?.textContent).toBe('3 decisions pending');
   expect(of('d').innerHTML).toBe('');
@@ -110,7 +111,7 @@ test.if(hasDom)('the filter bar: each filter shows its own count, the active one
 });
 
 test.if(hasDom)('the end of the list: loading placeholders, what is shown of how many with Load more, the last page, an empty filter, a failed read', () => {
-  const base = { loaded: 40, total: 95, hasMore: true, loading: false, loadingMore: false, error: null as string | null, filtered: false, filter: 'all' as const, onClear: () => {} };
+  const base = { loaded: 40, total: 95, hasMore: true, loading: false, loadingMore: false, error: null as string | null, filtered: false, filter: 'all' as const, onClear: () => {}, onRetry: () => {} };
   let more = 0;
   draw(createElement(ConversationMore, { ...base, loaded: 0, loading: true, onMore: () => more++ }));
   expect($('[data-conv-loading]')).not.toBeNull();
@@ -126,10 +127,12 @@ test.if(hasDom)('the end of the list: loading placeholders, what is shown of how
   expect($('[data-conv-empty]')!.textContent).toContain('Nothing needs your attention.');
   act(() => $('[data-conv-empty] button')!.click());
   expect(cleared).toBe(1);
-  act(() => root!.render(createElement(ConversationMore, { ...base, error: 'The list could not be read.', onMore: () => (more += 10) })));
+  let retried = 0;
+  act(() => root!.render(createElement(ConversationMore, { ...base, error: 'The list could not be read.', onMore: () => (more += 10), onRetry: () => retried++ })));
   expect($('[data-conv-error]')!.textContent).toContain('could not be read');
+  // Try again reads the list again (a failed first read has no next page to ask for), and does not ask for more.
   act(() => $('[data-conv-error] button')!.click());
-  expect(more).toBe(11);
+  expect([retried, more]).toEqual([1, 1]);
 });
 
 /** The hook's state, written to the DOM for the assertions. */
@@ -186,4 +189,27 @@ test.if(hasDom)('the hook: a new filter starts from the top, and the answer for 
   release(page([row('old1'), row('old2')], null, 2));
   await settle();
   expect(bridge.current!.rows.map((r) => r.thread_id)).toEqual(['u1']);
+});
+
+test.if(hasDom)('the hook: a page asked for behind rows that a refresh has since moved is dropped, so no row is skipped', async () => {
+  const bridge: { current: import('./app/useConversations').ConversationsState | null } = { current: null };
+  let releaseMore: (value: PageShape) => void = () => {};
+  answers = [
+    () => page([row('t1'), row('t2')], 'c1', 4),
+    () => new Promise<PageShape>((resolve) => (releaseMore = resolve)),
+    // The refresh: a message put t3 on top, so the list is t3, t1 (cursor c9).
+    () => page([row('t3'), row('t1')], 'c9', 4),
+  ];
+  draw(createElement(Probe, { filter: 'all', tick: 1, bridge }));
+  await settle();
+  act(() => bridge.current!.loadMore());
+  act(() => root!.render(createElement(Probe, { filter: 'all', tick: 2, bridge })));
+  await settle();
+  expect(bridge.current!.rows.map((r) => r.thread_id)).toEqual(['t3', 't1']);
+  // The page asked behind the old cursor lands now: it starts after t2, which the refreshed list no longer holds.
+  releaseMore(page([row('t3'), row('t4')], null, 4));
+  await settle();
+  expect(bridge.current!.rows.map((r) => r.thread_id)).toEqual(['t3', 't1']);
+  expect(bridge.current!.hasMore).toBe(true);
+  expect(bridge.current!.loadingMore).toBe(false);
 });

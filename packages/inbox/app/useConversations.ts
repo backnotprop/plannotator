@@ -92,6 +92,7 @@ export function useConversations(options: ConversationsOptions): ConversationsSt
       } catch (cause) {
         if (id === generation.current) {
           setError(cause instanceof Error ? cause.message : 'The list could not be read.');
+          setLoadingMore(false);
           if (resetKey !== null) setHeld({ ...EMPTY(resetKey), ready: true });
         }
         return;
@@ -131,7 +132,9 @@ export function useConversations(options: ConversationsOptions): ConversationsSt
       .then((page) => {
         if (id !== generation.current) return;
         setLoadingMore(false);
-        setHeld((state) => (state.key === now.key ? { ...state, rows: append(state.rows, page.conversations), next: page.next_cursor, counts: page.counts, total: page.total } : state));
+        setError(null);
+        // Only on the rows it was asked behind: a refresh that landed first moved the list, and this page would skip a row.
+        setHeld((state) => (state.key === now.key && state.next === now.next ? { ...state, rows: append(state.rows, page.conversations), next: page.next_cursor, counts: page.counts, total: page.total } : state));
       })
       .catch((cause) => {
         if (id !== generation.current) return;

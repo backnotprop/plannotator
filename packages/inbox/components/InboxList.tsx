@@ -702,7 +702,7 @@ export function InboxList(props: InboxListProps) {
   const [look, setLook] = useListLook(props.rememberLook !== false);
   // Grouped (the default) or List (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws List's one list whatever it is.
   const [view, setView] = useListView(props.rememberLook !== false);
-  const unified = view === 'unified', asList = view === 'list' || unified || props.sort?.by !== undefined;
+  const unified = view === 'unified' && props.unified !== undefined, asList = view === 'list' || view === 'unified' || props.sort?.by !== undefined;
   // Agents (agentsView/): its drawn rows (Select all picks only those), its Shows (each opens the agents rows land under).
   const asAgents = view === 'agents' && !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
   // The starred threads as pills above the list, or (off, the default) the sidebar's Starred section (starredPills.ts).

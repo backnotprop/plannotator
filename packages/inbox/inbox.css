@@ -13169,8 +13169,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-cbar::-webkit-scrollbar { display: none; }
   .ib-cchips { flex-wrap: nowrap; flex: none; }
   .ib-cmenus { margin-inline-start: 0; flex-wrap: nowrap; }
-  .ib-cchip { height: 36px; flex: none; }
-  .ib-cclear { height: 36px; flex: none; }
+  .ib-cchip { height: 44px; flex: none; }
+  .ib-cclear { height: 44px; flex: none; }
 }
 
 /* Settings → Rows: the Inbox layout choice above the look editor. */

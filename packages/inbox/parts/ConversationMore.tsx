@@ -12,6 +12,8 @@ export interface ConversationMoreProps {
   filtered: boolean;
   filter: InboxConversationFilter;
   onMore: () => void;
+  /** Read the list again (a failed first read has no next page to ask for). */
+  onRetry: () => void;
   onClear: () => void;
 }
 
@@ -28,15 +30,16 @@ const EMPTY_WORDS: Record<InboxConversationFilter, string> = {
  */
 export function ConversationMore(props: ConversationMoreProps) {
   const sentinel = useRef<HTMLDivElement>(null);
-  const { hasMore, loadingMore, onMore } = props;
+  const { hasMore, loadingMore, onMore, error } = props;
   // Near the end of the loaded rows the next page comes by itself; the button stays for a keyboard or a blocked observer.
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasMore || loadingMore || typeof IntersectionObserver === 'undefined') return;
+    // A failing read is not asked again by itself while the end stays on screen: Try again is the person's.
+    if (!el || !hasMore || loadingMore || error || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && onMore(), { rootMargin: '0px 0px 400px 0px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, loadingMore, onMore, props.loaded]);
+  }, [hasMore, loadingMore, error, onMore, props.loaded]);
 
   if (props.loading) {
     return (
@@ -64,7 +67,7 @@ export function ConversationMore(props: ConversationMoreProps) {
       {props.error && (
         <p className="ib-cerr" role="alert" data-conv-error="">
           {props.error}{' '}
-          <button type="button" className="ib-lnk" onClick={props.onMore}>
+          <button type="button" className="ib-lnk" onClick={props.onRetry}>
             Try again
           </button>
         </p>

@@ -33,12 +33,10 @@ function PickMenu({ label, value, options, onChange }: { label: string; value: s
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   const picked = options.find((option) => option.value === value);
-  // A pick of a project or agent that has no conversation now stays visible so it can be cleared.
-  const shown = value && !picked ? picked : picked;
   return (
     <Menu.Root modal={false}>
-      <Menu.Trigger ref={trigger} className="ib-cchip ib-cmenu" data-active={value ? '' : undefined} data-conv-menu={label.toLowerCase()} aria-label={value ? `${label}: ${shown?.label ?? value}` : label}>
-        <span className="ib-cchip-l">{value ? (shown?.label ?? value) : label}</span>
+      <Menu.Trigger ref={trigger} className="ib-cchip ib-cmenu" data-active={value ? '' : undefined} data-conv-menu={label.toLowerCase()} aria-label={value ? `${label}: ${picked?.label ?? value}` : label}>
+        <span className="ib-cchip-l">{value ? (picked?.label ?? value) : label}</span>
         <Icon name="chevD" size={13} />
       </Menu.Trigger>
       <Menu.Portal container={portal ?? undefined}>
@@ -65,7 +63,7 @@ function PickMenu({ label, value, options, onChange }: { label: string; value: s
 }
 
 /**
- * The unified list's filter bar (approval-free: a presentation of the existing rows): All, Unread and Needs attention
+ * The unified list's filter bar (a presentation of the existing rows): All, Unread and Needs attention
  * with the whole set's counts, then optional Project and Agent filters. Every filter is read on the server over all
  * conversations; the active ones show and Clear removes them. A filter never changes the order.
  */

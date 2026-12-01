@@ -177,6 +177,12 @@ test('unread and attention are separate: opening keeps the chip, answering clear
   await expect(rowOf(page, ids.ask)).toHaveClass(/ib-u/);
   expect(await rows(page).count()).toBeGreaterThan(0);
   expect((await rowIds(page)).filter((id) => id === ids.ask)).toHaveLength(1);
+  // Mark read on a thread that needs attention only moves its look: it reads as read and keeps its question and its chip.
+  await rowOf(page, ids.ask).hover();
+  await page.getByRole('button', { name: 'Mark read: Release plan' }).click();
+  await expect(rowOf(page, ids.ask)).not.toHaveClass(/ib-u/);
+  await expect(rowOf(page, ids.ask).locator('[data-conv-attention]')).toHaveText('Needs attention');
+  await expect(page.locator('[data-conv-filter="attention"]')).toContainText('1');
 });
 
 test('Mark unread moves only the look; a new message moves its thread to the top live with its count up', async () => {
@@ -208,6 +214,14 @@ test('Unread and Needs attention filter over every conversation, with their own 
   expect(unread).toContain(ids.docs);
   await expect(page.locator('[data-conv-shown]')).toContainText('conversation');
   await shot(page, '03-unread-filter.png');
+  // Reading a thread in the Unread list does not take its row from under the person: it stays while the thread is open, and leaves once closed.
+  await rowOf(page, ids.docs).click();
+  await page.waitForTimeout(1200);
+  await expect(rowOf(page, ids.docs)).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(rowOf(page, ids.docs)).toHaveCount(0);
+  expect(await api(page, `/api/inbox/threads/${ids.docs}/mark-unread`, {})).toBe(200);
+  await expect(rowOf(page, ids.docs)).toHaveCount(1);
   await page.locator('[data-conv-filter="attention"]').click();
   await expect.poll(() => rowIds(page)).toEqual([ids.ask]);
   await shot(page, '04-attention-filter.png');

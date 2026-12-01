@@ -7,9 +7,10 @@
  *
  *   unread     `row.unread`: something is new to the person (the existing look/seen rule, never recomputed here)
  *   attention  something genuinely waits on the person: an open question or action item, a guided review not yet
- *              answered, or answers picked and not sent. It does not depend on `unread` or on Mark read: a thread the
- *              person read, or marked read, still needs attention while its question is open, and answering the last
- *              one clears it with the thread staying in the list.
+ *              answered, or answers picked and not sent. It does not depend on `unread`: a thread the person read
+ *              still needs attention while its question is open, and answering the last one clears it with the thread
+ *              staying in the list. (Mark read is the existing action that sets open questions aside; the
+ *              Conversations list only moves the look of a thread that needs attention, never closes its question.)
  *   archived   resolved and not come back (`inboxRowArchived`): out of the list, in Settings' Archived block.
  *
  * Snoozed threads stay out of the list while the snooze runs, as the classic list folds them in its own band.

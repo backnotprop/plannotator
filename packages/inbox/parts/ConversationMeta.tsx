@@ -20,8 +20,9 @@ export function ConversationMeta({ row }: { row: InboxListRow }) {
     <span className="ib-conv">
       {row.unread && <span className="ib-sr">Unread. </span>}
       {count > 1 && (
-        <span className="ib-conv-n" aria-label={`${count} messages`} data-conv-count="">
-          {count}
+        <span className="ib-conv-n" data-conv-count="">
+          <span aria-hidden="true">{count}</span>
+          <span className="ib-sr">{count} messages</span>
         </span>
       )}
       {attention && (
