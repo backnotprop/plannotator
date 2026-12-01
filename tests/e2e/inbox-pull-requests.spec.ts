@@ -974,6 +974,14 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   if ((await unfold.getAttribute('aria-expanded')) !== 'true') await unfold.click();
   expect(await treeReach()).toEqual([4, 4, 4, 4]);
   await expect(page.locator(`[data-pulls-stack="${STACK_ID}"]`)).toBeVisible();
+  // Escape closes the pane (the browser's Back to the list): focus is on the row that opened it, as its × leaves it,
+  // and stays there past the window's Back handler (app/traverseFocus.ts), never moved to the list's heading.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Escape');
+  await expect(page.locator(`[data-pulls-stack="${STACK_ID}"]`)).toHaveCount(0);
+  await expect(stackRow).toBeFocused();
+  await page.waitForTimeout(1200);
+  await expect(stackRow).toBeFocused();
   // A phone: the list alone, every row two lines, about 56px: the title, then the status words, Medium or Low, the
   // repository and number on one line cut with "…"; an unfolded stack's tree lines on their own rows.
   await page.goto(`${world.url}#reviews`);
@@ -3307,7 +3315,7 @@ test('a saved line comment over a push: labelled, posted at the commit read, the
     writeFileSync(join(world.forge, 'gh-head-880'), `${pushed}\n`);
     writeFileSync(named(`${endpoint}/commits?per_page=100`), `${read}\n${pushed}\n`);
     writeFileSync(join(world.forge, 'gh-pulls.json'), list.replaceAll(read, pushed).replace(/("number":880,[^}]*?"updatedAt":")[^"]+/g, `$1${new Date().toISOString()}`));
-    // The list reads again on focus, at most every 20 s.
+    // The list reads again on focus after 20 s, the forge at most once a minute (usePulls): within the 90 s.
     await expect(async () => {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByText('ms-8').first()).toBeVisible({ timeout: 2_000 });
