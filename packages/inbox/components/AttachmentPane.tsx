@@ -53,8 +53,7 @@ import {
 } from '../attachments';
 import { whenTime, formatBytes } from '../format';
 export { relocateCodeRange };
-import { useRefRepo } from '../links';
-import { useMentionLink } from '../mentionLinks';
+import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
 import { useCommentPictures } from '../commentPictures';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
@@ -344,8 +343,6 @@ interface FileMemory {
 
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-/** Whose words a file's `@name` is read as: not Grok Bot (unknown here), so a name links only if the forge allows it. */
-const FILE_AUTHOR = { kind: 'person' } as const;
 
 const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
@@ -1502,9 +1499,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     contentsFocusRef.current = null;
     target.focus({ preventScroll: true });
   }, [contentsShown, railFits, contentsButton]);
-  const refRepo = useRefRepo(props.repo);
-  // A bare `@name` in a file: the pane does not know which agent wrote it, so the forge rule (mentionLinks.ts) applies.
-  const refUserLink = useMentionLink(FILE_AUTHOR, refRepo);
+  const fileRefLinks = useFileRefLinks(props.repo); // refRepo, and the forge rule for a bare `@name` (mentionLinks.ts)
   const wrapCode = useMemo(() => view !== null && isCode && hasLineLongerThan(view.text, CODE_WRAP_LINE_CHARS), [view, isCode]);
   // Code comments drawn under their lines; one whose lines no longer read as they did is unanchored, and so is a text
   // comment left on a data or log file before it was drawn as code (inboxViewKind).
@@ -2803,8 +2798,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 quickLabels={false}
                 onSide={sideFrom}
                 sideButton={sideButton}
-                refRepo={refRepo}
-                refUserLink={refUserLink}
+                {...fileRefLinks}
                 readOnly={props.readOnly}
                 onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
