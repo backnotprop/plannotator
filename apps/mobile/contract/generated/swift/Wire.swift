@@ -4904,17 +4904,19 @@ public struct InboxGridNudgeRow: Codable, Hashable, Sendable {
   public var agent: InboxGridNudgeRowAgent?
   public var taken: Double
   public var last: InboxGridNudgeRowLast?
+  public var quietFrom: String?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["to", "seq", "agent", "taken", "last"]
+  static let knownKeys: Set<String> = ["to", "seq", "agent", "taken", "last", "quiet_from"]
 
-  public init(to: String, seq: Int64, agent: InboxGridNudgeRowAgent? = nil, taken: Double, last: InboxGridNudgeRowLast? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(to: String, seq: Int64, agent: InboxGridNudgeRowAgent? = nil, taken: Double, last: InboxGridNudgeRowLast? = nil, quietFrom: String? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.to = to
     self.seq = seq
     self.agent = agent
     self.taken = taken
     self.last = last
+    self.quietFrom = quietFrom
     self.unknownFields = unknownFields
   }
 
@@ -4925,6 +4927,7 @@ public struct InboxGridNudgeRow: Codable, Hashable, Sendable {
     self.agent = try c.decodeIfPresent(InboxGridNudgeRowAgent.self, forKey: WireKey("agent"))
     self.taken = try c.decode(Double.self, forKey: WireKey("taken"))
     self.last = try c.decodeIfPresent(InboxGridNudgeRowLast.self, forKey: WireKey("last"))
+    self.quietFrom = try c.decodeIfPresent(String.self, forKey: WireKey("quiet_from"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -4935,6 +4938,7 @@ public struct InboxGridNudgeRow: Codable, Hashable, Sendable {
     try c.encode(self.agent, forKey: WireKey("agent"))
     try c.encode(self.taken, forKey: WireKey("taken"))
     try c.encode(self.last, forKey: WireKey("last"))
+    try c.encodeIfPresent(self.quietFrom, forKey: WireKey("quiet_from"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -12871,6 +12875,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
   case notInThread
   case nothingToReask
   case nothingToTidy
+  case nudgeSent
   case offerExpired
   case openNotAllowed
   case openUnavailable
@@ -12918,7 +12923,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [WireErrorCode] = [.ackAfterReply, .ackNotAllowed, .ackSent, .ackStale, .actionAlreadySent, .actionClosed, .agentHasIt, .agentNotAcceptedHere, .agentUnavailable, .alreadyCombined, .alreadyDelivered, .alreadyOwner, .annotationClosed, .annotationNotAllowed, .annotationNotFound, .appNotAvailable, .artifactNotFound, .artifactPinsNewer, .askBusy, .askDamaged, .askFull, .askNoBridge, .askNoLivePath, .askNoOwner, .askUnreadable, .attachmentChangedType, .attachmentMissing, .attachmentNotAudio, .attachmentNotFound, .attachmentNotHtml, .attachmentNotImage, .attachmentNotText, .attachmentNotVideo, .attachmentTooLarge, .batchIdReused, .cannotTakeBack, .cardBacklogPersonOnly, .cardDroppedByPerson, .cardNoProject, .cardNotFound, .cardOtherProject, .cardPersonOnly, .codeNotAcceptedHere, .codeReviewOff, .configNotSaved, .cookieHostEnvDecides, .cookieHostUrlHostInUse, .crossOrigin, .deviceNotFound, .deviceRevoked, .deviceRouteNotFound, .deviceTokenInvalid, .deviceTokenMissing, .draftConflict, .experimentalEnvDecides, .folderMissing, .folderUnavailable, .guideNotFound, .handoffSettled, .idempotencyKeyReused, .initiativeExists, .initiativeNotFound, .initiativePersonOnly, .internalError, .introductionPending, .invalidAnsweredInReply, .invalidDone, .invalidSupersedes, .lanUnavailable, .lastAgent, .launchInRex, .launchInT3, .launchNotFound, .launchOff, .linkFailed, .linkToSelf, .linkedPageMissing, .linkedPageNotHtml, .linkedPageOutside, .linkedPageRefused, .linkedPageTooLarge, .liveNotAnswering, .liveSiteNotFound, .liveUnavailable, .localOnly, .machineMismatch, .machineNeedsUpdate, .machineNotAcceptedHere, .machineNotLinked, .machineUnreachable, .machinesViewRefused, .markupTooLarge, .messageNotFound, .modeNeedsLive, .noWayBack, .notAddressed, .notInThread, .nothingToReask, .nothingToTidy, .offerExpired, .openNotAllowed, .openUnavailable, .originNotAllowed, .ownerOnly, .pairingCodeWrong, .pinsNewer, .priorityNewer, .projectNotFound, .projectUnresolved, .questionAlreadySent, .questionAnsweredInReply, .questionNotFound, .questionOpen, .questionRevisionConflict, .questionSetAside, .questionSuperseded, .relayUploadUnavailable, .scratchUnavailable, .sendNowUnavailable, .sessionNotLive, .sessionStillLive, .snoozePast, .snoozesNewer, .systemOff, .tagHostMismatch, .tagNeedsUpdate, .tagsNewer, .tailnetUnavailable, .tailscaleEnvDecides, .tailscaleUnavailable, .takenBack, .threadMovedOn, .threadNameTaken, .threadNotFound, .threadResolved, .trustFailed, .trustWarningChanged, .uploadNoSpace, .uploadNotFound, .uploadRefused, .uploadTooLarge, .validationError, .windowOnly]
+  public static let known: [WireErrorCode] = [.ackAfterReply, .ackNotAllowed, .ackSent, .ackStale, .actionAlreadySent, .actionClosed, .agentHasIt, .agentNotAcceptedHere, .agentUnavailable, .alreadyCombined, .alreadyDelivered, .alreadyOwner, .annotationClosed, .annotationNotAllowed, .annotationNotFound, .appNotAvailable, .artifactNotFound, .artifactPinsNewer, .askBusy, .askDamaged, .askFull, .askNoBridge, .askNoLivePath, .askNoOwner, .askUnreadable, .attachmentChangedType, .attachmentMissing, .attachmentNotAudio, .attachmentNotFound, .attachmentNotHtml, .attachmentNotImage, .attachmentNotText, .attachmentNotVideo, .attachmentTooLarge, .batchIdReused, .cannotTakeBack, .cardBacklogPersonOnly, .cardDroppedByPerson, .cardNoProject, .cardNotFound, .cardOtherProject, .cardPersonOnly, .codeNotAcceptedHere, .codeReviewOff, .configNotSaved, .cookieHostEnvDecides, .cookieHostUrlHostInUse, .crossOrigin, .deviceNotFound, .deviceRevoked, .deviceRouteNotFound, .deviceTokenInvalid, .deviceTokenMissing, .draftConflict, .experimentalEnvDecides, .folderMissing, .folderUnavailable, .guideNotFound, .handoffSettled, .idempotencyKeyReused, .initiativeExists, .initiativeNotFound, .initiativePersonOnly, .internalError, .introductionPending, .invalidAnsweredInReply, .invalidDone, .invalidSupersedes, .lanUnavailable, .lastAgent, .launchInRex, .launchInT3, .launchNotFound, .launchOff, .linkFailed, .linkToSelf, .linkedPageMissing, .linkedPageNotHtml, .linkedPageOutside, .linkedPageRefused, .linkedPageTooLarge, .liveNotAnswering, .liveSiteNotFound, .liveUnavailable, .localOnly, .machineMismatch, .machineNeedsUpdate, .machineNotAcceptedHere, .machineNotLinked, .machineUnreachable, .machinesViewRefused, .markupTooLarge, .messageNotFound, .modeNeedsLive, .noWayBack, .notAddressed, .notInThread, .nothingToReask, .nothingToTidy, .nudgeSent, .offerExpired, .openNotAllowed, .openUnavailable, .originNotAllowed, .ownerOnly, .pairingCodeWrong, .pinsNewer, .priorityNewer, .projectNotFound, .projectUnresolved, .questionAlreadySent, .questionAnsweredInReply, .questionNotFound, .questionOpen, .questionRevisionConflict, .questionSetAside, .questionSuperseded, .relayUploadUnavailable, .scratchUnavailable, .sendNowUnavailable, .sessionNotLive, .sessionStillLive, .snoozePast, .snoozesNewer, .systemOff, .tagHostMismatch, .tagNeedsUpdate, .tagsNewer, .tailnetUnavailable, .tailscaleEnvDecides, .tailscaleUnavailable, .takenBack, .threadMovedOn, .threadNameTaken, .threadNotFound, .threadResolved, .trustFailed, .trustWarningChanged, .uploadNoSpace, .uploadNotFound, .uploadRefused, .uploadTooLarge, .validationError, .windowOnly]
 
   public init(rawValue: String) {
     switch rawValue {
@@ -13021,6 +13026,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case "not_in_thread": self = .notInThread
     case "nothing_to_reask": self = .nothingToReask
     case "nothing_to_tidy": self = .nothingToTidy
+    case "nudge_sent": self = .nudgeSent
     case "offer_expired": self = .offerExpired
     case "open_not_allowed": self = .openNotAllowed
     case "open_unavailable": self = .openUnavailable
@@ -13170,6 +13176,7 @@ public enum WireErrorCode: Codable, Hashable, Sendable, RawRepresentable {
     case .notInThread: return "not_in_thread"
     case .nothingToReask: return "nothing_to_reask"
     case .nothingToTidy: return "nothing_to_tidy"
+    case .nudgeSent: return "nudge_sent"
     case .offerExpired: return "offer_expired"
     case .openNotAllowed: return "open_not_allowed"
     case .openUnavailable: return "open_unavailable"
@@ -13324,6 +13331,7 @@ extension WireErrorCode {
     "not_in_thread": 422,
     "nothing_to_reask": 409,
     "nothing_to_tidy": 409,
+    "nudge_sent": 409,
     "offer_expired": 410,
     "open_not_allowed": 422,
     "open_unavailable": 409,

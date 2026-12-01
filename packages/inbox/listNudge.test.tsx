@@ -57,7 +57,7 @@ function row(id: string, name: string, session: string, over: Partial<InboxListR
     sent: null,
     guide: false,
     priority: null,
-    grid_nudge: { to: `${id}_last`, seq: 7, agent: { host: 'claude-code', session }, taken: 0, last: null },
+    grid_nudge: { to: `${id}_last`, seq: 7, agent: { host: 'claude-code', session }, taken: 0, last: null, quiet_from: ago(45) },
     ...over,
   } as InboxListRow;
 }

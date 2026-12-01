@@ -1,11 +1,12 @@
 /**
  * Grid off adds nothing to the list (approval "inbox-agent-grid"; its switch is off by default): on a running Inbox,
- * a list read has no `now`, no row carries `grid_seen`, `grid_hidden`, `steps_progress` or `pulls.items` (with their
+ * no row carries `grid_seen`, `grid_hidden`, `steps_progress` or `pulls.items` (with their
  * `checks_at`), whether or not it asks
  * `grid=1`, and the answer is the one a read that never heard of Grid gets. With Grid on, only a read that asks gets
  * Grid's fields. What regresses if this fails: everyone's list (window, phone, linked machines) grows and redraws
- * for a page they never turned on. `grid_nudge` is the one exception: the Inbox list's picks nudge with Grid off
- * (nudgeWrites.ts), so every read carries where a thread's nudge goes. Every test runs under its own temp data dir.
+ * for a page they never turned on. `grid_nudge` (with its `quiet_from`) and the answer's `now` are the exceptions: the
+ * Inbox list's picks nudge with Grid off (nudgeWrites.ts), so every read carries where a thread's nudge goes, when its
+ * quiet stretch began and the clock it is read on. Every test runs under its own temp data dir.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -57,18 +58,17 @@ test("Grid off: no list read carries anything of Grid, asked or not; on, only a 
 
   const list = async (query: string) => (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${query}`)).json()) as Answer;
   const nothingOfGrid = (answer: Answer) => {
-    expect("now" in answer).toBe(false);
+    expect(typeof answer.now).toBe("string");
     expect(rowsOf(answer).length).toBe(1);
     for (const row of rowsOf(answer)) {
       expect("grid_seen" in row).toBe(false);
       expect("grid_hidden" in row).toBe(false);
       expect("steps_progress" in row).toBe(false);
       // The list's Nudge needs it whether or not Grid is on.
-      expect(row.grid_nudge).toMatchObject({ agent: { session: "ses_a" }, taken: 0, last: null });
+      expect(row.grid_nudge).toMatchObject({ agent: { session: "ses_a" }, taken: 0, last: null, quiet_from: expect.any(String) });
       expect((row.pulls as { items?: unknown } | undefined)?.items).toBeUndefined();
       expect(JSON.stringify(row)).not.toContain('"checks_at"');
     }
-    for (const machine of (answer.machines as Record<string, unknown>[] | undefined) ?? []) expect("clock_ms" in machine).toBe(false);
   };
   const plain = await list("");
   const asked = await list("&grid=1");

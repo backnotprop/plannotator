@@ -1111,6 +1111,13 @@ export interface InboxGridNudgeRow {
   taken: number;
   /** The latest nudge not taken back: its time, the quiet stretch it was sent in, and the agent's first message after it (null while unanswered). */
   last: { at: string; quiet_from: string; answered_at: string | null } | null;
+  /**
+   * Where the thread's quiet stretch began, on its own computer's clock (shared grid.ts `gridStretch`, Grid's own rule),
+   * read at each list read: the Inbox list's Nudge is offered from it, says how long the thread has been quiet from it,
+   * and keys its press by it. Also the mark that this computer takes a nudge `from: "list"`: absent from an older Inbox,
+   * whose threads the list offers no Nudge.
+   */
+  quiet_from?: string;
 }
 
 /** A skill emoji's reply (`InboxMessage.skill_reaction`): one emoji (`isInboxReactionEmoji`) and a skill name (`isInboxReactionSkill`). */

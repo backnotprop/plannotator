@@ -3362,6 +3362,9 @@
               "type": "null"
             }
           ]
+        },
+        "quiet_from": {
+          "type": "string"
         }
       },
       "required": [

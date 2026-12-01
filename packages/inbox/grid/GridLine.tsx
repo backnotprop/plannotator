@@ -275,9 +275,10 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
       data-fresh={line.fresh ? '' : undefined}
       data-open={open ? '' : undefined}
       data-picked={picking && picked ? '' : undefined}
-      {...(onHold ? { onPointerDown: hold.onPointerDown, onPointerMove: hold.onPointerMove, onPointerUp: hold.onPointerUp, onPointerCancel: hold.onPointerCancel } : {})}
+      {...(onHold ? { onPointerDown: hold.onPointerDown, onPointerMove: hold.onPointerMove, onPointerUp: hold.onPointerUp, onPointerCancel: hold.onPointerCancel, onContextMenu: hold.onContextMenu } : {})}
     >
-      {onPick && (phone ? picking && <PickMark on={picked} /> : <PickBox state={picked && picking ? 'all' : 'none'} label={`Select ${line.name}`} onPick={(event) => onPick(line, event.shiftKey ? 'range' : 'toggle')} />)}
+      {/* The list's row box: the pointer's; the name (aria-pressed) is the keyboard's, one Tab stop and one state. */}
+      {onPick && (phone ? picking && <PickMark on={picked} /> : <PickBox row state={picked && picking ? 'all' : 'none'} label={`Select ${line.name}`} onPick={(event) => onPick(line, event.shiftKey ? 'range' : 'toggle')} />)}
       {/* Its name says the states in words; the readout (every piece with its time) describes it. */}
       {tap ? name : (
         // Nudge sits right after the name, shown on pointing or focus (CSS); its room is kept while hidden, so pointing
@@ -339,6 +340,12 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
                 Open thread <Icon name="chevR" />
               </button>
               {hideButton('ib-grid-ro-open ib-grid-ro-hide')}
+              {onHold && (
+                // Picking starts here too, not by a held finger alone (the list's sheet's Select).
+                <button type="button" className="ib-grid-ro-open" data-grid-select="" onClick={() => onHold(line)}>
+                  Select
+                </button>
+              )}
             </span>
           </span>
         )

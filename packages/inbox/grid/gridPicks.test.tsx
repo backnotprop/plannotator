@@ -149,11 +149,15 @@ test.skipIf(!hasDom)("a line's box starts picking; ⌘-click and Shift-click pic
   await settle();
   // Hidden lines have no box; drawn ones do.
   expect(line('msg_retry').querySelector('[role="checkbox"]')!.getAttribute('aria-label')).toBe('Select Retry queue');
+  // The list's row box: out of the Tab order, so a line is one Tab stop (its name), its state said once.
+  expect(line('msg_retry').querySelector<HTMLElement>('[role="checkbox"]')!.tabIndex).toBe(-1);
   act(() => (host.querySelector('[data-grid-hidden] button') as HTMLButtonElement).click());
   expect(line('msg_gone').querySelector('[role="checkbox"]')).toBeNull();
   act(() => line('msg_retry').querySelector<HTMLButtonElement>('[role="checkbox"]')!.click());
   expect(picked()).toEqual(['msg_retry']);
   expect(count()).toBe('1');
+  expect(line('msg_retry').querySelector('.ib-grid-name')!.getAttribute('aria-pressed')).toBe('true');
+  expect(line('msg_retry').querySelectorAll('[aria-pressed]').length).toBe(1);
   // While picking a click picks, and opens nothing; Shift picks the lines between, as drawn (Retry, Auth, Docs).
   click('msg_docs', { shiftKey: true });
   expect(picked()).toEqual(['msg_retry', 'msg_auth', 'msg_docs']);
@@ -238,6 +242,10 @@ test.skipIf(!hasDom)('a phone: a finger held on a line starts picking; a tap the
   await settle();
   const name = line('msg_retry').querySelector('.ib-grid-name')!;
   act(() => void name.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 20, clientY: 20 })));
+  // The platform's long-press menu does not open over the hold.
+  const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+  act(() => void name.dispatchEvent(menu));
+  expect(menu.defaultPrevented).toBe(true);
   await settle(500);
   act(() => void name.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })));
   // The click that ends the hold is not a tap.
@@ -248,4 +256,23 @@ test.skipIf(!hasDom)('a phone: a finger held on a line starts picking; a tap the
   expect(host.querySelector('[data-grid-readout]')).toBeNull();
   const sheet = host.querySelector('[data-pick-sheet]')!;
   expect([...sheet.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Nudge 2', 'Hide']);
+  // Only lines with no Nudge of their own picked: the greyed button's name is "Nudge", never "Nudge 0 threads".
+  click('msg_retry');
+  click('msg_auth');
+  click('msg_move');
+  const none = host.querySelector<HTMLButtonElement>('[data-pick-sheet] [data-bulk-action="nudge"]')!;
+  expect([none.disabled, none.getAttribute('aria-label'), none.textContent]).toEqual([true, 'Nudge', 'Nudge']);
+});
+
+test.skipIf(!hasDom)('a phone: picking starts from what a tap opens too (Select), not by a held finger alone', async () => {
+  serve();
+  const { host, line, click, picked } = mount({ phone: true });
+  await settle();
+  click('msg_retry');
+  const select = host.querySelector<HTMLButtonElement>('[data-grid-readout] [data-grid-select]')!;
+  expect(select.textContent).toBe('Select');
+  act(() => select.click());
+  expect(picked()).toEqual(['msg_retry']);
+  expect(host.querySelector('[data-grid-readout]')).toBeNull();
+  expect(line('msg_retry').hasAttribute('data-picked')).toBe(true);
 });

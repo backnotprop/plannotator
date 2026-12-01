@@ -1199,6 +1199,7 @@
       "InboxGridNudge.quiet_from",
       "InboxGridNudgeRow.agent",
       "InboxGridNudgeRow.last",
+      "InboxGridNudgeRow.quiet_from",
       "InboxGridNudgeRow.seq",
       "InboxGridNudgeRow.taken",
       "InboxGridNudgeRow.to",

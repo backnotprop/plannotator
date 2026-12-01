@@ -13,7 +13,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { gridNudgeWords } from '../shared/inbox/grid-nudge';
 import { gridNudgeKeyRead } from '../shared/inbox/grid-nudge-key';
 import { rowNudgeOf, type GridNudgePress } from '../shared/inbox/grid-nudge-row';
-import { apiPost, inboxApi, InboxHeldError, type OutboxView } from './api';
+import { apiGet, apiPost, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
 import { inboxUrl } from './inboxUrl';
 import { inboxAgentsNow } from './agentsList';
 import { outboxPending, rowMachine, type MachinesModel } from './machines';
@@ -33,10 +33,19 @@ export interface NudgeItem {
   from?: 'list';
 }
 
-/** What a nudge left to take back: the reply written (null for a replay of an earlier press). */
+/**
+ * What a nudge left to take back: the reply written. A replay (another window or Grid sent this press already) answers
+ * that same reply, so Undo takes back the one nudge there is.
+ */
 export interface NudgeSent {
   reply: string | null;
 }
+
+/** The reply a delivered outbox entry wrote on the thread's computer (its answer is the reply route's). */
+const deliveredReply = (entry: OutboxView | undefined): string | null => {
+  const reply = entry?.state === 'delivered' ? (entry.answer as { reply?: { id?: unknown } | null } | null)?.reply : null;
+  return typeof reply?.id === 'string' ? reply.id : null;
+};
 
 /**
  * One batch's writes and their Undo. A held nudge (the thread's computer away) is answered by the outbox: its key is
@@ -47,17 +56,29 @@ export function nudgeWriter() {
   const write = async (item: NudgeItem): Promise<NudgeSent> => {
     try {
       const answer = await sendGridNudge({ machine: item.machine }, item.action, item.words, item.clock, item.from);
-      return { reply: answer?.replayed ? null : (answer?.reply?.id ?? null) };
+      return { reply: answer?.reply?.id ?? null };
     } catch (cause) {
       if (cause instanceof InboxHeldError) held.set(item.thread_id, cause.outbox.key);
       throw cause;
     }
   };
+  const takeBack = (item: NudgeItem, reply: string) => apiPost(inboxUrl(`/messages/${encodeURIComponent(reply)}/take-back`, undefined, item.machine), {});
   const back = async (item: NudgeItem, sent: NudgeSent | undefined): Promise<unknown> => {
     const key = held.get(item.thread_id);
-    if (key) return inboxApi.cancelOutbox(key);
-    if (!sent?.reply) return undefined;
-    return apiPost(inboxUrl(`/messages/${encodeURIComponent(sent.reply)}/take-back`, undefined, item.machine), {});
+    if (key) {
+      try {
+        return await inboxApi.cancelOutbox(key);
+      } catch (cause) {
+        // Delivered while it was held: Take back the reply it wrote there.
+        if (!(cause instanceof InboxApiError) || cause.code !== 'outbox_already_sent') throw cause;
+        const reply = deliveredReply((await apiGet<{ entry?: OutboxView }>(inboxUrl(`/outbox/${encodeURIComponent(key)}`))).entry);
+        if (!reply) throw cause;
+        return takeBack(item, reply);
+      }
+    }
+    // Nothing known to take back is not undone: the toast says so, and the line keeps its "Nudged".
+    if (!sent?.reply) throw new InboxApiError(409, 'nothing_to_take_back', 'Some threads did not move back.');
+    return takeBack(item, sent.reply);
   };
   return { write, back };
 }

@@ -15,11 +15,11 @@
  * and then only when its thread changed since (`threadVersion`): the whole thread is read once per change, so a
  * hand-off or a removal however far back counts, and an unchanged list read costs one lookup per row.
  */
-import { inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxRowArchived, inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { gridNudgeKeyRead } from "@plannotator/shared/inbox/grid-nudge-key";
 import { gridNudgeNeverStale } from "@plannotator/shared/inbox/grid-nudge-row";
-import { gridPullInPlay, gridPullOwners, type GridPullIn } from "@plannotator/shared/inbox/grid";
+import { GRID_STALE_MS, gridPullInPlay, gridPullOwners, gridStretch, type GridPullIn } from "@plannotator/shared/inbox/grid";
 
 export interface GridNudgeStore {
   threadMessageIds(threadId: string): readonly string[];
@@ -57,23 +57,54 @@ export function gridNudgeOfThread(store: Pick<GridNudgeStore, "threadMessageIds"
 /** Movement this close after a stretch's start is that start (the window's clock arithmetic, a ms rounding). */
 const MOVED_SLACK_MS = 5_000;
 
+type StretchRow = Pick<InboxListRow, "thread_id" | "created_at" | "last_agent_at" | "sent">;
+
 /**
- * Refuse a nudge (409 `thread_moved_on`, nothing written) whose work moved after its quiet stretch began: a step, a PR
- * put on the thread, or a check run this Inbox saw start or end (`checks_at`), by Grid's rule (only a PR the thread is
- * the work of; a check run only on one still open, a draft or not read yet). A nudge held while this computer was
- * away is delivered hours after its press, and its words ("quiet for 3 h 48 min") would then be wrong. An agent's
- * message since is refused by `seen_through_seq` already. A replay of the same key answers what it wrote.
+ * Where each thread's quiet stretch began on this computer (shared `gridStretch`, Grid's own rule), from what this
+ * Inbox holds now: the PRs each thread is the work of (`gridPullOwners`) with the check runs it saw on them, and its
+ * checklist's last step (only while the Checklist switch is on, as Grid's `steps_progress`). Read once per list read,
+ * and once per nudge.
+ */
+export function gridStretchReader(
+  pulls: readonly { thread_id: string; pull: string; added_at: string; state: GridPullIn["state"] }[],
+  live: (key: string) => { checks_at?: string | null } | undefined,
+  steps: readonly { thread_id: string; updated_at: string; steps: readonly { at: string }[] }[] | null,
+): (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number {
+  const owners = gridPullOwners(pulls.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })));
+  const byThread = new Map<string, { added_at: string; state: GridPullIn["state"]; checks_at: string | null }[]>();
+  for (const pull of pulls) {
+    if ((owners.get(pull.pull) ?? pull.thread_id) !== pull.thread_id) continue;
+    const list = byThread.get(pull.thread_id) ?? [];
+    list.push({ added_at: pull.added_at, state: pull.state, checks_at: gridPullInPlay(pull.state) ? (live(pull.pull)?.checks_at ?? null) : null });
+    byThread.set(pull.thread_id, list);
+  }
+  // The thread's newest checklist, its last step's time (inbox-grid-row.ts `steps_progress.at`).
+  const latest = new Map<string, { updated_at: string; at: string }>();
+  for (const list of steps ?? []) {
+    if (list.steps.length === 0) continue;
+    const was = latest.get(list.thread_id);
+    if (!was || list.updated_at > was.updated_at) latest.set(list.thread_id, { updated_at: list.updated_at, at: list.steps.reduce((last, step) => (step.at > last ? step.at : last), list.steps[0]!.at) });
+  }
+  return (row, last, now) => {
+    const { moved, plan } = gridStretch({ created_at: row.created_at, last_agent_at: row.last_agent_at ?? null, sent: row.sent ?? null, pulls: byThread.get(row.thread_id) ?? [], steps_at: latest.get(row.thread_id)?.at ?? null, nudge: last }, now);
+    return plan ?? moved;
+  };
+}
+
+/**
+ * Refuse a nudge (409, nothing written), whatever the window sent: on a thread that is archived (`thread_resolved`),
+ * that waits on the person (`question_open`), that has no agent to wake (`ask_no_owner`), whose work moved after the
+ * stretch the nudge was pressed in began (`thread_moved_on`: a step, a PR put on, a check run seen, by Grid's own
+ * rule, this computer's `stretch`), or that had a nudge in this stretch within three hours (`nudge_sent`, whatever key
+ * the caller sent). A nudge held while this computer was away is delivered hours after its press, and its words
+ * ("quiet for 3 h 48 min") would then be wrong. An agent's message since is refused by `seen_through_seq` already. A
+ * replay of the same key answers what it wrote.
  */
 export function gridNudgeRefusal(
-  store: {
-    message(id: string): InboxMessage | null;
-    replyByKey(messageId: string, key: string): InboxMessage | null;
-    allThreadPulls(): readonly { thread_id: string; pull: string; added_at: string; state: GridPullIn["state"] }[];
-    allSteps(): readonly { thread_id: string; steps: readonly { at: string }[] }[];
-  },
-  pulls: { live(key: string): { checks_at?: string | null } | undefined },
+  store: { message(id: string): InboxMessage | null; replyByKey(messageId: string, key: string): InboxMessage | null },
   messageId: string,
   body: { idempotency_key?: unknown; nudge?: unknown },
+  facts: { row(threadId: string): InboxListRow | null; nudge(threadId: string): InboxGridNudgeRow | undefined; stretch: (row: StretchRow, last: InboxGridNudgeRow["last"], now: number) => number; now: number },
 ): void {
   const quiet = (body.nudge as { quiet_from?: unknown } | null)?.quiet_from;
   const from = typeof quiet === "string" ? Date.parse(quiet) : Number.NaN;
@@ -81,23 +112,16 @@ export function gridNudgeRefusal(
   if (!Number.isFinite(from) || !target) return;
   const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
   if (key && store.replyByKey(messageId, key)) return;
-  const thread = target.thread_id;
-  const marks: string[] = [];
-  // Grid's own rule for what moves a line: only the PRs this thread is the work of (`gridPullOwners`), and a check
-  // run only on one still in play (`gridPullInPlay`), so a press Grid offered is not refused for a PR it does not count.
-  const all = store.allThreadPulls();
-  const owners = gridPullOwners(all.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })));
-  for (const pull of all) {
-    if (pull.thread_id !== thread || (owners.get(pull.pull) ?? thread) !== thread) continue;
-    marks.push(pull.added_at);
-    if (!gridPullInPlay(pull.state)) continue;
-    const checks = pulls.live(pull.pull)?.checks_at;
-    if (checks) marks.push(checks);
-  }
-  for (const list of store.allSteps()) if (list.thread_id === thread) for (const step of list.steps) marks.push(step.at);
-  if (marks.some((mark) => Date.parse(mark) > from + MOVED_SLACK_MS)) {
-    throw new InboxError("thread_moved_on", "The work moved on after this nudge was pressed, so it was not sent.");
-  }
+  const row = facts.row(target.thread_id);
+  if (!row) return;
+  if (inboxRowArchived(row)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
+  if (gridNudgeNeverStale(row)) throw new InboxError("question_open", "A question here waits on you: answer it, or Mark read.");
+  const nudge = facts.nudge(row.thread_id);
+  if (!nudge?.agent) throw new InboxError("ask_no_owner", "No agent owns this thread: nothing was saved.");
+  const stretch = facts.stretch(row, nudge.last, facts.now);
+  if (stretch > from + MOVED_SLACK_MS) throw new InboxError("thread_moved_on", "The work moved on after this nudge was pressed, so it was not sent.");
+  const lastAt = nudge.last ? Date.parse(nudge.last.at) : Number.NaN;
+  if (lastAt >= stretch - MOVED_SLACK_MS && facts.now - lastAt < GRID_STALE_MS) throw new InboxError("nudge_sent", "That session already took this.");
 }
 
 /**

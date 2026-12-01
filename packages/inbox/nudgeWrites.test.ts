@@ -29,15 +29,17 @@ const groups: InboxAgentsGroup[] = [
   { machine: STUDIO, total: 3, ended_today: 0, agents: [agent('ses_harbor', 'idle'), agent('ses_fern', 'working'), agent('ses_quill', 'idle')] },
   { machine: LAPTOP, total: 1, ended_today: 0, agents: [agent('ses_ledger', 'idle')] },
 ];
-const nudgeOf = (to: string, session: string) => ({ to, seq: 12, agent: { host: 'claude-code', session }, taken: 0, last: null });
+const nudgeOf = (to: string, session: string, quietFrom = ago(120)) => ({ to, seq: 12, agent: { host: 'claude-code', session }, taken: 0, last: null, quiet_from: quietFrom });
 const row = (id: string, name: string, over: Partial<InboxListRow>) =>
-  ({ thread_id: id, thread_name: name, subject: null, created_at: ago(500), last_agent_at: ago(120), section: 'sent', waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null }, machine: STUDIO, ...over }) as InboxListRow;
+  ({ thread_id: id, thread_name: name, subject: null, created_at: ago(500), last_agent_at: ago(120), resolved_at: null, section: 'sent', waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null }, machine: STUDIO, ...over }) as InboxListRow;
 const rows = [
   row('msg_retry', 'Retry queue', { grid_nudge: nudgeOf('msg_retry_9', 'ses_harbor') }),
   row('msg_auth', 'Auth tokens', { grid_nudge: nudgeOf('msg_auth_4', 'ses_fern') }),
   row('msg_docs', 'Docs search', { grid_nudge: nudgeOf('msg_docs_2', 'ses_quill'), waiting_since: ago(5) }),
-  row('msg_ledger', 'Ledger export', { machine: LAPTOP, last_agent_at: ago(200), grid_nudge: nudgeOf('msg_ledger_7', 'ses_ledger') }),
+  row('msg_ledger', 'Ledger export', { machine: LAPTOP, last_agent_at: ago(200), grid_nudge: nudgeOf('msg_ledger_7', 'ses_ledger', ago(200)) }),
   row('msg_plain', 'Plain thread', {}),
+  row('msg_done', 'Receipts', { resolved_at: ago(30), grid_nudge: nudgeOf('msg_done_3', 'ses_quill') }),
+  row('msg_just', 'Search index', { grid_nudge: nudgeOf('msg_just_1', 'ses_quill', new Date(NOW - 20_000).toISOString()) }),
 ];
 
 const realFetch = globalThis.fetch;
@@ -46,18 +48,24 @@ afterEach(() => {
   setInboxAgents([]);
 });
 
-/** Every POST the window makes; a reply to the Laptop's thread is held in the outbox (the Laptop is away). */
-function serve() {
+/**
+ * Every request the window makes; a reply to the Laptop's thread is held in the outbox (the Laptop is away). `replayed`:
+ * this Inbox's reply route answers a press already written (another window, Grid). `delivered`: the held one went to
+ * the Laptop before Undo (its cancel refused; the outbox entry answers the reply it wrote there).
+ */
+function serve(how: { replayed?: boolean; noReply?: boolean; delivered?: boolean } = {}) {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
     posts.push({ url, body });
+    const outbox = (key: unknown, state: string, answer: unknown) => ({ key, machine: LAPTOP, route: 'messages/msg_ledger_7/reply', state, queued_at: new Date(NOW).toISOString(), settled_at: null, status: null, answer, notice: null, dismissed: false });
     if (url.startsWith(`/api/inbox/m/${LAPTOP}/`) && url.endsWith('/reply')) {
-      const outbox = { key: body.idempotency_key, machine: LAPTOP, route: 'messages/msg_ledger_7/reply', state: 'queued', queued_at: new Date(NOW).toISOString(), settled_at: null, status: null, answer: null, notice: null, dismissed: false };
-      return Response.json({ outbox, machine: { id: LAPTOP, name: 'Laptop', self: false, state: 'offline' } }, { status: 202 });
+      return Response.json({ outbox: outbox(body.idempotency_key, 'queued', null), machine: { id: LAPTOP, name: 'Laptop', self: false, state: 'offline' } }, { status: 202 });
     }
-    if (url.endsWith('/reply')) return Response.json({ message_id: 'msg_retry_9', questions: [], reply: { id: 'msg_nudge_1' }, replayed: false });
+    if (url.endsWith('/reply')) return Response.json({ message_id: 'msg_retry_9', questions: [], reply: how.noReply ? null : { id: how.replayed ? 'msg_nudge_old' : 'msg_nudge_1' }, replayed: !!how.replayed });
+    if (how.delivered && url.endsWith('/cancel')) return Response.json({ error: 'It already went to Laptop, so it can’t be cancelled here.', code: 'outbox_already_sent' }, { status: 409 });
+    if (how.delivered && url.startsWith('/api/inbox/outbox/')) return Response.json({ entry: outbox(decodeURIComponent(url.split('/').at(-1)!), 'delivered', { reply: { id: 'msg_far_5' }, replayed: false }) });
     return Response.json({ ok: true });
   }) as typeof fetch;
   return posts;
@@ -83,7 +91,7 @@ const rules = (): PickRules => {
 const flush = () => new Promise((done) => setTimeout(done, 10));
 
 describe('Nudge on the list’s picks', () => {
-  test('takes only threads with an agent to wake, a message to reply to and nothing waiting on the person', () => {
+  test('takes only threads with an agent to wake, a message to reply to and nothing waiting on the person, not archived, quiet a minute', () => {
     setInboxAgents(groups);
     expect(bulkTargets(rows, 'nudge', rules()).map((r) => r.thread_id)).toEqual(['msg_retry', 'msg_ledger']);
     // No agents known (an Inbox whose agents were not read): nothing to wake, nothing offered.
@@ -126,6 +134,41 @@ describe('Nudge on the list’s picks', () => {
     await flush();
     const key = gridNudgeKey({ thread: 'msg_ledger', quietFrom: NOW - 200 * MIN, turn: 1, taken: 0 });
     expect(posts.slice(before).map((p) => p.url).sort()).toEqual(['/api/inbox/messages/msg_nudge_1/take-back', `/api/inbox/outbox/${encodeURIComponent(key)}/cancel`].sort());
+    expect(undone).toEqual([['msg_retry', 'msg_ledger']]);
+    expect(said).toEqual(['Moved back.']);
+  });
+
+  const undoWith = async (how: Parameters<typeof serve>[0]) => {
+    setInboxAgents(groups);
+    const posts = serve(how);
+    const { bulk, toasts, said } = host();
+    const rule = rules().nudge!;
+    const undone: string[][] = [];
+    await bulk.nudge(rows.flatMap((r) => rule(r) ?? []), (threads) => undone.push(threads));
+    const before = posts.length;
+    toasts[0]!.onUndo!();
+    await flush();
+    return { urls: posts.slice(before).map((p) => p.url), undone, said, toasts };
+  };
+
+  test('Undo of a replay (another window or Grid sent that press) takes back the one nudge the route answers', async () => {
+    const { urls, undone, said } = await undoWith({ replayed: true });
+    expect(urls).toContain('/api/inbox/messages/msg_nudge_old/take-back');
+    expect(undone[0]).toContain('msg_retry');
+    expect(said).toEqual(['Moved back.']);
+  });
+
+  test('Undo with nothing known to take back does not say "Moved back.", and the thread keeps its "Nudged"', async () => {
+    const { urls, undone, said, toasts } = await undoWith({ noReply: true });
+    expect(urls.some((u) => u.includes('/take-back'))).toBe(false);
+    expect(undone[0]).not.toContain('msg_retry');
+    expect(said).toEqual([]);
+    expect(toasts.at(-1)!.lead).toBe('Some threads did not move back.');
+  });
+
+  test('Undo of a held nudge delivered meanwhile takes back the reply it wrote on that computer', async () => {
+    const { urls, undone, said } = await undoWith({ delivered: true });
+    expect(urls).toContain(`/api/inbox/m/${LAPTOP}/messages/msg_far_5/take-back`);
     expect(undone).toEqual([['msg_retry', 'msg_ledger']]);
     expect(said).toEqual(['Moved back.']);
   });

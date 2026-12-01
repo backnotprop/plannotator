@@ -40,7 +40,8 @@ function rowPulls(row: InboxListRow): GridPullIn[] {
   const summary = row.pulls;
   if (!summary) return [];
   const items = summary.items ?? [{ key: summary.headline.key, state: summary.headline.state, added_at: null, read_at: null, checks: null, review: null }];
-  return items.map((item) => ({ key: item.key, label: labelOfKey(item.key), state: item.state, added_at: item.added_at, read_at: item.read_at, checks: item.checks, review: item.review }));
+  // `checks_at` too: a check run seen is movement, by the rule the thread's computer reads a nudge's stretch by.
+  return items.map((item) => ({ key: item.key, label: labelOfKey(item.key), state: item.state, added_at: item.added_at, read_at: item.read_at, checks: item.checks, ...('checks_at' in item && item.checks_at ? { checks_at: item.checks_at } : {}), review: item.review }));
 }
 
 /** The thread each PR is the work of: the one it was put on first (`gridPullOwners`, the refusal's rule too). */

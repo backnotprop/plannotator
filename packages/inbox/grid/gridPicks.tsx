@@ -101,6 +101,10 @@ export function useGridHold(onHold: () => void) {
     },
     onPointerUp: stop,
     onPointerCancel: stop,
+    // The platform's own long-press menu (copy, share) does not open over a hold, as on the list's rows.
+    onContextMenu: (event: React.MouseEvent) => {
+      if (from.current || held.current) event.preventDefault();
+    },
     swallow: () => {
       const was = held.current;
       held.current = false;
@@ -156,7 +160,7 @@ export function GridPickSheet({ picks, nudges, onNudge, onHide }: Omit<GridPickB
   if (picks.picked.size === 0) return null;
   return (
     <div ref={sheet} className="ib-picksheet" role="toolbar" aria-label="Selected threads" data-pick-sheet="">
-      <button type="button" className="ib-pick-tool" disabled={nudges === 0} aria-label={`Nudge ${plural(nudges, 'thread')}`} onClick={onNudge} data-bulk-action="nudge">
+      <button type="button" className="ib-pick-tool" disabled={nudges === 0} aria-label={nudges > 0 ? `Nudge ${plural(nudges, 'thread')}` : 'Nudge'} onClick={onNudge} data-bulk-action="nudge">
         <Icon name="bell" size={20} />
         {nudges > 0 ? `Nudge ${formatCount(nudges)}` : 'Nudge'}
       </button>

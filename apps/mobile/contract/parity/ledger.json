@@ -24973,6 +24973,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxgridnudgerow-quiet-from",
+      "title": "field:InboxGridNudgeRow.quiet_from",
+      "surface": [
+        "field:InboxGridNudgeRow.quiet_from"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
