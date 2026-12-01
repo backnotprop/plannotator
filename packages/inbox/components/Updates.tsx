@@ -682,8 +682,9 @@ export function WhatsNewPage({
   const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error;
   const missing = !model && err && (err.code === 'notes_unreachable' || err.code === 'notes_not_found');
   const loading = !model && !err && !!version;
-  // Shown: this release's notes are looked at, so its dots and its "What's new in X" notice go (whatsNewSeen.ts).
-  useMarkWhatsNewSeen(version);
+  // Shown: this release's notes are looked at, so the Help menu's dots go (whatsNewSeen.ts). Not while they load, and
+  // not for a release with no notes anywhere (a mistyped `#whats-new=` link): that would clear every release before it.
+  useMarkWhatsNewSeen(model?.version ?? (err && err.code !== 'notes_not_found' ? version : null));
 
   const [sheet, setSheet] = useState<{ focus: string | null } | null>(null);
   const page = useRef<HTMLDivElement>(null);

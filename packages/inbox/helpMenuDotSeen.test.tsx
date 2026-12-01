@@ -207,3 +207,17 @@ test.skipIf(!hasDom)('an older Inbox (no whats_new_seen, no route): opening What
     window.removeEventListener('unhandledrejection', onUnhandled);
   }
 });
+
+test.skipIf(!hasDom)('a mistyped What\'s new link (no such release) marks nothing, here or on the Inbox', async () => {
+  draw('0.29.8');
+  act(() =>
+    createRoot(document.body.appendChild(document.createElement('div'))).render(
+      <SidebarProvider>
+        <WhatsNewPage version="9.9.9" model={null} error={{ message: 'No notes.', code: 'notes_not_found' }} update={null} onBack={() => {}} onUpdate={() => {}} />
+      </SidebarProvider>,
+    ),
+  );
+  await settle();
+  expect(posted).toEqual([]);
+  expect(await dots()).toEqual(lit);
+});
