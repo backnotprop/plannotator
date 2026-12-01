@@ -285,7 +285,7 @@ import { reactionSpeech } from './components/ReactionTray';
 import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
-import { backFocusTargets, focusKept, focusLost } from './backFocus';
+import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listOrder as drawnOrder, threadStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
@@ -783,38 +783,11 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): once the page they landed on has drawn, focus goes where its key would put
-    // it, if the traversal took focus away. Not after a pointer (a mouse's Back button, a swipe): a row given
-    // focus the person never chose is a row `E` would mark read.
+    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      if (lastInput() === 'pointer') return;
-      // A traversal that lands on the screen already shown (the same address) replaced nothing, so it took no focus
-      // away: focus that is on the page stays there, as the person left it (opening a thread puts none in it). Moving
-      // it here put keyboard focus on the thread's row, whose card then opened over a list the thread was covering.
-      if (hashOf(from) === hashOf(readRoute())) return;
-      const mark = inputMark();
-      // Focus left in what the traversal replaced moves too (focusKept says what stays). Checked again a beat later: a thread drawn again may drop it then.
-      // On a slow machine the page may not have drawn its targets by the first check: until one has taken focus,
-      // each later check places it as the first would have.
-      let placed = false;
-      const place = (always: boolean) => {
-        // A click or a key since this traversal (a timer left from an earlier Back can fire after one): focus stays
-        // where that put it (a key's own move, an Escape's close, may not have landed yet).
-        if (lastInput() === 'pointer' || actedSince(mark)) return;
-        const active = document.activeElement;
-        const to = readRoute();
-        if (modalOpen()) return;
-        if (!focusLost(active) && (!(always || !placed) || focusKept(active, to, from))) {
-          placed = true;
-          return;
-        }
-        if (focusFirst(backFocusTargets(to, from))) placed = true;
-      };
-      requestAnimationFrame(() => requestAnimationFrame(() => place(true)));
-      setTimeout(() => place(false), 300);
-      setTimeout(() => place(false), 1000);
+      placeFocusAfterTraverse(from);
     };
     stripClickSignal();
     settleReviewsAlias();

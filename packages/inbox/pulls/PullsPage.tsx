@@ -885,8 +885,9 @@ function StackReply({ link, agent, onOpenThread }: { link: InboxPullLink; agent:
   useEffect(() => {
     if (open) box.current?.focus();
   }, [open]);
-  // Escape never closes the pane over these words (paneWords.ts).
-  useUnsentPaneWords(words.trim() !== '');
+  // Escape never closes the pane over words in the open box (paneWords.ts). Cancelled, the box is shut and holds nothing
+  // back: Escape closes the pane and the words go with it, as they do by its ×.
+  useUnsentPaneWords(open && words.trim() !== '');
   const send = async () => {
     const text = words.trim();
     if (!text || sending || !link.last) return;

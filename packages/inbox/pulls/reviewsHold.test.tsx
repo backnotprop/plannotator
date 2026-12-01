@@ -31,7 +31,8 @@ const { settleLanding } = (hasDom ? await import('../history') : {}) as typeof i
 const { useUnsentPaneWords } = (hasDom ? await import('./paneWords') : {}) as typeof import('./paneWords');
 const { closeReviewsOnEscape } = (hasDom ? await import('../app/reviewsEscape') : {}) as typeof import('../app/reviewsEscape');
 const { readRoute } = (hasDom ? await import('../app/route') : {}) as typeof import('../app/route');
-const { useClearUnfoundStack, useFocusBackToRow } = (hasDom ? await import('./paneClose') : {}) as typeof import('./paneClose');
+const { UNFOUND_WAIT, useClearUnfoundStack, useFocusBackToRow } = (hasDom ? await import('./paneClose') : {}) as typeof import('./paneClose');
+const { placeFocusAfterTraverse } = (hasDom ? await import('../app/traverseFocus') : {}) as typeof import('../app/traverseFocus');
 
 const REPO = 'northwind/ledger';
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -377,4 +378,98 @@ test.skipIf(!hasDom)('the pane closed with focus in it: focus goes back to the r
   await wait(30);
   expectFocusOn(col.querySelector('[data-pulls-heading]'), 'the list heading');
   col.remove();
+});
+
+test.skipIf(!hasDom)('a pane address whose read time never moves (a host pinning it, or no host answering) is cleared after a bounded wait', async () => {
+  const saved = UNFOUND_WAIT.ms;
+  UNFOUND_WAIT.ms = 20;
+  try {
+    for (const read of [READ[0], null]) {
+      remount();
+      window.history.replaceState(null, '', '#reviews&stack=github.com%2Fn%2Fl%234');
+      const m = { ...model([], {}, READ[0]), fetched_at: read } as InboxPullsAnswer;
+      mountNode(<Pane stackId="github.com/n/l#4" drawn={null} m={m} open={null} />);
+      mountNode(<Pane stackId="github.com/n/l#4" drawn={null} m={{ ...m }} open={null} />);
+      await wait(5);
+      expect(readRoute().stack).toBe('github.com/n/l#4');
+      await wait(40);
+      expect(readRoute().stack ?? null).toBeNull();
+    }
+    // No answer yet (a first read still on its way): the address waits for it.
+    remount();
+    window.history.replaceState(null, '', '#reviews&stack=github.com%2Fn%2Fl%234');
+    mountNode(<Pane stackId="github.com/n/l#4" drawn={null} m={null} open={null} />);
+    await wait(40);
+    expect(readRoute().stack).toBe('github.com/n/l#4');
+  } finally {
+    UNFOUND_WAIT.ms = saved;
+  }
+});
+
+/** The window's own Back handler (App's popstate) over the PR pane's own close, both as the window runs them. */
+function Window({ open }: { open: string | null }) {
+  const head = { current: document.querySelector<HTMLElement>('[data-head]') };
+  const opener = useFocusBackToRow(open, head);
+  if (open) opener.current = 'row-7';
+  return null;
+}
+
+test.skipIf(!hasDom)('Escape or Back from an open PR pane: the window’s Back handler leaves focus on the row that opened it, never the heading', async () => {
+  const rects = HTMLElement.prototype.getClientRects;
+  HTMLElement.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
+  const main = document.body.appendChild(document.createElement('main'));
+  main.className = 'ib-main';
+  main.innerHTML =
+    '<section class="ib-listcol"><div data-head=""><h1 tabindex="-1" data-pulls-heading="">Reviews</h1></div><div class="ib-lbody"><button data-reviews-row="row-1" data-pulls-row="s1">One</button><button data-reviews-row="row-7" data-pulls-row="s7">Seven</button></div></section><section class="ib-pane"><button data-pane-button="">In the pane</button></section>';
+  let shown = readRoute();
+  let paneMounted = true;
+  // App.tsx's onTraverse: take the address, draw, then place focus.
+  const onTraverse = () => {
+    const from = shown;
+    settleLanding();
+    shown = readRoute();
+    if (paneMounted) mountNode(<Window open={shown.stack ?? null} />);
+    placeFocusAfterTraverse(from);
+  };
+  window.addEventListener('popstate', onTraverse);
+  const back = { state: { ibFrom: '#reviews' }, pushState: () => {}, back: () => {
+    window.history.replaceState(null, '', '#reviews');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  } };
+  try {
+    // Escape (a key) with focus in the pane: the close is the browser's Back to the list.
+    window.history.replaceState(null, '', '#reviews&stack=s7');
+    shown = readRoute();
+    mountNode(<Window open="s7" />);
+    main.querySelector<HTMLElement>('[data-pane-button]')!.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    main.querySelector<HTMLElement>('[data-pane-button]')!.blur();
+    closeInPlace({ page: 'reviews', project: null, thread: null, stack: null, layer: null }, back as unknown as History);
+    await wait(60);
+    expectFocusOn(main.querySelector('[data-reviews-row="row-7"]'), 'the row that opened the pane');
+    await wait(1100);
+    expectFocusOn(main.querySelector('[data-reviews-row="row-7"]'), 'the row that opened the pane, a second later');
+    // The browser's Back before the pane's own close has put focus anywhere: the window puts it on that PR's row.
+    paneMounted = false;
+    remount();
+    window.history.replaceState(null, '', '#reviews&stack=s7');
+    shown = readRoute();
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    back.back();
+    await wait(60);
+    expectFocusOn(main.querySelector('[data-reviews-row="row-7"]'), 'the closed PR’s row');
+    // Another page under Back still gets its heading.
+    window.history.replaceState(null, '', '#board');
+    shown = readRoute();
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    back.back();
+    await wait(60);
+    expectFocusOn(main.querySelector('[data-pulls-heading]'), 'the Reviews heading, reached from another page');
+  } finally {
+    window.removeEventListener('popstate', onTraverse);
+    HTMLElement.prototype.getClientRects = rects;
+    main.remove();
+  }
 });
