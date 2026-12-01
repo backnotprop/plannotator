@@ -418,6 +418,36 @@ test.skipIf(!hasDom)('a phone, New message\'s row: what gives way when the row r
   }
 });
 
+test.skipIf(!hasDom)('a phone, New message\'s row: an ended session\'s pill never wraps its "ended" out of sight; a live one\'s chevron still wraps away before the name is cut', async () => {
+  const { AgentPill } = await import('./components/AgentPill');
+  mount(
+    <div className="pn-inbox">
+      <dialog className="ib-cp" data-phone="">
+        <div className="ib-cp-foot">
+          <AgentPill host="claude-code" agent="ses_live" label="Claude Code" open={false} onClick={() => {}} ariaLabel="To: Claude Code" attrs={{ 'data-pill': 'live' }} />
+          <AgentPill host="claude-code" agent="ses_gone" label="Claude Code" detail="ended" struck open={false} onClick={() => {}} ariaLabel="To: Claude Code, ended" attrs={{ 'data-pill': 'ended' }} />
+        </div>
+      </dialog>
+    </div>,
+  );
+  const live = q('[data-pill="live"]')!;
+  const ended = q('[data-pill="ended"]')!;
+  expect(ended.querySelector('.ib-apill-d')!.textContent).toBe('ended');
+  // Every phone rule that lets the pill's parts wrap onto a clipped line, and its parts' rules that go with it.
+  const phone = CSS.slice(CSS.indexOf(`@media ${PHONE_QUERY}`));
+  const wrapping = [...phone.matchAll(/^\s*([^{}\n]*\.ib-apill[^{}\n]*) \{[^}]*flex-wrap: wrap-reverse/gm)].map((m) => m[1]!.trim());
+  expect(wrapping.length).toBeGreaterThan(0);
+  for (const selector of wrapping) {
+    expect(live.matches(selector)).toBe(true);
+    expect(ended.matches(selector)).toBe(false);
+    for (const part of [...phone.matchAll(/^\s*([^{}\n]+) \{/gm)].map((m) => m[1]!.trim()).filter((s) => s.startsWith(`${selector} > `))) {
+      const child = part.slice(selector.length + 3);
+      expect(live.querySelector(`:scope > ${child}`)!.matches(part)).toBe(true);
+      expect(ended.querySelector(`:scope > ${child}`)!.matches(part)).toBe(false);
+    }
+  }
+});
+
 test.skipIf(!hasDom)('a computer\'s New message keeps the To line at the top, its list the who panel in the dialog: no pill, no card, no sheet', async () => {
   await openCompose(false);
   expect(to().className).toBe('ib-cp-tobtn');
@@ -561,7 +591,7 @@ test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claud
   const [pillGap] = px(pill, 'gap');
   const [mark] = px(ruleIn(CSS, '.ib-apill-m .ib-mk, .ib-apill-m .ib-mk > :is(svg, img)'), 'width');
   // The row's pill: the mark out of the flow in the left padding, the name, the chevron (its margin taken back by the padding).
-  const rowPill = `${P} .ib-apill:has(> .ib-apill-m)`;
+  const rowPill = `${P} .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d))`;
   const [, pillRight, , pillLeft] = px(ruleIn(phone, rowPill), 'padding');
   const [markLeft] = px(ruleIn(phone, `${rowPill} > .ib-apill-m`), 'left');
   expect(markLeft! + mark! + pillGap!).toBeLessThanOrEqual(pillLeft!);

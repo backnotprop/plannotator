@@ -268,11 +268,12 @@
   /* 3. To's chevron (the pill stays a button with the same name): the name and the chevron wrap, the chevron first, onto
         a line above the pill that is clipped away (the touch area, 4 px around, stays). The mark sits out of the flow, so
         it never wraps from its name; once the chevron is gone the name is cut last, with "…". The chevron's -2 px margin
-        (taken back by the padding) lets the pill lose a rounding's worth before the chevron goes. */
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) { flex-wrap: wrap-reverse; align-content: flex-start; row-gap: 12px; padding: 0 12px 0 33px; clip-path: inset(-4px); }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-m { position: absolute; inset-block: 0; left: 7px; align-items: center; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-n { line-height: 36px; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-c { margin-right: -2px; }
+        (taken back by the padding) lets the pill lose a rounding's worth before the chevron goes. An ended session's
+        pill is left out: its "ended" would wrap away before the name is cut, so it keeps one line, the name cut first. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) { flex-wrap: wrap-reverse; align-content: flex-start; row-gap: 12px; padding: 0 12px 0 33px; clip-path: inset(-4px); }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-m { position: absolute; inset-block: 0; left: 7px; align-items: center; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-n { line-height: 36px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-c { margin-right: -2px; }
   /* A Send that says more than "Send" keeps its words, so Skills gives its room to them. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-cp-send[data-send-words]) > [data-compose-skills] { display: none; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 14px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }
