@@ -85,7 +85,7 @@ import { agentSpec, createAgentEnvironment, formatConnectReport, inboxConnectDis
 import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
 import { applyLoginItemPathAtStart } from "@plannotator/server/inbox-login-item-path";
 import { INBOX_LOGIN_ITEM_ENV, loginCommandWithin } from "@plannotator/server/inbox-scheduled-login";
-import { handToLaunchd, INBOX_LAUNCHD_LOG, inboxLaunchdHere, shouldHandToLaunchd, startInboxProcess, takeLaunchdOffer } from "@plannotator/server/inbox-launchd";
+import { handToLaunchd, INBOX_LAUNCHD_LOG, INBOX_LAUNCHD_PLACED_ENV, inboxLaunchdHere, shouldHandToLaunchd, startInboxProcess, takeLaunchdOffer } from "@plannotator/server/inbox-launchd";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
@@ -146,7 +146,8 @@ function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undef
     cwd: dir,
     windowsHide: true,
     stdio: ["ignore", log, log],
-    env: detachedInboxEnv(process.env, dataDir),
+    // Placed: this starter decided where it runs (inbox-launchd.ts), so it never asks launchd again at its start.
+    env: { ...detachedInboxEnv(process.env, dataDir), [INBOX_LAUNCHD_PLACED_ENV]: "1" },
   });
   child.unref();
   closeSync(log);
@@ -261,16 +262,17 @@ async function outOfReach(status: InboxStatus): Promise<{ pid: number; error: In
 /**
  * The one detached start: with the start lock (`release`, which this
  * releases) start the Inbox and wait for it; without it (another starter
- * holds it) only wait for what that starter starts. On a Mac with the login
- * item it is launchd that starts it, in the person's login session
- * (inbox-launchd.ts), else a detached child of this process.
+ * holds it) only wait for what that starter starts. A detached child of this
+ * process, except from outside the person's login session on a Mac with the
+ * login item: then launchd starts it in the session (inbox-launchd.ts).
  */
 async function startDetachedInbox(dataDir: string, release: (() => void) | null, tailscale: boolean): Promise<InboxRegistryEntry> {
   const trace = inboxStartTrace(dataDir, "starter");
   trace.step(release ? "lock_taken" : "lock_wait");
   if (release) {
     try {
-      const started = await startInboxProcess({ dataDir, launchd: launchdFor(dataDir), tailscale, spawn: () => spawnDetachedInbox(dataDir, tailscale), log: inboxLogLine(dataDir) });
+      const env = detachedInboxEnv(process.env, dataDir);
+      const started = await startInboxProcess({ dataDir, launchd: launchdFor(dataDir), tailscale, env, spawn: () => spawnDetachedInbox(dataDir, tailscale), log: inboxLogLine(dataDir) });
       trace.step(started.via === "spawn" ? "spawned" : "launchd", started.via === "spawn" && started.pid !== undefined ? { child: started.pid } : {});
     } catch (error) {
       release();
@@ -431,20 +433,22 @@ async function reportDebugNeedsStart(dataDir: string): Promise<void> {
 
 /**
  * How this serve started: `fromLoginItem`, launchd started it from the login item (macOS); `lockJoined`, it took a
- * starter's offer (inbox-launchd.ts) and runs under that starter's start lock.
+ * starter's offer (inbox-launchd.ts) and runs under that starter's start lock; `placed`, a starter spawned it and
+ * decided where it runs.
  */
-type ServeStart = { fromLoginItem: boolean; lockJoined: boolean };
+type ServeStart = { fromLoginItem: boolean; lockJoined: boolean; placed: boolean };
 
 /**
- * An Inbox started outside the person's login session (from an SSH login, or a restart of one) on a Mac with the
- * login item: launchd starts it in the session instead, and this process ends once that one answers. Tried once per
- * start, before this one listens; when launchd takes nothing this one goes on as before, with one line in inbox.log.
+ * An Inbox started outside the person's login session (a person's `plannotator inbox` over SSH, an older Plannotator's
+ * restart of one) on a Mac with the login item: launchd starts it in the session instead, and this process ends once
+ * that one answers. Tried once per start, before this one listens; when launchd takes nothing this one goes on as
+ * before, with one line in inbox.log.
  */
 async function handOverAtStart(dataDir: string, start: ServeStart, run: { open: boolean; tailscale: boolean; connect: boolean; release: (() => void) | null }): Promise<void> {
   const launchd = launchdFor(dataDir);
-  if (!(await shouldHandToLaunchd({ launchd, fromLoginItem: start.fromLoginItem }))) return;
+  if (!(await shouldHandToLaunchd({ launchd, fromLoginItem: start.fromLoginItem, placed: start.placed }))) return;
   const log = inboxLogLine(dataDir);
-  const handed = await handToLaunchd({ dataDir, launchd, tailscale: run.tailscale });
+  const handed = await handToLaunchd({ dataDir, launchd, tailscale: run.tailscale, env: detachedInboxEnv(process.env, dataDir) });
   if (!handed.handed) return log(handed.why);
   log(INBOX_LAUNCHD_LOG.handed(handed.how));
   const running = await waitUntilRunning(dataDir);
@@ -865,8 +869,12 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   // detached start, under that starter's lock and with its --tailscale.
   const fromLoginItem = process.platform === "darwin" && process.env[INBOX_LOGIN_ITEM_ENV] === "1" && args.every((arg) => arg.startsWith("--"));
   const offer = fromLoginItem ? takeLaunchdOffer(dataDir) : null;
+  // The starter's settings the offer carried (each checked by its own rule), before anything reads them.
+  if (offer) Object.assign(process.env, offer.env);
   const detached = process.env[DETACHED_ENV] === "1" || process.env[LOCK_HELD_ENV] === "1" || offer !== null;
+  const placed = process.env[INBOX_LAUNCHD_PLACED_ENV] === "1";
   delete process.env[DETACHED_ENV];
+  delete process.env[INBOX_LAUNCHD_PLACED_ENV];
   // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started.
   const connect = !detached && !inboxConnectDisabled(process.env);
 
@@ -1083,7 +1091,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     if (connect && !fromLoginItem) await connectRunningInbox(entry);
     process.exit(0);
   }
-  return serveInbox(dataDir, !noOpen, assets.htmlContent?.(), tailscale, connect, { fromLoginItem, lockJoined: offer?.joinLock === true });
+  return serveInbox(dataDir, !noOpen, assets.htmlContent?.(), tailscale, connect, { fromLoginItem, lockJoined: offer?.joinLock === true, placed });
 }
 
 /**

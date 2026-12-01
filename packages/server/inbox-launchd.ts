@@ -7,16 +7,25 @@
  * restart the Inbox starts itself is its child, so one SSH start kept every later Inbox (the window's Restart, Update
  * from a linked computer) outside the session for good.
  *
- * The rule: where the login item is installed (`~/Library/LaunchAgents/ai.plannotator.inbox.plist` for this data
- * dir, inbox-scheduled-login.ts), every start Plannotator makes goes through launchd in `gui/<uid>`: `kickstart -k`
- * when the job is loaded, else `bootstrap` (the plist's `RunAtLoad` starts it). Where launchd refuses (nobody logged
- * in at the screen, or a context it does not take the call from) the start is what it was: a detached child.
+ * The rule: a start made OUTSIDE the session (`launchctl managername` is not `Aqua`), where the login item is installed
+ * for this data dir (`~/Library/LaunchAgents/ai.plannotator.inbox.plist`, inbox-scheduled-login.ts), goes through
+ * launchd in `gui/<uid>`. A start made inside the session (a GUI terminal, an agent's MCP shim, a hook, the login
+ * item's own Restart) is what it always was: a detached child, which is in the session because its starter is, with the
+ * starter's whole environment. Where launchd refuses (nobody logged in at the screen) the start is a detached child too.
+ *
+ * Asking launchd (`start`): a job that is not loaded is bootstrapped (its `RunAtLoad` starts it). A loaded job is
+ * touched only when it is this data dir's (`launchctl print` names this `PLANNOTATOR_DATA_DIR`): running, it is
+ * kickstarted (`-k`); loaded but not running (an instance that ended, or a spawn launchd holds back after an instance
+ * that ran under its throttle), it is booted out and bootstrapped again, which starts it at once and reads the plist on
+ * disk. A kickstart that launchctl did not finish in time is a start launchd holds back and runs later: asked, not
+ * refused.
  *
  * The hand-over keeps the start lock's one-writer rule. The starter, holding the lock, writes an offer
- * (`inbox/launchd-offer.json`) before it asks launchd; the Inbox launchd starts (marked by the plist's
- * `PLANNOTATOR_INBOX_LOGIN_ITEM=1`) takes it by renaming it, joins the starter's lock and starts as a detached start
- * does (no agents connected; `--tailscale` carried in the offer). An offer nobody takes within `LAUNCHD_TAKE_MS` is
- * withdrawn the same way, so exactly one of the two goes on: the starter falls back only when its rename wins.
+ * (`inbox/launchd-offer.json`) just before the call that makes launchd start the job; the Inbox launchd starts (marked
+ * by the plist's `PLANNOTATOR_INBOX_LOGIN_ITEM=1`) takes it by renaming it, joins the starter's lock and starts as a
+ * detached start does (no agents connected; `--tailscale` and the starter's carried settings from the offer). An offer
+ * nobody takes within `LAUNCHD_TAKE_MS` is withdrawn the same way, so exactly one of the two goes on: the starter falls
+ * back only when its rename wins, and an instance launchd starts later finds no offer and the start lock, and ends.
  *
  * Every `launchctl` call goes through one `LaunchctlRun`, so tests pass a recorder. Nothing here touches the Keychain.
  */
@@ -26,14 +35,18 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { INBOX_START_LOCK, inboxStartLockStale } from "@plannotator/shared/inbox/registry";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
+import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "./inbox-rex-where";
 import { INBOX_LOGIN_LABEL, inboxLoginItemEnv, type LoginRunner } from "./inbox-scheduled-login";
 
 /** One `launchctl` run: its exit code and what it printed (stdout, then stderr). */
 export type LaunchctlRun = (args: readonly string[]) => Promise<{ code: number; out: string }>;
 
+/** The code `execLaunchctl` answers when it ended a launchctl that did not finish in time. */
+export const LAUNCHCTL_TIMED_OUT = 124;
+
 /**
- * The real `launchctl`, bounded so a sandbox that hangs it never holds a start. Its own process group: a
- * `kickstart -k` that ends this process (the job's own Restart) never takes launchctl down with it.
+ * The real `launchctl`, bounded so a sandbox that hangs it never holds a start. Its own process group, so nothing
+ * that ends the starter takes launchctl down with it.
  */
 export const execLaunchctl: LaunchctlRun = (args) =>
   new Promise((done) => {
@@ -55,7 +68,7 @@ export const execLaunchctl: LaunchctlRun = (args) =>
     const timer = setTimeout(() => {
       out += "timed out";
       child.kill("SIGKILL");
-      finish(124);
+      finish(LAUNCHCTL_TIMED_OUT);
     }, LAUNCHCTL_TIMEOUT_MS);
     child.stdout?.on("data", (chunk) => (out += String(chunk)));
     child.stderr?.on("data", (chunk) => (out += String(chunk)));
@@ -67,35 +80,60 @@ export const execLaunchctl: LaunchctlRun = (args) =>
   });
 
 const LAUNCHCTL_TIMEOUT_MS = 5_000;
-/** How long a starter waits for the Inbox launchd started to take its offer before it starts one itself. */
-export const LAUNCHD_TAKE_MS = 5_000;
+/**
+ * How long a starter waits for the Inbox launchd started to take its offer before it starts one itself: more than
+ * launchd's default spawn throttle (10 s), which a plist written before `ThrottleInterval` still has until it is
+ * loaded again.
+ */
+export const LAUNCHD_TAKE_MS = 15_000;
 /** An offer older than this is a leftover (its starter and the Inbox it asked for both gone): never taken. */
 const OFFER_FRESH_MS = 30_000;
 const OFFER_FILE = "launchd-offer.json";
+/** `bootstrap` right after `bootout` can answer 5 while launchd is still removing the job: tried again this often. */
+const BOOTSTRAP_TRIES = 6;
+const BOOTSTRAP_RETRY_MS = 300;
+const BOOTSTRAP_BUSY = 5;
+
+/**
+ * Set on every detached child a starter spawns (inbox-command.ts `spawnDetachedInbox`): its starter already decided
+ * where it runs, so it does not hand itself to launchd at start. Scrubbed at start, so its own restarts decide again.
+ */
+export const INBOX_LAUNCHD_PLACED_ENV = "PLANNOTATOR_INBOX_LAUNCHD_TRIED";
 
 /** The lines this writes to `inbox/inbox.log`: one per start at most. Logs only, never shown in the window. */
 export const INBOX_LAUNCHD_LOG = {
   handed: (how: string) => `Inbox login session: started through launchd (${how}).`,
   refused: (detail: string) => `Inbox login session: launchd did not take the start (${detail}); starting it here.`,
   untaken: "Inbox login session: launchd started nothing that took the start; starting it here.",
-  loadRefused: (detail: string) => `Inbox login item: launchd did not load it (${detail}); it loads at the next login.`,
 } as const;
 
-export type LaunchdStart = { ok: true; how: "kickstart" | "bootstrap" } | { ok: false; detail: string };
+export type LaunchdStart = { ok: true; how: "kickstart" | "bootstrap" | "bootout and bootstrap" } | { ok: false; detail: string };
 
 export interface InboxLaunchd {
   /** The login item is installed on this Mac for this data dir. False everywhere else (and under a test). */
   applies(): Promise<boolean>;
   /** This process is in the person's login session ("Aqua"), as launchd says; null when launchd did not answer. */
   inLoginSession(): Promise<boolean | null>;
-  /** Start the job in `gui/<uid>`: `kickstart -k` (a running instance ends first), else `bootstrap`. */
-  start(): Promise<LaunchdStart>;
-  /** Load the job if it is not loaded (the plist was just written): `print`, else `bootstrap`. */
-  load(): Promise<"loaded" | "bootstrapped" | { refused: string }>;
+  /**
+   * Have launchd start this data dir's job in `gui/<uid>` (see the file comment). `offer` runs just before the call
+   * that starts it, and only then; a loaded job of another data dir, or one whose data dir cannot be read, is never
+   * touched.
+   */
+  start(offer: () => void): Promise<LaunchdStart>;
 }
 
 const short = (r: { code: number; out: string }) => `${r.code}${r.out.trim() ? ` ${r.out.trim().split(/\r?\n/).pop()!.slice(0, 160)}` : ""}`;
 const failed = (error: unknown) => ({ code: 127, out: error instanceof Error ? error.message : String(error) });
+
+/** Every `PLANNOTATOR_DATA_DIR => …` value `launchctl print` shows for the loaded job. */
+export function loadedJobDataDirs(printed: string): string[] {
+  return [...printed.matchAll(/^[ \t]*PLANNOTATOR_DATA_DIR => (.*?)[ \t]*$/gm)].map((m) => m[1]!).filter(Boolean);
+}
+
+/** The loaded job's own state (`running`, `not running`, `spawn scheduled`, …): the first `state = ` line. */
+export function loadedJobState(printed: string): string | null {
+  return /^[ \t]*state = (.*?)[ \t]*$/m.exec(printed)?.[1] ?? null;
+}
 
 export function inboxLaunchd(d: {
   platform: NodeJS.Platform;
@@ -106,11 +144,22 @@ export function inboxLaunchd(d: {
   launchctl: LaunchctlRun;
   /** Reads the plist's `EnvironmentVariables` (`plutil`). */
   plutil: LoginRunner;
+  sleep?: (ms: number) => Promise<void>;
 }): InboxLaunchd {
   const plist = join(d.home, "Library", "LaunchAgents", `${INBOX_LOGIN_LABEL}.plist`);
   const domain = `gui/${d.uid}`;
   const service = `${domain}/${INBOX_LOGIN_LABEL}`;
   const run = (args: string[]) => d.launchctl(args).catch(failed);
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const asked = (r: { code: number }) => r.code === 0 || r.code === LAUNCHCTL_TIMED_OUT;
+  const bootstrap = async (afterBootout: boolean) => {
+    let boot = await run(["bootstrap", domain, plist]);
+    for (let i = 1; afterBootout && boot.code === BOOTSTRAP_BUSY && i < BOOTSTRAP_TRIES; i++) {
+      await sleep(BOOTSTRAP_RETRY_MS);
+      boot = await run(["bootstrap", domain, plist]);
+    }
+    return boot;
+  };
   return {
     async applies() {
       if (d.platform !== "darwin" || d.uid === undefined) return false;
@@ -126,17 +175,26 @@ export function inboxLaunchd(d: {
       const name = r.code === 0 ? r.out.trim() : "";
       return name ? name === "Aqua" : null;
     },
-    async start() {
-      const kick = await run(["kickstart", "-k", service]);
-      if (kick.code === 0) return { ok: true, how: "kickstart" };
-      const boot = await run(["bootstrap", domain, plist]);
-      if (boot.code === 0) return { ok: true, how: "bootstrap" };
-      return { ok: false, detail: `kickstart ${short(kick)}; bootstrap ${short(boot)}` };
-    },
-    async load() {
-      if ((await run(["print", service])).code === 0) return "loaded";
-      const boot = await run(["bootstrap", domain, plist]);
-      return boot.code === 0 ? "bootstrapped" : { refused: `bootstrap ${short(boot)}` };
+    async start(offer) {
+      const printed = await run(["print", service]);
+      if (printed.code === 0) {
+        // The job loaded under the label may be another data dir's (a second setup that rewrote the plist): never touched.
+        const dirs = loadedJobDataDirs(printed.out);
+        if (dirs.length === 0) return { ok: false, detail: "the loaded job names no data dir" };
+        if (dirs.some((dir) => resolve(dir) !== resolve(d.dataDir))) return { ok: false, detail: "the loaded job is another data dir's" };
+        if (loadedJobState(printed.out) === "running") {
+          offer();
+          const kick = await run(["kickstart", "-k", service]);
+          return asked(kick) ? { ok: true, how: "kickstart" } : { ok: false, detail: `kickstart ${short(kick)}` };
+        }
+        await run(["bootout", service]);
+        offer();
+        const boot = await bootstrap(true);
+        return asked(boot) ? { ok: true, how: "bootout and bootstrap" } : { ok: false, detail: `bootout and bootstrap ${short(boot)}` };
+      }
+      offer();
+      const boot = await bootstrap(false);
+      return asked(boot) ? { ok: true, how: "bootstrap" } : { ok: false, detail: `print ${short(printed)}; bootstrap ${short(boot)}` };
     },
   };
 }
@@ -146,16 +204,47 @@ export function inboxLaunchdHere(dataDir: string, plutil: LoginRunner): InboxLau
   return inboxLaunchd({ platform: process.platform, home: homedir(), uid: process.getuid?.(), dataDir, env: process.env, launchctl: execLaunchctl, plutil });
 }
 
-/** The login item was just written: load it where launchd has not (one log line when launchd refuses). */
-export async function loadInboxLoginItem(launchd: InboxLaunchd, log: (line: string) => void): Promise<void> {
-  if (!(await launchd.applies().catch(() => false))) return;
-  const loaded = await launchd.load();
-  if (typeof loaded === "object") log(INBOX_LAUNCHD_LOG.loadRefused(loaded.refused));
+/** A Mac with the login item for this data dir, and this process outside the login session as launchd says. */
+async function outsideWithLoginItem(launchd: InboxLaunchd): Promise<boolean> {
+  if (!(await launchd.applies().catch(() => false))) return false;
+  // A launchd that does not answer is not asked to take it.
+  return (await launchd.inLoginSession().catch(() => null)) === false;
+}
+
+// ── The settings a start handed to launchd carries ──
+
+/**
+ * The Inbox launchd starts has launchd's environment (the plist's `EnvironmentVariables` and the login shell's PATH),
+ * not its starter's. These settings of the starter's go with the start in the offer, each checked by its own rule here
+ * and again when taken; nothing else does (no proxies, tokens or agent settings). A starter inside the session hands
+ * nothing to launchd: its detached child has its whole environment.
+ */
+const SWITCH = /^[A-Za-z0-9]{0,8}$/;
+const CARRIED: Readonly<Record<string, (value: string) => boolean>> = {
+  [INBOX_REX_SERVER_ENV]: (value) => inboxRexServerSocket(value) === value,
+  PLANNOTATOR_INBOX_CF_ACCESS: (value) => SWITCH.test(value),
+  PLANNOTATOR_INBOX_TAILSCALE: (value) => SWITCH.test(value),
+  PLANNOTATOR_INBOX_PHONES: (value) => SWITCH.test(value),
+  PLANNOTATOR_INBOX_DEBUG: (value) => SWITCH.test(value),
+  PLANNOTATOR_REMOTE: (value) => SWITCH.test(value),
+  PLANNOTATOR_PORT: (value) => /^\d{1,5}$/.test(value),
+};
+const SECRET_LOOKING = /TOKEN|KEY|SECRET|PASSWORD/i;
+
+/** The carried settings of `env`, each valid by its own rule; anything else, or anything not a string, is left out. */
+export function carriedLaunchdEnv(env: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!env || typeof env !== "object" || Array.isArray(env)) return out;
+  for (const [name, value] of Object.entries(env)) {
+    if (SECRET_LOOKING.test(name) || !Object.hasOwn(CARRIED, name) || typeof value !== "string") continue;
+    if (CARRIED[name]!(value)) out[name] = value;
+  }
+  return out;
 }
 
 // ── The offer: one start handed from a starter to the Inbox launchd starts ──
 
-export type LaunchdOffer = { at: number; tailscale: boolean };
+export type LaunchdOffer = { at: number; tailscale: boolean; env: Record<string, string> };
 
 const offerPath = (dataDir: string) => join(inboxDir(dataDir), OFFER_FILE);
 
@@ -169,20 +258,20 @@ function claim(dataDir: string, as: string): LaunchdOffer | null {
     return null;
   }
   try {
-    const parsed = JSON.parse(readFileSync(claimed, "utf8")) as Partial<LaunchdOffer>;
-    return { at: typeof parsed.at === "number" ? parsed.at : 0, tailscale: parsed.tailscale === true };
+    const parsed = JSON.parse(readFileSync(claimed, "utf8")) as Partial<Record<keyof LaunchdOffer, unknown>>;
+    return { at: typeof parsed.at === "number" ? parsed.at : 0, tailscale: parsed.tailscale === true, env: carriedLaunchdEnv(parsed.env) };
   } catch {
-    return { at: 0, tailscale: false };
+    return { at: 0, tailscale: false, env: {} };
   } finally {
     rmSync(claimed, { force: true });
   }
 }
 
-export function offerToLaunchd(dataDir: string, offer: { tailscale: boolean }, now = Date.now()): void {
+export function offerToLaunchd(dataDir: string, offer: { tailscale: boolean; env?: Readonly<Record<string, string | undefined>> }, now = Date.now()): void {
   const path = offerPath(dataDir);
   mkdirSync(inboxDir(dataDir), { recursive: true, mode: 0o700 });
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ at: now, tailscale: offer.tailscale })}\n`, { mode: 0o600 });
+  writeFileSync(temp, `${JSON.stringify({ at: now, tailscale: offer.tailscale, env: carriedLaunchdEnv(offer.env ?? {}) })}\n`, { mode: 0o600 });
   renameSync(temp, path);
 }
 
@@ -195,6 +284,7 @@ export const withdrawLaunchdOffer = (dataDir: string): boolean => claim(dataDir,
 /**
  * The Inbox launchd started takes the offer, if there is a fresh one. `joinLock`: the starter's start lock is
  * there and live, so this start runs under it (as a detached start under its starter's) instead of waiting on it.
+ * The caller puts `env` into its own environment before anything reads it.
  */
 export function takeLaunchdOffer(dataDir: string, now = Date.now()): (LaunchdOffer & { joinLock: boolean }) | null {
   const offer = claim(dataDir, "taken");
@@ -209,22 +299,32 @@ export function takeLaunchdOffer(dataDir: string, now = Date.now()): (LaunchdOff
 }
 
 /**
- * Hand one start to launchd: offer, ask, wait for the take. `handed: false` means nothing took it and the offer is
- * back with the caller, who starts the Inbox itself; never both.
+ * Hand one start to launchd: ask, offering just before launchd starts the job, then wait for the take. `handed:
+ * false` means nothing took it and the offer is back with the caller, who starts the Inbox itself; never both.
  */
 export async function handToLaunchd(o: {
   dataDir: string;
   launchd: Pick<InboxLaunchd, "start">;
   tailscale: boolean;
+  /** The starter's environment: only its carried settings go into the offer (`carriedLaunchdEnv`). */
+  env: Readonly<Record<string, string | undefined>>;
   takeWithinMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }): Promise<{ handed: true; how: string } | { handed: false; why: string }> {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  offerToLaunchd(o.dataDir, { tailscale: o.tailscale }, now());
-  const started = await o.launchd.start().catch((error): LaunchdStart => ({ ok: false, detail: failed(error).out }));
-  if (!started.ok) return withdrawLaunchdOffer(o.dataDir) ? { handed: false, why: INBOX_LAUNCHD_LOG.refused(started.detail) } : { handed: true, how: "login" };
+  let offered = false;
+  const offer = () => {
+    offerToLaunchd(o.dataDir, { tailscale: o.tailscale, env: o.env }, now());
+    offered = true;
+  };
+  const started = await o.launchd.start(offer).catch((error): LaunchdStart => ({ ok: false, detail: failed(error).out }));
+  if (!started.ok || !offered) {
+    const why = INBOX_LAUNCHD_LOG.refused(started.ok ? "nothing offered" : started.detail);
+    if (!offered || withdrawLaunchdOffer(o.dataDir)) return { handed: false, why };
+    return { handed: true, how: "login" };
+  }
   const deadline = now() + (o.takeWithinMs ?? LAUNCHD_TAKE_MS);
   while (!launchdOfferTaken(o.dataDir) && now() < deadline) await sleep(100);
   if (launchdOfferTaken(o.dataDir) || !withdrawLaunchdOffer(o.dataDir)) return { handed: true, how: started.how };
@@ -233,19 +333,22 @@ export async function handToLaunchd(o: {
 
 /**
  * A starter's start (`ensureInboxRunning`, `plannotator inbox restart`, the window's Restart, an Update): through
- * launchd where the login item applies, else (or when launchd takes nothing) `spawn`, today's detached child.
+ * launchd when the starter is outside the login session on a Mac with the login item for this data dir, else (or when
+ * launchd takes nothing) `spawn`, the detached child with the starter's whole environment.
  */
 export async function startInboxProcess(o: {
   dataDir: string;
   launchd: InboxLaunchd | null;
   tailscale: boolean;
+  env: Readonly<Record<string, string | undefined>>;
   spawn: () => number | undefined;
   log: (line: string) => void;
   takeWithinMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }): Promise<{ via: "launchd"; how: string } | { via: "spawn"; pid: number | undefined }> {
-  if (o.launchd && (await o.launchd.applies().catch(() => false))) {
-    const handed = await handToLaunchd({ dataDir: o.dataDir, launchd: o.launchd, tailscale: o.tailscale, takeWithinMs: o.takeWithinMs, sleep: o.sleep });
+  if (o.launchd && (await outsideWithLoginItem(o.launchd))) {
+    const handed = await handToLaunchd({ dataDir: o.dataDir, launchd: o.launchd, tailscale: o.tailscale, env: o.env, takeWithinMs: o.takeWithinMs, sleep: o.sleep, now: o.now });
     if (handed.handed) {
       o.log(INBOX_LAUNCHD_LOG.handed(handed.how));
       return { via: "launchd", how: handed.how };
@@ -257,11 +360,11 @@ export async function startInboxProcess(o: {
 
 /**
  * At an Inbox start: whether it should hand itself to launchd. Only an Inbox launchd did not start (`fromLoginItem`
- * false, so the one it starts never asks again: no loop), on a Mac with the login item for this data dir, that
- * launchd says is outside the login session. A launchd that does not answer is not asked to take it.
+ * false, so the one it starts never asks again: no loop) and no starter placed (`placed`: a detached child whose
+ * starter decided already), on a Mac with the login item for this data dir, that launchd says is outside the login
+ * session: a person's `plannotator inbox` over SSH, or an older Plannotator's restart started outside.
  */
-export async function shouldHandToLaunchd(o: { launchd: InboxLaunchd | null; fromLoginItem: boolean }): Promise<boolean> {
-  if (o.fromLoginItem || !o.launchd) return false;
-  if (!(await o.launchd.applies().catch(() => false))) return false;
-  return (await o.launchd.inLoginSession().catch(() => null)) === false;
+export async function shouldHandToLaunchd(o: { launchd: InboxLaunchd | null; fromLoginItem: boolean; placed: boolean }): Promise<boolean> {
+  if (o.fromLoginItem || o.placed || !o.launchd) return false;
+  return outsideWithLoginItem(o.launchd);
 }
