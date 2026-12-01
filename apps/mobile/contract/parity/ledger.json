@@ -24695,6 +24695,20 @@
       }
     },
     {
+      "id": "undecided-field-inboxlistrow-guide-unanswered",
+      "title": "field:InboxListRow.guide_unanswered",
+      "surface": [
+        "field:InboxListRow.guide_unanswered"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-frame-inboxes",
       "title": "frame:inboxes",
       "surface": [
@@ -24703,7 +24717,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-30",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }

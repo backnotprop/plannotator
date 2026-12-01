@@ -22,6 +22,7 @@ import { inboxBoardShortcuts } from '../shortcuts/grid.shortcuts';
 import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { OnceButton } from './OnceButton';
+import { runCardTry } from './cardTry';
 import { RefMark, markLabel } from './RefMark';
 import { useCardMarks } from './useCardMarks';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
@@ -391,8 +392,8 @@ export function BoardPage(props: BoardPageProps) {
         const { cards: all } = await inboxApi.cards();
         card = all.find((c) => c.idempotency_key === before.key) ?? null;
       } else {
-        // The last try's answer was lost: replay it as it was.
-        card = await before.run();
+        // The last try's answer was lost: replay it as it was (refused, it is forgotten: cardTry.ts).
+        card = await runCardTry(madeTry, before.run);
       }
       dialogCard.current = card;
       madeFrom.current = card ? { input: before.input, target: before.target } : null;
@@ -410,9 +411,8 @@ export function BoardPage(props: BoardPageProps) {
       madeFrom.current = null;
     }
     if (!card) {
-      const { key, run } = makeTry(input);
-      madeTry.current = { input, target, key, run };
-      card = await run();
+      madeTry.current = { input, target, ...makeTry(input) };
+      card = await runCardTry(madeTry, madeTry.current.run);
       dialogCard.current = card;
       madeFrom.current = { input, target };
       madeTry.current = null;

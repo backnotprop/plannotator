@@ -1711,8 +1711,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		description: "Open the Plannotator Inbox in the browser, show its address, and brief the agent on it",
 		handler: async (args, ctx) => {
 			try {
-				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }] = await importFresh(() =>
-					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts")]),
+				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }, { anyInboxStartedOff, inboxStartedOff }] = await importFresh(() =>
+					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts"), import("./generated/inbox/session-start-off.ts")]),
 				);
 				const word = inboxOffArgument(args);
 				if (word) {
@@ -1724,7 +1724,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				const opened = await openInboxInBrowser({ dataDir: getPlannotatorDataDir() });
 				if ("url" in opened) {
 					ctx.ui.notify(inboxOpenedText(opened.url), "info");
-					if (inboxBriefingQueued) return;
+					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
 						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
