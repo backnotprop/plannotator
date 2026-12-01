@@ -163,22 +163,69 @@ describe('the Spaces header on the built pages', () => {
     return { html, markup, links };
   }
 
+  // The header's "Open source" drop-down: its button and the panel it opens.
+  async function ossDropDown(page: string) {
+    const { markup } = await header(page);
+    const trigger = /<button\b([^>]*\bclass="lk-t"[^>]*)>([\s\S]*?)<\/button>/.exec(markup);
+    expect(trigger, `${page}: Open source button`).not.toBeNull();
+    const panel = /<div class="lk-p"([^>]*)>([\s\S]*?)<\/div>/.exec(markup);
+    expect(panel, `${page}: Open source panel`).not.toBeNull();
+    const rows = [...panel![2].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attrs, inner]) => ({ attrs, inner }));
+    return { trigger: trigger![1], triggerText: trigger![2], panel: panel![1], rows };
+  }
+
   // The front page carries its own header (src/components/spaces/r8/front.html): the name,
-  // Open source (one link to the repository; its star count is part of that markup, not the
-  // snapshot), Pricing and Book a call.
+  // Open source (a drop-down; the button's star count is part of that markup, not the snapshot),
+  // Pricing and Book a call.
   test('workspaces/index.html: home, Open source, Pricing and Book a call, at their addresses', async () => {
     const { links } = await header('workspaces/index.html');
     const to = (text: string) => links.filter((link) => link.text === text).map((link) => link.href);
     expect(links.find((link) => link.attrs.includes('class="home"'))?.href).toBe('/workspaces/');
     expect(to('Pricing')).toEqual(['/workspaces/pricing/']);
     expect(to('Book a call')).toEqual([BOOK_CALL]);
+    // The repositories are the drop-down's, once each, opening in a new tab.
     const repos = links.filter((link) => link.href.startsWith('https://github.com/'));
-    expect(repos.map((link) => link.href)).toEqual(['https://github.com/backnotprop/plannotator']);
-    expect(repos[0].text).toStartWith('Open source');
-    expect(repos[0].attrs).toContain('target="_blank"');
-    expect(repos[0].attrs).toContain('rel="noreferrer"');
+    expect(repos.map((link) => link.href)).toEqual(REPOS);
+    for (const link of repos) {
+      expect(link.attrs).toContain('target="_blank"');
+      expect(link.attrs).toContain('rel="noreferrer"');
+    }
     // Every other link in the header stays on this site or goes to the booking page.
     for (const link of links) expect([BOOK_CALL, ...REPOS].includes(link.href) || link.href.startsWith('/'), link.href).toBe(true);
+  });
+
+  // The owner noticed the redesign had lost the drop-down: "Open source" is again a button that
+  // opens the pricing page's menu, the same rows in the same order with the same links.
+  test('workspaces/index.html: Open source opens the same drop-down as the pricing page', async () => {
+    const front = await ossDropDown('workspaces/index.html');
+    const pricing = await ossDropDown('workspaces/pricing/index.html');
+    expect(front.trigger).toContain('type="button"');
+    expect(front.trigger).toContain('aria-expanded="false"');
+    expect(front.trigger).toContain('aria-controls="spaces-oss"');
+    expect(front.trigger).toMatch(/aria-label="Open source[^"]*"/);
+    expect(front.triggerText.replace(/<[^>]+>/g, '').trim()).toStartWith('Open source');
+    expect(front.panel).toContain('id="spaces-oss"');
+    expect(front.panel).toContain('data-state="closed"');
+    expect(front.rows.length).toBe(REPOS.length);
+    expect(front.rows).toEqual(pricing.rows);
+    for (const row of front.rows) expect(row.attrs).toContain('data-menu-item');
+  });
+
+  // Without scripts/spaces/header.js on the page the button would open nothing.
+  test('workspaces/index.html: the script that opens the pricing page\'s drop-down is on the page', async () => {
+    const { html } = await header('workspaces/index.html');
+    // The page's scripts and the chunks they import (Vite moves code both pages share into one).
+    const pending = [...html.matchAll(/<script\b[^>]*\bsrc="(\/_astro\/[^"]+)"/g)].map(([, src]) => src);
+    const code = [html];
+    for (const seen = new Set<string>(); pending.length; ) {
+      const src = pending.pop()!;
+      if (seen.has(src)) continue;
+      seen.add(src);
+      const text = await readFile(join(outputRoot, src), 'utf8');
+      code.push(text);
+      for (const [, chunk] of text.matchAll(/\bimport\s*(?:[^"'`]*from\s*)?["'`]\.\/([^"'`]+)["'`]/g)) pending.push(`/_astro/${chunk}`);
+    }
+    expect(code.some((text) => text.includes('[data-menu-item]') && text.includes('.lk-dd'))).toBe(true);
   });
 
   test('workspaces/index.html: no Sign in anywhere on the page', async () => {
@@ -189,12 +236,17 @@ describe('the Spaces header on the built pages', () => {
 
   // front.css hides the header links under 900px; r8-front.css brings Pricing back on phones,
   // or a phone visitor's header has no way to Pricing.
+  // The Open source drop-down stays off phones, as the rest of the header's words do.
   test('workspaces/index.html: on phones the header still shows Pricing', async () => {
     const { html } = await header('workspaces/index.html');
-    const phone = /@media \(width<=899px\)\{(div\.sfd-r8 \.nav \.links\{[^}]*\}[^@]*)\}/.exec(html);
+    // r8-front.css is inlined while it is small and linked from /_astro/ once it is not.
+    const sheets = [...html.matchAll(/<link rel="stylesheet" href="(\/_astro\/[^"]+\.css)"/g)].map(([, href]) => href);
+    const css = [html, ...(await Promise.all(sheets.map((href) => readFile(join(outputRoot, href), 'utf8'))))].join('\n');
+    const phone = /@media \(width<=899px\)\{(div\.sfd-r8 \.nav \.links\{[^}]*\}[^@]*)\}/.exec(css);
     expect(phone, 'phone header rule').not.toBeNull();
     expect(phone![1]).toMatch(/div\.sfd-r8 \.nav \.links\{[^}]*display:flex/);
     expect(phone![1]).toContain('div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),div.sfd-r8 .nav .acts{display:none}');
+    expect(phone![1]).toContain('div.sfd-r8 .nav .links .lk-dd{display:none}');
   });
 
   test('workspaces/index.html: both Join the waitlist controls are buttons that open the waitlist dialog', async () => {

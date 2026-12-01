@@ -95,4 +95,186 @@ html.light .sg .ws-pill.on {
   div.sfd-r8 .nav .links a {
     min-height: 44px;
   }
+  /* The Open source drop-down stays off phones with the rest of the header's words
+     (.links outranks the drop-down's own rules further down). */
+  div.sfd-r8 .nav .links .lk-dd {
+    display: none;
+  }
+}
+
+/* The header's "Open source" drop-down: the pricing page's menu (the rows are SpacesOssList's, the
+   same words, counts and links; scripts/spaces/header.js opens and closes it), drawn in this
+   header's dark look. It opens under the button, its text lined up with the button's. Rows are
+   set apart by space; a pointer fills the row under it; focus is the only outline. */
+div.sfd-r8 .vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+div.sfd-r8 .nav .lk-dd {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+div.sfd-r8 .nav .lk-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: color 0.15s;
+}
+div.sfd-r8 .nav .lk-t:hover,
+div.sfd-r8 .nav .lk-t[aria-expanded="true"] {
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-t:focus-visible {
+  outline: 2px solid var(--v);
+  outline-offset: 4px;
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-v {
+  display: block;
+  flex: none;
+  color: var(--soft);
+}
+div.sfd-r8 .nav .lk-p {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 12px);
+  left: -19px;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 24px 48px -16px rgba(0, 0, 16, 0.75);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  transform-origin: 0 0;
+}
+div.sfd-r8 .nav .lk-p[data-state="closed"] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.985);
+  transition: opacity 110ms ease-out, transform 110ms ease-out, visibility 0s linear 110ms;
+}
+div.sfd-r8 .nav .lk-p[data-state="open"] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 150ms ease-out, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  div.sfd-r8 .nav .lk-p[data-state] {
+    transition: none;
+  }
+}
+div.sfd-r8 .nav .lk-p :is(.os-card, .os-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-p .os-card {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+div.sfd-r8 .nav .lk-p .os-name {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+div.sfd-r8 .nav .lk-p .os-card .os-name {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+div.sfd-r8 .nav .lk-p :is(.os-big, .os-st) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+div.sfd-r8 .nav .lk-p .os-big {
+  color: var(--ink);
+  font-size: 15px;
+}
+div.sfd-r8 .nav .lk-p .os-big b {
+  font-weight: 600;
+}
+div.sfd-r8 .nav .lk-p .os-st {
+  color: var(--soft);
+  font-size: 13px;
+}
+div.sfd-r8 .nav .lk-p :is(.os-big, .os-st) svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+div.sfd-r8 .nav .lk-p .os-line {
+  grid-column: 1 / -1;
+  display: block;
+  max-height: 2.8em;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+div.sfd-r8 .nav .lk-p .os-all {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-top: 7px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--soft);
+  font-weight: 500;
+}
+div.sfd-r8 .nav .lk-p .os-all::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: 12px;
+  left: 12px;
+  height: 1px;
+  background: var(--line);
+}
+@media (hover: hover) and (pointer: fine) {
+  div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):hover {
+    background: rgba(190, 200, 255, 0.07);
+    color: var(--ink);
+  }
+}
+div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
+  outline: 2px solid var(--v);
+  outline-offset: -2px;
 }
