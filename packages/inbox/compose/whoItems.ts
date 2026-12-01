@@ -24,7 +24,8 @@ export interface WhoSession {
 }
 
 export type WhoStart =
-  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine }
+  /** `place`: where that computer starts this agent (`starts_in`: Orca, T3 Code, Rex), shown as its logo; null for the background. */
+  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; place: string | null }
   | { type: 'notReady'; key: string; agent: string; name: string; line: string; fix: string | null; machine: ToMachine };
 
 export interface WhoItems {
@@ -56,7 +57,7 @@ export function whoItems(input: { machines: readonly ToMachine[]; chosen: string
   const launch = m.launch;
   const project = launch && launch.agents.length > 0 ? (defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null) : null;
   let starts: WhoStart[] = project
-    ? launch!.agents.map((a) => ({ type: 'start' as const, key: toStartKey(m.machine, a.agent, project.id), start: { agent: a.agent as ComposeStart['agent'], name: a.name, project }, machine: m }))
+    ? launch!.agents.map((a) => ({ type: 'start' as const, key: toStartKey(m.machine, a.agent, project.id), start: { agent: a.agent as ComposeStart['agent'], name: a.name, project }, machine: m, place: a.starts_in ?? null }))
     : [];
   if (!m.self && !m.notice) {
     for (const n of m.notReady ?? []) {

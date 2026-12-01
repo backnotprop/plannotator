@@ -1176,7 +1176,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (which !== 'review') setReviewMenu(false);
   };
   const folderButton = (className: string, chevron: number) =>
-    start && <FolderChip start={start} home={startHome} machineName={startMachineName} asleep={startAsleep} open={folderMenu} className={className} chevron={chevron} onToggle={() => (openOnly('where'), setFolderMenu((open) => !open))} />;
+    start && <FolderChip start={start} home={startHome} machineName={startMachineName} asleep={startAsleep} open={folderMenu} className={className} chevron={chevron} place={startAgent?.starts_in} phone={phone} onToggle={() => (openOnly('where'), setFolderMenu((open) => !open))} />;
 
   // The Launch tip: beside or under To on a computer, over the foot's row on a phone.
   const tipCard = tipUp && (

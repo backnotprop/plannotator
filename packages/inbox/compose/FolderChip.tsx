@@ -1,11 +1,12 @@
 import { tildePath } from '../format';
 import { Icon } from '../icons';
 import type { ComposeStart } from './model';
+import { PlaceMark } from './PlaceMark';
 
 /**
  * Where a new session starts: the "in <project>" chip on New message's To line (a phone's line over the foot's row),
  * which opens the where panel (a phone's folder menu). Another computer's project names its computer, as the list's
- * rows do ("billing-svc · Mac mini").
+ * rows do ("billing-svc · Mac mini"). The place that computer starts the agent in follows it as its logo.
  */
 export function FolderChip({
   start,
@@ -16,8 +17,13 @@ export function FolderChip({
   onToggle,
   className,
   chevron,
+  place,
+  phone,
 }: {
   start: ComposeStart & { machine: string | null };
+  /** Where that computer starts this agent (the launch block's `starts_in`): its logo follows the chip (PlaceMark.tsx). */
+  place?: string | null;
+  phone: boolean;
   /** That computer's home folder, for `~/…`. */
   home: string | null;
   machineName: string | null;
@@ -28,7 +34,7 @@ export function FolderChip({
   chevron: number;
 }) {
   const where = start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, home);
-  return (
+  const chip = (
     <button
       type="button"
       className={className}
@@ -54,5 +60,11 @@ export function FolderChip({
       )}
       <Icon name="chevD" size={chevron} />
     </button>
+  );
+  return (
+    <>
+      {chip}
+      <PlaceMark place={place} phone={phone} />
+    </>
   );
 }

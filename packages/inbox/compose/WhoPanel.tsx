@@ -6,6 +6,7 @@ import { ComposePanel, PanelCaption, PanelRow } from './ComposePanel';
 import { panelSettle, type PanelColumn, type PanelCursor } from './panelKeys';
 import { HERE, machineSub, type ToMachine } from './toMachines';
 import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
+import { knownPlace, PlaceMark } from './PlaceMark';
 
 /**
  * New message's who panel (approval "new-message-launcher-v3", agent menu round 5; shots who-r5-*): To's arrow turns
@@ -16,6 +17,7 @@ import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
  * rail when another computer is linked. Nothing running there: one column, "Nothing running", "New <agent> session"
  * rows. Only To's current choice is marked (fill + check), so Enter right after opening keeps To as it was; with To
  * empty nothing is filled and Enter picks nothing. Naming a new session stays on the To line (StartName.tsx).
+ * A new-session row ends with the logo of the place that computer starts that agent in (Orca, T3 Code, Rex; PlaceMark).
  * A computer's To list (ComposeDialog); a phone keeps its To sheet, and the Board's New card keeps ToPicker.
  */
 export function WhoPanel({
@@ -100,9 +102,9 @@ export function WhoPanel({
               current={whoOn(s.key, s, selected)}
               mark={<HostMark host={s.start.agent} />}
               title={one ? `New ${s.start.name} session` : s.start.name}
-              // An asleep computer's start waits for it (today's words).
-              end={s.machine.asleep && !whoOn(s.key, s, selected) ? <span className="ib-cp-stend">starts when it's back</span> : undefined}
-              label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}`}
+              // An asleep computer's start waits for it (today's words); else the place it starts in, as its logo.
+              end={s.machine.asleep && !whoOn(s.key, s, selected) ? <span className="ib-cp-stend">starts when it's back</span> : knownPlace(s.place) ? <PlaceMark place={s.place} phone={false} /> : undefined}
+              label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}${knownPlace(s.place) ? `, starts in ${knownPlace(s.place)!.name}` : ''}`}
               attrs={{ 'data-compose-start': s.start.agent, 'data-compose-start-machine': s.machine.key, 'data-compose-start-project': s.start.project.name }}
               onHover={() => api.hover(col, s.key)}
               onPick={() => pick(s.key)}

@@ -50,6 +50,15 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
 [data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
 
+/* The place a new session starts in (PlaceMark.tsx): its logo alone, "Starts in …" its tooltip; after the project on
+   the To line, at the end of a who panel's new-session row. Orca's is its app icon's form, a light stroke on a dark tile
+   (the bare stroke reads as a squiggle at this size). */
+.ib-cp-place { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 30px; color: var(--foreground); }
+.ib-pnl-end > .ib-cp-place { width: 20px; height: 20px; }
+.ib-cp-plogo { flex: none; width: 16px; height: 16px; }
+.ib-cp-plogo[data-mark="orca"] { box-sizing: border-box; padding: 2px; border-radius: 4px; background: var(--foreground); color: var(--background); }
+.ib-cp-placetip { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 3; padding: 4px 8px; border-radius: 4px; background: var(--popover); color: var(--popover-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; white-space: nowrap; box-shadow: var(--float-shadow, 0 6px 18px -6px oklch(0 0 0 / 0.35)); }
+
 /* What a new session runs (ModelMenu.tsx): one quiet button by Send, "opus max" (the effort muted), and its menu, opening
    upward from the foot; the models as a list, each other setting a row opening a short list beside it. */
 .ib-mm-at { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }

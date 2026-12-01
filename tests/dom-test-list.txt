@@ -1083,3 +1083,4 @@ packages/inbox/compose/composePanel.test.tsx
 packages/inbox/compose/wherePanel.test.tsx
 packages/inbox/compose/composeOneOpen.test.tsx
 packages/inbox/compose/whoPanel.test.tsx
+packages/inbox/compose/placeMark.test.tsx
