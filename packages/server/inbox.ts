@@ -5809,7 +5809,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   scheduled.sync();
-  if (scheduledCap.on()) void scheduledCap.syncLogin();
+  void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:
