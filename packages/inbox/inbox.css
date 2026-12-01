@@ -12346,13 +12346,14 @@ button.ib-lp-line:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-ft.ib-ft-phone .ib-lt-line { flex-basis: 100%; order: 9; padding-left: 21px; }
 .ib-ft.ib-ft-phone .ib-lt-at { margin-left: auto; }
 @media (pointer: coarse) { .ib-lt-fold { min-height: 44px; } }
-/* The bottom bar, B1 (approval "inbox-reaction-tray", addendum 2026-11-07; footLine.ts). Its line, and a faint 18 px
-   shadow above it, fade in only while thread text scrolls under the bar (`data-under`); with nothing under it (the
-   thread all fits, or it is scrolled to its end) the bar sits on the page. A colour fade with no movement, so reduced
-   motion keeps it. */
+/* The bottom bar, B1 (approval "inbox-reaction-tray", addendum 2026-11-07; footLine.ts). Its line, and a quiet
+   shadow above it, fade in only while thread text scrolls under the bar (`data-under`); with no words under it (the
+   thread all fits, or it is scrolled to its end or into the blank space after the last words) the bar sits on the
+   page. The shadow is the pane's soft one (--ib-pane-shadow-soft's 12 % layer) turned upward: a hint, not a wall
+   (the owner, 2026-11-30: "a little too intense"). A colour fade with no movement, so reduced motion keeps it. */
 .ib-pfoot { transition: border-color 160ms ease-out, box-shadow 160ms ease-out; }
 .ib-pfoot:not([data-under]) { border-top-color: transparent; }
-.ib-pfoot[data-under] { box-shadow: 0 -12px 18px -16px color-mix(in oklch, var(--ib-shadow-ink) 40%, transparent); }
+.ib-pfoot[data-under] { box-shadow: 0 -6px 18px -8px color-mix(in oklch, var(--ib-shadow-ink) 12%, transparent); }
 /* What is open (the open questions, then the checklist) sits right after the actions (Reply, the reaction, an ended
    session's two), at the buttons' usual gap: nothing pushes it to the bar's far end (the owner, 2026-11-08: "I want
    them next to the button"). */
