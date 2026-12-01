@@ -7,7 +7,10 @@ import type { ListView } from '../listView';
 import type { Route } from './route';
 import { useConversationFilter } from './conversationFilter';
 import { readRow, readRows } from '../data/safeRead';
+import { inboxConversationAt } from '@plannotator/core/inbox-conversations';
 import { conversationSections, useConversations } from './useConversations';
+
+const activityOf = (row: InboxListRow): string => inboxConversationAt(row);
 
 /**
  * The unified conversation list for the window (inbox/conversations.ts). It serves the whole Inbox or one project
@@ -35,6 +38,12 @@ export function useUnifiedList(view: ListView, route: Route, merged: boolean, ti
     return kept ? [...list.rows, kept] : list.rows;
   }, [list.rows, open, filter]);
   const sections = useMemo(() => conversationSections(rows), [rows]);
+  // The list is placed by when each thread last needed or involved the person (a status update does not move a row): a new
+  // signature of those times sorts it whole again.
+  const order = useRef({ signature: '', epoch: 0 });
+  const signature = rows.map((row) => `${row.thread_id}@${inboxConversationAt(row)}`).join('|');
+  if (order.current.signature !== signature) order.current = { signature, epoch: order.current.epoch + 1 };
+  const sort = { epoch: order.current.epoch, keep: null, by: activityOf };
   return (fallback: readonly InboxListSection[], markRead?: (row: InboxListRow) => void, bulk?: BulkWrites, filterShown?: (sections: readonly InboxListSection[]) => readonly InboxListSection[]) => ({
     // The funnel's picks (the window's own filter: project, days, agent, tag, PR, not seen) narrow the rows loaded so far, as
     // they always did; the bar's filters are read on the server over every conversation. The end of the list loads on while
@@ -43,7 +52,7 @@ export function useUnifiedList(view: ListView, route: Route, merged: boolean, ti
     // The held list (rows keep their place until Show) is for the grouped lists: here a message moves its row to the top at once.
     ...(on
       ? {
-          sort: undefined,
+          sort,
           notice: null,
           empty: null,
           ...(markRead ? { onMarkRead: (row: InboxListRow) => void readRow(row, markRead) } : {}),

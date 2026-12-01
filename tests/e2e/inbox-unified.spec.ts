@@ -195,11 +195,17 @@ test('Mark unread moves only the look; a new message moves its thread to the top
   expect(await api(page, `/api/inbox/threads/${ids.docs}/seen`, {})).toBe(200);
   await expect(rowOf(page, ids.docs)).not.toHaveClass(/ib-u/);
   expect(await api(page, `/api/inbox/threads/${ids.docs}/mark-unread`, {})).toBe(200);
-  await expect(rowOf(page, ids.docs)).toHaveClass(/ib-u/);
-  // Mark unread did not make the thread new: it did not move to the top.
+  // A status thread asks nothing of the person: Mark unread does not make it loud, and it does not move.
+  await expect(rowOf(page, ids.docs)).not.toHaveClass(/ib-u/);
   expect((await rowIds(page))[0]).not.toBe(ids.docs);
-  // A message in an old thread: it jumps to the top and its count goes up, with no reload.
+  // A plain status update in an old thread is quiet: its count goes up, it stays where it is and does not turn unread.
+  const top = (await rowIds(page))[0];
   await codex.send({ project_path: project, body: 'Third round.', reply_to: ids.perfMessage });
+  await expect(rowOf(page, ids.perf).locator('[data-conv-count]')).not.toHaveText(before!);
+  expect((await rowIds(page))[0]).toBe(top);
+  await expect(rowOf(page, ids.perf)).not.toHaveClass(/ib-u/);
+  // An update that asks something: it jumps to the top, unread, with no reload.
+  await codex.send({ project_path: project, body: ASK, reply_to: ids.perfMessage });
   await expect.poll(async () => (await rowIds(page))[0]).toBe(ids.perf);
   await expect(rowOf(page, ids.perf).locator('[data-conv-count]')).not.toHaveText(before!);
   expect(new Set(await rowIds(page)).size).toBe((await rowIds(page)).length);
@@ -211,19 +217,18 @@ test('Unread and Needs attention filter over every conversation, with their own 
   await expect(page.locator('[data-conv-filter="unread"]')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => rows(page).count()).toBeGreaterThan(0);
   const unread = await rowIds(page);
-  expect(unread).toContain(ids.docs);
+  expect(unread).toContain(ids.perf);
   await expect(page.locator('[data-conv-shown]')).toContainText('conversation');
   await shot(page, '03-unread-filter.png');
   // Reading a thread in the Unread list does not take its row from under the person: it stays while the thread is open, and leaves once closed.
-  await rowOf(page, ids.docs).click();
+  await rowOf(page, ids.perf).click();
   await page.waitForTimeout(1200);
-  await expect(rowOf(page, ids.docs)).toHaveCount(1);
+  await expect(rowOf(page, ids.perf)).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await expect(rowOf(page, ids.docs)).toHaveCount(0);
-  expect(await api(page, `/api/inbox/threads/${ids.docs}/mark-unread`, {})).toBe(200);
-  await expect(rowOf(page, ids.docs)).toHaveCount(1);
+  await expect(rowOf(page, ids.perf)).toHaveCount(0);
+  expect(await api(page, `/api/inbox/threads/${ids.perf}/mark-unread`, {})).toBe(200);
   await page.locator('[data-conv-filter="attention"]').click();
-  await expect.poll(() => rowIds(page)).toEqual([ids.ask]);
+  await expect.poll(async () => new Set(await rowIds(page))).toEqual(new Set([ids.ask, ids.perf]));
   await shot(page, '04-attention-filter.png');
   await page.locator('[data-conv-filter="all"]').click();
   // Project: only the other project's threads; every row there belongs to it (the filter is the server's, over all of them).
@@ -314,7 +319,7 @@ test.describe('an iPhone in WebKit', () => {
         await page.screenshot({ path: join(shots, `06-phone-${scheme}.png`) });
         await page.locator('[data-conv-filter="attention"]').tap();
         await expect(page.locator('[data-conv-filter="attention"]')).toHaveAttribute('aria-pressed', 'true');
-        expect(await page.locator('[data-flat-list] [data-thread-id]').count()).toBe(1);
+        expect(await page.locator('[data-flat-list] [data-thread-id]').count()).toBe(2);
         await page.waitForTimeout(400);
         await page.screenshot({ path: join(shots, `07-phone-attention-${scheme}.png`) });
         if (scheme === 'light') {

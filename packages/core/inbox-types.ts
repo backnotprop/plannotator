@@ -2343,6 +2343,18 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   unseen: number;
   /**
+   * How many of the `unseen` agent messages ask something of the person (a question, an action item or a guided
+   * review); the others are status the person has nothing to do about. The Conversations list is unread only for these.
+   * Read-side only and additive: absent from an older Inbox (a reader then falls back to `unread`).
+   */
+  unseen_actionable?: number;
+  /**
+   * When the thread last needed or involved the person: its start, the person's own message, or an agent message that
+   * asks something of them. A status update does not move it, so the Conversations list orders by it. Additive: absent
+   * from an older Inbox (a reader then falls back to `last_at`).
+   */
+  activity_at?: string;
+  /**
    * The person's reply is the last message, the Inbox's own notes read past:
    * when, and when the agent read it (null until it has).
    */

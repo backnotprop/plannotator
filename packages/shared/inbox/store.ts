@@ -2622,6 +2622,18 @@ export class InboxStore {
     // A reply of the person's is a look at everything before it.
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
     const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq).length;
+    // What the Conversations list reads (read side only): the unseen agent messages that ask something of the person, and
+    // when the thread last needed or involved them. A status message is neither.
+    let unseenActionable = 0;
+    let activityAt = root.created_at;
+    for (const message of messages) {
+      if (message.author.kind === "person") {
+        if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && message.created_at > activityAt) activityAt = message.created_at;
+      } else if (message.guide != null || this.questionRecords(message.id).length > 0) {
+        if (message.created_at > activityAt) activityAt = message.created_at;
+        if (seqOf(message) > seenSeq) unseenActionable += 1;
+      }
+    }
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -2773,7 +2785,7 @@ export class InboxStore {
     const section = inboxSectionOf((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts);
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, guideUnanswered);
-    return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+    return { ...facts, unseen_actionable: unseenActionable, activity_at: activityAt, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
   }
 
   /**

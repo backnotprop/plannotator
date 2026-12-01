@@ -25,6 +25,8 @@ import { inboxRowArchived, type InboxListRow } from "@plannotator/core/inbox-typ
 import {
   INBOX_CONVERSATIONS_PAGE,
   INBOX_CONVERSATIONS_PAGE_MAX,
+  inboxConversationAt,
+  inboxConversationUnread,
   inboxNeedsAttention,
   inboxRowHosts,
   type InboxConversationCounts,
@@ -32,9 +34,12 @@ import {
 } from "@plannotator/core/inbox-conversations";
 import { inboxRowSnoozed } from "@plannotator/core/inbox-snooze";
 
-/** The conversation list's order: newest message first, then the thread id (the same total order every section uses). */
+/**
+ * The conversation list's order: most recently needed or involved first (`activity_at`: the thread's start, the person's
+ * own message, an agent message that asks something; a status update does not move a row), then the thread id.
+ */
 export function inboxConversationOrder(left: InboxListRow, right: InboxListRow): number {
-  return right.last_at.localeCompare(left.last_at) || left.thread_id.localeCompare(right.thread_id);
+  return inboxConversationAt(right).localeCompare(inboxConversationAt(left)) || left.thread_id.localeCompare(right.thread_id);
 }
 
 export interface InboxConversationScope {
@@ -55,7 +60,7 @@ export function inboxConversationRows(rows: readonly InboxListRow[], scope: Inbo
 
 /** Whether a row passes a quick filter. */
 export function inboxConversationPasses(row: InboxListRow, filter: InboxConversationFilter): boolean {
-  if (filter === "unread") return row.unread === true;
+  if (filter === "unread") return inboxConversationUnread(row);
   if (filter === "attention") return inboxNeedsAttention(row);
   return true;
 }
@@ -72,7 +77,7 @@ export function inboxConversationCounts(rows: readonly InboxListRow[], scopeRows
   }
   return {
     all: scopeRows.length,
-    unread: scopeRows.filter((row) => row.unread === true).length,
+    unread: scopeRows.filter(inboxConversationUnread).length,
     attention: scopeRows.filter(inboxNeedsAttention).length,
     projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     agents: [...agents.entries()].map(([host, count]) => ({ host, count })).sort((a, b) => a.host.localeCompare(b.host)),
@@ -80,8 +85,8 @@ export function inboxConversationCounts(rows: readonly InboxListRow[], scopeRows
 }
 
 /** A cursor: opaque to a client, `last_at` and the thread id of the page's last row. */
-export function inboxConversationCursor(row: Pick<InboxListRow, "last_at" | "thread_id">): string {
-  return Buffer.from(JSON.stringify([row.last_at, row.thread_id])).toString("base64url");
+export function inboxConversationCursor(row: Pick<InboxListRow, "last_at" | "thread_id"> & { activity_at?: string }): string {
+  return Buffer.from(JSON.stringify([inboxConversationAt(row), row.thread_id])).toString("base64url");
 }
 
 /** The cursor's parts, or null when it is not one this module wrote. */
@@ -120,7 +125,7 @@ export function inboxConversationPage(
   const matching = scoped.filter((row) => inboxConversationPasses(row, options.filter ?? "all"));
   const parts = options.cursor ? inboxConversationCursorParts(options.cursor) : null;
   const start = parts
-    ? matching.findIndex((row) => inboxConversationOrder(row, { ...row, last_at: parts.last_at, thread_id: parts.thread_id }) > 0)
+    ? matching.findIndex((row) => inboxConversationOrder(row, { ...row, last_at: parts.last_at, activity_at: undefined, thread_id: parts.thread_id }) > 0)
     : 0;
   const from = start < 0 ? matching.length : start;
   const page = matching.slice(from, from + limit);
