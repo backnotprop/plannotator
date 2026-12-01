@@ -288,3 +288,11 @@ div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
     font-size: min(24px, 6.8vw);
   }
 }
+
+/* On desktop the hero sentence left "ships." alone on its last line; balance the lines there.
+   Phones (below 900px, the page's own breakpoint) keep the page's wrapping. */
+@media (min-width: 900px) {
+  div.sfd-r8 .hero .lede {
+    text-wrap: balance;
+  }
+}
