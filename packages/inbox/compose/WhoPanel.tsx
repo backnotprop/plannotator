@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { HostMark, Icon } from '../icons';
-import { whenTime } from '../format';
+import { shortTime, whenTime } from '../format';
 import { busyWord, hostLabel, type ComposeStart, type ComposeTarget } from './model';
 import { ComposePanel, PanelCaption, PanelRow } from './ComposePanel';
 import { panelSettle, type PanelColumn, type PanelCursor } from './panelKeys';
@@ -131,7 +131,7 @@ export function WhoPanel({
           );
         const startList = (col: string) => (
           <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : `New session in ${items.project ?? ''}`}>
-            <PanelCaption>{one ? 'Nothing running' : `New session in ${items.project ?? ''}`}</PanelCaption>
+            <PanelCaption><span className="ib-pnl-cut">{one ? 'Nothing running' : `New session in ${items.project ?? ''}`}</span></PanelCaption>
             {items.notice && <div className="ib-pnl-note" data-compose-start-notice="">{items.notice}</div>}
             {items.starts.map((s) => startRow(s, col))}
           </div>
@@ -163,8 +163,8 @@ export function WhoPanel({
                       disabled={s.machine.asleep}
                       mark={<HostMark host={target.host} agent={target.session} />}
                       title={target.label ? <>{name}<span className="ib-pnl-dot"> · </span>{target.label}</> : name}
-                      sub={`${target.project.name}${state ? ` · ${state}` : ''}`}
-                      end={whenTime(target.started_at)}
+                      sub={<><span className="ib-pnl-cut">{target.project.name}</span>{state && <span className="ib-pnl-keep"> · {state}</span>}</>}
+                      end={shortTime(target.started_at)}
                       label={`${name}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${target.place ? `, ${target.place.line}` : `, started ${whenTime(target.started_at)}`}${state ? `, ${state}` : ''}`}
                       attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': s.machine.key }}
                       onHover={() => api.hover('main', s.key)}
