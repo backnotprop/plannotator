@@ -3,8 +3,8 @@
  * marks, its hover action. Moved out of InboxList.tsx unchanged so the Agents view's one-line row (agentsView/) draws
  * them the same.
  */
-import { ConversationMeta } from '../parts/ConversationMeta';
-export { UnifiedGroup } from '../parts/ConversationMeta';
+export { UnifiedGroup } from '../parts/UnifiedGroup';
+export { MailRow } from './MailRow';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
 import { withShortcut } from '../shortcuts/hint';
@@ -202,12 +202,7 @@ export function RowTitle({ row, className, pill, tip = false }: { row: InboxList
     </span>
   );
   const out = pill ? <span className="ib-key ib-rowkey">{title}</span> : title;
-  return (
-    <>
-      <TitleMark row={row}>{out}</TitleMark>
-      <ConversationMeta row={row} />
-    </>
-  );
+  return <TitleMark row={row}>{out}</TitleMark>;
 }
 
 /** Letter marks (letterMarks.tsx), style "Inline": a 20 px tile before the title; style "Dot": the thread's hue alone. */
