@@ -13,8 +13,7 @@ import { join, relative } from "node:path";
 import { InboxStore } from "./store";
 import { everyRead } from "./store-log/reads";
 import { seeded, writeInboxWorld } from "./store-log/world";
-import { ownSeqClock } from "./clock";
-import { inboxDir } from "./schema";
+import { type InboxStores, openInboxStores } from "./stores";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -74,7 +73,13 @@ describe("one Inbox through the Inbox router", () => {
       const routedDir = mkdtempSync(join(tmpdir(), "plannotator-stores-routed-"));
       roots.push(bareDir, routedDir);
       const bare = sameWorld(bareDir, seed);
-      const routed = sameWorld(routedDir, seed, (now) => InboxStore.openAt(inboxDir(routedDir), { now, clock: ownSeqClock() }));
+      let stores: InboxStores | null = null;
+      const routed = sameWorld(routedDir, seed, (now) => (stores = openInboxStores(routedDir, { now })).first);
+      // One Inbox: the router's feed is the store's own answer.
+      const router = stores as unknown as InboxStores;
+      expect(router.everywhere("feed")).toEqual([router.first]);
+      expect(router.changesSince(0)).toEqual(router.first.changesSince(0));
+      expect(router.cursor()).toBe(router.first.cursor());
 
       // The world wrote something worth comparing.
       expect((bare.read.threads as unknown[]).length).toBeGreaterThan(10);

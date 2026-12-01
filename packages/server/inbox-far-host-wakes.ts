@@ -50,7 +50,8 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void): FarWakeStore {
+/** `feed`: every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, feed: Pick<InboxStore, "subscribe"> = store): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
@@ -119,7 +120,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       return farWakeItem(kept ?? far);
     },
     subscribe: (listener: (line: InboxLine) => void) => {
-      const off = store.subscribe(listener);
+      const off = feed.subscribe(listener);
       // A wake a linked computer handed one of these sessions reads as a person's line that tags it.
       const offFar = farWakes.onWake((session) => {
         for (const wake of waitingFor(session)) {

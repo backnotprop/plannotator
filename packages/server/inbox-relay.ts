@@ -51,6 +51,7 @@ import { sha256Hex, type InboxDevice, type InboxDevices } from "@plannotator/sha
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxLineFeed } from "@plannotator/shared/inbox/stores";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
@@ -265,6 +266,8 @@ export interface InboxRelayAgents {
 export interface InboxRelayContext {
   dataDir: string;
   store: InboxStore;
+  /** Every Inbox's lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: InboxLineFeed;
   devices: InboxDevices;
   /** A store line as the event stream's `record` event writes it (`eventPayload` in inbox.ts). */
   payload: (line: InboxLine) => unknown;
@@ -287,6 +290,7 @@ export interface InboxRelayContext {
 export function createInboxRelay(context: InboxRelayContext) {
   const log = context.log ?? ((line: string) => process.stderr.write(`relay: ${line}\n`));
   const { store, devices } = context;
+  const feed = context.feed ?? store;
   const phonesOn = context.phones !== false;
   const isAgent = (deviceId: string) => devices.get(deviceId)?.platform === AGENT_PLATFORM;
   const applied = context.agents ? createInboxAgentRelayApplied(context.dataDir) : null;
@@ -361,7 +365,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     const secret = devices.secret(device.id);
     if (!mailbox || !secret) return;
     const { relaySecret } = await deriveRelayKeys(secret, device.id);
-    const cursor = store.cursor();
+    const cursor = feed.cursor();
     const agent = device.platform === AGENT_PLATFORM;
     const body = agent
       ? { secret_sha256: sha256Hex(relaySecret), cursor, kind: "agent", signal_sha256: sha256Hex(await deriveRelaySignalToken(secret, device.id)) }
@@ -460,7 +464,7 @@ export function createInboxRelay(context: InboxRelayContext) {
         pass: for (;;) {
           const from = sent.get(deviceId);
           if (from === undefined) return;
-          const lines = store.changesSince(from);
+          const lines = feed.changesSince(from);
           if (lines.length === 0) break;
           let reached = from;
           for (const line of lines) {
@@ -821,7 +825,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     relayVersion: (): string | null => relayVersion,
     reachable: (): boolean | null => (served().some((device) => device.platform === AGENT_PLATFORM && device.revoked_at === null) ? reachable : null),
     start(): void {
-      unsubscribe = store.subscribe((line) => {
+      unsubscribe = feed.subscribe((line) => {
         // Every line goes down to each phone this socket is carrying.
         for (const id of sent.keys()) void pump(id);
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);

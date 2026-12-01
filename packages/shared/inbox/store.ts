@@ -1519,7 +1519,8 @@ export class InboxStore {
     if (before.some((pin) => !kept.some((k) => k.thread_id === pin.thread_id))) this.pinsChanged();
   }
 
-  private isThreadRoot(threadId: string): boolean {
+  /** Whether `threadId` is a thread's root here (the Inbox router asks each store). */
+  isThreadRoot(threadId: string): boolean {
     return this.messages.get(threadId)?.thread_id === threadId;
   }
 

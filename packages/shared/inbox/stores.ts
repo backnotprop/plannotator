@@ -1,0 +1,169 @@
+/**
+ * Multiple Inboxes: the router in front of a computer's Inbox stores.
+ *
+ * Every Inbox is its own `InboxStore` with its own folder: the first Inbox is today's `<dataDir>/inbox/`,
+ * untouched; another Inbox lives in `<dataDir>/inboxes/<box_id>/`, made on the first write there. All of them
+ * take their seqs from one clock (`clock.ts`), so the window's stream, the phone relay and the device door still
+ * read one ordered number, and an id (`msg_`, `crd_`, `sch_`) is found in whichever store holds it.
+ *
+ * With no other Inbox on disk (every person today, and the switch `inboxMultipleInboxes` off) the router holds
+ * the first store alone, on that store's own counter, and every read is that store's own answer, the same object:
+ * no file, seq or answer changes (`stores-bytes.test.ts`). The router never makes `inboxes/` by itself; it opens
+ * every store found there whatever the switch says, so a thread in another Inbox stays readable and writable.
+ */
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { INBOX_FIRST_ID, isInboxBoxId } from "@plannotator/core/inbox-inboxes";
+import type { InboxLine } from "@plannotator/core/inbox-types";
+import { ownSeqClock, type SeqClock } from "./clock";
+import { inboxDir } from "./schema";
+import { InboxStore, type InboxListener } from "./store";
+import { flooringFirstInbox } from "./store-log/first-floor";
+import { jsonlInboxLog } from "./store-log/jsonl-log";
+import type { InboxLogFactory } from "./store-log/log";
+
+/** The folder that holds every Inbox but the first. */
+export const INBOXES_DIR = "inboxes";
+
+/**
+ * What the event stream, the phone relay and the wakes read: every line, in seq order, across every Inbox. A
+ * single `InboxStore` is one too, so a module handed the router or a store reads the same way.
+ */
+export interface InboxLineFeed {
+  /** The highest seq written in any Inbox: the event-log cursor "now". */
+  cursor(): number;
+  /** The current snapshot of every record changed after `cursor`, in seq order, across every Inbox. */
+  changesSince(cursor: number): InboxLine[];
+  /** Every line as it is written, in any Inbox (and any Inbox opened later). */
+  subscribe(listener: InboxListener): () => void;
+}
+
+/**
+ * Why a reader reads every Inbox instead of the one in view: an agent's read (agents never lose sight of a
+ * thread), the badges and notifications, a search of all Inboxes, the switcher's counts, the device door, the
+ * routine clock, the wakes, a sweep. Named so each "all" says why.
+ */
+export type InboxStoresWhy = "agent" | "badge" | "search-all" | "switcher" | "door" | "clock" | "wake" | "gc" | "feed";
+
+export interface InboxStoresOptions {
+  now?: () => Date;
+  log?: InboxLogFactory;
+}
+
+export class InboxStores implements InboxLineFeed {
+  /** The first Inbox's store, `<dataDir>/inbox`: today's store. */
+  readonly first: InboxStore;
+  private readonly clock: SeqClock;
+  /** Every open store by Inbox id, the first first. */
+  private readonly byBox = new Map<string, InboxStore>();
+  /** The feed's listeners, given to every store opened later too. */
+  private readonly listeners = new Map<InboxListener, (() => void)[]>();
+
+  private constructor(
+    readonly dataDir: string,
+    private readonly options: InboxStoresOptions,
+  ) {
+    this.clock = ownSeqClock();
+    this.first = InboxStore.open(dataDir, { ...this.storeOptions(), clock: this.clock });
+    this.byBox.set(INBOX_FIRST_ID, this.first);
+    // Every other Inbox on disk, before anything is written, so the clock starts above every seq anywhere.
+    const others = join(dataDir, INBOXES_DIR);
+    if (!existsSync(others)) return;
+    for (const box of readdirSync(others).sort()) {
+      if (box === INBOX_FIRST_ID || !isInboxBoxId(box)) continue;
+      this.openBox(box);
+    }
+  }
+
+  static open(dataDir: string, options: InboxStoresOptions = {}): InboxStores {
+    return new InboxStores(dataDir, options);
+  }
+
+  /** The store of Inbox `box`: the first for the first Inbox's id; another Inbox's made (folder and all) on first use. */
+  of(box: string): InboxStore {
+    const open = this.byBox.get(box);
+    if (open) return open;
+    if (!isInboxBoxId(box)) throw new Error(`Not an Inbox id: ${box}`);
+    return this.openBox(box);
+  }
+
+  /** The store of Inbox `box` when it is open (on disk), else null: never makes one. */
+  opened(box: string): InboxStore | null {
+    return this.byBox.get(box) ?? null;
+  }
+
+  /** The Inbox id of an open store. */
+  boxOf(store: InboxStore): string {
+    for (const [box, open] of this.byBox) if (open === store) return box;
+    throw new Error("Not one of this computer's Inbox stores.");
+  }
+
+  /** Every open Inbox's id, the first first. */
+  boxes(): string[] {
+    return [...this.byBox.keys()];
+  }
+
+  /** Every open store, the first first; `why`: the reason a reader reads them all (see `InboxStoresWhy`). */
+  everywhere(_why: InboxStoresWhy): readonly InboxStore[] {
+    return [...this.byBox.values()];
+  }
+
+  /** The store holding the thread whose root is `threadId`, or null. */
+  ofThread(threadId: string): InboxStore | null {
+    if (this.byBox.size === 1) return this.first.isThreadRoot(threadId) ? this.first : null;
+    for (const store of this.byBox.values()) if (store.isThreadRoot(threadId)) return store;
+    return null;
+  }
+
+  /** The store holding message `messageId` (any message, root or reply), or null. */
+  ofMessage(messageId: string): InboxStore | null {
+    for (const store of this.byBox.values()) if (store.message(messageId)) return store;
+    return null;
+  }
+
+  cursor(): number {
+    return this.clock.now();
+  }
+
+  changesSince(cursor: number): InboxLine[] {
+    if (this.byBox.size === 1) return this.first.changesSince(cursor);
+    // A k-way merge by seq. One clock means one seq is one line, except a thread caught mid-move: the same line
+    // (same seq, same record) in two stores. It is said once.
+    const out: InboxLine[] = [];
+    for (const store of this.byBox.values()) out.push(...store.changesSince(cursor));
+    out.sort((a, b) => a.seq - b.seq);
+    return out.filter((line, i) => i === 0 || out[i - 1]!.seq !== line.seq);
+  }
+
+  subscribe(listener: InboxListener): () => void {
+    // Straight onto each store, so with one store a listener is called exactly where it always was.
+    const offs = [...this.byBox.values()].map((store) => store.subscribe(listener));
+    this.listeners.set(listener, offs);
+    return () => {
+      for (const off of this.listeners.get(listener) ?? []) off();
+      this.listeners.delete(listener);
+    };
+  }
+
+  private storeOptions() {
+    return { ...(this.options.now ? { now: this.options.now } : {}), ...(this.options.log ? { log: this.options.log } : {}) };
+  }
+
+  private openBox(box: string): InboxStore {
+    const parent = join(this.dataDir, INBOXES_DIR);
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    const store = InboxStore.openAt(join(parent, box), {
+      ...this.storeOptions(),
+      clock: this.clock,
+      log: flooringFirstInbox(this.options.log ?? jsonlInboxLog, inboxDir(this.dataDir)),
+    });
+    this.byBox.set(box, store);
+    for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
+    return store;
+  }
+}
+
+/** Open every Inbox store under `dataDir`: the first always, the others that are on disk. */
+export function openInboxStores(dataDir: string, options: InboxStoresOptions = {}): InboxStores {
+  return InboxStores.open(dataDir, options);
+}

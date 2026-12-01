@@ -270,6 +270,8 @@ interface HostState {
 
 export function createInboxLaunch(options: {
   store: InboxStore;
+  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: Pick<InboxStore, "subscribe">;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
   dataDir: string;
@@ -1759,7 +1761,7 @@ ${result.text}`);
     }
     respawn(root, host, newest.id);
   };
-  const unsubscribe = store.subscribe((line) => {
+  const unsubscribe = (options.feed ?? store).subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record;
     if (message.author.kind !== "person" || message.id === message.thread_id || message.delivery) return;

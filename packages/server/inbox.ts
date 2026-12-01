@@ -176,7 +176,8 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { inboxRulesFitError } from "./inbox-rules";
-import { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
@@ -1280,7 +1281,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const storeLoadStarted = performance.now();
   const returned = returnFromSqlite(dataDir, { ...(options.storeNow ? { now: options.storeNow } : {}), step: inboxReturnHoldFromEnv(process.env) });
   if (returned) process.stderr.write(`Inbox: moved back from ${INBOX_DB_FILE} into its files (${returned.lines} lines, ${returned.ms} ms).\n`);
-  const store = InboxStore.open(dataDir, options.storeNow ? { now: options.storeNow } : {});
+  // Every Inbox's store (multiple Inboxes, shared/inbox/stores.ts): with one Inbox, `stores.first` alone, as before.
+  const stores = openInboxStores(dataDir, options.storeNow ? { now: options.storeNow } : {});
+  const store = stores.first;
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
   const storeLoadMs = performance.now() - storeLoadStarted;
   // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
@@ -3337,7 +3340,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Connect agent pill switches itself off once, a day after the first agent wrote here, as its Customize switch
   // would (inbox-connect-pill-off.ts): checked at each settings read and each agent message.
   const connectPillOff = createConnectPillOff({ firstAgentAt: () => firstAgentMessageAt(store), saveSidebar: (layout) => saveSidebar(layout) });
-  const unsubscribeConnectPill = store.subscribe((line) => {
+  const unsubscribeConnectPill = stores.subscribe((line) => {
     if (line.kind !== "message" || line.record.author.kind !== "agent") return;
     connectPillOff.heard(line.record.created_at);
     connectPillOff.check();
@@ -4248,7 +4251,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { launched, saved: loadConfig().inboxReveals?.launch_tip };
   };
   // Each new launched root (this computer's Send, or a linked machine's start here) keeps the mark at once.
-  const unsubscribeLaunchTip = store.subscribe((line) => {
+  const unsubscribeLaunchTip = stores.subscribe((line) => {
     if (line.kind === "message" && line.record.launch !== undefined && line.record.thread_id === line.record.id) keepLaunchedOnce();
   });
   const claimLaunchTip = (key: string | null): boolean => {
@@ -4737,8 +4740,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // listens to another tab's stream (packages/inbox/sharedEvents.ts) fetches what it missed (it slept,
     // or the new leader started past it) without holding a connection open. Not counted as a stream.
     if (url.searchParams.get("once") === "1") {
-      let text = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`;
-      if (cursor !== null) for (const line of store.changesSince(cursor)) text += `id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`;
+      let text = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: stores.cursor() })}\n\n`;
+      if (cursor !== null) for (const line of stores.changesSince(cursor)) text +=`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`;
       return new Response(text, {
         headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
       });
@@ -4757,9 +4760,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         openEventStreams += 1;
         let counted = true;
         const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`);
-        send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
-        if (cursor !== null) for (const line of store.changesSince(cursor)) sendLine(line);
-        const unsubscribe = store.subscribe(sendLine);
+        send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: stores.cursor() })}\n\n`);
+        if (cursor !== null) for (const line of stores.changesSince(cursor)) sendLine(line);
+        const unsubscribe = stores.subscribe(sendLine);
         // `updated` (additive): the "What's new in X" link appears or goes once its notes are fetched or cannot be.
         // `restart_claude_code` (additive): the sidebar's "Reload Claude Code N" follows the sessions as they restart.
         const onStatus = (restartAgents: InboxRestartAgents) =>
@@ -5229,7 +5232,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
       };
       const timer = setTimeout(finish, waitMs);
-      const unsubscribe = store.subscribe((line) => {
+      const unsubscribe = stores.subscribe((line) => {
         if (line.kind === "message" && line.record.author.kind === "person" && live.pendingOf(session, { tags }).length > 0) finish();
       });
       const stopAskWaits = ask.onWaits((waiting) => {
@@ -5466,7 +5469,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const noteT3Route = (route: T3Route) => t3Routes.note?.(route);
   // A linked computer's wake for a session one of these four wakes itself goes the same way as a tag here
   // (inbox-far-host-wakes.ts): their store holds it as one more item, worded as that computer worded it.
-  const farHosts = farWakeStore(store, farWakes, tellFarDelivered);
+  const farHosts = farWakeStore(store, farWakes, tellFarDelivered, stores);
   const wakeCommandOf = (item: InboxMessage, session: string) => farHosts.commandOf(item, session) ?? replyCommand(item, false, session);
   const codexWake = createInboxCodexWake({
     store: farHosts.store,
@@ -5540,6 +5543,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // reply over itself (inbox-orca-chat-wake.ts, #3869).
   const orcaWake = createInboxOrcaWake({
     store,
+    feed: stores,
     environment: agentEnvironment,
     // The `orca` a start in Orca runs, with the launch's env (the login PATH; a sandbox's fakes), once the launch is up.
     orcaCall: async () => (orcaCallOfLaunch ? orcaCallOfLaunch() : null),
@@ -5618,7 +5622,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
-  const unsubscribeWaits = store.subscribe((line) => {
+  const unsubscribeWaits = stores.subscribe((line) => {
     if (line.kind !== "message" || line.record.author.kind !== "person" || waitsQueued) return;
     waitsQueued = true;
     queueMicrotask(() => {
@@ -5714,7 +5718,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
-  const unsubscribeFarTags = store.subscribe((line) => {
+  const unsubscribeFarTags = stores.subscribe((line) => {
     if (line.kind !== "message" || line.record.author.kind !== "person") return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
@@ -5844,6 +5848,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rexStatus: (session) => rexStatusOf(session),
     placeOf: (session) => live.placeOf(session),
     store,
+    feed: stores,
     live,
     dataDir,
     serverSession,
@@ -6462,6 +6467,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // secret's value goes to this computer's keychain (a sandboxed test Inbox: a file in its own folder, never a keychain).
   const runRoutes = createInboxRunSetup({
     store,
+    feed: stores,
     serverSession,
     dataDir,
     sandbox: !!process.env.PLANNOTATOR_TEST_SANDBOX,
@@ -6494,7 +6500,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     work.push({ session: message.author.session, folder: message.base_path ?? null });
     index.byProject.set(message.project_id, work);
   };
-  const unsubscribeAgentWork = store.subscribe((line) => {
+  const unsubscribeAgentWork = stores.subscribe((line) => {
     if (agentWorkIndex && line.kind === "message") addAgentWork(agentWorkIndex, line.record);
   });
   const agentWorkOf = (projectId: string): InboxAgentWork[] => {
@@ -6558,6 +6564,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let combineFar: InboxCombineFar | undefined;
   const combine = createInboxCombine({
     store,
+    feed: stores,
     serverSession,
     reachFor: () => tidy.reachFor(),
     idleSince: (session) => live.lastIdleOf(session),
@@ -9617,6 +9624,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     relay = createInboxRelay({
       dataDir,
       store,
+      feed: stores,
       devices: devices.devices,
       payload: eventPayload,
       apply: devices.asDevice,

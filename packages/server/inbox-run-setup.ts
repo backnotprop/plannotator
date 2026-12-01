@@ -177,6 +177,8 @@ export async function lostRunStillRunning(
 
 export function createInboxRunSetup(options: {
   store: InboxStore;
+  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: Pick<InboxStore, "subscribe">;
   serverSession: string;
   dataDir: string;
   sandbox: boolean;
@@ -200,6 +202,7 @@ export function createInboxRunSetup(options: {
   const pwsh = process.platform === "win32" && !sandbox ? which("pwsh") : null;
   return createInboxRunRoutes({
     store,
+    feed: options.feed,
     serverSession: options.serverSession,
     readBody: options.readBody,
     json: options.json,

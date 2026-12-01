@@ -54,6 +54,8 @@ export const INBOX_RUN_WINDOW_ONLY_BODY = { error: "A command runs, and a secret
 
 export interface InboxRunRoutesOptions {
   store: InboxStore;
+  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: Pick<InboxStore, "subscribe">;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -275,7 +277,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   // between two looks): a store that loads empty or in part never removes a value.
   let projectIds = new Set(store.allProjects().map((p) => p.id));
   // A project made later is known too (only added here: a deletion is what takes one out).
-  store.subscribe(() => {
+  (options.feed ?? store).subscribe(() => {
     for (const project of store.allProjects()) projectIds.add(project.id);
   });
   store.onDeletion(() => {
