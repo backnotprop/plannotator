@@ -92,6 +92,16 @@ describe('the star counts in the Spaces header', () => {
     expect(Object.keys(stars!.repos)).toHaveLength(stars!.repoCount);
   });
 
+  test('the front page markup holds the count placeholders, never a typed count', () => {
+    const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
+    for (const placeholder of ['<!--spaces-oss-label-->', '<!--spaces-oss-count-->', '<!--spaces-oss-rows-->']) {
+      expect(markup.split(placeholder), placeholder).toHaveLength(2);
+    }
+    expect(markup).not.toMatch(/\d[\d,.]*\s*stars?\b/i);
+    expect(markup).not.toMatch(/\d+\s+repositories/i);
+    expect(markup).not.toMatch(/<b>\s*[\d.,]+\s*[kM]?\s*<\/b>/);
+  });
+
   test("the page never asks GitHub from the visitor's browser", () => {
     const files = [
       'src/pages/workspaces/index.astro',

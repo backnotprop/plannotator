@@ -12,6 +12,9 @@
 // empty panel marked <!--spaces-oss-rows-->, the rows come from SpacesOssList (the same component
 // and star snapshot SpacesTopStrip uses), scripts/spaces/header.js opens and closes it, and
 // r8-front.css styles it.
+// The button's star count and its label come from the same snapshot: front.html holds
+// <!--spaces-oss-count--> (after "Open source") and <!--spaces-oss-label--> (its aria-label), filled
+// here, so the button and the drop-down cannot disagree. Never type a count into front.html.
 import Base from '../../layouts/Base.astro';
 import SignupDialog from '../../components/spaces/SignupDialog.astro';
 import SpacesOssList from '../../components/spaces/SpacesOssList.astro';
@@ -20,15 +23,31 @@ import { OSS_ORG_URL, ossMenu, readOssStars } from '../../lib/oss-stars';
 import '../../styles/spaces/signup.css';
 import '../../styles/spaces/r8-front.css';
 
-const OSS_ROWS = '<!--spaces-oss-rows-->';
-const [frontHead, frontRest, ...extra] = front.split(OSS_ROWS);
-if (frontRest === undefined || extra.length) {
-  throw new Error(`front.html must hold ${OSS_ROWS} exactly once, inside the Open source drop-down.`);
-}
 const ossSnapshot = Object.values(
   import.meta.glob<string>('../../data/oss-stars.json', { query: '?raw', import: 'default', eager: true }),
 )[0];
 const oss = ossMenu(readOssStars(ossSnapshot));
+
+const STAR =
+  '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z"/></svg>';
+const escapeHtml = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+function fillOnce(html: string, placeholder: string, value: string) {
+  const parts = html.split(placeholder);
+  if (parts.length !== 2) throw new Error(`front.html must hold ${placeholder} exactly once, in the Open source button.`);
+  return parts.join(value);
+}
+const filled = fillOnce(
+  fillOnce(front, '<!--spaces-oss-label-->', escapeHtml(oss.label)),
+  '<!--spaces-oss-count-->',
+  oss.count === null ? '' : ` ${STAR} <b>${escapeHtml(oss.count)}</b>`,
+);
+
+const OSS_ROWS = '<!--spaces-oss-rows-->';
+const [frontHead, frontRest, ...extra] = filled.split(OSS_ROWS);
+if (frontRest === undefined || extra.length) {
+  throw new Error(`front.html must hold ${OSS_ROWS} exactly once, inside the Open source drop-down.`);
+}
 ---
 <Base
   title="Plannotator Spaces"

@@ -1,7 +1,7 @@
 {
-  "total": 20436,
-  "repoCount": 27,
-  "fetchedAt": "2026-11-22",
+  "total": 22392,
+  "repoCount": 28,
+  "fetchedAt": "2026-12-01",
   "set": {
     "repos": [
       "backnotprop/plannotator"
@@ -14,39 +14,39 @@
   "repos": [
     {
       "repo": "backnotprop/plannotator",
-      "stars": 14366
+      "stars": 16044
     },
     {
       "repo": "plannotator/effective-html",
-      "stars": 4299
+      "stars": 4361
     },
     {
       "repo": "plannotator/herdr-annotate",
-      "stars": 784
+      "stars": 809
     },
     {
       "repo": "plannotator/artifact-server",
-      "stars": 296
+      "stars": 323
     },
     {
       "repo": "plannotator/plannotator-tui",
-      "stars": 268
-    },
-    {
-      "repo": "plannotator/tot",
-      "stars": 87
+      "stars": 304
     },
     {
       "repo": "plannotator/talkto",
-      "stars": 65
+      "stars": 153
+    },
+    {
+      "repo": "plannotator/tot",
+      "stars": 89
     },
     {
       "repo": "plannotator/write-better",
-      "stars": 38
+      "stars": 41
     },
     {
       "repo": "plannotator/guides",
-      "stars": 36
+      "stars": 39
     },
     {
       "repo": "plannotator/effective-svg",
@@ -54,7 +54,11 @@
     },
     {
       "repo": "plannotator/herdr-plannotator",
-      "stars": 29
+      "stars": 31
+    },
+    {
+      "repo": "plannotator/diffs-rs",
+      "stars": 30
     },
     {
       "repo": "plannotator/sem-jiff",
@@ -70,7 +74,7 @@
     },
     {
       "repo": "plannotator/design-artifact",
-      "stars": 13
+      "stars": 14
     },
     {
       "repo": "plannotator/2n",
@@ -78,14 +82,14 @@
     },
     {
       "repo": "plannotator/spec-planning-frameworks",
-      "stars": 9
-    },
-    {
-      "repo": "plannotator/envit",
-      "stars": 7
+      "stars": 10
     },
     {
       "repo": "plannotator/dev-skills",
+      "stars": 7
+    },
+    {
+      "repo": "plannotator/envit",
       "stars": 7
     },
     {
@@ -97,16 +101,12 @@
       "stars": 4
     },
     {
-      "repo": "plannotator/byoa",
-      "stars": 4
-    },
-    {
       "repo": "plannotator/agent-bridge",
       "stars": 4
     },
     {
-      "repo": "plannotator/diffs-rs",
-      "stars": 2
+      "repo": "plannotator/byoa",
+      "stars": 4
     },
     {
       "repo": "plannotator/show",
@@ -118,6 +118,10 @@
     },
     {
       "repo": "plannotator/performance-audit",
+      "stars": 0
+    },
+    {
+      "repo": "plannotator/liveboard",
       "stars": 0
     }
   ]
