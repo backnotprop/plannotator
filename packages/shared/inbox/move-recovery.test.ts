@@ -331,6 +331,16 @@ describe("a move cut short is settled with nothing lost", () => {
     expect(again.opened(HOME)!.message(partial.id)?.body).toBe("into the partial copy");
   });
 
+  test("Delete while a move is not settled removes every copy: the next start does not bring the thread back", async () => {
+    const { dataDir, stores, thread } = await world();
+    const messages = stores.first.threadMessageIds(thread);
+    expect(() => stores.moveThread(thread, WORK, { fault: crash("copied") })).toThrow("crash");
+    stores.deleteThread(thread);
+    const { again } = restartTwice(dataDir);
+    expect(holders(again, thread)).toEqual([]);
+    for (const box of again.boxes()) for (const id of messages) expect(again.opened(box)!.message(id)).toBeNull();
+  });
+
   test("a lost journal with two copies that differ: the copy with every line is kept; when each has its own line, both stay", async () => {
     const { dataDir, stores, thread } = await world();
     expect(() => stores.moveThread(thread, WORK, { fault: crash("copied") })).toThrow("crash");

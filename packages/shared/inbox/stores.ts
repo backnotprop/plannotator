@@ -18,7 +18,7 @@ import type { InboxLine } from "@plannotator/core/inbox-types";
 import { ownSeqClock, type SeqClock } from "./clock";
 import { inboxDir } from "./schema";
 import { InboxStore, type InboxListener } from "./store";
-import { moveInboxThread, moveInboxThreads, recoverInboxMoves, sweepMoveTemps, type InboxMoveOptions, type InboxMoveResult, type InboxMovesResult } from "./move";
+import { deleteInboxThread, moveInboxThread, moveInboxThreads, recoverInboxMoves, sweepMoveTemps, type InboxMoveOptions, type InboxMoveResult, type InboxMovesResult } from "./move";
 import { flooringFirstInbox } from "./store-log/first-floor";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import type { InboxLogFactory } from "./store-log/log";
@@ -70,6 +70,8 @@ export interface InboxRouter extends InboxLineFeed {
   eachStore(setUp: InboxStoreSetUp): () => void;
   /** Whether `store` is where thread `threadId` is counted (mid-move a thread is in two stores and counted in one). */
   holds(store: InboxStore, threadId: string): boolean;
+  /** The person's Delete of thread `threadId`: in its Inbox, and (mid-move) every copy of it. */
+  deleteThread(threadId: string): void;
 }
 
 /**
@@ -91,6 +93,7 @@ export function oneInbox(store: InboxStore): InboxRouter {
     forThread: () => store,
     forMessage: () => store,
     holds: () => true,
+    deleteThread: (threadId) => store.deleteThread(threadId),
     eachStore: (setUp) => {
       const off = setUp(store, INBOX_FIRST_ID);
       return () => void off?.();
@@ -198,6 +201,12 @@ export class InboxStores implements InboxRouter {
   /** Several threads into Inbox `to` together (the start-up fold, move.ts `moveInboxThreads`): each store re-read once. */
   moveThreads(threadIds: readonly string[], to: string, options: InboxMoveOptions = {}): InboxMovesResult {
     return moveInboxThreads(this, threadIds, to, { ...(this.options.now ? { now: this.options.now } : {}), ...options });
+  }
+
+  /** The person's Delete: one Inbox, its store's own; more, every copy a move not settled left goes too (move.ts). */
+  deleteThread(threadId: string): void {
+    if (this.byBox.size === 1) return this.first.deleteThread(threadId);
+    deleteInboxThread(this, threadId);
   }
 
   /** Mid-move (move.ts): the store that holds thread `threadId` whatever other store still has a copy; null drops it. */

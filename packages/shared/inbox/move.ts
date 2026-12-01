@@ -264,6 +264,37 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
   return true;
 }
 
+/**
+ * The person's Delete of thread `threadId` with more than one Inbox: a move of it not settled yet is settled first; a
+ * copy still in another Inbox (a settle that could not run, a lost journal) is removed too, before the holder's own
+ * delete; then the journal says each move of it is over, so the next start never brings the thread back.
+ */
+export function deleteInboxThread(stores: InboxMoveRouter, threadId: string): void {
+  for (const entry of unsettledMoves(readMoveLines(stores.first.dir), threadId)) {
+    try {
+      settleInboxMove(stores, entry);
+    } catch {
+      // Its copies go below, and the journal is marked then.
+    }
+  }
+  const holder = stores.ofThread(threadId);
+  const projectId = holder?.message(threadId)?.project_id;
+  if (!holder || !projectId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+  const still = unsettledMoves(readMoveLines(stores.first.dir), threadId);
+  const open = stores.boxes().flatMap((box) => stores.opened(box) ?? []);
+  const ids = new Set(open.flatMap((store) => [...store.threadMessageIds(threadId)]));
+  for (const store of open) {
+    if (store === holder || store.threadMessageIds(threadId).length === 0) continue;
+    const box = stores.boxOf(store);
+    const entry = still.find((one) => one.from === box || one.to === box);
+    store.evictMovedThread(threadId, projectId, ids, entry ? { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) } : undefined);
+    dropCommentDrafts(store.dir, threadId);
+  }
+  holder.deleteThread(threadId);
+  for (const entry of still) appendMoveLine(stores.first.dir, { ...entry, phase: entry.phase === "copied" ? "done" : "aborted", at: new Date().toISOString() });
+  stores.pinThread(threadId, null);
+}
+
 /** Whether every stored line of the thread in `store` is also in another of `stores` (so evicting it loses nothing). */
 function coveredElsewhere(store: InboxStore, stores: readonly InboxStore[], threadId: string, projectId: string, ids: ReadonlySet<string>): boolean {
   const own = store.threadRawLines(threadId, projectId, ids);

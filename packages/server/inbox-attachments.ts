@@ -707,8 +707,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      // In the thread's own Inbox; the answer's storage is every Inbox's, as Settings → Storage reads it.
-      stores.forThread(deleteThread[1]!).deleteThread(deleteThread[1]!);
+      // In the thread's own Inbox (mid-move, every copy); the answer's storage is every Inbox's, as Settings → Storage reads it.
+      stores.deleteThread(deleteThread[1]!);
       return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 
