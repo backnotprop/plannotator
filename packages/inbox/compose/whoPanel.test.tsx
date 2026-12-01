@@ -105,8 +105,8 @@ const type = (words: string) =>
   });
 const startRows = () => [...host!.querySelectorAll<HTMLElement>('[data-compose-start]')];
 const filled = () => [...host!.querySelectorAll('.ib-pnl-row.ib-hl')].map((r) => r.getAttribute('aria-label'));
-/** The captions on show (the new-session column's sizer, never seen, holds every computer's). */
-const caps = () => [...host!.querySelectorAll('.ib-pnl-cap')].filter((c) => !c.closest('[data-compose-who-sizer]')).map((c) => c.textContent);
+/** Every caption in the panel: the new-session column's sizer, never seen, adds none. */
+const caps = () => [...host!.querySelectorAll('.ib-pnl-cap')].map((c) => c.textContent);
 
 test.skipIf(!hasDom)('two columns, newest first; only the current start row filled and checked; Enter on open changes nothing', () => {
   mount([studio], toStartKey(null, 'claude-code', 'prj_harbor'));
@@ -154,21 +154,27 @@ test.skipIf(!hasDom)("the new-session column holds every computer's rows in a hi
   const busyLaptop: ToMachine = {
     ...laptop,
     groups: composeGroups([{ project: { id: 'prj_l', name: 'ledger', root: '/Users/ada/ledger' }, sessions: [s('claude-code', 'ses_l', 'Release prep', '2026-12-01T09:30:00.000Z')] }] as never, null),
-    launch: { ...laptop.launch!, agents: [{ agent: 'claude-code', name: 'Claude Code' }, { agent: 'opencode', name: 'OpenCode Enterprise' }] },
+    // OpenCode starts in Orca there: its place mark is in the sizer only as its width.
+    launch: { ...laptop.launch!, agents: [{ agent: 'claude-code', name: 'Claude Code' }, { agent: 'opencode', name: 'OpenCode Enterprise', starts_in: 'orca' }] as never },
     notReady: [],
   };
   mount([studio, busyLaptop], null);
   const sizer = () => host!.querySelector<HTMLElement>('.ib-pnl-side > [data-compose-who-sizer]')!;
-  const names = () => [...sizer().querySelectorAll('.ib-pnl-title')].map((t) => t.textContent);
-  const caps = () => [...sizer().querySelectorAll('.ib-pnl-cap')].map((c) => c.textContent);
+  const names = () => [...sizer().querySelectorAll('.ib-pnl-title')].map((t) => t.getAttribute('data-w'));
+  const sized = () => [...sizer().querySelectorAll('.ib-pnl-szcap')].map((c) => c.getAttribute('data-w'));
   // On Studio: Laptop's longest agent name and project are in the column too, though Studio shows its own rows.
   expect(names()).toEqual(['Claude Code', 'Codex', 'Claude Code', 'OpenCode Enterprise']);
-  expect(caps()).toEqual(['New session in harbor', 'New session in ledger']);
+  expect(sized()).toEqual(['New session in harbor', 'New session in ledger']);
+  expect(sizer().querySelectorAll('.ib-pnl-szplace')).toHaveLength(1);
   const onStudio = sizer().innerHTML;
   expect([...host!.querySelectorAll('.ib-pnl-side [data-compose-start]')].map((r) => r.getAttribute('data-compose-start'))).toEqual(['claude-code', 'codex']);
-  // Never seen, never read, never picked: no options, ids or row data, and the keys walk only the real rows.
+  // Never seen, never read, never picked, never found: no words in the page, no options, roles, ids, marks, row data
+  // or captions, and the keys walk only the real rows. The panel's captions are the shown ones alone.
   expect(sizer().getAttribute('aria-hidden')).toBe('true');
-  expect(sizer().querySelector('[role], [id], [data-compose-start]')).toBeNull();
+  expect(sizer().hasAttribute('inert')).toBe(true);
+  expect(sizer().textContent).toBe('');
+  expect(sizer().querySelector('[role], [id], [aria-label], [data-compose-start], [data-compose-place], svg, img, .ib-pnl-cap, .ib-pnl-note')).toBeNull();
+  expect(caps()).toEqual(['Computer', 'Running sessions', 'New session in harbor']);
   // On Laptop the sizer is the same, so the column's width does not change.
   act(() => host!.querySelector<HTMLElement>(`[data-compose-rail="${LAPTOP}"]`)!.click());
   expect([...host!.querySelectorAll('.ib-pnl-side [data-compose-start]')].map((r) => r.getAttribute('data-compose-start'))).toEqual(['claude-code', 'opencode']);
