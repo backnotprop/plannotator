@@ -101,25 +101,37 @@ export function inboxQuestionKeysWithRecommendedMarker(markdown: string): string
 }
 
 /** One question of a body worth a second look, in block order: `position` 1-based among the questions. */
-export interface InboxQuestionToCheck {
-  key: string;
-  position: number;
-  /** A pick-one or pick-several block (`:::question`, `:::question-multi`) with no choices, as written: the person answers in words. */
-  no_choices: string;
-}
+export type InboxQuestionToCheck =
+  | {
+      key: string;
+      position: number;
+      /** A pick-one or pick-several block (`:::question`, `:::question-multi`) with no choices, as written: the person answers in words. */
+      no_choices: string;
+    }
+  | {
+      key: string;
+      position: number;
+      /** A pick block with choices whose `Recommended:` line names none of them (issue #4132): the line as read, which the card shows as an extra answer of the agent's own. */
+      recommended_unmatched: string;
+    };
 
 /**
  * The questions of a body that likely do not ask what the agent meant (the
  * send result says so; the send goes through): a `:::question` or
  * `:::question-multi` block with no choices, which the person answers in
- * words. (An `id:` label before the question line is no mistake: the parser
- * reads the next line as the question and shows the label as context, see
- * "Id label" in `./question-block`.) Pure; never throws.
+ * words (`no_choices`); and one with choices whose `Recommended:` line names
+ * none of them, read after the parser's numbered-choices rule had its turn
+ * (`recommended_unmatched`). (An `id:` label before the question line is no
+ * mistake: the parser reads the next line as the question and shows the
+ * label as context, see "Id label" in `./question-block`.) Pure; never throws.
  */
 export function inboxQuestionsToCheck(markdown: string): InboxQuestionToCheck[] {
-  return questionBlocksOf(markdown).flatMap(({ key, parsed }, index) =>
-    parsed.directiveKind !== "question-text" && parsed.choices.length === 0 ? [{ key, position: index + 1, no_choices: `:::${parsed.directiveKind}` }] : [],
-  );
+  return questionBlocksOf(markdown).flatMap(({ key, parsed }, index): InboxQuestionToCheck[] => {
+    if (parsed.directiveKind === "question-text") return [];
+    if (parsed.choices.length === 0) return [{ key, position: index + 1, no_choices: `:::${parsed.directiveKind}` }];
+    if (parsed.suggestedText !== undefined && parsed.recommendation) return [{ key, position: index + 1, recommended_unmatched: parsed.recommendation }];
+    return [];
+  });
 }
 
 /**

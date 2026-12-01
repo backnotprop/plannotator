@@ -533,12 +533,15 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
   // Pictures sent only as attachments: the result text's advice, on stderr too.
   const attachedOnly = result?.structuredContent?.attached_images_not_in_body;
   if (Array.isArray(attachedOnly) && attachedOnly.length > 0) err(`${attachedImagesNotInBodyText(attachedOnly.length).trim()}\n`);
-  // A pick-one block with no choices: the result text's advice, on stderr too.
-  const toCheck = result?.structuredContent?.questions_to_check;
+  // A pick-one block with no choices, or a `Recommended:` line naming none of the choices: the result text's advice, on stderr too.
+  const noChoices = result?.structuredContent?.questions_to_check;
+  const unmatched = result?.structuredContent?.recommended_unmatched;
+  const toCheck = [...(Array.isArray(noChoices) ? noChoices : []), ...(Array.isArray(unmatched) ? unmatched : [])] as InboxQuestionToCheck[];
   const messageId = result?.structuredContent?.message_id;
-  if (Array.isArray(toCheck) && toCheck.length > 0 && typeof messageId === "string") {
+  if (toCheck.length > 0 && typeof messageId === "string") {
     try {
-      err(`${questionsToCheckText(messageId, toCheck as InboxQuestionToCheck[]).trim()}\n`);
+      const advice = questionsToCheckText(messageId, [...toCheck].sort((a, b) => a.position - b.position)).trim();
+      if (advice) err(`${advice}\n`);
     } catch {
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }

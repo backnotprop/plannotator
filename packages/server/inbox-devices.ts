@@ -470,7 +470,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^scheduled$/, window: () => "/api/inbox/scheduled", machineOnly: true },
   { method: "POST", route: /^scheduled\/preview$/, window: () => "/api/inbox/scheduled/preview", machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})$/, window: (m) => `/api/inbox/scheduled/${m[1]}`, machineOnly: true },
-  { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
+  { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore|seen)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
   // Settings → Capabilities' switches (mark `capabilities`, core inbox-capability-switches.ts): a linked computer's
   // window reads them, and turns one on or off through the settings route with those keys alone. No other setting.
   { method: "GET", route: /^capabilities$/, window: () => "/api/inbox/capabilities", machineOnly: true },

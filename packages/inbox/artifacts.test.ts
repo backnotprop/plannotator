@@ -13,6 +13,7 @@ import { artifactKey, artifactOfFile, latestDiagramFor, artifactsNewestFirst, th
 import { attachmentSequence, stepIndexOf, stepsOf } from './stepping';
 import { artifactChanged, artifactDetail, artifactLabel } from './components/ArtifactsView';
 import { inboxHtmlArtifactKey, inboxHtmlBlockHash } from '@plannotator/core/inbox-html-blocks';
+import { inboxThreadArtifactRefs } from '@plannotator/core/inbox-artifact-pins';
 
 const M1 = 'msg_01K7M1MMMMMMMMMMMMMMMMMMMM';
 const M2 = 'msg_01K7M2MMMMMMMMMMMMMMMMMMMM';
@@ -170,6 +171,36 @@ test('a new edition replaces its own diagram tile; a file with no diagram ID rem
   expect(latestDiagramFor(rows, second)).toBeNull();
   expect(latestDiagramFor(rows, { ...first, sent_sha256: second.sent_sha256 })).toBeNull();
   expect(latestDiagramFor(rows, separate)).toBeNull();
+});
+
+// Issue #4108: an agent re-sends its plan as it changes. One artifact, the newest send, as a diagram's revisions are.
+test('a file attached again by later messages is one artifact: the newest send, keyed and pinned by the first', () => {
+  const plans = [M1, M3, M4].map((m, i) => file(`att_plan_${i}`, 'harbor-plan.md', 'markdown', m, { sent_sha256: String(i).repeat(64) }));
+  const rows = threadArtifacts(messages, [...plans, sketch]);
+  const files = rows.filter((row) => row.type === 'file');
+  expect(files.map((row) => row.type === 'file' && row.attachment.id)).toEqual([sketch.id, plans[2]!.id]);
+  // At the newest send's message, so the grid shows it first; its key is the first send's (a pin made before stays).
+  const plan = artifactOfFile(rows, plans[0]!.id)!;
+  expect(plan.messageId).toBe(M4);
+  expect(artifactKey(plan)).toBe(plans[0]!.id);
+  expect(artifactsNewestFirst(rows).map(artifactKey)[0]).toBe(plans[0]!.id);
+  // Any send opens it, and the viewer counts it once.
+  for (const send of plans) expect(artifactOfFile(rows, send.id)).toBe(plan);
+  const steps = stepsOf(rows);
+  expect(steps).toHaveLength(2);
+  expect(plans.map((send) => stepIndexOf(steps, send.id))).toEqual([1, 1, 1]);
+  // Only a diagram offers Open latest.
+  expect(latestDiagramFor(rows, plans[0]!)).toBeNull();
+  // The store names the thread's artifacts by the same rule: the Wall, its counts and pins agree with the grid.
+  const wire = messages.map((m) => ({ ...m, attachments: plans.filter((p) => p.message_id === m.id) }));
+  const refs = inboxThreadArtifactRefs(wire);
+  expect(refs.filter((ref) => ref.attachment).map((ref) => [ref.key, ref.attachment!.id])).toEqual([[plans[0]!.id, plans[2]!.id]]);
+  expect(refs.find((ref) => ref.attachment)!.revisionKeys).toEqual(plans.map((p) => p.id));
+  // Another file, and an image a message's text shows again, stay their own.
+  const other = file('att_other', 'harbor-notes.md', 'markdown', M4);
+  expect(threadArtifacts(messages, [plans[0]!, other]).filter((row) => row.type === 'file')).toHaveLength(2);
+  const shownAgain = file('att_shown', 'harbor-plan.md', 'markdown', M4, { ref: 'harbor-plan.md' });
+  expect(threadArtifacts(messages, [plans[0]!], [shownAgain]).filter((row) => row.type === 'file')).toHaveLength(2);
 });
 
 const TIDES = '<h2>Harbor · tide table</h2><table><tr><td>06:12</td></tr></table>';

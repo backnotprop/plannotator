@@ -7037,11 +7037,13 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
 .ib-dm-ctx { font-size: var(--ib-fs-15, 15px); max-height: 40vh; overflow-y: auto; }
 .ib-dm-ctx img { max-width: 100%; border-radius: 8px; cursor: zoom-in; }
-.ib-dm-refs { display: flex; flex-wrap: wrap; gap: 8px; }
-.pn-inbox .ib-dm-file, .pn-inbox .ib-dm-open { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
-.pn-inbox .ib-dm-file { background: var(--muted); max-width: 100%; }
-.ib-dm-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pn-inbox .ib-dm-open:hover, .pn-inbox .ib-dm-file:hover { background: color-mix(in oklab, var(--muted) 80%, var(--foreground) 6%); }
+.ib-dm-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pn-inbox .ib-dm-open { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.pn-inbox .ib-dm-open:hover { background: color-mix(in oklab, var(--muted) 80%, var(--foreground) 6%); }
+/* The message's other files: one quiet line, the card's secondary text (as .ib-dm-who), never a chip. */
+.pn-inbox .ib-dm-files { display: inline-flex; align-items: center; min-height: 34px; padding: 0 4px; border-radius: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); font-weight: 400; }
+.pn-inbox .ib-dm-files:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.pn-inbox .ib-dm-files:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-dm-answers { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
 .ib-dm-choices { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .ib-dm-choices.ib-dm-two { flex-direction: row; }
@@ -7157,7 +7159,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-dm-choices.ib-dm-two { flex-direction: column; }
   /* Stacked, a choice is as tall as its words (a basis of 0 left a description outside its box). */
   .ib-dm-two .ib-dm-choice { flex: none; min-height: 72px; }
-  .ib-dm-choice, .pn-inbox .ib-dm-lnk, .pn-inbox .ib-dm-file, .pn-inbox .ib-dm-open, .pn-inbox .ib-dm-go { min-height: 44px; }
+  .ib-dm-choice, .pn-inbox .ib-dm-lnk, .pn-inbox .ib-dm-files, .pn-inbox .ib-dm-open, .pn-inbox .ib-dm-go { min-height: 44px; }
   .ib-dm-ctx { max-height: none; }
   .ib-dm-peek { display: none; }
   .ib-dm-all { grid-template-columns: 1fr; }
