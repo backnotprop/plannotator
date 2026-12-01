@@ -12,8 +12,8 @@ import { conversationSections, useConversations } from './useConversations';
 /**
  * The unified conversation list for the window (inbox/conversations.ts). It serves the whole Inbox or one project
  * while the Conversations view is on; a list scoped by agent, tag or machine, and every other view, keep the sections
- * the window reads as before (`fallback`). Returns the props InboxList takes: its sections, and the filter bar and the
- * list's end (Load more, the empty and error states) to draw around the rows. While it is on, Mark read (a row's, the
+ * the window reads as before (`fallback`). Returns the props InboxList takes: its sections (narrowed by the funnel's
+ * picks), and the filter bar and the list's end (Load more, the empty and error states) to draw around the rows. While it is on, Mark read (a row's, the
  * picks' and the list menu's) never closes a question (`safeRead.ts`), and the open thread's row stays in a filtered
  * list until the thread is closed, so reading it does not take it from under the person.
  */
@@ -35,16 +35,17 @@ export function useUnifiedList(view: ListView, route: Route, merged: boolean, ti
     return kept ? [...list.rows, kept] : list.rows;
   }, [list.rows, open, filter]);
   const sections = useMemo(() => conversationSections(rows), [rows]);
-  return (fallback: readonly InboxListSection[], markRead?: (row: InboxListRow) => void, bulk?: BulkWrites) => ({
-    sections: on ? sections : fallback,
-    // The held list (rows keep their place until Show) is for the grouped lists: here a message moves its row to the top
-    // at once. The funnel's picks filter the window's own sections, which this list does not draw: the bar is the filter.
+  return (fallback: readonly InboxListSection[], markRead?: (row: InboxListRow) => void, bulk?: BulkWrites, filterShown?: (sections: readonly InboxListSection[]) => readonly InboxListSection[]) => ({
+    // The funnel's picks (the window's own filter: project, days, agent, tag, PR, not seen) narrow the rows loaded so far, as
+    // they always did; the bar's filters are read on the server over every conversation. The end of the list loads on while
+    // the picks leave room.
+    sections: on ? (filterShown ? filterShown(sections) : sections) : fallback,
+    // The held list (rows keep their place until Show) is for the grouped lists: here a message moves its row to the top at once.
     ...(on
       ? {
           sort: undefined,
           notice: null,
           empty: null,
-          listFilter: undefined,
           ...(markRead ? { onMarkRead: (row: InboxListRow) => void readRow(row, markRead) } : {}),
           ...(bulk ? { bulk: { ...bulk, markRead: (picked: readonly InboxListRow[]) => readRows(picked, bulk.markRead), markAllRead: (picked: readonly InboxListRow[]) => readRows(picked, bulk.markAllRead) } as BulkWrites } : {}),
         }

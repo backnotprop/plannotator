@@ -13132,7 +13132,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
 
 /* The unified conversation list (inbox/conversations.ts): its filter bar, what a row adds beside its title, and the list's end. */
-.ib-cbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 4px 16px 8px; flex: none; box-sizing: border-box; width: 100%; max-width: 984px; margin-inline: auto; }
+.ib-cbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 4px 12px 8px; flex: none; box-sizing: border-box; width: 100%; }
 .ib-cchips, .ib-cmenus { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .ib-cmenus { margin-inline-start: auto; }
 .ib-cchip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
@@ -13173,39 +13173,57 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-lay-help { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; max-width: 62ch; }
 
 /*
- * The Conversations layout draws each thread as one mail card (components/MailRow.tsx), not a table row: the agent's
- * mark as the sender's picture, who is on the thread with its message count, the time and an unread dot, the subject
- * with the attention chip, and the latest message under it. An unread card is the strong one (lighter surface, dark
- * bold text); a read one is quieter, so a reply from an agent stands out at a glance. `all: unset` clears the table
- * row's own layout, so the card carries nothing from it; the swipe, the menu and the keys still find it by its attributes.
+ * The Conversations layout draws each thread as one card that carries everything the table row did (components/MailRow.tsx):
+ * who and where with the time, the topic, the latest message, and a line of facts (messages and how many are new, where it
+ * stands, open questions, pull request, guided review, tag). The cards use the whole width. An unread card is the strong one
+ * (a lighter surface, an accent edge, dark bold text); a read one is quiet, so an agent's reply stands out at a glance.
+ * `all: unset` clears the table row's own layout; the swipe, the menu and the keys still find the card by its attributes.
  */
-.ib-group[data-unified] { display: flex; flex-direction: column; gap: 8px; max-width: 960px; margin-inline: auto; padding: 4px 12px 10px; box-sizing: border-box; }
-.ib-group[data-unified] > .ib-rw { display: block; min-width: 0; }
-.ib-group[data-unified] .ib-mail { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; row-gap: 3px; align-items: center; width: 100%; padding: 12px 16px 12px 12px; border-radius: 14px; cursor: pointer; position: relative; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 55%, var(--background)); transition: background-color 120ms ease-out, box-shadow 120ms ease-out; -webkit-tap-highlight-color: transparent; }
+.ib-group[data-unified] { display: flex; flex-direction: column; gap: 6px; width: 100%; box-sizing: border-box; padding: 2px 8px 12px; }
+.ib-group[data-unified] > .ib-rw { position: relative; display: block; min-width: 0; }
+.ib-group[data-unified] .ib-mail { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 4px; width: 100%; padding: 12px 16px 11px; border-radius: 12px; cursor: pointer; position: relative; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 55%, var(--background)); transition: background-color 120ms ease-out, box-shadow 120ms ease-out, padding 120ms ease-out; -webkit-tap-highlight-color: transparent; }
 .ib-group[data-unified] .ib-mail:hover { background: color-mix(in oklch, var(--muted) 85%, var(--background)); }
 .ib-group[data-unified] .ib-mail.ib-u { color: var(--foreground); background: var(--card); box-shadow: 0 0 0 1px var(--ib-line), 0 1px 3px oklch(0 0 0 / 0.07); }
 .ib-group[data-unified] .ib-mail.ib-u:hover { box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 22%, transparent), 0 2px 8px oklch(0 0 0 / 0.1); }
 :root:not(.light) .ib-group[data-unified] .ib-mail.ib-u { box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 14%, transparent), 0 2px 6px oklch(0 0 0 / 0.35); }
 .ib-group[data-unified] .ib-mail.ib-sel { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); }
 .ib-group[data-unified] .ib-mail.ib-picked { box-shadow: 0 0 0 2px var(--primary); }
+/* An unread card carries an accent tick on its edge (not a heavy bar), so unread never rests on weight or colour alone. */
+.ib-group[data-unified] .ib-mail.ib-u::before { content: ''; position: absolute; inset-block: 12px; inset-inline-start: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--primary); }
 .ib-group[data-unified] .ib-mail:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-group[data-unified] .ib-mail[data-away] { opacity: 0.55; }
-.ib-mail-av { grid-row: 1 / span 3; align-self: start; display: grid; place-items: center; width: 40px; height: 40px; margin-top: 1px; }
-.ib-mail-l1 { grid-column: 2; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.3; }
+/* Picking rows: the box sits in its own gutter, centred on the card, and the card makes room for it. */
+.ib-group[data-unified] > .ib-rw > .ib-pick-box { position: absolute; top: 50%; left: 15px; width: 20px; height: 20px; margin: 0; transform: translateY(-50%); border-radius: 6px; z-index: 2; }
+.ib-group[data-unified] > .ib-rw > .ib-pick-box svg { width: 14px; height: 14px; }
+.ib-listcol[data-picking] .ib-group[data-unified] .ib-mail { padding-inline-start: 52px; }
+.ib-group[data-unified] .ib-mail .ib-pick-mark { position: absolute; top: 50%; inset-inline-start: 12px; width: 20px; height: 20px; transform: translateY(-50%); border-radius: 6px; }
+.ib-mail-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.3; }
+.ib-mail-l1 .ib-lead { flex: none; max-width: 40%; gap: 6px; }
 .ib-mail-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 450; }
 .ib-mail.ib-u .ib-mail-who { font-weight: 650; }
-.ib-mail-n { margin-inline-start: 8px; font-weight: 450; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.ib-mail-proj { margin-inline-start: 10px; font-weight: 450; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); opacity: 0.85; }
-.ib-mail-t { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 450; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.ib-mail-t { flex: none; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 450; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 .ib-mail.ib-u .ib-mail-t { color: var(--primary); font-weight: 600; }
 .ib-mail-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary); flex: none; }
-.ib-mail-subj { grid-column: 2; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.35; }
-.ib-mail-st { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 450; color: color-mix(in oklch, var(--foreground) 78%, transparent); }
+.ib-mail-subj { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.35; }
+.ib-mail-st { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 450; color: color-mix(in oklch, var(--foreground) 80%, transparent); }
 .ib-mail.ib-u .ib-mail-st { font-weight: 650; color: var(--foreground); }
 .ib-mail-subj .ib-conv-attn { flex: none; }
-.ib-mail-pv { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14, 14px); line-height: 1.4; color: var(--muted-foreground); }
+.ib-mail-pv { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.45; color: var(--muted-foreground); }
 .ib-mail.ib-u .ib-mail-pv { color: color-mix(in oklch, var(--foreground) 72%, transparent); }
+.ib-mail-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; margin-top: 3px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.3; }
+.ib-mail-facts:empty { display: none; }
+.ib-mail-fact { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-mail-disc { padding: 2px 9px 2px 7px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 7%, transparent); font-weight: 550; }
+.ib-mail.ib-u .ib-mail-disc { color: var(--foreground); }
+.ib-mail-new { margin-inline-start: 2px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 600; line-height: 1.5; }
+.ib-mail-status { padding: 2px 9px; border-radius: 999px; font-weight: 550; white-space: nowrap; color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.ib-mail-status[data-tone="stop"] { color: color-mix(in oklch, var(--destructive, oklch(0.6 0.2 25)) 80%, var(--foreground)); background: color-mix(in oklch, var(--destructive, oklch(0.6 0.2 25)) 14%, transparent); }
+.ib-mail-status[data-tone="hold"] { color: color-mix(in oklab, oklch(0.7 0.16 55) 70%, var(--foreground)); background: color-mix(in oklch, oklch(0.7 0.16 55) 16%, transparent); }
+.ib-mail-status[data-tone="wait"] { color: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 78%, var(--foreground)); background: color-mix(in oklch, var(--warning, oklch(0.75 0.15 85)) 15%, transparent); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-group[data-unified] { gap: 6px; padding: 2px 8px 10px; }
-  .ib-group[data-unified] .ib-mail { padding: 11px 12px 11px 10px; column-gap: 10px; border-radius: 16px; }
+  .ib-group[data-unified] { gap: 5px; padding: 2px 6px 10px; }
+  .ib-group[data-unified] .ib-mail { padding: 10px 12px 9px; border-radius: 14px; row-gap: 3px; }
+  .ib-mail-l1 .ib-lead { max-width: 32%; }
+    .ib-mail-pv { -webkit-line-clamp: 1; line-clamp: 1; font-size: var(--ib-fs-13, 13px); }
+  .ib-mail-facts { gap: 4px 8px; margin-top: 2px; }
 }

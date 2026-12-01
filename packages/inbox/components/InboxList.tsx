@@ -273,7 +273,7 @@ function FromLine({ row, project, filtered }: { row: InboxListRow; project: stri
  * The project comes first in the DOM and the tiles after it, so a screen reader reads where, then who, as on a wide
  * row (`FromLine`), not every agent's name first; CSS (`.ib-lead > .ib-atiles`, `order: -1`) draws the tiles first.
  */
-function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; project: string; filtered: boolean; tip?: boolean }) {
+export function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; project: string; filtered: boolean; tip?: boolean }) {
   // What it draws is `leadParts`: anything new drawn here goes there too, or a row could fold it away (`leadEmpty`).
   const { project: withProject } = leadParts(filtered, false);
   return (
@@ -310,7 +310,7 @@ function Preview({ row }: { row: InboxListRow }) {
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
 
 /** The record's 1.1: a thread that carries a guided review says so after its subject. */
-function GuideMark({ row }: { row: InboxListRow }) {
+export function GuideMark({ row }: { row: InboxListRow }) {
   if (!row.guide || row.section === 'sent') return null;
   const word = guideWord(row);
   return (
@@ -1233,11 +1233,11 @@ export const ListRow = memo(
     const rowLook: RowLook = { noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls };
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
-    if (shape === 'phone' || shape === 'mail-phone') return shape === 'mail-phone' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} picking={picking} picked={picked} phone onOpen={open} onUnstar={unstarRow} tint={tint} /> : <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
+    if (shape === 'phone' || shape === 'mail-phone') return shape === 'mail-phone' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} statusMark={statusMark} noPulls={noPulls} picking={picking} picked={picked} phone onOpen={open} onUnstar={unstarRow} tint={tint} tintName={tintName} tintAlso={tintAlso} /> : <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
-        {shape === 'mail' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} picking={picking} picked={picked} phone={false} onOpen={open} onUnstar={unstarRow} tint={tint} /> : shape === 'narrow' ? (
+        {shape === 'mail' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} statusMark={statusMark} noPulls={noPulls} picking={picking} picked={picked} phone={false} onOpen={open} onUnstar={unstarRow} tint={tint} tintName={tintName} tintAlso={tintAlso} /> : shape === 'narrow' ? (
           <NarrowRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />
         ) : (
           <WideRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} pinColumn={pinColumn} keys={keys} selected={selected} full={full} pill={pill} noPreview={noPreview} relative={relative} statusMark={statusMark} noPulls={noPulls} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />

@@ -64,14 +64,14 @@ const row = (id: string, over: Record<string, unknown> = {}) =>
 const page = (rows: InboxListRow[], next: string | null = null, total = rows.length): PageShape => ({ conversations: rows, next_cursor: next, total, counts: COUNTS });
 
 const mail = (over: Record<string, unknown> = {}, props: Record<string, unknown> = {}) =>
-  createElement(MailRow, { row: row('a', { subject: 'Release plan', author: { kind: 'agent', host: 'claude-code' }, project: { id: 'prj_a', name: 'alpha' }, latest_preview: 'Which layout should we ship?', ...over }), project: 'alpha', away: false, selected: false, lit: false, menu: false, pinned: false, relative: false, picking: false, picked: false, phone: false, onOpen: () => {}, ...props });
+  createElement(MailRow, { row: row('a', { subject: 'Release plan', author: { kind: 'agent', host: 'claude-code' }, project: { id: 'prj_a', name: 'alpha' }, latest_preview: 'Which layout should we ship?', ...over }), project: 'alpha', away: false, selected: false, lit: false, menu: false, pinned: false, relative: false, statusMark: false, noPulls: false, picking: false, picked: false, phone: false, onOpen: () => {}, ...props });
 
 test.if(hasDom)('a mail card: who is on the thread with the count, the subject, the latest message; unread is the strong card with a dot', () => {
   draw(mail({ message_count: 8, unread: true, last_at: '2026-12-01T10:00:00Z' }));
   const card = $('[data-mail]')!;
   expect(card.classList.contains('ib-u')).toBe(true);
   expect(card.querySelector('.ib-mail-who')!.textContent).toContain('Claude Code');
-  expect(card.querySelector('[data-conv-count] [aria-hidden]')!.textContent).toBe('8');
+  expect(card.querySelector('[data-conv-count] span[aria-hidden]')!.textContent).toBe('8');
   expect(card.querySelector('[data-conv-count]')!.textContent).toContain('8 messages');
   expect(card.querySelector('.ib-mail-st')!.textContent).toBe('Release plan');
   expect(card.querySelector('.ib-mail-pv')!.textContent).toBe('Which layout should we ship?');
@@ -79,7 +79,7 @@ test.if(hasDom)('a mail card: who is on the thread with the count, the subject, 
   expect(card.textContent).toContain('Unread.');
 });
 
-test.if(hasDom)('a mail card: a read thread with an open question keeps its chip and has no dot; one with none has no chip; the count shows from two messages', () => {
+test.if(hasDom)('a mail card: a read thread with an open question keeps its chip and has no dot; one with none has no chip; the discussion count is always there', () => {
   const open = (n: number) => ({ questions: { open: n, picked: 0, stopped: false, holds_up: [], prompt: null } });
   draw(mail({ message_count: 3, unread: false, ...open(1) }));
   expect($('[data-mail]')!.classList.contains('ib-u')).toBe(false);
@@ -87,7 +87,9 @@ test.if(hasDom)('a mail card: a read thread with an open question keeps its chip
   expect($('[data-conv-attention]')!.textContent).toBe('Needs attention');
   act(() => root!.render(mail({ message_count: 1, unread: true, ...open(3) })));
   expect($('[data-conv-attention]')!.textContent).toBe('3 decisions pending');
-  expect($('[data-conv-count]')).toBeNull();
+  // A single message still says so ("1 message"), with no "new" count beside it.
+  expect($('[data-conv-count]')!.textContent).toContain('1 message');
+  expect($('.ib-mail-new')).toBeNull();
   act(() => root!.render(mail({ message_count: 5, unread: true })));
   expect($('[data-conv-attention]')).toBeNull();
 });
