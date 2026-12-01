@@ -1,5 +1,5 @@
 /**
- * Which argv runs `plannotator inbox squad …` (inbox-swarm-command.ts). LEGACY ALIAS: `swarm` was the feature's name
+ * Which argv runs `plannotator inbox squad …` (inbox-squad-command.ts). LEGACY ALIAS: `swarm` was the feature's name
  * before it was renamed Squad (2026-12-01); `plannotator inbox swarm …` still runs the same command, silently (no help
  * names it), so an agent that learned the old word keeps working.
  */
