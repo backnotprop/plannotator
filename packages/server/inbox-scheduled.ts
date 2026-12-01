@@ -416,23 +416,35 @@ export function createInboxScheduled(deps: {
       }
       const current = live();
       const previous = threadOf(current) ? (store.scheduledRunOf(current.thread_id!) ?? store.message(current.thread_id!)) : null;
-      const { message, replayed } = store.writeScheduledLine({
-        project_id: prepared.project.id,
-        thread_id: threadOf(current),
-        name: current.name,
-        body: bodyOf(current),
-        key,
-        scheduled_run: runOf(current),
-        to: prepared.to,
-        launch: prepared.launch,
-        attachments,
-      });
+      // The launch's project is the first Inbox's; a routine in another Inbox files its line in that Inbox's own project
+      // of the same folder (as `firstProject`'s scratch project). One Inbox: the launch's project itself.
+      const homeProject = store === stores.first ? prepared.project : (store.projectByRoot(prepared.project.root) ?? store.ensureProject({ name: prepared.project.name, root: prepared.project.root }));
+      let written: ReturnType<InboxStore["writeScheduledLine"]>;
+      try {
+        written = store.writeScheduledLine({
+          project_id: homeProject.id,
+          thread_id: threadOf(current),
+          name: current.name,
+          body: bodyOf(current),
+          key,
+          scheduled_run: runOf(current),
+          to: prepared.to,
+          launch: prepared.launch,
+          attachments,
+        });
+      } catch (error) {
+        // No line, so nothing will start it: the prepared launch is given up, as a routine changed while starting is.
+        // Only in another Inbox than the first for now: with one Inbox this stays main's own behaviour (the hard rule).
+        if (store !== stores.first) launch.abandon(prepared.launch, prepared.project);
+        throw error;
+      }
+      const { message, replayed } = written;
       if (replayed) launch.abandon(prepared.launch, prepared.project);
       else launch.begin(message);
       // The previous run's session, idle, is let go of (a reply to it still says that run ended).
       if (previous?.launch && !replayed && launch.runOfMessage(previous.id) === null) void launch.stopMessage(previous.id).catch(() => {});
       if (current.thread_id !== message.thread_id || "scratch" in current.folder) {
-        save(current, { thread_id: message.thread_id, ...("scratch" in current.folder ? { folder: { project_id: prepared.project.id } } : {}) });
+        save(current, { thread_id: message.thread_id, ...("scratch" in current.folder ? { folder: { project_id: homeProject.id } } : {}) });
       }
       return message;
     } finally {

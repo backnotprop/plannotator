@@ -36,12 +36,18 @@ async function until(check: () => boolean) {
 
 const BOX = "box_01KWRN2222222222222222222Z";
 
-function world() {
+/**
+ * `byPath`: the routine names its folder by path, and the server's project lookup answers the first Inbox's project
+ * for it (as inbox.ts's `resolveProject` does), so the run's launch is prepared on a project the routine's Inbox does
+ * not hold.
+ */
+function world(byPath = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-stores-")));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
   const home = join(root, "home");
-  const folder = join(root, "project");
+  // A folder by path is started in only under home.
+  const folder = byPath ? join(home, "project") : join(root, "project");
   for (const dir of [dataDir, home, folder]) mkdirSync(dir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
@@ -50,6 +56,7 @@ function world() {
   const stores = openInboxStores(dataDir, { now: () => new Date(clock.now) });
   const box = stores.of(BOX);
   const project = box.ensureProject({ name: "project", root: folder });
+  const resolved = byPath ? stores.first.ensureProject({ name: "project", root: folder }) : project;
   const fake = fakeLaunchHost();
   const launch = createInboxLaunch({
     store: stores.first,
@@ -78,7 +85,7 @@ function world() {
     launch,
     on: () => true,
     launchOn: () => launch.settingsState().enabled,
-    resolveProject: async () => project,
+    resolveProject: async () => resolved,
     recordAttachments: async () => [],
     displayFolder: (path) => path,
     now: () => clock.now,
@@ -95,7 +102,7 @@ function world() {
     schedule: { cron: "0 14 * * *", tz: "UTC" },
     if_missed: "run_once",
     runs_on: "this_computer",
-    folder: { project_id: project.id },
+    folder: byPath ? { path: folder } : { project_id: project.id },
     agent: FAKE,
     attachments: [],
     thread_id: null,
@@ -103,8 +110,33 @@ function world() {
     created_at: at,
     updated_at: at,
   });
-  return { stores, box, clock, fake, launch, scheduled, routine };
+  return { stores, box, clock, fake, launch, scheduled, routine, project };
 }
+
+test("a routine in a second Inbox whose launch is prepared on the first Inbox's project files its run in its own Inbox's project", async () => {
+  const w = world(true);
+  const { message } = await w.scheduled.runNow(w.routine.id, { kind: "person" });
+  expect(message.scheduled_run?.failed).toBeUndefined();
+  expect(w.box.message(message.id)?.project_id).toBe(w.project.id);
+  expect(w.box.scheduledThread(w.routine.id)!.thread_id).toBe(message.thread_id);
+  expect(w.stores.first.listRows()).toEqual([]);
+});
+
+test("a routine run in a second Inbox whose line cannot be written gives its prepared launch up", async () => {
+  const w = world(true);
+  const abandoned: string[] = [];
+  const abandon = w.launch.abandon;
+  w.launch.abandon = (launch, project) => {
+    abandoned.push(launch.id);
+    abandon(launch, project);
+  };
+  w.box.writeScheduledLine = () => {
+    throw new Error("disk full");
+  };
+  await expect(w.scheduled.runNow(w.routine.id, { kind: "person" })).rejects.toThrow("disk full");
+  expect(abandoned).toHaveLength(1);
+  expect(w.fake.calls.filter((call) => call.startsWith("start "))).toEqual([]);
+});
 
 test("a routine in a second Inbox runs there: its run's launch starts and settles there, and its thread's run line reads it", async () => {
   const w = world();
