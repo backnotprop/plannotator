@@ -24751,6 +24751,76 @@
       }
     },
     {
+      "id": "undecided-enum-inboxdraft-start-in-inbox",
+      "title": "enum:InboxDraft.start_in.inbox",
+      "surface": [
+        "enum:InboxDraft.start_in.inbox"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-orca",
+      "title": "enum:InboxDraft.start_in.orca",
+      "surface": [
+        "enum:InboxDraft.start_in.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-rex",
+      "title": "enum:InboxDraft.start_in.rex",
+      "surface": [
+        "enum:InboxDraft.start_in.rex"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-t3",
+      "title": "enum:InboxDraft.start_in.t3",
+      "surface": [
+        "enum:InboxDraft.start_in.t3"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraft-start-in",
+      "title": "field:InboxDraft.start_in",
+      "surface": [
+        "field:InboxDraft.start_in"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxlistrow-last-sent",
       "title": "field:InboxListRow.last_sent",
       "surface": [

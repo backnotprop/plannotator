@@ -483,9 +483,10 @@ export interface PlannotatorConfig {
    * (core `INBOX_SIDEBAR_ITEMS`): the order of the top and bottom stacks, and the items hidden. Unset: today's
    * sidebar. Written by the sidebar's right-click menu and its Customize panel through POST /api/inbox/settings
    * `{ sidebar }`. Read leniently (core `inboxSidebarRead`): a name this build does not know is dropped, and an item
-   * the layout does not name takes its default place.
+   * the layout does not name takes its default place. `v: 2` marks a layout stored by a build from 2026-12-01 on
+   * (core `INBOX_SIDEBAR_STORE_VERSION`); one without it in the old default order reads with Drafts under Inbox.
    */
-  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[] };
+  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[]; v?: number };
   /** How many times `inboxSidebar` was saved: windows take a layout only when it is newer than the last they took. */
   inboxSidebarRev?: number;
   /**

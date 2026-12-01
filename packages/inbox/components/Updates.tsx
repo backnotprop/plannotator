@@ -57,7 +57,7 @@ export interface UpdateButtonProps {
   update: InboxHealth['update'];
   /** Set by the page after Restart (or Update now's restart): "Restarting…". */
   restarting: boolean;
-  /** This run started on a newer version: the quiet "What's new in X" link instead of a button. */
+  /** This run started on a newer version and its notes were not looked at yet: the quiet "What's new in X" link instead of a button. */
   updated: string | null;
   onPress: () => void;
   onWhatsNew: (version: string) => void;
@@ -87,7 +87,7 @@ function tipFor(update: Update, restarting: boolean): string {
 /**
  * Up to date: nothing. Available and Ready: the filled Update. Updating and
  * Restarting: the same button, disabled, with a small spinner. Failed: a
- * neutral outline button. Updated: no button, a quiet link for this run.
+ * neutral outline button. Updated: no button, a quiet link until the notes were looked at.
  */
 export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew }: UpdateButtonProps) {
   if (!update) {

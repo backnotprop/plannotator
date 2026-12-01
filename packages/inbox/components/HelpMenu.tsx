@@ -10,10 +10,10 @@
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
  * the Inbox's bottom sheet ("Help" at its head) and leaves out Keyboard shortcuts, as the phone had no keyboard button.
  *
- * While the "What's new in X" notice above the row shows (this run updated; it stays for the run), the sidebar toggle's
- * 7 px dot is on "?" and on the What's new row until that release's What's new page has been looked at, from anywhere
- * (whatsNewSeen.ts: kept by the Inbox, so it goes in every window of it, the phone's too, and stays gone after a reload;
- * a newer release brings it back). Both go when the notice goes too. The row's name never claims the notes are unread. No shortcut opens the menu (the
+ * While the "What's new in X" notice above the row shows (this run updated, its notes not looked at yet), the sidebar
+ * toggle's 7 px dot is on "?" and on the What's new row; all three go once that release's What's new page has been looked
+ * at, from anywhere (whatsNewSeen.ts: kept by the Inbox, so they go in every window of it, the phone's too, and stay gone
+ * after a reload; a newer release brings them back). The row's name never claims the notes are unread. No shortcut opens the menu (the
  * owner's rule for the Inbox); `?` still opens the shortcut map, whether or not the menu is shown. The product's menu
  * (`.ib-pm`, Base UI): the arrows, Home/End and type-ahead move in it, Enter or Space picks, Escape and Tab close it
  * and focus goes back to "?".

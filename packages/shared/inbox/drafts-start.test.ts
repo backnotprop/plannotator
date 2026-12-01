@@ -44,3 +44,16 @@ test("a clone pick keeps its URL and branch; a URL git can't take, or a branch t
     expect(() => saveInboxDraft(dir, "drf_01ARZ3NDEKTSV4RRFFQ69G5FT5", { body: "x", start: { ...start, clone } }, AT)).toThrow("start:");
   }
 });
+
+test("New message's Starts in for this message is kept with the draft; none is no field; a place it doesn't know is refused", () => {
+  const id = "drf_01ARZ3NDEKTSV4RRFFQ69G5FT7";
+  saveInboxDraft(dir, id, { body: "Tidy the harbor deploy notes.", start_in: "orca" }, AT);
+  expect(readInboxDraft(dir, id)?.start_in).toBe("orca");
+  saveInboxDraft(dir, id, { body: "Tidy the harbor deploy notes.", start_in: "inbox", base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)?.start_in).toBe("inbox");
+  saveInboxDraft(dir, id, { body: "x", start_in: null, base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)).not.toHaveProperty("start_in");
+  for (const start_in of ["herdr", "", true, { id: "rex" }]) {
+    expect(() => saveInboxDraft(dir, "drf_01ARZ3NDEKTSV4RRFFQ69G5FT8", { body: "x", start_in }, AT)).toThrow("start_in:");
+  }
+});

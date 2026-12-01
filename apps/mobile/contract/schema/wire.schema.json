@@ -3070,6 +3070,16 @@
         },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
+        },
+        "start_in": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "orca",
+            "rex",
+            "t3"
+          ],
+          "x-open": true
         }
       },
       "required": [

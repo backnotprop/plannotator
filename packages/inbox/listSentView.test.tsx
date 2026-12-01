@@ -17,6 +17,7 @@ import type { ListModel, ProjectFolder } from './api';
 import type { MachinesModel } from './machines';
 import type { Route } from './app/route';
 import { shortTime } from './format';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -270,7 +271,7 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     expect(bands()).toEqual(['waiting', 'sent']);
     expect(rowIds()).toEqual(['t-harbor', 't-fern', 't-ledger', 't-quill']);
     expect(previewIn('t-harbor')).toBe('Agent words in t-harbor');
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the funnel');
   });
 
   test('it and Recent activity never show together: turning one on leaves the other', async () => {
