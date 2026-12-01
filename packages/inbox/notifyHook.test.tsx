@@ -306,6 +306,20 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(heard).toEqual([false, false]);
   });
 
+  // Multiple Inboxes: the list read is the shown Inbox's, so it cannot say a thread in another Inbox is snoozed; the
+  // stream's line says it (`thread_snoozed`).
+  test("a thread snoozed in another Inbox rings nothing and notifies nothing; once its line says it is back, it does", async () => {
+    away();
+    const elsewhere = (event: InboxEvent, snoozed: boolean): InboxEvent => ({ ...event, ...(event.kind === 'question' ? { thread_id: 'far' } : {}), inbox: 'box_01M8PV5Z31XYPWTBAVWNMJYG2W', thread_subject: 'Ledger import', thread_project: 'ledger', ...(snoozed ? { thread_snoozed: true } : {}) }) as unknown as InboxEvent;
+    const shown = list([{ id: 'old', section: 'new' }]);
+    await batch([elsewhere(message('m1', 'far'), true), elsewhere(question('m1', 'q-1'), true)], shown);
+    expect(heard).toEqual([]);
+    expect(raised).toHaveLength(0);
+    await batch([elsewhere(message('m2', 'far'), false), elsewhere(question('m2', 'q-2'), false)], shown);
+    expect(heard).toEqual([true]);
+    expect(raised).toHaveLength(1);
+  });
+
   test('a later line of a root the page already listed (a look) is never a new thread', async () => {
     await batch([message('old', 'old', {}, false)], list([{ id: 'old', section: 'quiet' }]));
     expect(raised).toHaveLength(0);

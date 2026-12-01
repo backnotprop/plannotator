@@ -21,7 +21,8 @@ export function storeHolding(router: InboxRouter, read: (store: InboxStore) => u
 /**
  * A line as a window's event stream gives it (the phone's door and a linked machine get `eventPayload`): a thread's
  * line also says which Inbox the thread is in (`inbox`, multiple Inboxes), and a message's or a question's line its
- * thread's subject and project name, so a notification for a thread in another Inbox still names it. Off: the line as
+ * thread's subject and project name, so a notification for a thread in another Inbox still names it, and
+ * `thread_snoozed: true` while its thread is snoozed, so a thread snoozed in another Inbox rings nothing. Off: the line as
  * before the feature. Every window's stream is handed the same line at once, so a line is made (and the switch read,
  * config.json) once, not once per window.
  */
@@ -36,7 +37,9 @@ export function createInboxStreamPayload(stores: InboxRouter, eventPayload: (lin
     const own = stores.forThread(threadId);
     const root = own.message(threadId);
     const subject = root?.subject ? displayInboxSubject(root.subject) : null;
-    return { ...payload, inbox, thread_subject: subject, thread_project: root ? (own.project(root.project_id)?.name ?? null) : null };
+    // A snoozed thread rings nothing (notify.ts); the window's list says so only for the Inbox it shows.
+    const snoozed = own.snoozedThreads().has(threadId) ? { thread_snoozed: true } : {};
+    return { ...payload, inbox, thread_subject: subject, thread_project: root ? (own.project(root.project_id)?.name ?? null) : null, ...snoozed };
   };
   return (line: InboxLine): object => {
     if (last?.line === line) return last.payload;

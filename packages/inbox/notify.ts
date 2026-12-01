@@ -114,14 +114,15 @@ export const FRONT_BURST_MS = 30_000;
  */
 /**
  * What a message's or question's record says of its thread (the stream's `thread_subject` and `thread_project`,
- * multiple Inboxes), or null for a record without them (an older Inbox, another kind).
+ * multiple Inboxes), and whether it was snoozed then (`thread_snoozed`), or null for a record without them (an older
+ * Inbox, another kind).
  */
-export function threadAbout(event: InboxEvent): { threadId: string; subject: string | null; project: string | null } | null {
-  const said = event as { thread_subject?: unknown; thread_project?: unknown };
+export function threadAbout(event: InboxEvent): { threadId: string; subject: string | null; project: string | null; snoozed: boolean } | null {
+  const said = event as { thread_subject?: unknown; thread_project?: unknown; thread_snoozed?: unknown };
   if (said.thread_subject === undefined && said.thread_project === undefined) return null;
   const threadId = event.kind === 'message' ? event.message.thread_id : event.kind === 'question' ? event.thread_id : null;
   if (!threadId) return null;
-  return { threadId, subject: typeof said.thread_subject === 'string' ? said.thread_subject : null, project: typeof said.thread_project === 'string' ? said.thread_project : null };
+  return { threadId, subject: typeof said.thread_subject === 'string' ? said.thread_subject : null, project: typeof said.thread_project === 'string' ? said.thread_project : null, snoozed: said.thread_snoozed === true };
 }
 
 export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
@@ -398,7 +399,7 @@ export function useInboxNotifications(options: {
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
   // Multiple Inboxes: each thread's subject and project as its records said (`threadAbout`), for a thread in another
   // Inbox, which this window's list does not hold.
-  const about = useRef(new Map<string, { subject: string | null; project: string | null }>());
+  const about = useRef(new Map<string, { subject: string | null; project: string | null; snoozed: boolean }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -632,12 +633,16 @@ export function useInboxNotifications(options: {
       const rowList = list.sections.flatMap((section) => section.threads);
       // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
       // nothing notifies for them; what they asked rings when they come back, by the rule below.
-      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
+      const listSnoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
       for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
-      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
+      for (const threadId of listSnoozed) known.current.add(threadId);
+      if (rowList.length > 0 || listSnoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       const back = returnedItems(rowList, snoozedSeen.current);
-      snoozedSeen.current = snoozed;
+      snoozedSeen.current = listSnoozed;
+      // Multiple Inboxes: the list is the shown Inbox's; a thread in another Inbox is snoozed as its last line said.
+      const snoozed = new Set(listSnoozed);
+      const listed = new Set(rowList.map((row) => row.thread_id));
+      for (const [threadId, said] of about.current) if (said.snoozed && !listed.has(threadId)) snoozed.add(threadId);
       // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
       const heard = news.some((threadId) => !snoozed.has(threadId));
       if (questions.length === 0 && fresh.length === 0 && back.length === 0 && failures.length === 0 && !heard) return;

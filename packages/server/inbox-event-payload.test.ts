@@ -57,4 +57,27 @@ describe("a window's stream line", () => {
     expect(reads).toBe(2);
     for (const seen of windows) expect(seen.filter((p) => p.kind === "message").map((p) => p.inbox)).toEqual(["box_01M8PV5Z31XYPWTBAVWNMJYG2W", "box_01M8PV5Z31XYPWTBAVWNMJYG2W"]);
   });
+
+  // The window's list says what is snoozed only for the Inbox it shows: a line of another Inbox's thread says it itself.
+  test("says its thread is snoozed while the snooze runs, in the Inbox holding it; off, never", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-stream-snoozed-"));
+    roots.push(dataDir);
+    const stores = openInboxStores(dataDir);
+    const box = stores.of("box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+    let on = true;
+    const stream = createInboxStreamPayload(stores, createInboxEventPayload(stores), () => on, () => "box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+    const seen: Record<string, unknown>[] = [];
+    stores.subscribe((line) => void seen.push(stream(line) as Record<string, unknown>));
+    const project = box.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const root = box.sendMessage({ project_id: project.id, author: AGENT, body: "Started.", subject: "Ledger import" }).message;
+    box.setSnooze(root.thread_id, new Date(Date.now() + 3_600_000).toISOString());
+    box.sendMessage({ project_id: project.id, author: AGENT, body: QUESTION, reply_to: root.id });
+    on = false;
+    box.sendMessage({ project_id: project.id, author: AGENT, body: "Done.", reply_to: root.id });
+    const said = seen.filter((p) => p.kind === "message" || p.kind === "question");
+    expect(said[0]!.thread_snoozed).toBeUndefined();
+    // The reply and its question, while snoozed.
+    expect(said.slice(1, -1).map((p) => [p.kind, p.thread_snoozed])).toEqual([["message", true], ["question", true]]);
+    expect(said.at(-1)!.thread_snoozed).toBeUndefined();
+  });
 });
