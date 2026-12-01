@@ -52,6 +52,7 @@ import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
+import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
@@ -1315,7 +1316,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     subject: row.subject,
     thread_name: row.thread_name,
     // The section without the person's unsent work: a reply draft (and comments not sent) never reach an agent.
-    section: inboxSectionOf({ ...row, unsent: null }),
+    // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
+    section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
     questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,
@@ -1587,7 +1589,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
-            store.recordAgentRead(records.messages.map((m) => m.id), reader);
+            store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
             const thread = { ...records, messages: records.messages.map(inboxFullReadLines) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
@@ -1607,7 +1609,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           // What this session was owed in the messages it was shown, and no wake is left to settle.
           if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
-          store.recordAgentRead(shown, reader);
+          // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
+          store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
           noteSessionRead(store, reader, threadId, clock());
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];

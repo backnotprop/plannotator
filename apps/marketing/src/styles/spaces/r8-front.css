@@ -1,0 +1,98 @@
+/* The Spaces front page (src/pages/workspaces/index.astro). The page's own styles are
+   public/assets/spaces/r8/front.css, every rule under .sfd-r8. This sheet covers what the
+   layout around it needs: a dark page before that sheet arrives (whatever the theme cookie
+   says), the parts of the site's global sheet that would change the design, and the colours
+   the waitlist dialog (SignupDialog.astro, signup.css) reads, in their dark values. */
+
+/* Tailwind's reset sets line-height 1.5 on <html>; the page was made with the browser's. */
+html {
+  line-height: normal;
+}
+
+/* Dark, no margin, and no Inter alternates from theme.css (it sets them on body). */
+html body {
+  margin: 0;
+  background: #0b0f2c;
+  font-feature-settings: normal;
+}
+html:root.pn-os-linux body {
+  font-feature-settings: normal;
+  font-variant-alternates: normal;
+}
+
+/* Tailwind's reset (preflight, in its base layer) changes margins, heading sizes, borders, image
+   sizing and vertical-align that the page leaves to the browser. Inside the page, take the base
+   layer back out; the page's own rules (not in a layer) still win over everything here. */
+@layer base {
+  .sfd-r8,
+  .sfd-r8 *,
+  .sfd-r8 *::before,
+  .sfd-r8 *::after {
+    all: revert-layer;
+  }
+}
+
+/* theme.css gives every element a 150ms colour transition once the page is marked
+   .transitions-ready (the page head does that, so the page's own transitions run).
+   Inside the page only its own transitions apply. */
+.sfd-r8 * {
+  transition: none;
+}
+
+/* The waitlist dialog, dark. */
+dialog.sg {
+  --paper: #1a2152;
+  --ink: #f3f4ff;
+  --soft: #a9aed3;
+  --quiet: #969ccb;
+  --iris: #9496ff;
+  --amber: #ffc65e;
+  --green: #79dcc5;
+  --mk-ink: #14162b;
+  --p-line: rgba(210, 218, 255, 0.12);
+  --p-well: rgba(205, 214, 255, 0.07);
+  --p-chip: rgba(205, 214, 255, 0.16);
+  --p-bar: rgba(205, 214, 255, 0.22);
+  --p-edge: rgba(210, 218, 255, 0.2);
+  --q1: #1d204a;
+  --q2: #292a58;
+  --tv: #2e297b;
+  --sv: #5c46dc;
+  --svt: #f6f4ff;
+  --btn: #f3f4ff;
+  --btn-ink: #11163c;
+  --shadow: 0 0 0 1px rgba(170, 182, 255, 0.2), 0 2px 4px rgba(0, 0, 20, 0.25), 0 30px 60px -20px rgba(0, 0, 16, 0.8);
+  --sans: "SFD Inter Variable", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SFD Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+/* signup.css keeps its dark backdrop and pills for html:not(.light); this page is dark either way. */
+html.light dialog.sg::backdrop {
+  background: rgba(3, 5, 22, 0.7);
+}
+html.light .sg .ws-pill {
+  background: var(--p-chip);
+}
+html.light .sg .ws-pill:hover {
+  background: var(--p-bar);
+}
+html.light .sg .ws-pill.on {
+  background: var(--sv);
+}
+
+/* Phones: the page's sheet hides the header links and "Book a call" under 900px, which left
+   only the home tile. Show Pricing at the right end; Open source and the header's "Book a call"
+   stay hidden ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
+@media (max-width: 899px) {
+  div.sfd-r8 .nav .links {
+    display: flex;
+    margin-left: auto;
+  }
+  div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),
+  div.sfd-r8 .nav .acts {
+    display: none;
+  }
+  div.sfd-r8 .nav .links a {
+    min-height: 44px;
+  }
+}

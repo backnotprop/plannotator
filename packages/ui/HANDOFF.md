@@ -1877,6 +1877,11 @@ Everything below is opt-in and byte-identical when a host passes none of it.
 
 ## Publishing & versioning
 
+- **ui 0.70.1: core 0.25.38 first, as for 0.70.0.** ui 0.70.1 pins `@plannotator/core` `0.25.38` and `@plannotator/diagrams` `0.1.0` exactly, the same pins as 0.70.0; core and diagrams do not change. One `exports` subpath is added, `./components/diagram/diagramMarks` (the light pin finder); none is removed or renamed. Four opt-in additions, each a no-op for a host that passes none of it (Plannotator's apps and the Inbox pass none); see their sections below:
+  - A mark before the author's name on a comment card's "author · time" line: `configurePlannotatorUI({ commentCard: { bylineMark } })`, `AnnotationCardByline` `lead` and `AnnotationCard` `bylineLead`.
+  - Native diagrams with the host's own comment cards: `Viewer` `onNativeDiagramPinsMove`, `nativeDiagramNotes`, `nativeDiagramMatch`, `nativeDiagramPopoutContainer`, `renderNativeDiagramAside` and `onNativeDiagramHostDraft`, and `nativeDiagramPinInContainer` and `nativeDiagramSpecId` from `@plannotator/ui/components/diagram` (the pin finder also from the light `@plannotator/ui/components/diagram/diagramMarks`). Every host gets one inert attribute: a comment pin also carries `data-native-comment`.
+  - `Viewer` `commentsReadOnly`: a reader sees the page and its comments but cannot comment.
+  - `configurePlannotatorUI({ globalCommentLabels })`: the host's words for a whole-page ("global") comment.
 - **ui 0.70.0 + core 0.25.38: publish core first, then ui.** ui pins `@plannotator/core` `0.25.38` and `@plannotator/diagrams` `0.1.0` exactly. ui 0.69.0 on core 0.25.37 are the newest on npm, so both need these new numbers. This pair ships what merged after `b74c7695f3`, up to v0.29.9. A ui published first fails to install with ETARGET.
   - **diagrams stays at 0.1.0 for this pair; a 0.1.1 is owed.** npm has 0.1.0 (published 2026-11-24, from the source #3964 merged), and ui 0.70.0 pins it. That package lacks #3985's change to `src/routes.ts` (a link's caption moves along its route to clear group borders and arrowheads, and a caption that cannot fit names the parts) and the README sentence that says so; nothing else that ships differs. Plannotator, Pi and OpenCode bundle the workspace source, so they have the change; a host installing ui 0.70.0 from npm does not until diagrams 0.1.1 is published and a later ui pins it. The ui package smoke installs diagrams from the registry, so ui cannot pin a diagrams version that is not on npm yet: publish diagrams first, or teach the smoke to pack it locally as it does core.
   - **ui 0.70.0 is a minor.** Three `exports` subpaths are added: `./components/inbox-thread/reply` (the reply box, #4239, #4244), `./components/diagram/nativeDiagramDrawing` and `./components/diagram/nativeDiagramEnabled` (#3965). ui now depends on `@plannotator/diagrams` `0.1.0` (#3965). New opt-in API, a no-op for a host that passes none of it: `refRepo.users` (#4297), `resetCommentDrafts()` and `configurePlannotatorUI({ commentDraftStore })` (#4301), `Viewer` `imageRegionCreate` (#4301), `commentCard.bounds` (#4306), `ReplyBoxRecipients.rename` (#4260); see their sections below. The large picture view names a picture by its written file name before a hashed address (#4309).
@@ -3240,20 +3245,38 @@ On the inline path the guard is placed without scanning the page, so no script o
 
 ## Contents rail: annotation marks (unreleased; additive, opt-in, no core change)
 
-`MarkdownContentsRail` (and `DeferredMarkdownContentsRail`, which passes its props through) takes three optional props: `annotations?: readonly Annotation[]`, `selectedAnnotationId?: string | null` and `onSelectAnnotation?: (id: string) => void`. The marks are drawn only when `annotations` is non-empty and `onSelectAnnotation` is given; a host that passes nothing gets the same DOM and pixels as before (`MarkdownContentsRail.marks.test.tsx` pins the closed and open DOM against origin/main's). For Workspaces: pass the document's annotations, its selected id and the same select handler its annotation panel uses; the dots are placed by the Viewer's rendered highlights (`[data-bind-id]` / `[data-highlight-id]` / `[data-highlight-id-extra]`), one per thread, inside the rail's `scrollViewport`, so nothing else is needed. The hover card uses Tailwind classes from `components/AnnotationCardParts.tsx` (moved out of `AnnotationPanel.tsx`, which re-exports them; the panel's card is unchanged), so the host's Tailwind must scan `@plannotator/ui/components`. Styles are in `contents-rail.css` (`pn-contents-rail-mark`, `-more`, `-marks`, `-card`); override the dot colours with `--annotation-comment`, `--destructive` or `--color-purple-500`. See README "Document contents rail".
+`MarkdownContentsRail` (and `DeferredMarkdownContentsRail`, which passes its props through) takes three optional props: `annotations?: readonly Annotation[]`, `selectedAnnotationId?: string | null` and `onSelectAnnotation?: (id: string) => void`. The marks are drawn only when `annotations` is non-empty and `onSelectAnnotation` is given; a host that passes nothing gets the same DOM and pixels as before (`MarkdownContentsRail.marks.test.tsx` pins the closed and open DOM against origin/main's). For Workspaces: pass the document's annotations, its selected id and the same select handler its annotation panel uses; the dots are placed by the Viewer's rendered highlights (`[data-bind-id]` / `[data-highlight-id]` / `[data-highlight-id-extra]`), one per thread, inside the rail's `scrollViewport`, so nothing else is needed. The hover card uses Tailwind classes from `components/AnnotationCardParts.tsx` (moved out of `AnnotationPanel.tsx`, which re-exports them; the panel's card is unchanged), so the host's Tailwind must scan `@plannotator/ui/components`. Styles are in `contents-rail.css` (`pn-contents-rail-mark`, `-more`, `-card`); override the dot colours with `--annotation-comment`, `--destructive` or `--color-purple-500`. Since 2026-11-29 the dots are in the open panel only ("Contents rail: no dots on the closed rail" below). See README "Document contents rail".
 
 ## Contents rail: opens on hover as well as on click (unreleased; every host, no opt-in, no API change)
 
 The rail was approved on 2026-10-03 with the Contents panel on click and no hover reveal. On 2026-11-29 the owner was asked "Should the content rail open on hover as well as on click?", told it changes the shared part and so Plannotator too, and answered "Yes, hover and click". It is the default for every host; there is no prop or setting. A host that hides the rail (`hidden`) is unchanged.
 
-- **Hover.** A mouse resting on a tick (or a closed row's "more" dot) for `HOVER_OPEN_DELAY` (150 ms, exported) opens the panel unpinned (`data-peek` on the nav). A long document's closed rail shows 10 of its headings and the open list all of them, so the rows move under a still pointer: the list scrolls the rested-on row as near the pointer as its scroll range allows, and the row that is then under the pointer is the lit one (where the list fits without scrolling, or at a long list's end ticks, that is often another heading than the one rested on; with no row under the pointer, the rested-on row stays lit). Passing over the 36 px dock on the way to the scrollbar or a comment does not stay that long. Moving into the panel keeps it (an unpinned panel's whole surface, title row included, holds the pointer). Leaving the rail closes it after `HOVER_CLOSE_GRACE` (200 ms, exported); coming back in time keeps it. The two timings are the app's dwell-then-open preview's (`hooks/useHoverPreview`: 150 ms show, 200 ms hide; the Tooltip's delay is 150 ms too).
+- **Hover.** A mouse resting on a tick for `HOVER_OPEN_DELAY` (150 ms, exported) opens the panel unpinned (`data-peek` on the nav). A long document's closed rail shows 10 of its headings and the open list all of them, so the rows move under a still pointer: the list scrolls the rested-on row as near the pointer as its scroll range allows, and the row that is then under the pointer is the lit one (where the list fits without scrolling, or at a long list's end ticks, that is often another heading than the one rested on; with no row under the pointer, the rested-on row stays lit). Passing over the 36 px dock on the way to the scrollbar or a comment does not stay that long. Moving into the panel keeps it (an unpinned panel's whole surface, title row included, holds the pointer). Leaving the rail closes it after `HOVER_CLOSE_GRACE` (200 ms, exported); coming back in time keeps it. The two timings are the app's dwell-then-open preview's (`hooks/useHoverPreview`: 150 ms show, 200 ms hide; the Tooltip's delay is 150 ms too).
 - **Click.** A click on a closed rail opens and pins the panel as before; once the rest has opened it (150 ms after the pointer arrived), a click finds it open. A press inside an unpinned panel (a row, a dot, its surface) or focus moving into it pins it. A press on a row also goes to its heading, as in an open panel before, except within `HOVER_PRESS_PINS_ONLY` (300 ms, exported) of the hover open: that press only pins and goes nowhere. After that window a press goes to the row under the pointer, which is the lit row. The panel, pinned or not, closes as before: Escape (`preventDefault`-ed: one Escape closes the panel and nothing else, so the Inbox's full screen or its file beside a thread stays until the next Escape), a press outside, focus leaving, the host's Hide.
 - **Not on hover.** Touch and pen (`pointerType`): a tap opens as before. A pointer moving over the rail with a button down (a selection dragged over it): nothing opens until the pointer has left the rail. A wheel over the closed rail scrolls the document and cancels a pending open; a rest opens it again only after the pointer moves.
 - **Wheel.** A vertical wheel over the closed rail, or over an unpinned panel outside its list (or over a list too short to scroll), is handed to the scroll element (`scrollBy`, `preventDefault`-ed; a pinch with Ctrl and a sideways swipe are left to the browser). Over an unpinned panel's list that scrolls, the wheel is the list's alone, to its ends. Before, a host that draws the rail beside its scroll element (the Plannotator Inbox) got no scroll at all from a wheel over the ticks. A pinned panel's wheel is as before. After Escape (or any close) with the mouse still on the rail, it opens on hover again once the pointer has left.
-- **Dots.** A closed rail's annotation dot keeps its own hover card and does not open the panel (as a click on it selects the annotation and does not open the panel); moving from the dot onto a tick starts the rest there.
+- **Dots.** Since 2026-11-29 the closed rail has none (next section), so resting anywhere on a closed tick's row opens the panel; in the open panel a dot shows its card and keeps the panel.
 - Keyboard and screen readers are unchanged; `aria-expanded` is true while the panel is open either way. No new motion: the open and close are the panel's own transitions (reduced under reduced motion as before).
 
 Pinned by `MarkdownContentsRail.hover.test.tsx`.
+
+## Contents rail: no dots on the closed rail (unreleased; every host, no opt-in, no API change)
+
+The annotation marks were dots beside each closed tick and at the end of each open-panel row. Shown the hover open on 2026-11-29, the owner said of the open panel "This is way better. I did actually, yeah, this is better. I mean, to show where the highlights are, it should be in this view, this little pop-out", and of the closed rail "I actually no longer like showing the little orange dot to indicate there's a annotation. I'd rather just click on the thing and what the next image does well." It is the default for every host; there is no prop or setting.
+
+- **Closed.** No dot, no "more", no layer (`pn-contents-rail-marks` is gone, and so is the ticks' `data-marks`): the closed rail's DOM and pixels with annotations are the same as without them, but for its ticks' names. A tick whose row has annotations is named `Open document contents at <heading>, N annotation(s)` (threads, a sampled row counting every heading it stands for), so a screen reader still learns where the comments are. No dot hover card, no dot click, no Escape for a card on the closed rail.
+- **Open.** As before: each row ends with its dots (seven, then "+N"), the card on hover or focus, a click selects, the roving order a row, its dots, its "+N". `MarkdownContentsRail.marks.test.tsx` pins the closed rail with annotations against the closed rail without them.
+- **Kept.** `utils/contentsRailMarks` is unchanged, `layoutContentsRailMarks(rows, groups, false)` included (the rail reads only each closed row's `total`). A host that passes no `annotations` (Workspaces today) sees no change at all.
+
+## Contents rail: `fit`, a host's band at the edge with short closed ticks (unreleased; additive, opt-in, no core change)
+
+The owner, 2026-11-30, on the closed rail in the Plannotator Inbox: "I think I want to slim those up because they're just a little bit distracting. ... to the shorter ticks, just to give the document more space again. ... We should use the same length" (as the Inbox thread's tick rail, `packages/inbox/thread/tickEntries.ts`), then "now that it's shorter, it should be a little bit more to the right ... it shouldn't be so close to the content. And the content can maybe just give more width", and, shown three built ways to make the text properly wider, "C · Same band as the thread rail". It is a new optional prop. **A host that passes no `fit` (Workspaces) sees no change from it**: the dock 24 px right of the reading column, the 68 px gutter rule with no slack, the ticks' lengths and places and their transitions are origin/main's (`MarkdownContentsRail.test.tsx` and `packages/inbox/contentsRailTicks.test.ts` pin the default against origin/main's values). An unreleased draft of this section made short ticks and a 60 px gutter the default for every host; it never shipped.
+
+- **`fit?: ContentsRailFit`** (`{ band, edgeInset, tickEnd, tickMax, hitStart, edgeRoom? }`, px; the type and `contentsRailFitStyle(fit)` in `components/contentsRailFit.ts`, the type re-exported from `MarkdownContentsRail`). The rail sits in a `band` px strip at the scroll element's right edge (left of its scrollbar), a wide pane's text far from it included, or up to `edgeRoom` px (default 0) further in where the column leaves that room, never left of the column's edge; the host keeps its column out of the band. It shows when the column stops at least `band` px short of the edge, with half a pixel of slack (a CSS gutter of exactly the band can land a fraction short). `canShowContentsRail` takes the band, and `resolveContentsRailGeometry` the band and the edge room, as new optional last arguments; without them they are the old formulas. The dock is the band less `edgeInset`, from the band's left edge; closed, the pointer takes it from `hitStart` px in (a `::before` on each tick), so a pointer resting just past a line's end does not open the panel over the text.
+- **Closed, with a `fit`.** The ticks are the thread rail's short ones: 6 px for the document's top headings (whatever their level), 5, 4 and 3 px one, two and three levels below them (`data-depth`), so the rail still reads as an outline. Keyboard focus (and the pointer) grows a tick to 16 px and its neighbours to 12, 9 and 7, never past `tickMax`. Every tick ENDS `tickEnd` px into the band and grows from there toward the text, as the thread's do. Same colours and opacities.
+- **Open, with a `fit`.** The same 256 px panel, opening left from the dock. Its lines end where the closed ticks do, `tickEnd` px into the band, and grow from there toward the text (scaled from their right end; the owner, 2026-11-30: "They should be growing inward to the left"), the usual lengths by level scaled so the longest is `tickMax` (`--pn-contents-open-scale`). Opening grows the lines from their closed lengths in the same 150 ms (the translate is the same open and closed, so only the scale moves); under reduced motion nothing moves (for a fit rail that also covers the open lens).
+- **CSS.** Every new rule is under `.pn-contents-rail[data-fit]`. The rail sets `data-fit` and `--pn-contents-dock-width`, `--pn-contents-tick-end`, `--pn-contents-tick-max`, `--pn-contents-hit-start`, `--pn-contents-open-scale` on itself. New custom properties on the marker and line, inert without a fit: `--pn-contents-line-units` (the line width without its unit), `--pn-contents-rest`, `--pn-contents-near`, `--pn-contents-closed`, `--pn-contents-open-width`.
+- **The Plannotator Inbox** passes `{ band: 30, edgeInset: 8, tickEnd: 18, tickMax: 16, hitStart: 6 }`, and full screen the same with `edgeRoom: 12` (`packages/inbox/contentsRailFit.ts`, built from `thread/tickBand.ts`, which the thread's tick rail reads too, unchanged): ticks 12 px from the text and 12 px from the page's edge, the longest grown one 2 px short of the text, a 22 px dock that ends 8 px before the page's edge and takes the pointer from 6 px past the text, and the column stopping 30 px short of that edge. Side by side at 1440 × 900 that is 634 px of text instead of 595; 640 at 1180; 518 at 1024; 524 on the Plans page. Full screen the ticks end 24 px from the window's edge (a full-screen thread's end 16 px from it), at the text's edge where a narrow window leaves less room.
 
 ## A pick from the `/`, `$` or `@` list is the browser's own edit (every host, no opt-in, no API change)
 
@@ -3390,6 +3413,17 @@ Pinned by `components/ImageLightbox.single.test.tsx`.
 
 Pinned by `reply/recipients/ReplyBoxRecipients.test.tsx` (no `rename`: the row is name, Remove, circle; with it: the ⋯, its one item, the host's field, Escape, focus back) and the Inbox's `renameInToList.test.tsx`.
 
+## Default event streams: one connection per URL across tabs (unreleased; every host on the defaults, no opt-in, no API change)
+
+Two tabs of one Plannotator review held two connections per event stream, and a browser allows six per host, so a second tab's Approve POST could wait in the browser's queue forever (#4218). The defaults now open their stream through `utils/sharedEventSource.ts` (`SharedEventSource`, a drop-in for `new EventSource(url)`): the tabs of one origin that open the same URL elect a leader with a Web Lock, the leader holds the one real stream and passes every frame on over a `BroadcastChannel`, and a tab that joins later makes the leader connect again, so it gets the stream's first frames (snapshot, `ready`).
+
+- **Which streams.** The default transport of `useExternalAnnotations` (`/api/external-annotations/stream`), `useAgentJobs` (`/api/agents/jobs/stream`, no seam) and the default `FileTreeBackend` watch of `useFileBrowser` (`/api/reference/files/stream`). Handlers see the same events as before: `onmessage`, named events, `onerror`.
+- **A host that supplies its own transport is unaffected.** With `setExternalAnnotationTransport` or `setFileTreeBackend` installed, the shared module only builds an object at import and makes no lock, channel or connection. A host that uses `useAgentJobs` on its own origin gets the sharing among its own tabs.
+- **Fallbacks: each tab opens its own stream, as before,** where Web Locks or `BroadcastChannel` is missing (an older browser, an insecure context such as plain http to a remote address), where the browser refuses the lock request (for example a site that may not store data), or where the channel cannot be made (an opaque origin).
+- **A suspended leader.** A leader tab the browser freezes keeps its lock and sends nothing. Followers ping it every 5 s over the channel; after 15 s with no answer one follower (a second lock, `ifAvailable`, never `steal`) opens its own stream and relays it until the leader is heard again, then steps down and asks for fresh first frames. A stand-in role granted after a relayer was heard is let go at once. If the stand-in is suspended too (30 s with no answer and the role refused), a tab opens its own stream and relays it to no one until a relayer is heard. Each relayed connection has an id announced before its frames, and a tab takes frames of the connection it follows only, so a woken leader's queued frames are not applied twice. A tab holds at most one connection per URL.
+
+Pinned by `utils/sharedEventSource.test.ts` and the e2e `tests/e2e/annotate-two-tabs-approve.spec.ts`.
+
 ## The comment card stays inside a host's column: `commentCard: { bounds }` (next ui release after 0.69.0; additive, opt-in, no core change)
 
 Only for a host that turned the card on (`configurePlannotatorUI({ commentCard })`). A card under or over the words was kept inside the window less 16 px and nothing else; `pane` bounds only the docked card (and a `placement: 'side'` card with `keepAbove`). In a host whose text column sits inset from the window's left edge, words at the column's left put the card at the window's edge, outside the column.
@@ -3476,3 +3510,168 @@ imageRegionCreate?: boolean // default true
 - **Default:** absent or true, exactly as before.
 
 Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
+
+## A mark before the author's name: `commentCard: { bylineMark }`, `AnnotationCardByline` `lead`, `AnnotationCard` `bylineLead` (ui 0.70.1; additive, opt-in, no core change)
+
+A host could not tell, on a card's "author · time" line, who wrote a comment beyond the name (an agent's icon beside an agent's comment, say).
+
+- **New `CommentCardLayout.bylineMark?: (who: BylineWho) => React.ReactNode`**, beside `pane`, `foot` and `bounds`: `configurePlannotatorUI({ commentCard: { bylineMark: (who) => who.annotation?.source === 'my-agent' ? <AgentIcon /> : null } })`. Like the other layout fields it lives in the `commentCard` object, so passing it turns the comment card on too.
+- **`BylineWho`** (exported from `@plannotator/ui/configure`): `{ author?, isMe, annotation?: Annotation, codeAnnotation?: CodeAnnotation }`. A reply is an `Annotation` whose `inReplyTo` is set, so there is no separate reply field; `annotation` is on every comment and reply card (`AnnotationCard`, so the panel's threads and the cards beside the words, and the contents rail's card), `codeAnnotation` on the panel's code card, neither on a line a host draws itself.
+- **New `lead?: React.ReactNode` on `AnnotationCardByline`** (import it from `@plannotator/ui/components/AnnotationCardParts`; `@plannotator/ui/components/AnnotationPanel` re-exports it), for reply rows a host draws itself, and **`bylineLead?: React.ReactNode` on `AnnotationCard`**, passed to its header line. Precedence: the prop, then `bylineMark`, then nothing.
+- **What draws:** the node, first in the line, in `[data-annotation-byline-mark]`: a 12 x 12 px box (`size-3`), `flex-none`, centred, 4 px (`mr-1`) to the name, `aria-hidden` (the name says who it is), with `-my-1` so it never makes the 10 px line taller; the words, their classes and the line's own classes are unchanged.
+- **Nothing drawn, no box at all:** a null, undefined, false or empty result; a function that throws (caught); and a line without an author (the time alone; the function is not asked).
+- **Read when a line renders:** a host that sets it after cards are drawn sees it on their next render.
+- **A host that passes nothing sees no change.** Plannotator's apps and Inbox pass none of these.
+
+Pinned by `components/AnnotationCardByline.mark.dom.test.tsx` (no option: no box; the option on a first comment, a threaded reply and a code card, before the name, in the box, the line's words and classes unchanged; null, undefined, false and a throw: the same markup as with none; `lead` absent, present, without an author, and over the option; `AnnotationCard`'s `bylineLead`). happy-dom lays nothing out, so the line's height is pinned by its classes, not measured in pixels.
+
+## Native diagrams with the host's own comment cards (ui 0.70.1; additive, opt-in, no core change)
+
+For a host app that turns on native diagram review (`NativeDiagramProvider`, the `plannotator-diagram` fence) and shows comments as its own cards beside the page, never as notes inside the drawing. Six `Viewer` props and one finder. A host that passes none of them gets exactly today's markup and behaviour; Plannotator passes none. The one change every host gets is an inert attribute: each comment pin now also carries `data-native-comment="<annotation id>"` (nothing in the package reads it).
+
+- **Find a comment's pin: `nativeDiagramPinInContainer(container, commentId): HTMLElement | null`**, exported from `@plannotator/ui/components/diagram`, and from the light `@plannotator/ui/components/diagram/diagramMarks` for boot code: that path imports none of the diagram engine, the renderer or the viewer (the barrel brings all of them). The first pin for that comment in `container`, or null while the drawing is not drawn, when the comment's part is gone, or when its part has no pin in the frame. Use the page for the inline drawing and the pop-out (`[data-diagram-popout]`) for the drawing opened large. For `CommentsBeside`'s `marksOf`: `(c, id) => { const pin = nativeDiagramPinInContainer(c, id); return pin ? [pin] : []; }`, after the text finder.
+- **`onNativeDiagramPinsMove?: (blockId: string, view: 'inline' | 'popout') => void`.** Pins move inside the frame without the page scrolling: on a pan, a zoom, a fit, the drawing laid out again (a theme change), a frame resize, a pin added or gone, and when the pop-out opens. It is called at most once an animation frame, after the pins have moved, with the fence's block id and which drawing moved. When the pop-out closes it is called once with `'inline'`. Re-measure your cards in it. It is never called when absent.
+- **`nativeDiagramNotes?: 'frame' | 'host'`** (default `'frame'`: today). With `'host'`, no note and no comment editor ever opens inside the drawing:
+  - A pin press (mouse, touch, or Enter/Space on the focused pin, which is still a button named "Comment N on Part") calls `onSelectAnnotation(id)` with that comment's id, outlines the pin (`aria-pressed="true"` in place of `aria-expanded`), lights its part and pans to it. Pressed again, it calls `onSelectAnnotation(null)`.
+  - A `selectedAnnotationId` the host sets does the same: outlines, lights, pans, opens nothing. A `selectedAnnotationId` that is null or names a comment not on this drawing lets go of the pin.
+  - A part's card (its kind, title, references, Ask AI) still opens on a click. Its Comment hands the part to the host through `onHostDraft` (`intent: 'compose'`, the annotation to save with its `diagramAnchor` and `blockId`), or through `onNativeDiagramHostDraft` when there is no `onHostDraft`. Without either there is no Comment. The part stays lit while the host's box is open, until the host calls the draft's `cancel()` (the person dropped it, or after the save, as for every `HostDraft`), or until an annotation with the draft's id arrives in `annotations`. A `cancel` from a draft that a newer draft replaced does nothing.
+  - Edit, Delete and replies are the host's, in its cards.
+  - The pop-out follows the same rule. Show your cards there with `renderNativeDiagramAside`.
+- **`nativeDiagramMatch?: (comment: { annotation; anchor; blockId }, blocks: readonly NativeDiagramFence[]) => string | undefined`.** Today a native comment belongs to the fence whose positional id (`block-N`) equals its `blockId`, so a fence inserted above moves comments to the wrong fence or orphans them. With this prop, the `Viewer` calls the function once per comment whose `diagramAnchor.family` is `'plannotator-diagram'`, with its stored anchor and `blockId` and the page's current native fences in document order (`{ blockId, specId }`, where `specId` is the JSON's own `id` and is undefined when the source does not parse). The fence list is built once when `blocks` changes. Return a `blockId` from that list, or undefined. Each comment gets one answer, so it is never drawn on two fences; if two fences share a spec id, return the one you want (for example the first). A comment with no fence (undefined, or an id not in the list) is drawn nowhere and reported unanchored through `onRestoreReport`. Absent: `blockId` equality, as before. `nativeDiagramSpecId(source)` (same export path) reads a spec's id the same way.
+- **`nativeDiagramPopoutContainer?: HTMLElement | null`.** Where a fence's pop-out portals. Absent: `document.body`. Pass the element your theme is scoped to: the drawing reads its palette from its ancestors.
+- **`renderNativeDiagramAside?: (ctx: { blockId; specId?; close }) => ReactNode`.** Your own column beside the drawing in the pop-out. It is 320 px wide to the right of the canvas, with its own scroll, and the canvas takes the rest. In a window 640 px wide or less it sits under the canvas, at most 45% of the height. `close()` closes the pop-out. It is drawn only while the pop-out is open. Absent, or null returned: the pop-out is the drawing alone, with today's markup (`.ndr-expanded` with one child).
+- **`onNativeDiagramHostDraft?: (draft: HostDraft | null) => void`.** Host drafts for native diagram parts only. `onHostDraft` makes the host the composer for the whole page: the Viewer's selection toolbar, comment box, Global comment and code-block toolbars all go. With this prop instead, and `nativeDiagramNotes: 'host'`, a part's Comment hands its draft here (the same `HostDraft` `onHostDraft` would get), and the rest of the page keeps the Viewer's own comment box as with no host composer. When `onHostDraft` is also set, it keeps today's behaviour and gets every draft, the parts' included; this prop is then ignored, so a draft never goes to two places. Ignored with `'frame'` notes (the drawing keeps its own editor), and when authoring is off (`readOnly`, `answerOnly`, `commentsReadOnly`: no Comment). Absent: today.
+
+`NativeDiagramBlock` takes the same options as `match` (a boolean per fence; the `Viewer` builds it from `nativeDiagramMatch`), `notes`, `onPinsMove(view)`, `popoutContainer` and `renderExpandedAside(close)`. `NativeDiagramReview` takes `notes` and `onPinsMove()`.
+
+### Host recipe
+
+```tsx
+import { NativeDiagramProvider } from "@plannotator/ui/components/diagram/NativeDiagramProvider";
+import { nativeDiagramSpecId } from "@plannotator/ui/components/diagram";
+import { nativeDiagramPinInContainer } from "@plannotator/ui/components/diagram/diagramMarks"; // light: no engine
+
+// Saving: store annotation.diagramAnchor and annotation.blockId exactly as given (the anchor's `point` must survive),
+// plus the spec id of the fence it was made on: nativeDiagramSpecId(block.content).
+<NativeDiagramProvider>
+  <Viewer
+    {...props}
+    onHostDraft={openMyComposer}            // new comments: call draft.cancel() on drop and after the save
+                                            // (or onNativeDiagramHostDraft: diagram parts only, the page keeps its box)
+    nativeDiagramNotes="host"
+    selectedAnnotationId={selectedId}
+    onSelectAnnotation={setSelectedId}      // a pin press selects your card
+    nativeDiagramMatch={({ annotation }, fences) => // inline is safe; asked again each render, so keep it cheap
+      fences.find((f) => f.specId === mySpecIdFor(annotation.id))?.blockId}
+    onNativeDiagramPinsMove={() => realignCards()}
+    nativeDiagramPopoutContainer={themeRoot}
+    renderNativeDiagramAside={({ blockId }) => <MyCards blockId={blockId} />}
+  />
+</NativeDiagramProvider>
+
+// Card alignment: CommentsBeside marksOf, or your own code:
+const pin = nativeDiagramPinInContainer(page, annotationId); // null: no pin to sit beside
+```
+
+Pinned by `components/diagram/NativeDiagramReview.hostSeams.test.tsx`: the finder by id, with null for a gone part or an unknown id; pins-move once after drawing, once for several pans in a frame, not for a render that moved nothing, `'popout'` in the pop-out and `'inline'` on close; host notes: a pin press selects by id and opens nothing, the host's selection lights and lets go, no Comment without a host composer, a drafted part lit until `cancel()` or the add; fence matching by spec id, with one fence per comment and the rest unanchored; the pop-out in the host's element; the aside beside the drawing with its fence and `close`. Each option has a matching "absent" test: today's note with Edit and pin markup, `blockId` matching, the pop-out in the body, and the pop-out with no column. `components/Viewer.nativeDiagramHostDraft.test.tsx` pins `onNativeDiagramHostDraft`: a part's draft goes to it while a text selection still gets the Viewer's comment box; with `onHostDraft` too, only `onHostDraft` gets the draft; nothing under `commentsReadOnly` or with frame notes; absent, no Comment on a part. `components/diagram/diagramMarks.light.test.ts` pins the light subpath: listed in `exports`, both finders there, and a bundle of it holds `diagramMarks.ts` and `comments/paintedMarks.ts` only.
+
+## `Viewer` `commentsReadOnly`: a page and its comments a reader may see but not comment on (ui 0.70.1; additive, opt-in, no core change)
+
+For a host app whose readers may read a page and every comment on it, but may not comment (view-only). No earlier prop gives exactly that:
+
+- `readOnly` turns the highlighter off, so the marks of existing comments go and their cards read "Unanchored", and it also locks question cards and checkboxes.
+- `answerOnly` turns the highlighter off as well (without `textComments`), and drops Copy and the annotation header.
+- `onHostDraft` still starts comments (it hands each one to the host), and on a touch screen it stops painting a selection, which ends selecting for copying.
+- `imageRegionCreate={false}` turns off picture regions only; every other way to comment stays.
+
+```tsx
+commentsReadOnly?: boolean // default false
+
+<Viewer commentsReadOnly annotations={saved} onSelectAnnotation={pick} … />
+```
+
+**Off, every way to start a comment:**
+
+- The text selection toolbar offers no Comment, Delete, Quick label or 👍. A typed key does not open a comment box and Alt+digit applies no label. The host's `mode` does not act on a selection: Comment opens no box, Redline deletes nothing and Quick label opens no picker. Every selection gets the toolbar that Select mode gives.
+- Click-a-word, pinpoint, the code-block hover toolbar and its label picker, and Vim are off.
+- The Global comment and Attachments buttons are not drawn. `ViewerHandle.openGlobalComment` and `ViewerHandle.reopenComment` return false.
+- Picture regions are off, as with `imageRegionCreate={false}`: the large picture view has no Move | Region switch, and a drag on the picture draws nothing.
+- Diagram parts are off. A Mermaid or Graphviz part opens no composer. A native diagram part's card has no Comment, and nothing is held for the host.
+- An html block (`htmlEmbeds.annotate`) has no pen. Its frame stays read-only, so its comments still draw and can be picked.
+- The annotation header (the mode and input-method switches) is not drawn. With `onHostDraft`, no draft goes to the host.
+
+**Off, changing existing comments from cards the package draws:** a card in the picture view's comment list has no Edit or Delete. A native diagram's saved note has no Edit or Delete. No package-drawn card in the `Viewer` has Reply.
+
+**Kept, exactly as before:**
+
+- The marks of existing comments. A click on a mark calls `onSelectAnnotation`.
+- Text selection, with a toolbar of Copy and Cancel. The Copy button is drawn on desktop too, because it is the only action. Ctrl+C or Cmd+C copies, as before. The host's `selectionActions` and `onSide` stay on this toolbar: the package makes no annotation from them.
+- The document's Copy button.
+- Question cards and checkboxes. They follow `readOnly` only, so they answer and tick as they do today.
+- Links, opening a linked or code file, the table popout, diagram zoom and pan, and a native diagram's references. Opening a picture large, with its comment boxes and its list. A card in that list picks its box.
+
+**Ask AI:** the text, code-block and picture composers are not drawn, so their Ask AI goes with them. On diagrams, `onAskAI` is withheld, as under `readOnly`. `onAskDiagramAI` stays: it is the host's question about a native diagram and makes no annotation.
+
+**With the other props:**
+
+- `readOnly` wins: with both props, the page is plain read-only, with no marks.
+- With `answerOnly`, `answerOnly` still keeps the document actions off, and the marks are drawn.
+- `textComments`, `textDeletions` and `questionTextComments` start nothing under this prop.
+- `imageRegionCreate` cannot turn creating back on.
+
+**What the host still owns:** these are drawn by the host, not by the `Viewer`. Configure each for the reader:
+
+- `AnnotationPanel` and the cards beside the document: pass `readOnly`, or leave out `onEdit` and `onDelete`. Leave reply controls out of `renderCardFooter`.
+- `CodeFilePopout` and `HtmlViewer` for a raw HTML document: leave out `onAddAnnotation`, or pass `readOnly`.
+
+**Inside:** there is one derived set of flags near the top of `Viewer`, and the existing gates read them:
+
+- `authoringOff = readOnly || answerOnly || commentsReadOnly`.
+- `selectionCommentsOn = (!authoringOff || textCommentsOnly) && !commentsReadOnly`.
+- `commentsLocked = commentsReadOnly && !readOnly`.
+- `selectionMarksOn = selectionCommentsOn || commentsLocked`.
+
+The highlighter runs on `selectionMarksOn`. While `commentsLocked` is true, the highlighter gets mode `'selection'`, no `onAddAnnotation` and no draft shelf. The selection toolbar draws on `selectionMarksOn` and gets the new `AnnotationToolbar` prop `commentsReadOnly`. That prop removes Delete, Comment, labels and 👍, type-to-comment and Alt+digit. It keeps Copy, the host's actions, `onSide` and Cancel. With only Cancel left, the toolbar is not drawn. `HtmlEmbedBlock` gets the same prop, which hides its pen. Without the prop, each flag has the value it had before.
+
+**Default:** absent or false, the markup and behaviour are exactly as before. A one-off comparison rendered main's `Viewer` and `AnnotationToolbar` and this branch's, with no prop: the page with a restored mark and the selection toolbar were byte-identical, apart from React ids and the random pending-highlight id.
+
+Pinned by `components/Viewer.commentsReadOnly.test.tsx`:
+
+- A selection gets Copy and Cancel only, with the host in Comment mode, after a typed key and after Alt+1. Redline deletes nothing.
+- A mark stays and a click picks it. `reopenComment` says no.
+- There is no Global comment or Attachments button, and Copy stays.
+- The picture view has its boxes and its list, no Region tool, and no Edit or Delete on its card.
+- A question still answers and a checkbox still ticks.
+- An html block has no pen.
+- `commentsReadOnly={false}` renders the same markup as no prop.
+- Without the prop, the selection gets Comment.
+
+Also pinned by `components/Viewer.commentsReadOnly.diagrams.test.tsx`: a Mermaid part opens no composer. A native diagram part has no Comment, and its saved note has no Edit or Delete. Each of these tests also checks the case without the prop.
+
+## `configurePlannotatorUI({ globalCommentLabels })`: a host's words for a global comment (ui 0.70.1; additive, opt-in, no core change)
+
+The words for a whole-page ("global") comment were written into the components. A host app that names it differently, or shows another language, could not change them.
+
+```ts
+import { configurePlannotatorUI, type GlobalCommentLabels } from "@plannotator/ui/configure";
+
+interface GlobalCommentLabels { type?: string; label?: string; addTitle?: string; placeholder?: string }
+
+configurePlannotatorUI({ globalCommentLabels: { type: "Page", label: "Page note", addTitle: "Add a page note", placeholder: "Write a page note…" } });
+```
+
+| Key | Today's words | Where they show |
+| --- | --- | --- |
+| `type` | "Global" | The type word on a global comment's card: `AnnotationPanel`'s card, `AnnotationCard`, the contents rail's mark card. The start of a contents-rail mark's accessible name ("Global: …"). Rail and card use the same word. |
+| `label` | "Global comment" / "Global Comment" | The `Viewer` toolbar button's words (full label mode). The comment box's heading: the popover and dialog header ("Global Comment") and the comment card's top line ("Global comment"). The box's `aria-label` (dialog and card). One key, because these are the same words in a different case. |
+| `addTitle` | "Add global comment" | The hover `title` of the global-comment button in `Viewer` and `HtmlViewer`. |
+| `placeholder` | "Add a global comment…" (card) / "Add a global comment..." (popover, dialog) | The empty box's placeholder. |
+
+- **Strings only, shown as given.** Pass final, already-translated text. No nodes. The host's text replaces the words as they are; ui does not change its case.
+- **A missing key, an empty string or a string of spaces keeps today's words** at that place.
+- **Read at each render** (`utils/globalCommentLabels`), as the other configure options are. A mounted surface shows new words on its next render.
+- **Print.** `print.css` hides the toolbar button by today's title (`button[title="Add global comment"]`). When a host sets `addTitle`, the button also gets `data-print-hide`, which `print.css` already hides. Without `addTitle`, the button does not get the attribute.
+- **Not changed:** a comment on words, the `Viewer`'s short label ("Comment") and the `HtmlViewer` button's visible "Comment". Export text ("General feedback", "general note" in `utils/parser.ts`), share links, and every agent-facing text (`planAgentInstructions.ts`, `reviewAgentInstructions.ts`, `annotateAgentInstructions.ts`) never read these keys. A `CommentPopover` `headerText` prop still wins over `label` for the heading in the popover and the dialog; the card look uses `label`.
+- **Default:** none. With the option absent, the DOM is byte-identical everywhere. Plannotator's plan review, annotate, code review and the Inbox pass nothing.
+
+Pinned by `components/GlobalCommentLabels.test.tsx` (each place with the host's words and with today's; the rail and the card chip with the same `type` word; aria-labels; an empty or blank key, and `{}`, leave each surface byte-identical; a comment on words unchanged).
