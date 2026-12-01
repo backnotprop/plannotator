@@ -1462,6 +1462,8 @@ export interface InboxLaunchOrca {
   unavailable?: true;
   refused?: true;
   missing?: true;
+  /** The Orca workspace the person picked for this message (`to.launch.place`); absent: the folder's own workspace. */
+  workspace?: string;
 }
 
 /** The launch runs (or starts) as an Orca chat: it asked for Orca and didn't fall back to the background. */
@@ -1481,6 +1483,8 @@ export interface InboxLaunchT3 {
   why?: "no_model" | "project";
   declined?: string;
   declined_effort?: string;
+  /** A new T3 worktree from this branch, picked for this message (`to.launch.place`); absent: the project folder. */
+  worktree?: string;
 }
 
 /** The launch runs (or starts) as a T3 Code thread: it asked for T3 Code and didn't fall back to the background. */
@@ -1501,6 +1505,8 @@ export interface InboxLaunchRex {
   refused?: true;
   session?: string;
   block?: string;
+  /** Asked for at Send (`to.launch.place`): a new tab in this Rex session (`session:<uuid>`, the person's own too), or `new`, a new session. Absent: the Inbox's session for the project. */
+  place?: string;
 }
 
 /** The launch runs in a Rex tab (it asked for Rex and Rex made the tab): Rex owns it, the Inbox never stops or removes it. */
@@ -4114,6 +4120,10 @@ export interface InboxDraft {
    * `create` when the Send makes it. Reopened, the pick comes back, checked again (a folder there by now is no longer made).
    */
   start?: InboxDraftStart;
+  /** New message's "Starts in", when the person changed it for this message (it never writes Settings). */
+  start_in?: InboxStartIn;
+  /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
+  start_place?: InboxDraftStartPlace;
 }
 
 /** A draft's folder pick (`InboxDraft.start`). */
@@ -4445,6 +4455,63 @@ export interface InboxComposeLaunch {
   drives?: { path: string; name: string; network?: true; shortcut?: false }[];
   /** macOS: this machine's own window may offer "Choose in Finder…". Absent elsewhere and from an older Inbox. */
   finder?: true;
+  /** New message's "Starts in" (approval "new-message-starts-in"): where a new session can start on this machine. Absent from an older Inbox. */
+  start_in?: InboxComposeStartIn;
+}
+
+/**
+ * Where a new agent starts: Settings → Agents' "Start new agents in" (config.json `inboxLaunch.startIn`), or New
+ * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
+ * `inbox`: in the background.
+ */
+export type InboxStartIn = "inbox" | InboxStartInPlace;
+export type InboxStartInPlace = "orca" | "rex" | "t3";
+/** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
+export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value);
+
+/**
+ * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
+ * agents that can start there and whether it is on the machine now (`here`: Rex's app attached as its last read
+ * said, T3 Code's `t3` or Orca's command found; nothing is run or opened to know it). `here: null`: not known yet
+ * (Rex not read since the Inbox started); New message treats it as there, as a Send to the setting would try it.
+ */
+export interface InboxComposeStartIn {
+  default: InboxStartIn;
+  places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean | null }[];
+  /** This Inbox lists each runtime's own places when asked (`GET /api/inbox/launch/places`). Absent from an older Inbox: New message offers only the default place. */
+  lists?: true;
+}
+
+/**
+ * Where in the chosen runtime one new session starts (approval "starts-in-places"), for one message only
+ * (`to.launch.place`, beside `to.launch.start_in`; a draft's `start_place`). Absent: the runtime's default place (the
+ * folder's Orca workspace, a new tab in the Inbox's Rex session, a new T3 thread in the project folder).
+ * `orca_workspace`: an Orca workspace's id; `rex_session`: a Rex session's id (`session:<uuid>`), the person's own
+ * too; `rex_new_session`: a new Rex session; `t3_worktree`: a new T3 worktree from that branch.
+ */
+export type InboxStartPlace = { orca_workspace: string } | { rex_session: string } | { rex_new_session: true } | { t3_worktree: { base: string } };
+
+/** One place `GET /api/inbox/launch/places` lists. `whose` (Rex): the Inbox made that session, or it is the person's. `default`: the runtime's default place for this project. */
+export interface InboxStartPlaceItem {
+  place: InboxStartPlace;
+  name: string;
+  sub?: string;
+  whose?: "inbox" | "yours";
+  default?: true;
+}
+
+/** `GET /api/inbox/launch/places`: a runtime's places for one project, read when asked. `unavailable`: they could not be read in time (the default place still stands). */
+export interface InboxStartPlaces {
+  start_in: InboxStartInPlace;
+  places: InboxStartPlaceItem[];
+  unavailable?: true;
+}
+
+/** A draft's place pick (`InboxDraft.start_place`): the place and the words the button shows for it. */
+export interface InboxDraftStartPlace {
+  place: InboxStartPlace;
+  name: string;
 }
 
 /**

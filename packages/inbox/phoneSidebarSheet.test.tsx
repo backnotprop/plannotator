@@ -238,7 +238,7 @@ test.skipIf(!hasDom)('on a phone "?" opens the Help menu as the bottom sheet, ti
   const menu = one('[data-help-menu]')!;
   expect(menu.closest('.ib-pm-pos')!.hasAttribute('data-phone')).toBe(true);
   expect(menu.querySelector('.ib-pm-title')!.textContent).toBe('Help');
-  expect([...menu.querySelectorAll('[data-help-item]')].map((i) => i.getAttribute('data-help-item'))).toEqual(['whats-new', 'docs', 'feedback', 'questions']);
+  expect([...menu.querySelectorAll('[data-help-item]')].map((i) => i.getAttribute('data-help-item'))).toEqual(['whats-new', 'docs', 'feedback', 'questions', 'connect']);
   expect(menu.querySelector('[data-help-version]')!.textContent).toBe('Plannotator 0.29.8');
 });
 

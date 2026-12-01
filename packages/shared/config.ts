@@ -483,9 +483,10 @@ export interface PlannotatorConfig {
    * (core `INBOX_SIDEBAR_ITEMS`): the order of the top and bottom stacks, and the items hidden. Unset: today's
    * sidebar. Written by the sidebar's right-click menu and its Customize panel through POST /api/inbox/settings
    * `{ sidebar }`. Read leniently (core `inboxSidebarRead`): a name this build does not know is dropped, and an item
-   * the layout does not name takes its default place.
+   * the layout does not name takes its default place. `v: 2` marks a layout stored by a build from 2026-12-01 on
+   * (core `INBOX_SIDEBAR_STORE_VERSION`); one without it in the old default order reads with Drafts under Inbox.
    */
-  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[] };
+  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[]; v?: number };
   /** How many times `inboxSidebar` was saved: windows take a layout only when it is newer than the last they took. */
   inboxSidebarRev?: number;
   /**
@@ -821,8 +822,8 @@ export interface PlannotatorConfig {
     theme_chooser?: { shownAt?: string; key?: string };
     /** The Launch tip (approval "launch-tip"; packages/shared/inbox/launch-tip.ts): stamped once when shown, outside the line. */
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
-    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): stamped once when shown, outside the line. */
-    sidebar_tip?: { shownAt?: string; key?: string };
+    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
+    sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
@@ -831,7 +832,7 @@ export interface PlannotatorConfig {
      * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
      * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string };
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };

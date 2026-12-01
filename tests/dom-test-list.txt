@@ -229,6 +229,9 @@ packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
 packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
+packages/inbox/composeStartsIn.test.tsx
+packages/inbox/composeStartsInLinked.test.tsx
+packages/inbox/composeStartsInPlaces.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
@@ -911,6 +914,7 @@ packages/inbox/phoneSidebarSheet.test.tsx
 packages/inbox/helpMenu.test.tsx
 packages/inbox/helpMenuPlacement.test.tsx
 packages/inbox/helpMenuDotSeen.test.tsx
+packages/inbox/helpMenuConnect.test.tsx
 packages/inbox/composerDrag.test.tsx
 packages/inbox/agents/ownAgentIcons.test.tsx
 packages/inbox/agents/setAgentIcons.test.tsx
@@ -933,6 +937,7 @@ packages/review-editor/components/AnnotatableDescription.forgejo.test.tsx
 packages/inbox/pulls/forgeMedia.test.tsx
 packages/ui/components/InlineMarkdown.imgTags.test.tsx
 packages/inbox/composeMachineSwitch.test.tsx
+packages/inbox/composeLinkedFiles.test.tsx
 packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx
@@ -1084,3 +1089,4 @@ packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
+packages/inbox/compose/draftsPageRows.test.tsx
