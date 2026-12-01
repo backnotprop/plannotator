@@ -28,6 +28,11 @@ export interface RefCardProvider {
   owns: (ref: ForgeRef) => boolean;
   /** The card's accessible name for its ref ("Linear issue ENG-123"); absent, the forge's ("Issue #123"). */
   label?: (ref: ForgeRef) => string;
+  /**
+   * Its card opens only once its answer came and is one (`onlyWithData` for its refs alone): no loading card, no
+   * failure card, and a click or tap follows the link as before (profile links: a name nobody has stays a plain link).
+   */
+  onlyWithData?: boolean;
 }
 
 const providers: RefCardProvider[] = [];
@@ -57,6 +62,11 @@ export function providedRefCardView(ref: ForgeRef): ComponentType<RefCardViewPro
 /** The accessible name a provider gives its ref's card, or null (the forge's). */
 export function providedRefCardLabel(ref: ForgeRef): string | null {
   return providers.find((provider) => provider.owns(ref))?.label?.(ref) ?? null;
+}
+
+/** A provider's ref whose card shows only with its data (`RefCardProvider.onlyWithData`). */
+export function providedRefCardOnlyWithData(ref: ForgeRef): boolean {
+  return providers.find((provider) => provider.owns(ref))?.onlyWithData === true;
 }
 
 /** A link a plain-text linker found: `[start, end)` of the text, drawn by `node`. */

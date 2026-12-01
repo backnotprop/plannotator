@@ -45,6 +45,7 @@
     "./problem": "./problem.ts",
     "./problem-words": "./problem-words.ts",
     "./linear-ref-card": "./linear-ref-card.ts",
+    "./forge-profile-card": "./forge-profile-card.ts",
     "./feedback-templates": "./feedback-templates.ts",
     "./goal-setup": "./goal-setup.ts",
     "./question-block": "./question-block.ts",

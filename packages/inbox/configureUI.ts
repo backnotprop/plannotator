@@ -3,6 +3,8 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
@@ -84,3 +86,5 @@ configurePlannotatorUI({
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();
+// Hover cards for links to a person or an organisation on GitHub or GitLab (only once the forge answered).
+if (typeof window !== 'undefined') registerRefCardProvider(profileLinkCardProvider);
