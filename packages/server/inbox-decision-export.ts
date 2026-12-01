@@ -21,11 +21,10 @@ import {
 } from "@plannotator/shared/inbox/decision-export";
 import { renderDecisionExportHtml } from "@plannotator/shared/inbox/decision-export-html";
 import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision-export-md";
-import { readInboxMessageImageAsync } from "@plannotator/shared/inbox/message-images";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
-import { contentDisposition } from "./inbox-message-images";
+import { contentDisposition, readInboxMessagePicture } from "./inbox-message-images";
 
 export const INBOX_DECISION_EXPORT_ROUTE = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/decisions$/;
 
@@ -44,7 +43,8 @@ async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionEx
     const message = store.message(source.message_id);
     const project = message ? store.project(message.project_id) : null;
     if (!message || !project) continue;
-    const read = await readInboxMessageImageAsync({ body: message.body, root: project.root, base: message.base_path ?? null, path: source.src, anywhere: message.author.kind === "agent" });
+    // As the window shows it: a cloud agent's question shows only the pictures it sent as bytes.
+    const read = await readInboxMessagePicture(store.dir, message, project.root, source.src);
     if (!read.ok) continue;
     let bytes: Uint8Array = new Uint8Array(read.bytes);
     let type = read.contentType;

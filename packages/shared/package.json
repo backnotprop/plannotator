@@ -176,6 +176,7 @@
     "./inbox/store": "./inbox/store.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",
+    "./inbox/person-pictures": "./inbox/person-pictures.ts",
     "./inbox/comment-drafts": "./inbox/comment-drafts.ts",
     "./inbox/store-log/sqlite-return/return": "./inbox/store-log/sqlite-return/return.ts",
     "./inbox/project-key": "./inbox/project-key.ts",

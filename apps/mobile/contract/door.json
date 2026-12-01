@@ -2732,6 +2732,24 @@
       "relay": true
     },
     {
+      "name": "POST scheduled/:id/seen",
+      "method": "POST",
+      "path": "scheduled/{routine}/seen",
+      "params": [
+        "routine"
+      ],
+      "call": "postRoutineSeen",
+      "window": "/api/inbox/scheduled/{routine}/seen",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET capabilities",
       "method": "GET",
       "path": "capabilities",

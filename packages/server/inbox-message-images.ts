@@ -22,16 +22,26 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isInboxId, type InboxInlineImage } from "@plannotator/core/inbox-types";
+import { isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
+import { inboxPersonTypedText } from "@plannotator/shared/inbox/person-pictures";
 import { openInboxMessageMedia } from "@plannotator/shared/inbox/message-media";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { syncSection } from "./inbox-perf";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+
+/**
+ * The part of a message whose pictures may be read: of a person's message, only what they typed
+ * (`inboxPersonTypedText`: never words the Inbox wrote in their name, which quote other authors); else the whole body.
+ */
+export function inboxMessagePictureBody(message: InboxMessage): string {
+  return message.author.kind === "person" ? inboxPersonTypedText(message) : message.body;
+}
 
 export const INBOX_MESSAGE_IMAGE_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/image$/;
 
@@ -66,14 +76,14 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const project = store.project(message.project_id);
   if (!project) return refuse(404, "project_not_found", "The message's project is gone.");
 
-  // A picture sent as bytes (a cloud agent's, inbox-cloud-pictures.ts) is in no folder on disk: it is shown from the
-  // Inbox's own copy, captured at send, before any file of that name. Every other picture is read live, as below.
+  // A picture sent as bytes, or a cloud agent's message (nothing else of it is read here, a sound or video included):
+  // `messagePictureFromContent`. Every other picture is read live, as below.
   const src = url.searchParams.get("path");
-  const fromBytes = src ? message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(store.dir, image)) : undefined;
-  if (fromBytes) return inboxImageResponse(req, await capturedPicture(store.dir, fromBytes), inboxImageWidth(url));
+  const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
+  if (fromContent) return inboxImageResponse(req, fromContent, inboxImageWidth(url));
 
   const input = {
-    body: message.body,
+    body: inboxMessagePictureBody(message),
     root: project.root,
     base: message.base_path ?? null,
     path: url.searchParams.get("path"),
@@ -111,6 +121,27 @@ export function inboxPictureFromUpload(inboxDirPath: string, image: InboxInlineI
   } catch {
     return false;
   }
+}
+
+/**
+ * A message's picture `src` when it comes from the message's own content, or null when it is read live from disk: one
+ * sent as bytes (a cloud agent's or a linked computer's, inbox-cloud-pictures.ts) from the Inbox's own copy, captured
+ * at send; for a message a cloud agent wrote, nothing else (it has no files here, so nothing it names is opened).
+ */
+async function messagePictureFromContent(inboxDirPath: string, message: InboxMessage, src: string): Promise<InboxMessageImageResult | null> {
+  const fromBytes = message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(inboxDirPath, image));
+  if (fromBytes) return capturedPicture(inboxDirPath, fromBytes);
+  if (isInboxCloudAuthor(message.author)) return { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's picture shows only from a file it attached when it sent the message." };
+  return null;
+}
+
+/**
+ * A picture a message's body shows, read as the image route reads it: from the message's content first
+ * (`messagePictureFromContent`), else live under the route's rules (an agent's from anywhere, a person's from its project).
+ * Every other reader of a message's pictures (the decision export) goes through here.
+ */
+export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string): Promise<InboxMessageImageResult> {
+  return (await messagePictureFromContent(inboxDirPath, message, src)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
 }
 
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
@@ -310,7 +341,15 @@ export function createInboxImageCapture(
 
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
     const version = store.threadVersion(threadId);
-    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder));
+    // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
+    // A person's message: only the pictures of what they typed (`inboxMessagePictureBody`).
+    const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder))
+      .filter(({ message }) => !isInboxCloudAuthor(message.author))
+      .map(({ message, refs }) => {
+        const own = new Set(inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(message)));
+        return { message, refs: refs.filter((ref) => own.has(ref)) };
+      })
+      .filter(({ refs }) => refs.length > 0);
     const start = clock();
     const last = triedAt.get(threadId);
     const changed = last !== undefined && last !== version;
@@ -343,7 +382,7 @@ export function createInboxImageCapture(
           const latest = store.message(message.id);
           if (!latest || stopped) break;
           const captured = await capture(store.dir, {
-            body: latest.body,
+            body: inboxMessagePictureBody(latest),
             root: project.root,
             base: latest.base_path ?? null,
             anywhere: latest.author.kind === "agent",
@@ -366,7 +405,7 @@ export function createInboxImageCapture(
             break;
           }
           if (store.threadVersion(threadId) !== ours) raced = true;
-          syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageShownFileRefsInOrder(latest.body)));
+          syncSection("image-capture:write", () => store.addCapturedImages(message.id, captured.images, inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(latest))));
           ours = store.threadVersion(threadId);
           await captured.commit();
           budget.bytes += captured.bytes;

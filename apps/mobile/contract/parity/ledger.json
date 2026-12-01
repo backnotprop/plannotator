@@ -24735,6 +24735,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-door-post-scheduled-id-seen",
+      "title": "door:POST scheduled/:id/seen",
+      "surface": [
+        "door:POST scheduled/:id/seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

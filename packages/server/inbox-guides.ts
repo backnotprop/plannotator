@@ -55,7 +55,7 @@ import {
   inboxReviewTitleLine,
 } from "@plannotator/core/inbox-review";
 import { checkGuideNotes, readGuideDiffNotes, type GuideDiffNote } from "@plannotator/core/inbox-context-notes";
-import { readInboxWalkthrough } from "./inbox-walkthrough";
+import { readInboxWalkthrough, walkthroughRootTooWide } from "./inbox-walkthrough";
 import { inboxBlobPath, writeBlob } from "@plannotator/shared/inbox/attachments";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
@@ -706,7 +706,10 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
         const walkthrough = codeReviewOn && ((input as { walkthrough?: boolean }).walkthrough === true || (!!replyThread && !!context.walkthroughThread?.(replyThread)));
         let submitted: { snapshot?: unknown; guide?: unknown; patch?: string } = input;
         if (walkthrough && input.snapshot === undefined && input.guide !== undefined) {
-          const read = readInboxWalkthrough(input.guide, [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder)));
+          // A cloud agent's: inside the project only (its project_path names one), never a hidden folder, and nothing
+          // when the project is the home folder or above it.
+          const folders = context.noLocalReads ? (walkthroughRootTooWide(project.root) ? [] : [project.root]) : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
+          const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
           if (!read.ok) throw new InboxError("invalid_guide", read.error);
           submitted = { guide: read.guide, patch: read.patch };
         }
