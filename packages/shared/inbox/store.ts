@@ -7540,6 +7540,8 @@ export class InboxStore {
    * hears a copied line: the feed already said each one). Refused when this store holds another project for that root.
    */
   takeMovedThread(project: InboxProject, lines: readonly InboxRawLine[], moved?: { threadId: string; side: InboxMovedSide }): void {
+    // A store that already has lines of the thread never gets them again (they would be said twice).
+    if (moved && this.threadMessageIds(moved.threadId).length > 0) throw new InboxError("validation_error", "This Inbox already has lines of that thread.");
     let own = this.projectsById.get(project.id);
     if (!own) {
       const other = this.projectsByRoot.get(project.root);
@@ -7553,8 +7555,12 @@ export class InboxStore {
       this.log.createProject(own, line);
       this.seq = line.seq;
     }
-    this.log.appendRaw(own, lines);
-    this.reload(new Set(), true);
+    try {
+      this.log.appendRaw(own, lines);
+    } finally {
+      // Also after a failed append: what is on disk (the project, part of the lines) is what the settle reads and evicts.
+      this.reload(new Set(), true);
+    }
     if (moved) this.takeMovedSide(moved.threadId, moved.side);
   }
 
@@ -7565,11 +7571,16 @@ export class InboxStore {
    * store's copy is partial). `also`: the cards and routines that went with it (their lines leave too). Its side
    * entries here go at the re-read (a load keeps only a held thread's). `source`: this is the Inbox the thread left,
    * so a card here that links it among other threads gets one new line without it (no card links across Inboxes).
-   * A store that no longer holds any of it changes nothing on disk.
+   * A store with no instance of the project keeps its lines as they are and only re-reads (quietly), which drops the
+   * files a move undone before its lines copied here.
    */
   evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso, source = false): void {
     const project = this.projectsById.get(projectId);
-    if (!project) return;
+    if (!project) {
+      // A move undone before its lines: the sent files and drafts it copied here go at a quiet re-read (none is used here).
+      this.reload(new Set(), true);
+      return;
+    }
     this.log.deleteThread(project, threadId, messageIds, this.seq, also);
     this.reload(new Set(), true);
     if (source) {
@@ -7595,6 +7606,16 @@ export class InboxStore {
     for (const other of this.projectsById.values()) if (other.merged_into === projectId) return;
     this.log.deleteProject(project, this.seq);
     this.reload(new Set(), true);
+  }
+
+  /**
+   * Every stored line of thread `threadId` here in project `projectId` (its messages, questions, annotations, steps and
+   * PRs), as `file` + raw bytes: a move's recovery keeps the copy that has every line of the other.
+   */
+  threadRawLines(threadId: string, projectId: string, messageIds: ReadonlySet<string>): Set<string> {
+    const project = this.projectsById.get(projectId);
+    if (!project) return new Set();
+    return new Set(this.log.threadRaw(project, threadId, messageIds).map((line) => `${line.file}\n${line.raw}`));
   }
 
   /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */

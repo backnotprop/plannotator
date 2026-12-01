@@ -18,7 +18,7 @@ import type { InboxLine } from "@plannotator/core/inbox-types";
 import { ownSeqClock, type SeqClock } from "./clock";
 import { inboxDir } from "./schema";
 import { InboxStore, type InboxListener } from "./store";
-import { moveInboxThread, recoverInboxMoves, type InboxMoveOptions, type InboxMoveResult } from "./move";
+import { moveInboxThread, recoverInboxMoves, sweepMoveTemps, type InboxMoveOptions, type InboxMoveResult } from "./move";
 import { flooringFirstInbox } from "./store-log/first-floor";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import type { InboxLogFactory } from "./store-log/log";
@@ -161,9 +161,16 @@ export class InboxStores implements InboxRouter {
     }
     // A move a crash cut short is finished or undone before anything is served (move.ts). Only with another Inbox on
     // disk: a move is made only into or out of one.
-    recoverInboxMoves(this);
-    // Each Inbox's sweep of the sent files a moved thread left a day ago or more (move-keep.ts).
-    for (const store of this.byBox.values()) store.sweepMovedFiles();
+    // Nothing here may stop the Inbox starting (a full disk, a read-only folder): a failure is one line, and the next
+    // start tries again.
+    startUp("settle the moves a crash cut short", () => recoverInboxMoves(this));
+    for (const store of this.byBox.values()) {
+      // A copy a crash cut short leaves temp files; each Inbox's sent files a moved thread left a day ago or more go.
+      startUp(`sweep ${store.dir}`, () => {
+        sweepMoveTemps(store.dir);
+        store.sweepMovedFiles();
+      });
+    }
   }
 
   /** Move thread `threadId` into Inbox `to` (move.ts): its lines keep their bytes; a crash at any point is settled at the next start. */
@@ -325,6 +332,14 @@ export class InboxStores implements InboxRouter {
       if (off) offs.push(off);
     }
     return store;
+  }
+}
+
+function startUp(what: string, run: () => void): void {
+  try {
+    run();
+  } catch (error) {
+    process.stderr.write(`plannotator inbox: could not ${what} at start: ${error instanceof Error ? error.message : String(error)}\n`);
   }
 }
 

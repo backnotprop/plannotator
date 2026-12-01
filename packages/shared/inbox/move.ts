@@ -10,7 +10,7 @@
  * it) → `done` (journal). The journal is `moves.jsonl` in the first Inbox's folder (computer level), one line per stage
  * that matters, never pruned. With one Inbox nothing here runs: no move is offered and no journal is read.
  */
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inboxId } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "./attachments";
@@ -25,7 +25,7 @@ export const INBOX_MOVES_FILE = "moves.jsonl";
 
 export type InboxMovePhase = "begin" | "copied" | "done" | "aborted";
 /** Where a crash can fall (the tests' fault seam is called after each). */
-export type InboxMoveStage = "begin" | "files" | "lines" | "copied" | "evicted" | "done";
+export type InboxMoveStage = "begin" | "file" | "files" | "lines" | "copied" | "evicted" | "done";
 
 export interface InboxMoveEntry {
   v: 1;
@@ -68,6 +68,17 @@ export interface InboxMoveResult {
 
 /** Move thread `threadId` into Inbox `to`. Throws `thread_not_found` when no Inbox holds it. */
 export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
+  // An earlier move of this thread left unsettled (a stage and its settle both threw) is settled first; one that
+  // cannot be settled now refuses this move before anything is written: two moves of one thread never overlap.
+  for (const open of unsettledMoves(stores.first.dir, threadId)) {
+    let settled = false;
+    try {
+      settled = settleInboxMove(stores, open);
+    } catch {
+      settled = false;
+    }
+    if (!settled) throw new InboxError("validation_error", "This thread is still moving. Try again.");
+  }
   const source = stores.ofThread(threadId);
   if (!source) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
   const from = stores.boxOf(source);
@@ -78,27 +89,42 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   // Refused before anything is written: the destination keeps another project for this folder (step 5 shares ids).
   const other = target.projectByRoot(thread.project.root);
   if (other && other.id !== thread.project.id) throw new InboxError("validation_error", "That Inbox keeps this folder as another project.");
+  // The destination already has lines of this thread (two copies a lost journal kept): copying again would say them twice.
+  if (target.threadMessageIds(threadId).length > 0) throw new InboxError("validation_error", "This thread is still moving. Try again.");
   const now = options.now ?? (() => new Date());
   const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also) };
   const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
-  const fault = options.fault ?? (() => {});
+  // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
+  let crashed = false;
+  const fault = (at: InboxMoveStage) => {
+    try {
+      options.fault?.(at);
+    } catch (error) {
+      crashed = true;
+      throw error;
+    }
+  };
   // A stage that throws (not a crash: a full disk) settles this move at once, as the next start would, then rethrows.
+  // A settle that throws too leaves the pin where the thread is whole (the source before `copied`, then the
+  // destination), so reads and writes stay on that copy until the next move or start settles it.
   const stage = (name: InboxMoveStage, run: () => void) => {
     try {
       run();
     } catch (error) {
+      if (crashed) throw error;
       try {
         settleInboxMove(stores, lastPhaseOf(stores.first.dir, entry.move) ?? entry);
       } catch {
-        // The next start settles it.
+        // The next move of this thread, or the next start, settles it.
       }
       throw error;
     }
     fault(name);
   };
   journal("begin");
+  stores.pinThread(threadId, source);
   fault("begin");
-  stage("files", () => copySentFiles(source.dir, target.dir, threadId, thread.attachments, thread.blobs));
+  stage("files", () => copySentFiles(source.dir, target.dir, threadId, thread.attachments, thread.blobs, () => fault("file")));
   stage("lines", () => target.takeMovedThread(thread.project, thread.lines, { threadId, side: thread.side }));
   stage("copied", () => {
     // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
@@ -122,21 +148,42 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
  * lines of it are removed, `aborted`); from `copied` on the destination keeps it (the source's are removed, `done`).
  * Idempotent: a crash while settling settles again at the next start.
  */
-export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry): void {
-  if (entry.phase === "done" || entry.phase === "aborted") return;
+export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry): boolean {
+  if (entry.phase === "done" || entry.phase === "aborted") return true;
   const source = stores.opened(entry.from);
   const target = stores.opened(entry.to);
-  const idsOf = (...holders: (InboxStore | null)[]) => new Set(holders.flatMap((store) => (store ? [...store.threadMessageIds(entry.thread)] : [])));
-  const keepTarget = entry.phase === "copied" || (source !== null && !source.isThreadRoot(entry.thread) && target?.isThreadRoot(entry.thread) === true);
-  const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
-  if (keepTarget) {
-    if (source && target) source.evictMovedThread(entry.thread, entry.project, idsOf(target, source), also, true);
-    appendMoveLine(stores.first.dir, { ...entry, phase: "done", at: new Date().toISOString() });
-  } else {
-    if (source && target) target.evictMovedThread(entry.thread, entry.project, idsOf(source, target), also);
-    appendMoveLine(stores.first.dir, { ...entry, phase: "aborted", at: new Date().toISOString() });
+  // A store the move names is not open (an unreadable folder): nothing is evicted and nothing is marked settled, so a
+  // later start with both open settles it. Until then the open store's copy is the only one read.
+  if (!source || !target) {
+    process.stderr.write(`plannotator inbox: a moved thread ${entry.thread} waits for an Inbox that did not open\n`);
+    return false;
   }
+  const open = stores.boxes().flatMap((box) => stores.opened(box) ?? []);
+  const ids = new Set(open.flatMap((store) => [...store.threadMessageIds(entry.thread)]));
+  // The phase says which copy is whole (the source before `copied`, then the destination) and the other is evicted,
+  // but only when every line it has of the thread is in another Inbox's copy. A copy with a line no other has (a write
+  // while one store was not open) is never evicted: the preferred copy goes instead when every line of it is elsewhere,
+  // and when neither can go both stay and the move stays unsettled.
+  const prefer = entry.phase === "copied" ? target : source;
+  const evict = [prefer === target ? source : target, prefer].find((store) => coveredElsewhere(store, open, entry.thread, entry.project, ids)) ?? null;
+  if (!evict) {
+    process.stderr.write(`plannotator inbox: a moved thread ${entry.thread} differs in two Inboxes; both are kept\n`);
+    return false;
+  }
+  const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
+  if (evict === source) source.evictMovedThread(entry.thread, entry.project, ids, also, true);
+  else target.evictMovedThread(entry.thread, entry.project, ids, also);
+  appendMoveLine(stores.first.dir, { ...entry, phase: evict === source ? "done" : "aborted", at: new Date().toISOString() });
   stores.pinThread(entry.thread, null);
+  return true;
+}
+
+/** Whether every stored line of the thread in `store` is also in another of `stores` (so evicting it loses nothing). */
+function coveredElsewhere(store: InboxStore, stores: readonly InboxStore[], threadId: string, projectId: string, ids: ReadonlySet<string>): boolean {
+  const own = store.threadRawLines(threadId, projectId, ids);
+  if (own.size === 0) return true;
+  const rest = new Set(stores.filter((other) => other !== store).flatMap((other) => [...other.threadRawLines(threadId, projectId, ids)]));
+  return [...own].every((line) => rest.has(line));
 }
 
 /**
@@ -145,8 +192,9 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
  * first Inbox) and removed from the other.
  */
 export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "gc"): readonly InboxStore[] }): void {
+  const journal = readMoveLines(stores.first.dir);
   const last = new Map<string, InboxMoveEntry>();
-  for (const entry of readMoveLines(stores.first.dir)) last.set(entry.move, entry);
+  for (const entry of journal) last.set(entry.move, entry);
   for (const entry of last.values()) {
     try {
       settleInboxMove(stores, entry);
@@ -154,18 +202,34 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
       process.stderr.write(`plannotator inbox: a moved thread ${entry.thread} is not settled yet: ${error instanceof Error ? error.message : String(error)}\n`);
     }
   }
+  // A thread in two stores the journal does not account for (a lost journal): the copy with every line of the other is
+  // kept (equal: not the first Inbox's); when each has a line the other lacks, both stay. A thread with a move still
+  // unsettled is the journal's to settle, never this pass's.
+  const now = new Map<string, InboxMoveEntry>();
+  for (const entry of journal.length > 0 ? readMoveLines(stores.first.dir) : []) now.set(entry.move, entry);
+  const journaled = new Set([...now.values()].filter((entry) => entry.phase !== "done" && entry.phase !== "aborted").map((entry) => entry.thread));
   const all = stores.everywhere("gc");
   for (const box of all.slice(1)) {
     for (const threadId of box.threadIds()) {
+      if (journaled.has(threadId)) continue;
       for (const other of all) {
         if (other === box || !other.isThreadRoot(threadId)) continue;
-        const project = box.message(threadId)?.project_id;
-        if (!project) continue;
-        // `box` is never the first Inbox, so a tie keeps it.
-        const keepBox = (box.lineSeqOf("message", threadId) ?? 0) >= (other.lineSeqOf("message", threadId) ?? 0);
-        const [keep, drop] = keepBox ? [box, other] : [other, box];
-        // With no journal line the cards and routines that went are the ones the kept copy has with it.
-        drop.evictMovedThread(threadId, drop.message(threadId)?.project_id ?? project, new Set([...keep.threadMessageIds(threadId), ...drop.threadMessageIds(threadId)]), keep.movesWith(threadId));
+        try {
+          const project = box.message(threadId)?.project_id;
+          const otherProject = other.message(threadId)?.project_id;
+          if (!project || project !== otherProject) break;
+          const ids = new Set([...box.threadMessageIds(threadId), ...other.threadMessageIds(threadId)]);
+          const drop = [other, box].find((store) => coveredElsewhere(store, [box, other], threadId, project, ids));
+          if (!drop) {
+            process.stderr.write(`plannotator inbox: thread ${threadId} differs in two Inboxes; both are kept\n`);
+            break;
+          }
+          const keep = drop === box ? other : box;
+          // With no journal line the cards and routines that went are the ones the kept copy has with it.
+          drop.evictMovedThread(threadId, project, ids, keep.movesWith(threadId), true);
+        } catch (error) {
+          process.stderr.write(`plannotator inbox: thread ${threadId} in two Inboxes is not settled yet: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
         break;
       }
     }
@@ -197,6 +261,29 @@ export function readMoveLines(firstDir: string): InboxMoveEntry[] {
   return out;
 }
 
+/** The folders a move writes temp files in (`copyOne`). */
+const MOVE_TEMP_DIRS = ["blobs", INBOX_UPLOADS_DIR, INBOX_REPLY_DRAFTS_DIR];
+
+/** At start: the temp files of a copy a crash cut short (`*.move.tmp`) are removed from a store's folder. */
+export function sweepMoveTemps(storeDir: string): void {
+  for (const folder of MOVE_TEMP_DIRS) {
+    let names: string[];
+    try {
+      names = readdirSync(join(storeDir, folder));
+    } catch {
+      continue;
+    }
+    for (const name of names) if (name.endsWith(".move.tmp")) rmSync(join(storeDir, folder, name), { recursive: true, force: true });
+  }
+}
+
+/** Thread `threadId`'s moves whose last journal line is not `done` or `aborted`, each as its last line. */
+function unsettledMoves(firstDir: string, threadId: string): InboxMoveEntry[] {
+  const last = new Map<string, InboxMoveEntry>();
+  for (const entry of readMoveLines(firstDir)) if (entry.thread === threadId) last.set(entry.move, entry);
+  return [...last.values()].filter((entry) => entry.phase !== "done" && entry.phase !== "aborted");
+}
+
 function lastPhaseOf(firstDir: string, move: string): InboxMoveEntry | null {
   return readMoveLines(firstDir).filter((entry) => entry.move === move).at(-1) ?? null;
 }
@@ -214,7 +301,7 @@ function appendMoveLine(firstDir: string, entry: InboxMoveEntry): void {
 }
 
 /** The sent files a thread names, from one store's folder to another's: each skipped when there, each landed by rename. */
-function copySentFiles(fromDir: string, toDir: string, threadId: string, attachments: ReadonlySet<string>, blobs: ReadonlySet<string>): void {
+function copySentFiles(fromDir: string, toDir: string, threadId: string, attachments: ReadonlySet<string>, blobs: ReadonlySet<string>, written: () => void): void {
   for (const sha of blobs) {
     let src: string;
     try {
@@ -222,20 +309,22 @@ function copySentFiles(fromDir: string, toDir: string, threadId: string, attachm
     } catch {
       continue;
     }
-    copyOne(src, inboxBlobPath(toDir, sha), (temp) => copyFileSync(src, temp));
+    copyOne(src, inboxBlobPath(toDir, sha), (temp) => copyFileSync(src, temp), written);
   }
   for (const id of attachments) {
     const src = join(fromDir, INBOX_UPLOADS_DIR, id);
-    copyOne(src, join(toDir, INBOX_UPLOADS_DIR, id), (temp) => cpSync(src, temp, { recursive: true }));
+    copyOne(src, join(toDir, INBOX_UPLOADS_DIR, id), (temp) => cpSync(src, temp, { recursive: true }), written);
   }
   const draft = join(fromDir, INBOX_REPLY_DRAFTS_DIR, `${threadId}.json`);
-  copyOne(draft, join(toDir, INBOX_REPLY_DRAFTS_DIR, `${threadId}.json`), (temp) => copyFileSync(draft, temp));
+  copyOne(draft, join(toDir, INBOX_REPLY_DRAFTS_DIR, `${threadId}.json`), (temp) => copyFileSync(draft, temp), written);
 }
 
-function copyOne(src: string, dst: string, copy: (temp: string) => void): void {
+/** `written`: the tests' seam between a copy's temp file and its rename (a crash mid-copy leaves the temp). */
+function copyOne(src: string, dst: string, copy: (temp: string) => void, written: () => void): void {
   if (!existsSync(src) || existsSync(dst)) return;
   mkdirSync(join(dst, ".."), { recursive: true, mode: 0o700 });
   const temp = `${dst}.move.tmp`;
   copy(temp);
+  written();
   renameSync(temp, dst);
 }

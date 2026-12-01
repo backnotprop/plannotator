@@ -124,6 +124,11 @@ class JsonlInboxLog implements InboxLog {
         if (!line) return false;
         return !ofThread(line, threadId, messageIds, also);
       });
+      // A move's eviction leaves a file with none of the thread as it is (a Delete rewrites every file, as always).
+      if (also && !text.split("\n").some((raw) => {
+        const line = parseInboxLine(raw);
+        return line !== null && ofThread(line, threadId, messageIds, also);
+      })) continue;
       const temp = `${path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
       renameSync(temp, path);
@@ -167,7 +172,13 @@ class JsonlInboxLog implements InboxLog {
           // No file yet.
         }
       }
-      appendFileSync(file, `${prefix}${raws.join("\n")}\n`, { mode: 0o600 });
+      try {
+        appendFileSync(file, `${prefix}${raws.join("\n")}\n`, { mode: 0o600 });
+      } catch (error) {
+        // As for one append: a fragment may be left, so the next append starts on a fresh line.
+        this.tornFiles.add(file);
+        throw error;
+      }
       this.tornFiles.delete(file);
     }
   }
