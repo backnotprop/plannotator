@@ -10,7 +10,7 @@
  * (`grid_nudge.last`), so it reads the same everywhere and after a reload.
  */
 import { useCallback, useState } from 'react';
-import type { GridAction, GridLine } from '../../shared/inbox/grid';
+import { GRID_MIN, type GridAction, type GridLine } from '../../shared/inbox/grid';
 import { gridNudgeWords } from '../../shared/inbox/grid-nudge';
 import { gridNudgeKey } from '../../shared/inbox/grid-nudge-key';
 import { apiPost, InboxApiError, InboxHeldError } from '../api';
@@ -18,10 +18,14 @@ import { inboxUrl } from '../inboxUrl';
 
 export type GridNudgeAction = Extract<GridAction, { kind: 'nudge' }>;
 
-/** A nudge this window sent: when, which press (`press`), and how it went (`held`: the outbox's words; `failed`: why it was not sent). */
+/**
+ * A nudge this window sent: when, which press (`press`), the quiet stretch it was pressed in (`from`, its start on this
+ * computer's clock), and how it went (`held`: the outbox's words; `failed`: why it was not sent).
+ */
 export interface GridNudgeSent {
   at: number;
   press: string;
+  from: number;
   held: string | null;
   failed: string | null;
 }
@@ -30,6 +34,18 @@ export const gridNudgeOf = (line: GridLine): GridNudgeAction | null => line.acti
 
 /** Which press an action is, on this computer's clock: the same stretch, turn and take-backs are the same press. */
 export const gridNudgePress = (action: GridNudgeAction): string => gridNudgeKey({ thread: action.thread, quietFrom: action.quietFrom, turn: action.turn, taken: action.taken });
+
+/**
+ * Whether this window's press is the line's current one: the press Nudge would make now, or, with no Nudge offered
+ * (it went, is held or its agent is not listed), a press in the quiet stretch the line is in (to within a minute, as
+ * clocks are read again). After a Take back elsewhere (a new `taken`), a new turn or a new stretch it is not, so an old
+ * "Nudged N ago" never sits beside a fresh Nudge.
+ */
+export function gridNudgeCurrent(sent: GridNudgeSent, line: GridLine): boolean {
+  const action = gridNudgeOf(line);
+  if (action) return sent.press === gridNudgePress(action);
+  return line.staleFrom !== null && Math.abs(sent.from - line.staleFrom) < GRID_MIN;
+}
 
 /** The nudge's request: the reply route on the thread's own computer, its words and its mark. `clock`: that computer's clock against this one's (ms ahead). */
 export function sendGridNudge(line: GridLine, action: GridNudgeAction, words: string, clock: number): Promise<unknown> {
@@ -57,7 +73,7 @@ export function useGridNudge(at: (ms: number) => string, clockOf: (machine: stri
       const action = gridNudgeOf(line);
       if (!action) return;
       const now = Date.now();
-      const mark: GridNudgeSent = { at: now, press: gridNudgePress(action), held: null, failed: null };
+      const mark: GridNudgeSent = { at: now, press: gridNudgePress(action), from: action.quietFrom, held: null, failed: null };
       put(line.id, mark);
       sendGridNudge(line, action, gridNudgeWords(line, now, at), clockOf(line.machine)).then(
         () => undefined,

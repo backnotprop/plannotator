@@ -13,11 +13,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
+import { parseInboxThreadPullRefs, type InboxAuthor, type InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { gridNudgeKey } from "@plannotator/shared/inbox/grid-nudge-key";
 import { gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal } from "./inbox-grid-nudge";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
+import { createThreadPullStates, type ThreadPullFixture } from "./inbox-thread-pulls";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -175,6 +176,32 @@ describe("a nudge on the store", () => {
     store.sendReply(asked.id, nudgeReply("grid-nudge-written", asked.created_at));
     steps = [{ thread_id: asked.thread_id, steps: [{ at: at(120) }] }];
     expect(check("grid-nudge-written")).toBe("not refused");
+  });
+
+  test("a check run seen after the stretch began still refuses the nudge when the PR's last read failed (the real reader)", async () => {
+    const { store, clock, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    const parsed = parseInboxThreadPullRefs(["ada/tide#22"], "add");
+    if ("error" in parsed) throw new Error(parsed.error);
+    store.changeThreadPulls({ thread_id: asked.thread_id, add: parsed.refs, by: { kind: "agent", session: TIDE.session, host: TIDE.host, name: TIDE.name } });
+    let fixture: ThreadPullFixture = { "ada/tide#22": { state: "open", checks: "running" } };
+    const states = createThreadPullStates({ store, now: () => clock.now, fixture: () => fixture });
+    const read = () => states.refresh(store.threadPulls(asked.thread_id), { refresh: true, retry: true });
+    const check = () => refused(() => gridNudgeRefusal(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } }));
+    clock.now += 60 * 60_000;
+    await read();
+    expect(check()).toBe("not refused");
+    // Four minutes on, the run failed: the work moved after its stretch began.
+    clock.now += 4 * 60_000;
+    fixture = { "ada/tide#22": { state: "open", checks: "failing" } };
+    await read();
+    expect(check()).toBe("thread_moved_on");
+    // The next read fails (no answer): the change it saw is still a change, so the nudge is still refused.
+    clock.now += 60_000;
+    fixture = {};
+    await read();
+    expect(states.live("github.com/ada/tide#22")?.checks).toBeNull();
+    expect(check()).toBe("thread_moved_on");
   });
 
   test("the outbox holds one nudge per thread: a second press under another key (another window, a later turn) answers the held one", () => {

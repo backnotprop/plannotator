@@ -18,7 +18,7 @@ import { RefMarkIcon } from '../board/RefMark';
 import { PullsMarkIcon } from '../threadPulls/ThreadPulls';
 import { pullsMarkWords } from '../threadPulls/model';
 import { gridBreakable } from './gridBreak';
-import { gridNudgeOf, gridNudgePress, type GridNudgeSent } from './gridNudge';
+import { gridNudgeCurrent, gridNudgeOf, gridNudgePress, type GridNudgeSent } from './gridNudge';
 
 export interface GridClock {
   now: number;
@@ -162,20 +162,24 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
   const readoutId = useId();
   const thread = line.actions.find((a) => a.kind === 'open')?.thread ?? line.id;
   // Nudge (round 4): offered on a stale line until this window's press of the same stretch went (a held nudge, in any
-  // window, is the line's own `nudged`: no Nudge is offered then either).
-  const action = gridNudgeOf(line);
-  const went = sent && !sent.failed ? sent : null;
+  // window, is the line's own `nudged`: no Nudge is offered then either). A hidden line (the Hidden list) offers none
+  // and says nothing of a nudge under its name.
+  const stale = line.group === 'stale' && !line.hidden;
+  const action = stale ? gridNudgeOf(line) : null;
+  // This window's press counts only while it is the line's current one (gridNudgeCurrent).
+  const went = sent && !sent.failed && gridNudgeCurrent(sent, line) ? sent : null;
   const canNudge = !!action && !!onNudge && !(went && went.press === gridNudgePress(action));
   // This window's press shows at once; a held one and the thread's own nudge as the line carries them. Once the press's
   // computer refused it (`line.refused`: a refusal in this stretch, after which no Nudge is offered in it), the line
   // says the refusal, not "Nudged": the outbox's verdict wins over what this window heard when it pressed.
-  const mine = went && line.group === 'stale' && !line.refused && (!line.nudged || went.at > line.nudged.at) ? went : null;
+  const mine = went && stale && !line.refused && (!line.nudged || went.at > line.nudged.at) ? went : null;
   // A held nudge says what the outbox says ("Will send when Mini is back", kept up with that computer's state) once the
   // line carries it; the press's own receipt only until then (the window's clock may run ahead of the outbox's time).
   const nudged: Nudged = mine ? { at: mine.at, held: line.nudged?.held ?? mine.held ?? null } : line.nudged ? { at: line.nudged.at, held: line.nudged.held } : null;
-  const under = line.group !== 'stale' ? null : mine ? nudgedWords(mine.at, clock.now) : line.nudged?.now ? nudgedWords(line.nudged.at, clock.now) : null;
+  const under = !stale ? null : mine ? nudgedWords(mine.at, clock.now) : line.nudged?.now ? nudgedWords(line.nudged.at, clock.now) : null;
   // A nudge that did not go: why, in the status's grey (a refusal is news, not an error), until the line leaves Stale.
-  const notSent = line.group !== 'stale' || under ? null : (sent?.failed ?? line.refused);
+  const failed = sent?.failed && gridNudgeCurrent(sent, line) ? sent.failed : null;
+  const notSent = !stale || under ? null : (failed ?? line.refused);
   const nudgeName = action?.agent ?? line.nudgeTo ?? line.agent?.name ?? 'its agent';
   // A double click or a double tap on Nudge: its second click lands where the button was (the name's whole-line hit,
   // or Open thread beside it), and must not open the thread.
