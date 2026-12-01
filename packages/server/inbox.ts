@@ -5594,7 +5594,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return FAR_WOKEN_HOSTS.has(host) || (cloud !== null && hasCloudWake(cloud));
     },
   });
-  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
+  const stepsRoute = createInboxStepsRoute({ store, stores, serverSession, live, stepsOn, json });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).
   // A start gets the person's login-shell env (read for that start only); a sandboxed test Inbox reads no shell and finds no CLI.
@@ -6074,7 +6074,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const commentDrafts = createInboxCommentDrafts({ store, stores, serverSession, readBody: (req) => readBody(req), json, onSaved: (threadId) => acted.note(threadId), linked: (machine) => machines.nameOf(machine) !== null });
   // A film played: "Recent activity"'s one write of its own (inbox-acted.ts).
   const actedRoute = createInboxActedRoute({ acted, serverSession, readBody: (req) => readBody(req), json });
-  const takeBack = createInboxTakeBack({ store, serverSession, readBody: (req) => readBody(req), json });
+  const takeBack = createInboxTakeBack({ store, stores, serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
   // Ask AI: the conversation a thread keeps with its agent (packages/server/inbox-ask.ts).
@@ -7839,7 +7839,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
           const body = await readBody(req);
           if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const result = await postThreadDecisions(store, posting[1]!, { pull: body.pull, tz: body.tz }, { runtime: options.prRuntime ?? prCommandRuntime, version, destination: loadConfig().inboxDecisionsPostTo, signedIn: (cli) => readSignedInHosts(options.refRunner ?? refCliRunner, cli), agent: inboxAgentReads(req, fromDeviceDoor.has(req)) });
+          const result = await postThreadDecisions(store, posting[1]!, { pull: body.pull, tz: body.tz }, { runtime: options.prRuntime ?? prCommandRuntime, version, destination: loadConfig().inboxDecisionsPostTo, signedIn: (cli) => readSignedInHosts(options.refRunner ?? refCliRunner, cli), agent: inboxAgentReads(req, fromDeviceDoor.has(req)), stores });
           return json(result.status === 200 ? { serverSession, ...result.body } : result.body, result.status);
         }
       }
@@ -7850,7 +7850,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        return (await inboxDecisionExportRoute(url, store, { version, agent: inboxAgentReads(req, fromDeviceDoor.has(req)) }))!;
+        return (await inboxDecisionExportRoute(url, store, { version, agent: inboxAgentReads(req, fromDeviceDoor.has(req)), stores }))!;
       }
       // Settings → Storage's sizes walk every file in the store, so only that panel asks for them, when it is shown.
       // Where Post decisions puts them (config.json `inboxDecisionsPostTo`; the Post group's "Where" in Export decisions):

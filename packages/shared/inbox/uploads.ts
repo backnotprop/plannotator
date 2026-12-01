@@ -389,7 +389,11 @@ export async function inboxUploadFromAttachment(
   inboxDirPath: string,
   attachment: InboxAttachment,
   version: "current" | "sent",
-  options: { at: string; sha256?: string },
+  /**
+   * `from` (multiple Inboxes): the folder of the Inbox holding the message, when it is not `inboxDirPath` (where
+   * uploads are received). The version sent is that Inbox's blob, copied here so the upload can be sent again.
+   */
+  options: { at: string; sha256?: string; from?: string },
 ): Promise<InboxUpload> {
   const refusal = inboxUploadNameRefusal(attachment.name);
   if (refusal) throw new InboxError("upload_refused", refusal, { field: "name" });
@@ -408,8 +412,16 @@ export async function inboxUploadFromAttachment(
       }
     }
   }
-  if (!existsSync(inboxBlobPath(inboxDirPath, attachment.sent_sha256))) {
+  const from = options.from ?? inboxDirPath;
+  if (!existsSync(inboxBlobPath(from, attachment.sent_sha256))) {
     throw new InboxError("upload_not_found", `${attachment.name} is no longer here.`);
+  }
+  if (from !== inboxDirPath && !existsSync(inboxBlobPath(inboxDirPath, attachment.sent_sha256))) {
+    const blobsDir = inboxBlobsDir(inboxDirPath);
+    ensureDir(blobsDir);
+    const temp = join(blobsDir, `.upload.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`);
+    await copyFile(inboxBlobPath(from, attachment.sent_sha256), temp, constants.COPYFILE_FICLONE);
+    renameSync(temp, inboxBlobPath(inboxDirPath, attachment.sent_sha256));
   }
   const upload: InboxUpload = {
     upload_id: inboxId("upl"),

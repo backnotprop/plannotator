@@ -27,6 +27,7 @@
 
 import { INBOX_TIDY_OPEN_ITEM_MS, type InboxStepsPresence, type InboxSteps, type InboxStepsWire } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 
 /** How long a session that does not say whether a turn runs counts as working after it was last heard. */
 export const INBOX_STEPS_WORKING_MS = 10 * 60_000;
@@ -94,6 +95,8 @@ export function inboxStepsStale(record: InboxSteps, live: InboxStepsLive & { las
 
 export function createInboxStepsRoute(options: {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread's lists are read in the Inbox holding it. Absent: `store` alone. */
+  stores?: Pick<InboxRouter, "forThread" | "forMessage">;
   serverSession: string;
   live: InboxStepsLive;
   /** The person's switch, read on every request. */
@@ -107,14 +110,14 @@ export function createInboxStepsRoute(options: {
   /** A thread's lists as the window reads them, with each session's presence now. */
   const threadSteps = (threadId: string): InboxStepsWire[] => {
     const t = now();
-    return store.threadSteps(threadId).map((record) => ({ ...record, presence: inboxStepsPresenceOf(record, options.live, t) }));
+    return (options.stores?.forThread(threadId) ?? store).threadSteps(threadId).map((record) => ({ ...record, presence: inboxStepsPresenceOf(record, options.live, t) }));
   };
 
   const route = (req: Request, path: string): Response | null => {
     const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/steps$/.exec(path);
     if (!match) return null;
     if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-    const message = store.message(match[1]!);
+    const message = (options.stores?.forMessage(match[1]!) ?? store).message(match[1]!);
     if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
     // The switch read once: `on` and `steps` always agree.
     const on = options.stepsOn();

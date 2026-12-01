@@ -23,6 +23,7 @@ import { renderDecisionExportHtml } from "@plannotator/shared/inbox/decision-exp
 import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision-export-md";
 import { readInboxMessageImageAsync } from "@plannotator/shared/inbox/message-images";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
 import { contentDisposition } from "./inbox-message-images";
@@ -104,10 +105,16 @@ export function inboxDecisionsZone(): string {
 }
 
 /** The download, or null when the path is not this route. */
-export async function inboxDecisionExportRoute(url: URL, store: InboxStore, options: { version: string; now?: () => Date; agent?: boolean }): Promise<Response | null> {
+export async function inboxDecisionExportRoute(
+  url: URL,
+  first: InboxStore,
+  /** `stores`: every Inbox (multiple Inboxes): the thread is read in the Inbox holding it. Absent: `first` alone. */
+  options: { version: string; now?: () => Date; agent?: boolean; stores?: Pick<InboxRouter, "forThread"> },
+): Promise<Response | null> {
   const match = INBOX_DECISION_EXPORT_ROUTE.exec(url.pathname);
   if (!match) return null;
   const threadId = match[1]!;
+  const store = options.stores?.forThread(threadId) ?? first;
   const raw = url.searchParams.get("format") ?? "md";
   if (!(raw in FORMATS)) return Response.json({ error: "format: md, html or json.", code: "validation_error" }, { status: 422 });
   const format = raw as DecisionExportFormat;
