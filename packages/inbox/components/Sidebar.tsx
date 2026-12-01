@@ -645,6 +645,8 @@ export function Sidebar(props: SidebarProps) {
                 onShortcuts={props.onShortcuts}
                 onTour={props.onTour ? pick(props.onTour) : undefined}
                 onFeedback={(tab) => pick(() => props.onFeedback?.(tab))()}
+                // The foot's pill turns itself off a day after the first agent wrote; the Help menu keeps it, phone too.
+                connect={props.connectPrompt !== false && !props.reviewOnly ? { mcpCommand: props.mcpCommand ?? null } : undefined}
               />
             )}
             {themeShown && <ThemeToggle />}

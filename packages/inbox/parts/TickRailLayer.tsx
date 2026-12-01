@@ -16,7 +16,7 @@ import { TickRailTipCard } from './TickRailTipCard';
 export function useTickRailLayer(threadId: string | undefined, drawn: boolean, nav: RefObject<HTMLDivElement | null>) {
   const shown = useTickRailShown();
   useRailPresence(threadId ?? '', drawn && !!threadId);
-  const tip = useTickRailTip(drawn && shown);
+  const tip = useTickRailTip(threadId, drawn && shown);
   const menu = useTickRailMenu(nav, tip.keep);
   return {
     shown,
