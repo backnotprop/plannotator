@@ -24835,10 +24835,38 @@
       }
     },
     {
+      "id": "undecided-door-get-launch-places",
+      "title": "door:GET launch/places",
+      "surface": [
+        "door:GET launch/places"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxgridnudgerow-agent",
       "title": "field:InboxGridNudgeRow.agent",
       "surface": [
         "field:InboxGridNudgeRow.agent"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-launch-places",
+      "title": "window:/api/inbox/launch/places",
+      "surface": [
+        "window:/api/inbox/launch/places"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24863,10 +24891,38 @@
       }
     },
     {
+      "id": "undecided-field-inboxdraft-start-place",
+      "title": "field:InboxDraft.start_place",
+      "surface": [
+        "field:InboxDraft.start_place"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxgridnudgerow-seq",
       "title": "field:InboxGridNudgeRow.seq",
       "surface": [
         "field:InboxGridNudgeRow.seq"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraftstartplace-name",
+      "title": "field:InboxDraftStartPlace.name",
+      "surface": [
+        "field:InboxDraftStartPlace.name"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24891,6 +24947,20 @@
       }
     },
     {
+      "id": "undecided-field-inboxdraftstartplace-place",
+      "title": "field:InboxDraftStartPlace.place",
+      "surface": [
+        "field:InboxDraftStartPlace.place"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxgridnudgerow-to",
       "title": "field:InboxGridNudgeRow.to",
       "surface": [
@@ -24905,10 +24975,38 @@
       }
     },
     {
+      "id": "undecided-field-inboxlaunchorca-workspace",
+      "title": "field:InboxLaunchOrca.workspace",
+      "surface": [
+        "field:InboxLaunchOrca.workspace"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxlistrow-grid-nudge",
       "title": "field:InboxListRow.grid_nudge",
       "surface": [
         "field:InboxListRow.grid_nudge"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrex-place",
+      "title": "field:InboxLaunchRex.place",
+      "surface": [
+        "field:InboxLaunchRex.place"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24937,6 +25035,20 @@
       "title": "field:InboxThreadPullsSummaryItem.checks_at",
       "surface": [
         "field:InboxThreadPullsSummaryItem.checks_at"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlauncht3-worktree",
+      "title": "field:InboxLaunchT3.worktree",
+      "surface": [
+        "field:InboxLaunchT3.worktree"
       ],
       "flows": [],
       "mobile": "undecided",

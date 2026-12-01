@@ -45,7 +45,7 @@ import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-re
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
-import type { OutboxFile } from "./inbox-outbox-files";
+import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
 import { createMachineBranches } from "./inbox-machine-branches";
@@ -174,6 +174,8 @@ export interface InboxMachinesContext {
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
+  /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
   sentFrom?: (req: Request, via: "local" | "tailnet") => InboxSentFrom | null;
   /** Tests: the links' clocks. */
@@ -439,8 +441,11 @@ async function noDrawing(peer: PeerLink, job: string, mermaid: boolean): Promise
     // Away again: its job runs out on its own.
   }
 }
-/** Another machine's folder names, for "Another folder on <machine>…" (remote launch), and where it would clone a URL. */
-const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check"]);
+/**
+ * Another machine's folder names, for "Another folder on <machine>…" (remote launch), where it would clone a URL, and
+ * the places its runtimes list for "Starts in" (read there, by that machine's Orca, Rex or git).
+ */
+const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check", "launch/places"]);
 /** A file a message names, read on another machine (approval "inbox-file-refs-open-viewer"): its view, its bytes. */
 const FILE_READ_ROUTE = /^open-in\//;
 /**
@@ -773,6 +778,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       onDeliveries: ({ sessions, agents, labels }) => emit({ event: "deliveries", data: { ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(labels ? { labels: true } : {}) } }),
       onRevoked: () => forget(link.id),
+      onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
       canvasOn: context.canvasOn,
     });
@@ -1283,7 +1289,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // (inbox-canvas-fold.ts), so what the person draws while that machine is away is one entry, from any window.
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     const folded = policy.fold && key !== "" && !outbox.get(key) ? foldIntoWaiting(machine, route, body) : null;
-    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place);
+    // Files New message uploaded here (it does whatever its To says) go with its write, as a held answer's do: through
+    // that machine's `uploads` route with this link's token, held with the write while it is away (inbox-outbox-files.ts).
+    const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
+    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
     if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
     if (peer.state === "online") peer.flush();

@@ -308,6 +308,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   },
   'inbox-pi.yml': { 'inbox-pi': 'paths' },
   'inbox-claude-code.yml': { 'inbox-claude-code': 'paths' },
+  'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
   'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
   'mobile-contract.yml': { contract: 'paths', ledger: 'paths' },
