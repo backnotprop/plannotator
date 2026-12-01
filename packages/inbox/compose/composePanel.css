@@ -1,0 +1,37 @@
+/* New message's panels (approval .product/approved/new-message-launcher-v3/, V3 · Panel; ComposePanel.tsx). A chip on
+   the To line turns the dialog body into a picker in place: the body steps aside (its words, files and name stay
+   mounted, hidden), the panel takes its room. Theme tokens only. */
+dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !important; }
+.ib-pnl { display: flex; flex-direction: column; flex: 1 1 auto; min-height: min(372px, calc(100vh - max(16px, 12vh) - 72px)); }
+.ib-pnl-filter { height: 40px; }
+.ib-pnl-cols { display: flex; flex: 1 1 auto; min-height: 0; }
+.ib-pnl-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 4px 6px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.ib-pnl-col + .ib-pnl-col { border-left: 1px solid var(--ib-line); }
+.ib-pnl-main { flex: 1 1 auto; }
+.ib-pnl-rail { flex: none; width: 172px; }
+.ib-pnl-side { flex: none; width: 236px; }
+.ib-pnl-cap { padding: 10px 10px 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; flex: none; }
+.ib-pnl-cap b { color: var(--foreground); font-weight: 600; }
+
+/* A row: two lines beside an 18 px mark, something quiet at the right, the check slot at the end. The keys' highlight
+   is a fill (never a border or an outline); the check marks the row To names now. */
+.ib-pnl-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 5px 10px; border-radius: 7px; cursor: default; user-select: none; flex: none; min-width: 0; }
+.ib-pnl-row.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.ib-pnl-row[aria-disabled="true"] { cursor: default; }
+.ib-pnl-mark { width: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
+.ib-pnl-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.ib-pnl-title { color: var(--foreground); font-size: var(--ib-fs-14, 14px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-title s, .ib-pnl-row[aria-disabled="true"] .ib-pnl-title { color: var(--muted-foreground); }
+.ib-pnl-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ib-pnl-sub > .ib-cp-of { flex: 1 1 auto; }
+.ib-pnl-end { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.ib-pnl-row .ib-cp-check { width: 16px; }
+.ib-pnl-note { padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-pnl-line { height: 1px; margin: 4px 2px; background: var(--ib-line); flex: none; }
+
+/* The foot: the quiet places a project list does not hold (New scratch folder, Another folder…), on one row. */
+.ib-pnl-foot { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 6px 12px 6px 8px; border-top: 1px solid var(--ib-line); flex: none; min-width: 0; overflow: hidden; }
+.ib-pnl-act { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: default; user-select: none; }
+.ib-pnl-act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-act:hover, .ib-pnl-act.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
+.ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
