@@ -92,18 +92,18 @@ test.skipIf(!hasDom)('the Settings row is Settings, "?" named Help, then light/d
   expect([...document.querySelectorAll('.ib-side-foot button')].some((b) => b.textContent === 'Feedback')).toBe(false);
 });
 
-test.skipIf(!hasDom)('the menu, in order: What\'s new with its release, Keyboard shortcuts with its key, Take the tour, Docs; Feedback, Common questions; the version line', async () => {
+test.skipIf(!hasDom)('the menu, in order: What\'s new with its release, Keyboard shortcuts with its key, Take the tour, Docs; Feedback, Common questions; Connect agent; the version line', async () => {
   draw();
   await openMenu();
   const menu = one('[data-help-menu]')!;
   expect(menu.getAttribute('role')).toBe('menu');
   expect(menu.getAttribute('aria-label')).toBe('Help');
-  expect(items()).toEqual(['whats-new', 'shortcuts', 'tour', 'docs', 'feedback', 'questions']);
+  expect(items()).toEqual(['whats-new', 'shortcuts', 'tour', 'docs', 'feedback', 'questions', 'connect']);
   expect(menu.querySelector('[data-help-item="whats-new"] .ib-pmi-n')!.textContent).toBe('0.29.8');
   expect(menu.querySelector('[data-help-item="shortcuts"] kbd')!.getAttribute('data-keycap')).toBe('?');
-  // Two lines: before Feedback, and before the version.
+  // Three lines: before Feedback, before the Connect agent pill (helpMenuConnect.test.tsx), and before the version.
   const kids = [...menu.children].map((el) => el.getAttribute('data-help-item') ?? (el.getAttribute('role') === 'separator' ? '—' : el.hasAttribute('data-help-version') ? 'version' : null)).filter(Boolean);
-  expect(kids).toEqual(['whats-new', 'shortcuts', 'tour', 'docs', '—', 'feedback', 'questions', '—', 'version']);
+  expect(kids).toEqual(['whats-new', 'shortcuts', 'tour', 'docs', '—', 'feedback', 'questions', '—', 'connect', '—', 'version']);
   expect(menu.querySelector('[data-help-version]')!.textContent).toBe('Plannotator 0.29.8');
   const docs = menu.querySelector<HTMLAnchorElement>('[data-help-item="docs"]')!;
   expect(docs.href).toBe('https://plannotator.ai/docs/reference/inbox/');
@@ -160,7 +160,7 @@ test.skipIf(!hasDom)('What\'s new and Take the tour: what they open keeps the fo
 test.skipIf(!hasDom)('no tour on this Inbox, or a development build: those rows are not offered', async () => {
   draw({ onTour: undefined, version: 'dev' });
   await openMenu();
-  expect(items()).toEqual(['shortcuts', 'docs', 'feedback', 'questions']);
+  expect(items()).toEqual(['shortcuts', 'docs', 'feedback', 'questions', 'connect']);
   expect(one('[data-help-version]')!.textContent).toBe('Plannotator dev');
 });
 
