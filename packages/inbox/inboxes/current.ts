@@ -50,6 +50,24 @@ const emit = () => {
   for (const listener of listeners) listener();
 };
 
+/** What reads the Inbox shown (Reviews, the Board): told when the reads ask for another one (`onInboxShownChange`). */
+const shownReaders = new Set<() => void>();
+const shownChanged = () => {
+  for (const read of shownReaders) read();
+};
+
+/**
+ * `read` runs whenever the reads ask for another Inbox (`inboxListQuery` changes): the person switched, the server
+ * named another Inbox (the one asked for is gone), or the feature went on or off. Reviews and the Board read again,
+ * as the list does (`registerInboxListReader`), so they never show another Inbox's rows until their next read.
+ */
+export function onInboxShownChange(read: () => void): () => void {
+  shownReaders.add(read);
+  return () => {
+    shownReaders.delete(read);
+  };
+}
+
 /** Whether the Inbox has Multiple Inboxes on (its settings' `inboxes`), as this window last heard. */
 export function inboxesOn(): boolean {
   return on;
@@ -79,6 +97,7 @@ export function setInboxesOn(next: boolean): boolean {
     current = INBOX_FIRST_ID;
   }
   emit();
+  shownChanged();
   return true;
 }
 
@@ -114,12 +133,14 @@ export function learnInboxes(model: object): void {
   const read = (model as { inboxes?: InboxesWire }).inboxes;
   if (!read || !on) return;
   wire = read;
-  if (wire.current !== current) {
+  const switched = wire.current !== current;
+  if (switched) {
     switches += 1;
     current = wire.current;
     writeAddress(current);
   }
   emit();
+  if (switched) shownChanged();
 }
 
 /**
@@ -154,6 +175,7 @@ export function switchInbox(id: string): void {
   writeAddress(id);
   emit();
   reader?.();
+  shownChanged();
 }
 
 export function subscribeInboxes(listener: () => void): () => void {

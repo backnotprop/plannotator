@@ -3544,7 +3544,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-  const inboxesShown = useInboxWindow(refreshList, route.page === 'inbox' ? (route.thread ?? null) : null, inboxesOnIn(settings));
+  const inboxesShown = useInboxWindow(refreshList, route.page === 'inbox' ? (route.thread ?? null) : null, inboxesOnIn(settings), refreshCards);
   const { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);

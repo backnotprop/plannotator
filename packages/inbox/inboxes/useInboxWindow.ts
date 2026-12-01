@@ -11,11 +11,13 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { get, resetListReads } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { writeRoute } from '../app/writeRoute';
-import { currentInbox, inboxesSnapshot, registerInboxListReader, setInboxesOn, subscribeInboxes, switchInbox } from './current';
+import { currentInbox, inboxesSnapshot, onInboxShownChange, registerInboxListReader, setInboxesOn, subscribeInboxes, switchInbox } from './current';
 
-export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThread: string | null, on: boolean | null): boolean {
+export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThread: string | null, on: boolean | null, refreshCards?: () => unknown): boolean {
   const keepThread = useRef(false);
   const shown = useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot).on;
+  // The Board's cards are the Inbox shown's too: read again for another one (App's read skips it while the Board is off).
+  useEffect(() => (refreshCards ? onInboxShownChange(() => void refreshCards()) : undefined), [refreshCards]);
   useEffect(() => {
     if (on === null || !setInboxesOn(on)) return;
     resetListReads();
