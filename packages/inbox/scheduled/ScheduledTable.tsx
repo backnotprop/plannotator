@@ -10,6 +10,7 @@ import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types'
 import { formatCount } from '../format';
 import { Icon } from '../icons';
 import { RunningDots } from './marks';
+import { changedByWords, cloudChanged, seeChangeWords } from './changed';
 import { createdWords, elapsedWords, lastRunWords, nextRunWords, shortScheduleWords, splitScheduled } from './words';
 
 export interface RowActs {
@@ -40,17 +41,29 @@ const stopClick = (fn: () => void) => (event: MouseEvent) => {
   fn();
 };
 
+/** "Changed by Night shift": a cloud agent's change waits for the person (changed.ts). Its Turn on and Run open the change. */
+function ChangedMark({ row }: { row: InboxScheduledRow }) {
+  return (
+    <span className="st-changedby" data-routine-changed-by="">
+      <Icon name="pen" size={13} />
+      <span>{changedByWords(row)}</span>
+    </span>
+  );
+}
+
 function RunButton({ row, acts, short }: { row: InboxScheduledRow; acts: RowActs; short: boolean }) {
   const running = row.state === 'running';
-  const label = running ? `Stop ${row.name}` : `Run ${row.name} now`;
+  // A cloud agent's change not turned on yet: Run shows the change first (the editor's foot runs it).
+  const changed = !running && cloudChanged(row);
+  const label = running ? `Stop ${row.name}` : changed ? `Run ${row.name}: ${seeChangeWords(row).toLowerCase()} first` : `Run ${row.name} now`;
   return (
     <button
       type="button"
       className={`st-run${short ? ' st-run-ic' : ''}`}
       data-off={row.state === 'off' ? '' : undefined}
       aria-label={label}
-      title={short ? (running ? 'Stop' : 'Run now') : undefined}
-      onClick={stopClick(() => (running ? acts.stop(row) : acts.run(row)))}
+      title={short ? (running ? 'Stop' : changed ? seeChangeWords(row) : 'Run now') : undefined}
+      onClick={stopClick(() => (running ? acts.stop(row) : changed ? acts.open(row) : acts.run(row)))}
       data-scheduled-run={running ? 'stop' : 'run'}
     >
       {running ? <span className="st-stop" aria-hidden="true" /> : <Icon name="scheduled" />}
@@ -76,10 +89,17 @@ function RowMenu({ row, acts }: { row: InboxScheduledRow; acts: RowActs }) {
         <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={sheet ? '' : undefined}>
           {/* A portal's clicks bubble to the row in React's tree: a menu item never also opens the row. */}
           <Menu.Popup className="ib-pm" aria-label={row.name} onClick={(event) => event.stopPropagation()}>
-            {row.state !== 'done' && (
-              <Menu.Item className="ib-pmi" onClick={() => acts.turn(row, !on)} data-scheduled-turn={on ? 'off' : 'on'}>
-                <span className="ib-pmi-l">{on ? 'Turn off' : 'Turn on'}</span>
+            {/* A cloud agent's change not turned on yet: the change first, with Turn on under it (the editor). */}
+            {row.state !== 'done' && !on && cloudChanged(row) ? (
+              <Menu.Item className="ib-pmi" onClick={() => acts.open(row)} data-scheduled-see-change="">
+                <span className="ib-pmi-l">{seeChangeWords(row)}</span>
               </Menu.Item>
+            ) : (
+              row.state !== 'done' && (
+                <Menu.Item className="ib-pmi" onClick={() => acts.turn(row, !on)} data-scheduled-turn={on ? 'off' : 'on'}>
+                  <span className="ib-pmi-l">{on ? 'Turn off' : 'Turn on'}</span>
+                </Menu.Item>
+              )
             )}
             <Menu.Item className="ib-pmi" onClick={() => acts.remove(row)} data-scheduled-delete="">
               <span className="ib-pmi-l">Delete</span>
@@ -121,8 +141,8 @@ function WideRow({ row, acts, now }: { row: InboxScheduledRow; acts: RowActs; no
       </span>
       <span role="cell">{formatCount(row.runs)}</span>
       <span role="cell">{lastCell(row, now)}</span>
-      <span role="cell" className={/^In /.test(next) ? undefined : 'st-dim'} data-scheduled-next="">
-        {next}
+      <span role="cell" className={/^In /.test(next) || cloudChanged(row) ? undefined : 'st-dim'} data-scheduled-next="">
+        {cloudChanged(row) ? <ChangedMark row={row} /> : next}
       </span>
       <span role="cell">{createdWords(row.created_at, now)}</span>
       <span role="cell" className="st-end">
@@ -140,7 +160,14 @@ function ShortRow({ row, acts, now, selected }: { row: InboxScheduledRow; acts: 
         <button type="button" className="st-open" title={row.name} aria-current={selected ? 'true' : undefined} onClick={stopClick(() => acts.open(row))}>
           {row.name}
         </button>
-        <span className="st-when">{computer ? `${shortScheduleWords(row)} · ${computer}` : shortScheduleWords(row)}</span>
+        {cloudChanged(row) ? (
+          <span className="st-when">
+            <ChangedMark row={row} />
+            {computer && ` · ${computer}`}
+          </span>
+        ) : (
+          <span className="st-when">{computer ? `${shortScheduleWords(row)} · ${computer}` : shortScheduleWords(row)}</span>
+        )}
       </span>
       {/* Run or Stop right of the name, every row's on one line: the name column is the longest name's width. */}
       <span role="cell" className="st-sbtn">

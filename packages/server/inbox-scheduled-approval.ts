@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import type { InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
-import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxMessage } from "@plannotator/core/inbox-types";
 
 type Content = Pick<InboxScheduledThread, "prompt" | "attachments" | "folder" | "agent" | "model" | "effort" | "schedule">;
 
@@ -25,6 +25,13 @@ export function inboxScheduledFilesRead(record: Content & Pick<InboxScheduledThr
   if (record.attachments.length === 0 || approved) return true;
   if (record.made_by && isInboxCloudAuthor({ kind: "agent", host: record.made_by.host, session: record.made_by.session })) return false;
   return !lines().some((line) => isInboxCloudAuthor(line.author) && (line.scheduled_change?.op === "create" || !!line.scheduled_change?.fields?.includes("attachments")));
+}
+
+/** The cloud agent that last wrote a change line about a routine (`lines`), by the name the Inbox shows; else its host's. */
+export function inboxScheduledCloudName(record: Pick<InboxScheduledThread, "made_by">, lines: readonly InboxMessage[]): string {
+  const line = [...lines].reverse().find((one) => isInboxCloudAuthor(one.author) && !!one.scheduled_change);
+  const name = line?.author.kind === "agent" ? line.author.name?.trim() : undefined;
+  return name || (record.made_by && INBOX_HOST_NAMES[record.made_by.host]) || "A cloud agent";
 }
 
 /**
