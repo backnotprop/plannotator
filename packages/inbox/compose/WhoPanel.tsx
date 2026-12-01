@@ -16,10 +16,7 @@ import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
  * rail when another computer is linked. Nothing running there: one column, "Nothing running", "New <agent> session"
  * rows. Only To's current choice is marked (fill + check), so Enter right after opening keeps To as it was; with To
  * empty nothing is filled and Enter picks nothing. Naming a new session stays on the To line (StartName.tsx).
- * Place logos (Orca, T3 Code, Rex) are not drawn: main has no such assets yet, and the launch block does not say where
- * each computer starts each agent.
- *
- * Not wired into ComposeDialog yet (ToPicker still draws To's list): see the build notes.
+ * A computer's To list (ComposeDialog); a phone keeps its To sheet, and the Board's New card keeps ToPicker.
  */
 export function WhoPanel({
   machines,
@@ -103,6 +100,8 @@ export function WhoPanel({
               current={whoOn(s.key, s, selected)}
               mark={<HostMark host={s.start.agent} />}
               title={one ? `New ${s.start.name} session` : s.start.name}
+              // An asleep computer's start waits for it (today's words).
+              end={s.machine.asleep && !whoOn(s.key, s, selected) ? <span className="ib-cp-stend">starts when it's back</span> : undefined}
               label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}`}
               attrs={{ 'data-compose-start': s.start.agent, 'data-compose-start-machine': s.machine.key, 'data-compose-start-project': s.start.project.name }}
               onHover={() => api.hover(col, s.key)}

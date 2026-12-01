@@ -132,11 +132,12 @@ async function open(phone = false) {
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
 }
 
-/** To's list, then its "Start new" row for `agent`. */
+/** To's list, then its new-session row for `agent`: a computer's in the who panel. */
 async function pickStart(agent: string) {
   act(() => inDialog('button[data-compose-to]')!.click());
   // A phone's list is a sheet, which may stand outside the dialog.
-  const row = () => document.querySelector<HTMLElement>(`[data-compose-start="${agent}"]`);
+  const phone = inDialog('[data-compose-panel]') === null;
+  const row = () => document.querySelector<HTMLElement>(`${phone ? '' : '[data-compose-panel="who"] '}[data-compose-start="${agent}"]`);
   await until(() => row() !== null, `the ${agent} start row`);
   act(() => row()!.click());
   await until(() => field() !== null, 'the name field');

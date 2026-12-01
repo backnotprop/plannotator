@@ -387,9 +387,9 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
 });
 
 // The owner's own case: a message sent to session A; the next plain New
-// message must not name A. The picker lists A first but highlights no row,
-// so Enter there brings nothing back.
-test.skipIf(!hasDom)('sent to session A, the next plain New message opens with To empty; the picker lists A first with no row highlighted, Enter picks nothing, an arrow highlights A', async () => {
+// message must not name A. The who panel highlights no row, so Enter there
+// brings nothing back.
+test.skipIf(!hasDom)('sent to session A, the next plain New message opens with To empty; the who panel highlights no row, Enter picks nothing, an arrow highlights the first', async () => {
   await poll('ses_owner_a', 'claude-code', projects[0]!);
   await poll('ses_owner_b', 'pi', projects[0]!);
   const el = await renderApp();
@@ -410,7 +410,9 @@ test.skipIf(!hasDom)('sent to session A, the next plain New message opens with T
   await until(() => dialog()!.querySelector('[data-compose-picker] [role="option"]') !== null, 'the picker');
   const input = dialog()!.querySelector('[data-compose-picker] input') as HTMLInputElement;
   const options = () => [...dialog()!.querySelectorAll<HTMLElement>('[data-compose-picker] [role="option"]')];
-  expect(options()[0]!.getAttribute('data-compose-session')).toBe('ses_owner_a');
+  // The who panel lists running sessions newest first (whoItems.test.ts); whichever leads, nothing is highlighted.
+  const first = options()[0]!.getAttribute('data-compose-session')!;
+  expect(['ses_owner_a', 'ses_owner_b']).toContain(first);
   expect(options().some((o) => o.getAttribute('aria-selected') === 'true')).toBe(false);
   expect(input.hasAttribute('aria-activedescendant')).toBe(false);
   const press = (k: string) =>
@@ -420,12 +422,12 @@ test.skipIf(!hasDom)('sent to session A, the next plain New message opens with T
   press('Enter');
   expect(dialog()!.querySelector('[data-compose-picker]')).not.toBeNull();
   expect(toButton.getAttribute('data-compose-to')).toBe('choose');
-  // An arrow key highlights the first row (A); Enter then picks it, by the person's choice.
+  // An arrow key highlights the first row; Enter then picks it, by the person's choice.
   press('ArrowDown');
   expect(options()[0]!.getAttribute('aria-selected')).toBe('true');
   expect(input.getAttribute('aria-activedescendant')).toBe(options()[0]!.id);
   press('Enter');
-  await until(() => dialog()!.querySelector('[data-compose-to="ses_owner_a"]') !== null, 'A picked');
+  await until(() => dialog()!.querySelector(`[data-compose-to="${first}"]`) !== null, 'the first row picked');
   key('Escape');
   await until(() => dialog() === null, 'compose closed');
 });

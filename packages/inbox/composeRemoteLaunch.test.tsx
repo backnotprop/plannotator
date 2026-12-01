@@ -436,17 +436,20 @@ test.skipIf(!hasDom)("its switch turned on there since the link connected: its s
   expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)).toBeNull();
 });
 
-test.skipIf(!hasDom)("an agent only Mac mini has: this computer says it is not there, Mac mini's row names its project, and Send starts it there", async () => {
+test.skipIf(!hasDom)("an agent only Laptop has: this computer offers no row that would fail, Laptop's row names its project, and Send starts it there", async () => {
   miniBlock = { ...MINI_BLOCK, agents: [...MINI_BLOCK.agents, { agent: 'pi', name: 'Pi' }] };
-  machines = [SELF_VIEW, view(MINI, 'Mac mini')];
+  machines = [view(SELF, 'Studio', { self: true, launch: null }), view(MINI, 'Laptop')];
   await open();
-  await until(machinesRead, "Mac mini's sessions read");
+  await until(machinesRead, "Laptop's sessions read");
   act(() => inDialog('button[data-compose-to]')!.click());
-  await until(() => inDialog('[data-compose-start-missing="pi"]') !== null, "this computer's Pi row");
-  expect(inDialog('[data-compose-start-missing="pi"]')!.textContent).toContain('Not on MacBook');
+  // The who panel opens on this computer: its agents, and no Pi (this computer's missing agents stay hidden).
+  await until(() => inDialog('[data-compose-panel="who"] [data-compose-start="claude-code"]') !== null, "this computer's start rows");
+  expect(inDialog('[data-compose-start="claude-code"]')!.getAttribute('data-compose-start-machine')).toBe('here');
   expect(inDialog('[data-compose-start="pi"]')).toBeNull();
-  act(() => inDialog(`[data-compose-switch="${MINI}"]`)!.click());
+  expect(inDialog('[data-compose-start-missing]')).toBeNull();
+  act(() => inDialog(`[data-compose-rail="${MINI}"]`)!.click());
   await until(() => inDialog('[data-compose-start="pi"]') !== null, 'the Pi start row');
+  expect(inDialog('[data-compose-start="pi"]')!.getAttribute('data-compose-start-machine')).toBe(MINI);
   act(() => inDialog('[data-compose-start="pi"]')!.click());
   await until(() => inDialog('[data-compose-folder]') !== null, 'the project in To');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_infra');

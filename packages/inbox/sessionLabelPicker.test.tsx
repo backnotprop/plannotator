@@ -158,6 +158,26 @@ test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line sa
   expect(document.querySelector('[data-compose-detail] [data-session-label]')).toBeNull();
 });
 
+// New message's To list is the who panel (WhoPanel.tsx; the Board's New card keeps ToPicker, above).
+test.skipIf(!hasDom)("New message's who panel: the label after the agent, the project under it; the filter finds a label's word; a pick names the session", async () => {
+  const { WhoPanel } = await import('./compose/WhoPanel');
+  const { HERE } = await import('./compose/toMachines');
+  const picked: string[] = [];
+  const here = { key: HERE, machine: null, name: 'Studio', self: true, asleep: false, since: null, home: '/home/me', groups: composeGroups(projects, null), launch: null, notice: null };
+  render(<WhoPanel machines={[here]} selected={null} current={null} onPick={(target) => picked.push(target.session)} onStart={() => {}} onClose={() => {}} />);
+  expect(words(row('ses_named')!, '.ib-pnl-title')).toBe('Claude Code · Fix login redirect');
+  expect(words(row('ses_named')!, '.ib-pnl-sub')).toBe('ai-collab · Idle');
+  expect(words(row('ses_cjk')!, '.ib-pnl-title')).toBe('Pi · 冲突筛查圆桌 · kelu');
+  expect(words(row('ses_plain')!, '.ib-pnl-title')).toBe('Claude Code');
+  expect(row('ses_named')!.getAttribute('aria-label')).toContain('Fix login redirect');
+  type('REDIRECT fix');
+  expect(rows()).toEqual(['ses_named']);
+  type('圆桌');
+  expect(rows()).toEqual(['ses_cjk']);
+  act(() => row('ses_cjk')!.click());
+  expect(picked).toEqual(['ses_cjk']);
+});
+
 test.skipIf(!hasDom)('two folders of the same name: the part of the path that is never cut keeps their parents, so the rows tell them apart', () => {
   const twins: InboxComposeProject[] = [
     { project: { id: null, name: 'trailhead-api', root: '/home/me/clients/acme/work/trailhead-api' }, sessions: [session('ses_work', 'claude-code')] },

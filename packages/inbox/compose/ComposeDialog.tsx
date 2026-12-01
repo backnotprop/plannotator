@@ -36,7 +36,8 @@ import { tildePath, whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
 import type { ReuseSource } from '../reuse';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles';
-import { SessionDetail, ToPicker } from './ToPicker';
+import { SessionDetail } from './ToPicker';
+import { WhoPanel } from './WhoPanel';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
@@ -1343,11 +1344,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
     else (toRef.current ?? textRef.current)?.focus();
   };
   const toSelected = target?.session ?? (start ? toStartKey(start.machine, start.agent, start.project.id) : null);
-  // The switch's machines: this computer, then each linked one with its live sessions and what can start there.
+  // The who and where panels' computers: this computer, then each linked one with its live sessions and what can start there.
   const toMachines = useMemo<ToMachine[]>(() => {
     const here: ToMachine = { key: HERE, machine: null, name: selfView?.name ?? 'This computer', self: true, asleep: false, since: null, home, groups, launch: toStart ? toStart.launch : null, notice: null };
-    if (!otherMachines || !there.machines.some((m) => !m.self && m.state !== 'revoked')) return [here];
-    return linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch);
+    return otherMachines ? linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch) : [here];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
@@ -1609,7 +1609,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       data-compose=""
       data-review-box={box ? '' : undefined}
       data-phone={phone ? '' : undefined}
-      data-panel={folderMenu && start && launch && !phone ? 'where' : undefined}
+      data-panel={phone ? undefined : picker ? 'who' : folderMenu && start && launch ? 'where' : undefined}
       onKeyDown={onKeyDown}
       onKeyDownCapture={imeHold.onKeyDownCapture}
       onCancel={(event) => {
@@ -1672,7 +1672,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {phone ? (
         <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
       ) : (
-        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        picker && <WhoPanel machines={toMachines} selected={toSelected} opensOn={toOpensOn} current={toStart?.current ?? null} onPick={pickSession} onStart={pickStart} onClose={closePicker} />
       )}
       {launchChoice.menu()}
       {/* Where a new session starts: a computer's dialog body turns into the where panel (V3 · Panel); a phone's menu. */}

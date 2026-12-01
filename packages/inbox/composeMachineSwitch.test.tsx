@@ -1,13 +1,14 @@
 /**
- * New message's To as a machine switch (approval "inbox-launcher-machine-switch"), in the real dialog: with one
- * machine no switch; with two, a button per machine ("Atlas 2"), one machine's "Running" and "Start new" at a time;
- * a running agent on another machine picked from it is To as any agent is (with its machine named), and Send goes
- * through that machine; an asleep machine shows a moon, since when, and its agents unpicked; five long names keep this
- * computer and the chosen machine beside "N more"; a phone gets chips.
+ * New message's To across computers, in the real dialog. A computer's To list is the who panel (approval
+ * "new-message-launcher-v3", agent menu round 5): with one computer no rail; with two, a "Computer" rail ("Atlas,
+ * 2 running"), one computer's "Running sessions" and "New session in <project>" at a time; a running agent on another
+ * computer picked from it is To as any agent is (with its computer named), and Send goes through that computer; an
+ * asleep computer says since when, its agents unpicked, its starts waiting for it; every running session listed (no
+ * "N more running"); five long names all in the rail. A phone keeps chips (approval "inbox-launcher-machine-switch").
  *
- * The failures this catches: a switch drawn for a person with one machine, another machine's agents shown under the
- * wrong button, a message to a linked machine's agent sent to this computer, an asleep machine's agent picked as if
- * it were awake, a machine lost when there are more than fit.
+ * The failures this catches: a rail drawn for a person with one computer, another computer's agents shown under the
+ * wrong rail row, a message to a linked computer's agent sent to this computer, an asleep computer's agent picked as
+ * if it were awake, a session or a computer hidden when there are many.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -99,7 +100,9 @@ afterEach(() => {
 
 const inDialog = (selector: string) => document.querySelector('dialog[data-compose]')?.querySelector<HTMLElement>(selector) ?? null;
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(`dialog[data-compose] ${selector}`)];
-const caps = () => all('[data-compose-cap]').map((c) => c.textContent);
+const caps = () => all('[data-compose-panel="who"] .ib-pnl-cap').map((c) => c.textContent);
+const sessions = () => all('[data-compose-panel="who"] [data-compose-session]').map((r) => r.getAttribute('data-compose-session'));
+const rail = (key: string) => inDialog(`[data-compose-panel="who"] [data-compose-rail="${key}"]`);
 const click = (el: HTMLElement | null) => {
   if (!el) throw new Error('nothing to click');
   act(() => el.click());
@@ -135,39 +138,40 @@ function write(words: string) {
   });
 }
 
-test.skipIf(!hasDom)('one machine: no machine buttons; Running, then Start new in the project', async () => {
+test.skipIf(!hasDom)('one computer: no rail; Running sessions, then New session in the project', async () => {
   await open();
   click(inDialog('button[data-compose-to]'));
   await until(() => inDialog('[data-compose-start]') !== null, 'the start rows');
-  expect(inDialog('[data-compose-machines]')).toBeNull();
-  expect(caps()).toEqual(['Running', 'Start new']);
-  expect(all('[data-compose-start]').map((r) => r.textContent)).toEqual(['Claude Codein lantern-web', 'Codexin lantern-web']);
-  expect(inDialog('[data-compose-session="ses_colour"] [data-compose-state]')!.textContent).toBe('Working');
+  expect(inDialog('[data-compose-rail]')).toBeNull();
+  expect(caps()).toEqual(['Running sessions', 'New session in lantern-web']);
+  expect(all('[data-compose-start] .ib-pnl-title').map((r) => r.textContent)).toEqual(['Claude Code', 'Codex']);
+  expect(inDialog('[data-compose-session="ses_colour"] .ib-pnl-sub')!.textContent).toBe('lantern-web · Working');
 });
 
-test.skipIf(!hasDom)("two machines: a button each with its running agents; Atlas's button shows Atlas's agents and starts only", async () => {
+test.skipIf(!hasDom)("two computers: a Computer rail, each row with its running count; Atlas's row shows Atlas's agents and starts only", async () => {
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open();
   await until(atlasRead, "Atlas's read");
   click(inDialog('button[data-compose-to]'));
-  await until(() => all('[data-compose-switch]').length === 2, 'the switch');
-  expect(all('[data-compose-switch]').map((b) => b.textContent)).toEqual(['Lumen1', 'Atlas2']);
-  expect(inDialog(`[data-compose-switch="here"]`)!.getAttribute('aria-pressed')).toBe('true');
-  expect(all('[data-compose-session]').map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_colour']);
-  click(inDialog(`[data-compose-switch="${ATLAS}"]`));
-  expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.getAttribute('aria-pressed')).toBe('true');
-  expect(all('[data-compose-session]').map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_certs', 'ses_queue']);
-  // Codex is this computer's only: "Not on Atlas", not a row that would fail.
+  await until(() => all('[data-compose-rail]').length === 2, 'the rail');
+  expect(caps()[0]).toBe('Computer');
+  expect(all('[data-compose-rail]').map((b) => b.getAttribute('aria-label'))).toEqual(['Lumen, this computer', 'Atlas, 2 running']);
+  expect(rail('here')!.getAttribute('aria-selected')).toBe('true');
+  expect(sessions()).toEqual(['ses_colour']);
+  click(rail(ATLAS));
+  expect(rail(ATLAS)!.getAttribute('aria-selected')).toBe('true');
+  expect(sessions()).toEqual(['ses_certs', 'ses_queue']);
+  // Codex is this computer's only and Atlas does not say it is missing: no row that would fail.
   expect(all('[data-compose-start]').map((r) => `${r.getAttribute('data-compose-start')} ${r.getAttribute('data-compose-start-machine')} ${r.getAttribute('data-compose-start-project')}`)).toEqual([`claude-code ${ATLAS} kiln-render`]);
-  expect(inDialog('[data-compose-start-missing="codex"]')!.textContent).toContain('Not on Atlas');
-  // Typing looks across both machines, the switch aside.
+  expect(inDialog('[data-compose-start-missing]')).toBeNull();
+  // Typing looks across both computers, the rail aside.
   const filter = inDialog('input[role="combobox"]') as HTMLInputElement;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'claude');
     filter.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(inDialog('[data-compose-machines]')).toBeNull();
-  expect(all('[data-compose-session]').map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_colour', 'ses_certs', 'ses_queue']);
+  expect(inDialog('[data-compose-rail]')).toBeNull();
+  expect(sessions()).toEqual(['ses_colour', 'ses_certs', 'ses_queue']);
 });
 
 test.skipIf(!hasDom)("picking Atlas's running agent: To reads as for any agent, naming Atlas, and Send goes through Atlas", async () => {
@@ -175,8 +179,8 @@ test.skipIf(!hasDom)("picking Atlas's running agent: To reads as for any agent, 
   await open();
   await until(atlasRead, "Atlas's read");
   click(inDialog('button[data-compose-to]'));
-  await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
-  click(inDialog(`[data-compose-switch="${ATLAS}"]`));
+  await until(() => rail(ATLAS) !== null, 'the rail');
+  click(rail(ATLAS));
   click(inDialog('[data-compose-session="ses_certs"]'));
   const to = inDialog('button[data-compose-to]')!;
   expect(to.getAttribute('data-compose-to')).toBe('ses_certs');
@@ -191,24 +195,26 @@ test.skipIf(!hasDom)("picking Atlas's running agent: To reads as for any agent, 
   expect(sent[0]).toMatchObject({ machine: ATLAS, projectName: 'kiln-render · Atlas' });
 });
 
-test.skipIf(!hasDom)("picking Atlas's Start new row: To is a new session in Atlas's project, as the folder menu would make it", async () => {
+test.skipIf(!hasDom)("picking Atlas's new-session row: To is a new session in Atlas's project, as the where panel would make it", async () => {
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open();
   await until(atlasRead, "Atlas's read");
   click(inDialog('button[data-compose-to]'));
-  await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
-  click(inDialog(`[data-compose-switch="${ATLAS}"]`));
+  await until(() => rail(ATLAS) !== null, 'the rail');
+  click(rail(ATLAS));
   click(inDialog('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-compose-panel]')).toBeNull();
   expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Claude Code session');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_kr');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder-machine')).toBe(ATLAS);
-  // Open again: on Atlas, its row checked.
+  // Open again: on Atlas, its row the one current (filled and checked).
   click(inDialog('button[data-compose-to]'));
-  expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.getAttribute('aria-pressed')).toBe('true');
+  expect(rail(ATLAS)!.getAttribute('aria-selected')).toBe('true');
   expect(inDialog('[data-compose-start="claude-code"] .ib-cp-check svg')).not.toBeNull();
+  expect(all('[data-compose-panel="who"] [data-current]')).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its agents shown but not picked, its starts wait for it', async () => {
+test.skipIf(!hasDom)('an asleep computer: since when and no count, its agents shown but not picked, its starts wait for it', async () => {
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open();
   await until(atlasRead, "Atlas's read");
@@ -218,61 +224,47 @@ test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its ag
     await new Promise((r) => setTimeout(r, 30));
   });
   click(inDialog('button[data-compose-to]'));
-  await until(() => inDialog(`[data-compose-switch="${ATLAS}"][data-asleep]`) !== null, 'the asleep button');
-  expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.textContent).toBe('Atlas');
-  click(inDialog(`[data-compose-switch="${ATLAS}"]`));
-  expect(caps()[0]).toMatch(/^Atlas asleep since \d{1,2}:\d{2} [AP]M$/);
+  await until(() => /asleep/.test(rail(ATLAS)?.getAttribute('aria-label') ?? ''), 'the asleep rail row');
+  expect(rail(ATLAS)!.getAttribute('aria-label')).toMatch(/^Atlas, asleep since \d{1,2}:\d{2} [AP]M$/);
+  click(rail(ATLAS));
   const agent = inDialog('[data-compose-session="ses_certs"]')!;
   expect(agent.getAttribute('aria-disabled')).toBe('true');
-  expect(agent.querySelector('[data-compose-state]')!.textContent).toBe('asleep');
+  expect(agent.querySelector('.ib-pnl-sub')!.textContent).toBe('kiln-render · asleep');
   click(agent);
   expect(inDialog('button[data-compose-to]')!.getAttribute('data-compose-to')).toBe('choose');
   expect(inDialog('[data-compose-start="claude-code"]')!.textContent).toContain("starts when it's back");
 });
 
-test.skipIf(!hasDom)('more than four running: four, then "N more running", which opens the rest', async () => {
-  const many = Array.from({ length: 6 }, (_, i) => live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false));
+test.skipIf(!hasDom)('many running: every one listed, newest first, with no "N more running"', async () => {
+  const many = Array.from({ length: 6 }, (_, i) => ({ ...live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false), started_at: `2026-11-12T1${i}:30:00.000Z` }));
   ATLAS_LIVE.push({ project: { id: 'prj_tp', name: 'tidepool', root: '/Users/atlas/tidepool' }, sessions: many });
   restore.push(() => void ATLAS_LIVE.pop());
   machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
   await open();
   await until(atlasRead, "Atlas's read");
   click(inDialog('button[data-compose-to]'));
-  await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
-  expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.textContent).toBe('Atlas8');
-  click(inDialog(`[data-compose-switch="${ATLAS}"]`));
-  expect(all('[data-compose-session]')).toHaveLength(4);
-  expect(inDialog('[data-compose-more-running]')!.textContent).toBe('4 more running');
-  expect(caps()).toEqual(['Running', 'Start new']);
-  click(inDialog('[data-compose-more-running]'));
-  expect(all('[data-compose-session]')).toHaveLength(8);
+  await until(() => rail(ATLAS) !== null, 'the rail');
+  expect(rail(ATLAS)!.getAttribute('aria-label')).toBe('Atlas, 8 running');
+  click(rail(ATLAS));
+  // ses_certs and ses_queue started at 16:00, the six at 10:30 to 15:30.
+  expect(sessions()).toEqual(['ses_certs', 'ses_queue', 'ses_m5', 'ses_m4', 'ses_m3', 'ses_m2', 'ses_m1', 'ses_m0']);
+  expect(inDialog('[data-compose-more-running]')).toBeNull();
+  expect(caps()).toEqual(['Computer', 'Running sessions', 'New session in kiln-render']);
 });
 
-test.skipIf(!hasDom)('five machines with long names: this computer and the chosen one keep buttons, the rest are under "3 more", and one picked there swaps in', async () => {
-  machines = [view(SELF, 'MacBook Pro 14 (work)', { self: true, launch: null }), view(ATLAS, 'Studio Mac mini upstairs'), view(ORBIT, 'render-box-basement'), view(QUILL, 'ci-runner-west-2-large'), view(FERN, 'Old ThinkPad in the hall')];
-  // The real list is 560 px wide: a button's natural width is its name's, the switch has what is left.
-  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
-  const room = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth');
-  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return (this.textContent ?? '').length * 8 + 40; } });
-  Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get(this: Element) { return this.classList.contains('ib-cp-msw') ? 540 : 0; } });
-  restore.push(() => {
-    if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
-    else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
-    if (room) Object.defineProperty(Element.prototype, 'clientWidth', room);
-    else delete (Element.prototype as { clientWidth?: number }).clientWidth;
-  });
+test.skipIf(!hasDom)('five computers with long names: the rail lists every one, whole, and a pick there shows its column', async () => {
+  machines = [view(SELF, 'Studio (work)', { self: true, launch: null }), view(ATLAS, 'Laptop in the upstairs office'), view(ORBIT, 'render-box-basement'), view(QUILL, 'ci-runner-west-2-large'), view(FERN, 'Old laptop in the hall')];
   await open();
   await until(() => requests.some((r) => r.path.startsWith(`/api/inbox/m/${FERN}/sessions`)), "Fern's read");
   click(inDialog('button[data-compose-to]'));
-  await until(() => inDialog('[data-compose-machine-more]') !== null, '"N more"');
-  expect(all('.ib-cp-mswrow:not(.ib-cp-mswmeasure) [data-compose-switch]').map((b) => b.getAttribute('data-compose-switch'))).toEqual(['here', ATLAS]);
-  expect(inDialog('[data-compose-machine-more]')!.textContent).toBe('3 more');
-  click(inDialog('[data-compose-machine-more]'));
-  expect(all('[data-compose-machine-panel] [data-compose-switch]').map((b) => b.textContent)).toEqual(['render-box-basementNothing running', 'ci-runner-west-2-largeNothing running', 'Old ThinkPad in the hallNothing running']);
-  click(inDialog(`[data-compose-machine-panel] [data-compose-switch="${FERN}"]`));
-  expect(inDialog('[data-compose-machine-panel]')).toBeNull();
-  expect(all('.ib-cp-mswrow:not(.ib-cp-mswmeasure) [data-compose-switch]').map((b) => b.getAttribute('data-compose-switch'))).toEqual(['here', FERN]);
-  expect(inDialog(`[data-compose-switch="${FERN}"]`)!.getAttribute('aria-pressed')).toBe('true');
+  await until(() => all('[data-compose-rail]').length === 5, 'the rail');
+  expect(all('[data-compose-rail] .ib-pnl-title').map((b) => b.textContent)).toEqual(['Studio (work)', 'Laptop in the upstairs office', 'render-box-basement', 'ci-runner-west-2-large', 'Old laptop in the hall']);
+  click(rail(FERN));
+  expect(rail(FERN)!.getAttribute('aria-selected')).toBe('true');
+  expect(rail(FERN)!.getAttribute('aria-label')).toBe('Old laptop in the hall, Nothing running');
+  // Nothing running there: one column of its new-session rows.
+  expect(caps()).toEqual(['Computer', 'Nothing running']);
+  expect(all('[data-compose-start]').map((r) => `${r.getAttribute('data-compose-start-machine')} ${r.querySelector('.ib-pnl-title')!.textContent}`)).toEqual([`${FERN} New Claude Code session`]);
 });
 
 test.skipIf(!hasDom)('a phone: the machines are chips over the list, a tap shows that machine; one machine has none', async () => {
