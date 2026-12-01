@@ -900,7 +900,7 @@
     },
     {
       "id": "window-067",
-      "title": "\"Tags\" section (under Starred, above Agents): each tag a row with its name and the number of its threads waiting; appears once a tag holds a thread or the person made one; folds like the others",
+      "title": "\"Tags\" section (under Agents, above Projects): each tag a row with its name and the number of its threads waiting; appears once a tag holds a thread or the person made one; folds like the others",
       "surface": [],
       "flows": [],
       "mobile": "rethink",
@@ -950,7 +950,7 @@
     },
     {
       "id": "window-071",
-      "title": "Customize the sidebar: choose which items show, their order, and top or bottom stack. Items: logo, Search, New message, Inbox, Board, Shape, Reviews, Drafts, Copy prompt, Feedback, Usage, Settings, keyboard button, light/dark button; sections Starred, Tags, Agents, Projects can hide. Inbox and Settings never hide",
+      "title": "Customize the sidebar: choose which items show, their order, and top or bottom stack. Items: logo, Search, New message, Inbox, Board, Shape, Reviews, Drafts, Copy prompt, Feedback, Usage, Settings, keyboard button, light/dark button; sections Starred, Agents, Tags, Projects can hide. Inbox and Settings never hide",
       "surface": [
         "frame:sidebar"
       ],
