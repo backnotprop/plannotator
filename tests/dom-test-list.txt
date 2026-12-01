@@ -96,6 +96,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
 packages/inbox/latePictures.test.tsx
 packages/inbox/refusedImages.test.tsx

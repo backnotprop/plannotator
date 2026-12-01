@@ -17,7 +17,7 @@ import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/comp
 import { inboxImageSrcResolver } from '../../images';
 
 const hasDom = typeof document !== 'undefined';
-const { MessageBody } = (hasDom ? await import('../../components/Thread') : { MessageBody: null }) as typeof import('../../components/Thread');
+const { MessageBody } = (hasDom ? await import('./MessageBody') : { MessageBody: null }) as typeof import('./MessageBody');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -52,7 +52,7 @@ const BODY = [
 
 const SENT = { id: 'att_01K7ZZZZZZZZZZZZZZZZZZZZZZ', ref: 'sent.png', name: 'sent.png', path: '/data/blobs/abc', kind: 'image', size: 10, sent_sha256: 'abc', width: 40, height: 30 };
 
-async function renderMessage(author: object) {
+async function renderMessage(author: object, body = BODY) {
   setImageSrcResolver(inboxImageSrcResolver);
   globalThis.fetch = ((input: RequestInfo | URL) => {
     asked.push(String(input instanceof Request ? input.url : input));
@@ -63,7 +63,7 @@ async function renderMessage(author: object) {
     thread_id: ID,
     project_id: 'prj_01K7ZZZZZZZZZZZZZZZZZZZZZZ',
     author,
-    body: BODY,
+    body,
     attachments: [],
     inline_images: [SENT],
     questions: [],
@@ -97,6 +97,26 @@ test.skipIf(!hasDom)('a picture the cloud agent sent as content still draws', as
   const el = await renderMessage(CLOUD);
   expect(imageSrcs(el).filter((src) => src.includes('path=sent.png'))).toHaveLength(1);
   expect(el.querySelector('img[data-image-src="sent.png"]')).not.toBeNull();
+});
+
+const QUESTION = [
+  ':::question',
+  'Which drawer should ship?',
+  '',
+  'Shows: ![](/tmp/fern-api/shows.png)',
+  '',
+  '- [ ] ![](/tmp/fern-api/a.png) Drawer Alpha',
+  '- [ ] ![](/tmp/fern-api/b.png) Drawer Beta',
+  ':::',
+].join('\n');
+
+test.skipIf(!hasDom)('a question card\'s pictures with no alt text: the Shows line never draws the path, a choice\'s label shows once', async () => {
+  const el = await renderMessage(CLOUD, QUESTION);
+  const fieldset = el.querySelector('fieldset[data-question-key]')!;
+  expect(fieldset.querySelector('img')).toBeNull();
+  expect(fieldset.textContent).not.toContain('/tmp/fern-api');
+  expect(fieldset.textContent!.split('Drawer Alpha')).toHaveLength(2);
+  expect(fieldset.textContent!.split('Drawer Beta')).toHaveLength(2);
 });
 
 test.skipIf(!hasDom)('a local agent\'s pictures by path draw as before', async () => {

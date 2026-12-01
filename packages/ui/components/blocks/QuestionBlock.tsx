@@ -447,13 +447,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     const resolved = resolveImage ? resolveImage(src) : null;
     return resolved?.kind === 'unavailable' ? resolved.title : null;
   };
-  const heldPlaceholder = (src: string, alt: string) => {
+  // `fallback`: the placeholder's words when the picture has no alt text (a
+  // choice's label); never drawn in `plain` mode, where the row already shows
+  // it. A picture choice with no alt text has its label as its alt (core's
+  // parse), so its caller passes an alt equal to the label as ''.
+  const heldPlaceholder = (src: string, alt: string, fallback?: string) => {
     const title = pictureHeldTitle(src);
-    // `plain`: only the picture's words, as text (nothing when it has none).
+    // `plain`: only the picture's alt text, as text: an empty string when it
+    // has none, so a caller's own fallback (the raw path) is not drawn either.
     const resolved = title === null || !resolveImage ? null : resolveImage(src);
-    if (resolved?.kind === 'unavailable' && resolved.plain) return alt || null;
+    if (resolved?.kind === 'unavailable' && resolved.plain) return alt;
     return title === null ? null : (
-      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || 'Image'}</span>
+      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || fallback || 'Image'}</span>
     );
   };
   // Pictures that failed to load (by the URL tried): a tile shows its alt
@@ -1167,7 +1172,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     />
                     <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
-                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt || choice.label)}</>}
+                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
                         <span className="text-muted-foreground"> — {inline(choice.description)}</span>
                       )}
