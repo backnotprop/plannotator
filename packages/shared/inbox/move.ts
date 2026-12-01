@@ -132,7 +132,10 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
     journal("copied");
     stores.pinThread(threadId, target);
   });
-  stage("evicted", () => source.evictMovedThread(threadId, thread.project.id, thread.messageIds, thread.also, true));
+  stage("evicted", () => {
+    source.evictMovedThread(threadId, thread.project.id, thread.messageIds, thread.also, true);
+    dropCommentDrafts(source.dir, threadId);
+  });
   stage("done", () => {
     journal("done");
     stores.pinThread(threadId, null);
@@ -173,6 +176,7 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
   const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
   if (evict === source) source.evictMovedThread(entry.thread, entry.project, ids, also, true);
   else target.evictMovedThread(entry.thread, entry.project, ids, also);
+  dropCommentDrafts(evict.dir, entry.thread);
   appendMoveLine(stores.first.dir, { ...entry, phase: evict === source ? "done" : "aborted", at: new Date().toISOString() });
   stores.pinThread(entry.thread, null);
   return true;
@@ -227,6 +231,7 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
           const keep = drop === box ? other : box;
           // With no journal line the cards and routines that went are the ones the kept copy has with it.
           drop.evictMovedThread(threadId, project, ids, keep.movesWith(threadId), true);
+          dropCommentDrafts(drop.dir, threadId);
         } catch (error) {
           process.stderr.write(`plannotator inbox: thread ${threadId} in two Inboxes is not settled yet: ${error instanceof Error ? error.message : String(error)}\n`);
         }
@@ -262,7 +267,9 @@ export function readMoveLines(firstDir: string): InboxMoveEntry[] {
 }
 
 /** The folders a move writes temp files in (`copyOne`). */
-const MOVE_TEMP_DIRS = ["blobs", INBOX_UPLOADS_DIR, INBOX_REPLY_DRAFTS_DIR];
+/** comment-drafts.ts's folder in a store's folder. */
+const COMMENT_DRAFTS_DIR = "comment-drafts";
+const MOVE_TEMP_DIRS = ["blobs", INBOX_UPLOADS_DIR, INBOX_REPLY_DRAFTS_DIR, COMMENT_DRAFTS_DIR];
 
 /** At start: the temp files of a copy a crash cut short (`*.move.tmp`) are removed from a store's folder. */
 export function sweepMoveTemps(storeDir: string): void {
@@ -315,13 +322,36 @@ function copySentFiles(fromDir: string, toDir: string, threadId: string, attachm
     const src = join(fromDir, INBOX_UPLOADS_DIR, id);
     copyOne(src, join(toDir, INBOX_UPLOADS_DIR, id), (temp) => cpSync(src, temp, { recursive: true }), written);
   }
-  const draft = join(fromDir, INBOX_REPLY_DRAFTS_DIR, `${threadId}.json`);
-  copyOne(draft, join(toDir, INBOX_REPLY_DRAFTS_DIR, `${threadId}.json`), (temp) => copyFileSync(draft, temp), written);
+  // The drafts are not content-addressed: the source's are the newest, so they replace the destination's (one an undone
+  // move left there), and one the source no longer has goes there too.
+  const drafts = [`${INBOX_REPLY_DRAFTS_DIR}/${threadId}.json`, ...draftNames(fromDir, threadId), ...draftNames(toDir, threadId)];
+  for (const name of new Set(drafts)) {
+    const src = join(fromDir, name);
+    const dst = join(toDir, name);
+    if (existsSync(src)) copyOne(src, dst, (temp) => copyFileSync(src, temp), written, true);
+    else rmSync(dst, { force: true });
+  }
+}
+
+/** The thread's comment drafts in a store folder (`comment-drafts/<thread>-<key hash>.json`), as names under it. */
+function draftNames(dir: string, threadId: string): string[] {
+  try {
+    return readdirSync(join(dir, COMMENT_DRAFTS_DIR))
+      .filter((name) => name.startsWith(`${threadId}-`) && name.endsWith(".json"))
+      .map((name) => `${COMMENT_DRAFTS_DIR}/${name}`);
+  } catch {
+    return [];
+  }
+}
+
+/** A thread's comment drafts leave a store's folder (the Inbox it left, or the one an undone move copied them to). */
+function dropCommentDrafts(dir: string, threadId: string): void {
+  for (const name of draftNames(dir, threadId)) rmSync(join(dir, name), { force: true });
 }
 
 /** `written`: the tests' seam between a copy's temp file and its rename (a crash mid-copy leaves the temp). */
-function copyOne(src: string, dst: string, copy: (temp: string) => void, written: () => void): void {
-  if (!existsSync(src) || existsSync(dst)) return;
+function copyOne(src: string, dst: string, copy: (temp: string) => void, written: () => void, replace = false): void {
+  if (!existsSync(src) || (!replace && existsSync(dst))) return;
   mkdirSync(join(dst, ".."), { recursive: true, mode: 0o700 });
   const temp = `${dst}.move.tmp`;
   copy(temp);

@@ -10,17 +10,18 @@
  * the same world that took the clean path: the move done, or never started.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxId } from "@plannotator/core/inbox-types";
+import { readInboxCommentDraft, saveInboxCommentDraft } from "./comment-drafts";
 import { INBOX_MOVES_FILE, readMoveLines, type InboxMoveStage } from "./move";
 import type { InboxLog, InboxRawLine } from "./store-log/log";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { openInboxStores, type InboxStores } from "./stores";
-import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
+import { inboxStorePath, inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -36,6 +37,7 @@ const agent: InboxAuthor = { kind: "agent", host: "claude-code", session: "ses_m
 const WORK = `box_01KWRK${"0".repeat(20)}`;
 const HOME = `box_01KHME${"0".repeat(20)}`;
 const NOW = new Date("2026-06-01T12:00:00.000Z");
+const COMMENT_KEY = "file:notes.txt";
 
 /** The log's failures, switched on by a test: a disk that fills mid-append or mid-rewrite. */
 const faults: {
@@ -77,6 +79,8 @@ async function world() {
   first.sendMessage({ project_id: fern.id, author: agent, body: "which one?", reply_to: root.id, questions: [{ id: "pick", kind: "single_select", prompt: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] });
   first.markRead(root.id);
   first.saveReplyDraft(root.id, { body: "half a reply" });
+  first.setPinned(root.id, true);
+  saveInboxCommentDraft(first.dir, root.id, { key: COMMENT_KEY, text: "a comment on the notes" }, NOW);
   first.createCard({ project_id: fern.id, by: agent, threads: [root.id], title: "Auth card" });
   first.putScheduledThread({
     id: inboxId("sch"),
@@ -311,6 +315,65 @@ describe("a move cut short is settled with nothing lost", () => {
     const both = open(two.dataDir);
     expect(both.first.message(here.id)?.body).toBe("first's own");
     expect(both.opened(WORK)!.message(there.id)?.body).toBe("Work's own");
+  });
+
+  test("the star and the comment drafts go with the thread, there and back", async () => {
+    const { dataDir, stores, thread } = await world();
+    stores.moveThread(thread, WORK);
+    const work = stores.opened(WORK)!;
+    expect(work.pins().map((pin) => pin.thread_id)).toEqual([thread]);
+    expect(stores.first.pins()).toEqual([]);
+    expect(readInboxCommentDraft(work.dir, thread, COMMENT_KEY)?.text).toBe("a comment on the notes");
+    expect(readInboxCommentDraft(stores.first.dir, thread, COMMENT_KEY)).toBeNull();
+    const again = open(dataDir);
+    expect(again.opened(WORK)!.pins().map((pin) => pin.thread_id)).toEqual([thread]);
+    again.moveThread(thread, INBOX_FIRST_ID);
+    expect(again.first.pins().map((pin) => pin.thread_id)).toEqual([thread]);
+    expect(readInboxCommentDraft(again.first.dir, thread, COMMENT_KEY)?.text).toBe("a comment on the notes");
+    expect(readInboxCommentDraft(again.opened(WORK)!.dir, thread, COMMENT_KEY)).toBeNull();
+  });
+
+  test("an older draft left in the destination never replaces the person's newer one", async () => {
+    const { dataDir, stores, thread } = await world();
+    // An undone move (an older build) left copies of both drafts in Work.
+    expect(() => stores.moveThread(thread, WORK, { fault: crash("files") })).toThrow("crash");
+    const work = join(dataDir, "inboxes", WORK);
+    const comment = readdirSync(join(stores.first.dir, "comment-drafts"))[0]!;
+    const stale = { reply: readFileSync(join(stores.first.dir, "reply-drafts", `${thread}.json`), "utf8"), comment: readFileSync(join(stores.first.dir, "comment-drafts", comment), "utf8") };
+    const again = open(dataDir);
+    mkdirSync(join(work, "reply-drafts"), { recursive: true });
+    mkdirSync(join(work, "comment-drafts"), { recursive: true });
+    writeFileSync(join(work, "reply-drafts", `${thread}.json`), stale.reply);
+    writeFileSync(join(work, "comment-drafts", comment), stale.comment);
+    // The person keeps writing in the first Inbox, then moves the thread.
+    again.first.saveReplyDraft(thread, { body: "the newer reply", base: again.first.replyDraft(thread)!.updated_at });
+    saveInboxCommentDraft(again.first.dir, thread, { key: COMMENT_KEY, text: "the newer comment", base: readInboxCommentDraft(again.first.dir, thread, COMMENT_KEY)!.updated_at }, new Date(NOW.getTime() + 60_000));
+    again.moveThread(thread, WORK);
+    expect(again.opened(WORK)!.replyDraft(thread)?.body).toBe("the newer reply");
+    expect(readInboxCommentDraft(work, thread, COMMENT_KEY)?.text).toBe("the newer comment");
+  });
+
+  test("a moved thread's own upload reads from its new Inbox's copy through every record accessor", async () => {
+    const { stores, thread } = await world();
+    stores.moveThread(thread, WORK);
+    const work = stores.opened(WORK)!;
+    const [hit] = work.threadAttachments(thread);
+    expect(hit!.attachment.path.startsWith(`${work.dir}/`)).toBe(true);
+    expect(readFileSync(hit!.attachment.path, "utf8")).toBe("the notes");
+    expect(work.attachment(hit!.attachment.id)!.attachment.path).toBe(hit!.attachment.path);
+    // The record on disk is unchanged: it still names the folder it was sent in.
+    expect(work.message(hit!.message.id)!.attachments![0]!.path).toContain("/inbox/uploads/");
+  });
+
+  test("a path is mapped only when it is one of this data folder's Inbox folders, with either separator", () => {
+    const data = "/d/plannotator";
+    const box = `${data}/inboxes/${WORK}`;
+    expect(inboxStorePath(box, `${data}/inbox/uploads/att_1/a.png`)).toBe(`${box}/uploads/att_1/a.png`);
+    expect(inboxStorePath(`${data}/inbox`, `${box}/uploads/att_1/a.png`)).toBe(`${data}/inbox/uploads/att_1/a.png`);
+    // An agent's own folder named `inbox`, or another data folder: as it is.
+    expect(inboxStorePath(box, "/home/ada/code/inbox/uploads/logo.png")).toBe("/home/ada/code/inbox/uploads/logo.png");
+    expect(inboxStorePath(box, `/other/inboxes/${WORK}/uploads/att_1/a.png`)).toBe(`/other/inboxes/${WORK}/uploads/att_1/a.png`);
+    expect(inboxStorePath(box, `${data}/inbox/uploads/att_1/a.png`.replace(/\//g, "\\"))).toBe(join(box, "uploads", "att_1", "a.png"));
   });
 
   test("no temp file of a copy cut short is left after the next start", async () => {

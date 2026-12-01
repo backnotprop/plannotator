@@ -287,6 +287,8 @@ export interface InboxMovedSide {
   tags: { name: string; on: boolean; seq: number; at: string; look: InboxTagLook | null }[];
   /** Each moved card's tag by name (null: none). */
   cardTags: Record<string, { name: string; look: InboxTagLook | null } | null>;
+  /** The person's star on it (null: none): it goes with the thread. Absent in an older entry: none. */
+  pin?: InboxPin | null;
 }
 
 /** How a store is opened: its clock for stamps (`now`), where its records are kept (`log`), its seq clock (`clock`). */
@@ -6603,14 +6605,24 @@ export class InboxStore {
     for (const message of this.messages.values()) {
       // An image the body shows is a file of the thread too, reached by the same id routes.
       const attachment = message.attachments?.find((a) => a.id === attachmentId) ?? message.inline_images?.find((a) => a.id === attachmentId);
-      if (attachment) return { attachment, message };
+      if (attachment) return { attachment: this.storedPathOf(attachment), message };
     }
     return null;
   }
 
   /** The thread's attachments, message by message, in thread order. */
   threadAttachments(threadId: string): InboxAttachmentHit[] {
-    return this.threadMessages(threadId).flatMap((message) => (message.attachments ?? []).map((attachment) => ({ attachment, message })));
+    return this.threadMessages(threadId).flatMap((message) => (message.attachments ?? []).map((attachment) => ({ attachment: this.storedPathOf(attachment), message })));
+  }
+
+  /**
+   * Multiple Inboxes: a record's file read through this store (`inboxStorePath`): a moved message's sent file is the
+   * copy in this Inbox's folder. The record itself is unchanged; a path already here is the same object.
+   */
+  private storedPathOf<T extends { path?: string }>(file: T): T {
+    if (typeof file.path !== "string") return file;
+    const path = inboxStorePath(this.dir, file.path);
+    return path === file.path ? file : { ...file, path };
   }
 
   /** The images the thread's messages show, captured as files (`inline_images`), message by message, each in text order. */
@@ -7479,6 +7491,7 @@ export class InboxStore {
       artifactPins: this.artifactPinList.filter((pin) => pin.thread_id === threadId),
       tags,
       cardTags,
+      pin: this.pinList.find((pin) => pin.thread_id === threadId) ?? null,
     };
     return { project, messageIds, lines: this.log.threadRaw(project, threadId, messageIds, also), attachments, blobs, also, side };
   }
@@ -7499,6 +7512,13 @@ export class InboxStore {
   private takeMovedSide(threadId: string, side: InboxMovedSide): void {
     if (side.snooze) this.commitSnoozes([...this.snoozeList.filter((entry) => entry.thread_id !== threadId), side.snooze]);
     this.commitPriority(threadId, side.priority);
+    // The star keeps its pin time, so it takes its place among this Inbox's stars.
+    if (side.pin && !this.pinList.some((pin) => pin.thread_id === threadId)) {
+      const next = [...this.pinList];
+      const at = next.findIndex((kept) => kept.pinned_at > side.pin!.pinned_at);
+      next.splice(at < 0 ? next.length : at, 0, side.pin);
+      this.commitPins(next);
+    }
     if (side.artifactPins.length > 0) {
       const next = this.artifactPinList.filter((pin) => pin.thread_id !== threadId);
       for (const pin of side.artifactPins) {

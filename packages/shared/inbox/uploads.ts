@@ -560,15 +560,28 @@ export function removeInboxUploads(inboxDirPath: string, ids: readonly string[])
  * Multiple Inboxes: a sent file's stored path read through the store that holds its message now (store folder `dir`).
  * A moved record keeps its bytes, so its path still names the folder it was sent in (`…/inbox/uploads/<id>/<name>` or
  * `…/inboxes/<box>/uploads/…`); the move copied the file, so the same tail under `dir` is where it is. A path in this
- * store's own folder, or not in any store's (an agent's own file), is returned as it is.
+ * store's own folder, or not in a store folder of this data folder (an agent's own file, even one under a folder named
+ * `inbox`), is returned as it is. Either separator is read (a Windows path).
  */
 export function inboxStorePath(dir: string, recorded: string): string {
-  const at = recorded.lastIndexOf(`/${INBOX_UPLOADS_DIR}/`);
+  const slashed = (value: string) => value.replace(/\\/g, "/");
+  const path = slashed(recorded);
+  const at = path.lastIndexOf(`/${INBOX_UPLOADS_DIR}/`);
   if (at <= 0) return recorded;
-  const folder = basename(recorded.slice(0, at));
-  const isStore = folder === "inbox" || /^box_[0-9A-HJKMNP-TV-Z]{26}$/.test(folder);
-  if (!isStore || folder === basename(dir)) return recorded;
-  return join(dir, recorded.slice(at + 1));
+  const folder = path.slice(0, at);
+  const own = slashed(dir);
+  if (folder === own) return recorded;
+  // This data folder's Inbox folders: `<data>/inbox` and `<data>/inboxes/<box>`.
+  // The data folder as given and as recorded may differ by a symlinked prefix (`/var` and `/private/var`).
+  const data = own.endsWith("/inbox") ? own.slice(0, -"/inbox".length) : own.slice(0, own.lastIndexOf("/", own.lastIndexOf("/") - 1));
+  const sameData = (other: string) => other.length > 0 && (other === data || other.endsWith(data) || data.endsWith(other));
+  const boxAt = folder.lastIndexOf("/inboxes/");
+  const isStore =
+    (folder.endsWith("/inbox") && sameData(folder.slice(0, -"/inbox".length))) ||
+    (boxAt > 0 && /^box_[0-9A-HJKMNP-TV-Z]{26}$/.test(folder.slice(boxAt + "/inboxes/".length)) && sameData(folder.slice(0, boxAt)));
+  // Not a store folder, or this store's own (named through a symlinked prefix): as recorded.
+  if (!isStore || own.slice(data.length) === folder.slice(folder.length - (own.length - data.length))) return recorded;
+  return join(dir, ...path.slice(at + 1).split("/"));
 }
 
 /**

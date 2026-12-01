@@ -69,6 +69,7 @@ import { INBOX_MESSAGE_IMAGE_CSP } from "@plannotator/shared/inbox/message-image
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxStorePath } from "@plannotator/shared/inbox/uploads";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
 import { checkoutOf, holdsCredentials, inboxMessageCandidates, inboxMessagePlaces, inboxPullPaths, pathInside, realpathOrNull, type FileScope } from "./inbox-message-places";
 import { earlierFolderPaths, linkFallbacks, sameNamedAttachment, type LinkFallback } from "./inbox-link-fallback";
@@ -416,9 +417,11 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
 
   /** The message's own attachment of that file (by its real path), when it carries one. */
   const attachedTo = (scope: FileScope, real: string): string | null => {
-    const message = typeof scope.message === "string" ? storeOf(scope).message(scope.message) : null;
-    if (!message || message.thread_id !== scope.thread) return null;
-    return (message.attachments ?? []).find((file) => file.path === real)?.id ?? null;
+    const store = typeof scope.message === "string" ? storeOf(scope) : null;
+    const message = store && typeof scope.message === "string" ? store.message(scope.message) : null;
+    if (!store || !message || message.thread_id !== scope.thread) return null;
+    // A moved message's file is its copy in the Inbox that holds it now (`inboxStorePath`), or the path as recorded.
+    return (message.attachments ?? []).find((file) => file.path === real || inboxStorePath(store.dir, file.path) === real)?.id ?? null;
   };
 
   /** The PR's version of a relative path a thread's message names, where the thread owns a PR (what the message talks about is that commit). */
