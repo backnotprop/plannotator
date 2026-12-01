@@ -16,6 +16,7 @@ import { addInboxAskTurn, inboxAskFiles } from "./ask";
 import { inboxBlobPath } from "./attachments";
 import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 import { INBOX_MOVES_FILE, readMoveLines, type InboxMoveStage } from "./move";
+import { inboxMoveSyncSeam } from "./move-sync";
 import type { InboxStore } from "./store";
 import { openInboxStores, type InboxStores } from "./stores";
 
@@ -194,6 +195,34 @@ describe("moving a thread to another Inbox", () => {
     expect(result.moved.map((moved) => moved.thread_id)).toEqual([stays]);
     expect(result.refused.map((stay) => stay.thread_id)).toEqual([thread]);
     expect([holders(stores, thread), holders(stores, stays)]).toEqual([[INBOX_FIRST_ID], [WORK]]);
+  });
+
+  test("each journal line is on disk before the next stage, and what it vouches for is on disk before it", () => {
+    const { stores, thread } = world();
+    const events: string[] = [];
+    inboxMoveSyncSeam.seen = (event, path) => events.push(`${event} ${path}`);
+    try {
+      stores.moveThread(thread, WORK);
+    } finally {
+      inboxMoveSyncSeam.seen = null;
+    }
+    const work = stores.opened(WORK)!;
+    const key = work.project(work.message(thread)!.project_id)!.key;
+    const journal = join(stores.first.dir, INBOX_MOVES_FILE);
+    const at = (event: string) => events.indexOf(event);
+    const lines = events.flatMap((event, i) => (event === `journal ${journal}` ? [i] : []));
+    expect(lines).toHaveLength(3);
+    // Each line is flushed before the next stage writes anything.
+    for (const line of lines) expect(events[line + 1]).toBe(`sync ${journal}`);
+    // "copied" vouches that the destination holds the thread's lines; "done" that the source's files no longer do.
+    const copiedFiles = at(`sync ${join(work.dir, "projects", key, "messages.jsonl")}`);
+    expect(copiedFiles).toBeGreaterThan(lines[0]!);
+    expect(copiedFiles).toBeLessThan(lines[1]!);
+    expect(at(`sync ${work.dir}`)).toBeLessThan(lines[1]!);
+    const sourceKey = stores.first.project(work.message(thread)!.project_id)!.key;
+    const evicted = events.lastIndexOf(`sync ${join(stores.first.dir, "projects", sourceKey, "messages.jsonl")}`);
+    expect(evicted).toBeGreaterThan(lines[1]!);
+    expect(evicted).toBeLessThan(lines[2]!);
   });
 
   test("a sweep that fails after the move is done does not make the finished move answer as failed", () => {

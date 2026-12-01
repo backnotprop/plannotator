@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { inboxId, inboxInitiativeNameKey } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "./attachments";
 import { INBOX_REPLY_DRAFTS_DIR } from "./reply-drafts";
-import { INBOX_MOVED_FILES_KEEP_MS, keepMovedFiles } from "./move-keep";
+import { INBOX_MOVED_FILES_FILE, INBOX_MOVED_FILES_KEEP_MS, keepMovedFiles } from "./move-keep";
+import { inboxMoveSyncSeam, syncInboxPaths, syncInboxSentFiles, syncInboxStore } from "./move-sync";
 import { InboxError } from "./schema";
 import type { InboxMovedSide, InboxStore } from "./store";
 import type { InboxMoveAlso } from "./store-log/log";
@@ -153,13 +154,19 @@ export function moveInboxThreads(stores: InboxMoveRouter, threadIds: readonly st
     journal("begin");
     for (const { id, source } of items) stores.pinThread(id, source);
     fault("begin");
+    // Each stage's writes are on disk (move-sync.ts) before the journal line that vouches for them.
     stage("files", () => {
       for (const { id, source, thread } of items) copySentFiles(source.dir, target.dir, id, thread.attachments, thread.blobs, () => fault("file"));
+      for (const { id, thread } of items) syncInboxSentFiles(target.dir, id, thread.blobs, thread.attachments);
     });
-    stage("lines", () => target.takeMovedThreads(items.map(({ id, thread }) => ({ project: thread.project, lines: thread.lines, moved: { threadId: id, side: thread.side } }))));
+    stage("lines", () => {
+      target.takeMovedThreads(items.map(({ id, thread }) => ({ project: thread.project, lines: thread.lines, moved: { threadId: id, side: thread.side } })));
+      syncInboxStore(target.dir, items.flatMap(({ thread }) => target.project(thread.project.id)?.key ?? []));
+    });
     stage("copied", () => {
       // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
       for (const { id, source, thread } of items) keepMovedFiles(source.dir, { thread: id, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
+      syncInboxPaths(sources.map((source) => join(source.dir, INBOX_MOVED_FILES_FILE)), sources.map((source) => source.dir));
       journal("copied");
       for (const { id, source, thread } of items) {
         stores.pinThread(id, target);
@@ -172,6 +179,7 @@ export function moveInboxThreads(stores: InboxMoveRouter, threadIds: readonly st
         const leaving = items.filter((item) => item.source === source);
         source.evictMovedThreads(leaving.map(({ id, thread }) => ({ threadId: id, projectId: thread.project.id, messageIds: thread.messageIds, also: thread.also })), true);
         for (const { id } of leaving) dropCommentDrafts(source.dir, id);
+        syncInboxStore(source.dir, leaving.map(({ thread }) => thread.project.key));
       }
     });
     stage("done", () => {
@@ -270,10 +278,13 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
     const files = other.threadForMove(entry.thread);
     if (files) copyBlobsAndUploads(other.dir, prefer.dir, files.attachments, files.blobs, () => {});
     prefer.appendMovedLines(entry.project, [...other.threadRawLines(entry.thread, entry.project, ids)].filter((line) => !have.has(line)));
+    if (files) syncInboxSentFiles(prefer.dir, entry.thread, files.blobs, files.attachments);
+    syncInboxStore(prefer.dir, [prefer.project(entry.project)!.key]);
     if (!coveredElsewhere(other, open, entry.thread, entry.project, ids)) return false;
     evict = other;
   }
   const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
+  const evictedKey = evict.project(entry.project)?.key;
   if (evict === source) source.evictMovedThread(entry.thread, entry.project, ids, also, true);
   else {
     target.evictMovedThread(entry.thread, entry.project, ids, also);
@@ -281,6 +292,7 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
     target.dropMovedTags(Array.isArray(entry.made_tags) ? entry.made_tags.filter((name): name is string => typeof name === "string") : []);
   }
   dropCommentDrafts(evict.dir, entry.thread);
+  syncInboxStore(evict.dir, evictedKey ? [evictedKey] : []);
   appendMoveLine(stores.first.dir, { ...entry, phase: evict === source ? "done" : "aborted", at: new Date().toISOString() });
   stores.pinThread(entry.thread, null);
   return true;
@@ -456,7 +468,10 @@ function appendMoveLines(firstDir: string, entries: readonly InboxMoveEntry[]): 
   } catch {
     // No journal yet.
   }
+  inboxMoveSyncSeam.seen?.("journal", file);
   appendFileSync(file, `${prefix}${entries.map((entry) => `${JSON.stringify(entry)}\n`).join("")}`, { mode: 0o600 });
+  // On disk before the next stage starts (move-sync.ts).
+  syncInboxPaths([file], [firstDir]);
 }
 
 /** The sent files a thread names, from one store's folder to another's: each skipped when there, each landed by rename. */
