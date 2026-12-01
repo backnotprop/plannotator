@@ -39,7 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
-import { InboxEmpty, InboxPhoneTitle, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
+import { InboxEmpty, InboxPhoneTitle, inboxesOnIn, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
 import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -3544,7 +3544,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-  useInboxWindow(refreshList, route.page === 'inbox' ? (route.thread ?? null) : null);
+  const inboxesShown = useInboxWindow(refreshList, route.page === 'inbox' ? (route.thread ?? null) : null, inboxesOnIn(settings));
   const { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
@@ -5320,7 +5320,7 @@ function Inbox() {
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
-          titleMark={filterTag ? <TagIcon className="ib-ic" /> : !filterProject && !filterMachine && !filterAgent ? <InboxPhoneTitle /> : undefined}
+          titleMark={filterTag ? <TagIcon className="ib-ic" /> : inboxesShown && !filterProject && !filterMachine && !filterAgent ? <InboxPhoneTitle /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
           sections={listSections ?? filterShown(listShown ?? shown)}
@@ -5424,7 +5424,7 @@ function Inbox() {
                 It leaves the sidebar when you go elsewhere, and comes back when an agent writes there.{' '}
                 <a href="#settings/archived">See archived threads</a>
               </div>
-            ) : filterProject ? null : <InboxEmpty />
+            ) : filterProject || !inboxesShown ? null : <InboxEmpty />
           }
         />
         )}

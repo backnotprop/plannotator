@@ -23,6 +23,7 @@ import { NewInboxTipCard } from './NewInboxTipCard';
 export { useInboxWindow } from './useInboxWindow';
 export { InboxPhoneTitle } from './InboxPhone';
 export { useNewInboxTipHost } from './newInbox';
+export { inboxesOnIn } from './current';
 
 export function useInboxes() {
   return useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot);
@@ -315,7 +316,17 @@ function OneInboxHeader({ known }: { known: boolean }) {
  * sprite and the current Inbox's name with the switch arrow, which open the card (New Inbox is in it); no +.
  */
 export function InboxSwitcher() {
-  const { current, wire } = useInboxes();
+  const { current, wire, on } = useInboxes();
+  // Off (config.json `inboxMultipleInboxes`): the sidebar's wordmark exactly as before the feature.
+  if (!on) {
+    return (
+      <div className="ib-brand" data-sidebar-item="logo">
+        <TaterMark />
+        <b>Plannotator</b>
+        <span>Inbox</span>
+      </div>
+    );
+  }
   const list = wire?.list ?? [];
   const shown = shownName(current, list);
   const name = shown?.name ?? 'Inbox';

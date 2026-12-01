@@ -2,15 +2,25 @@
  * Multiple Inboxes: App's side. A switch reads the list again for the new Inbox (from scratch: its rows are another
  * Inbox's) and goes to that Inbox's list; a link to a thread (`#thread=<id>`) in another Inbox switches to its Inbox
  * and keeps the thread open.
+ *
+ * The feature's switch comes with the settings (`inboxes: { on: true }`, config.json `inboxMultipleInboxes`): `on` is
+ * the settings answer's word (null before one). A change reads the list again, as it is now asked. Off, nothing here
+ * sends a request. Returns whether it is on.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { get, resetListReads } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { writeRoute } from '../app/writeRoute';
-import { currentInbox, registerInboxListReader, switchInbox } from './current';
+import { currentInbox, inboxesSnapshot, registerInboxListReader, setInboxesOn, subscribeInboxes, switchInbox } from './current';
 
-export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThread: string | null): void {
+export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThread: string | null, on: boolean | null): boolean {
   const keepThread = useRef(false);
+  const shown = useSyncExternalStore(subscribeInboxes, inboxesSnapshot, inboxesSnapshot).on;
+  useEffect(() => {
+    if (on === null || !setInboxesOn(on)) return;
+    resetListReads();
+    void refreshList(true);
+  }, [on, refreshList]);
   useEffect(() => {
     registerInboxListReader(() => {
       resetListReads();
@@ -24,7 +34,7 @@ export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThr
   // The thread a link opened: in its own Inbox (one small read per thread opened).
   const asked = useRef<string | null>(null);
   useEffect(() => {
-    if (!openThread || asked.current === openThread) return;
+    if (!shown || !openThread || asked.current === openThread) return;
     asked.current = openThread;
     let live = true;
     get<{ thread_inbox?: string }>(inboxUrl(`/inboxes?thread=${encodeURIComponent(openThread)}`))
@@ -39,5 +49,6 @@ export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThr
     return () => {
       live = false;
     };
-  }, [openThread]);
+  }, [openThread, shown]);
+  return shown;
 }

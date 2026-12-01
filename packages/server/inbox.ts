@@ -311,7 +311,6 @@ import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
 import { createInboxPins } from "./inbox-pins";
 import { createInboxInboxes } from "./inbox-inboxes";
-import { inboxOf } from "@plannotator/core/inbox-inboxes";
 import { createInboxActedRoute } from "./inbox-acted";
 import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
@@ -713,6 +712,8 @@ export interface InboxServerOptions {
   startedAtMs?: number;
   /** Branch reviews, decided here instead of config.json `inboxBranchReviews` (tests). Absent: config.json decides on every request. Only with Code review on. */
   branchReviews?: boolean;
+  /** Multiple Inboxes, decided here instead of config.json `inboxMultipleInboxes` (tests). Absent: config.json decides on every request (off unless true). */
+  multipleInboxes?: boolean;
   /** System, decided here instead of config.json `inboxSystem` (tests). Absent: config.json decides on every request. Shown only while Code review is on. */
   system?: boolean;
   /** Chapter diagrams, decided here instead of config.json `inboxChapterDiagrams` (tests). Absent: config.json decides on every request (on unless false). */
@@ -1460,7 +1461,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
   const windows = createInboxWindows({ graceMs: options.windowGraceMs });
   // Multiple Inboxes (inbox-inboxes.ts): the Inboxes, the one rule for a thread's Inbox, and where a new thread starts.
+  // Off unless config.json `inboxMultipleInboxes` is true (config only; read on every request): off, the Inbox is as before it.
+  const inboxesOn = () => options.multipleInboxes ?? loadConfig().inboxMultipleInboxes === true;
   const inboxes = createInboxInboxes({
+    on: inboxesOn,
     store,
     serverSession,
     readBody: (req) => readBody(req),
@@ -2492,11 +2496,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { fromMs, toMs };
   };
 
-  /** Multiple Inboxes: the Inbox a window's list is of (`?inbox=`, unknown: the first), or null for every Inbox's rows. */
-  const inboxShownOf = (url: URL): string | null => {
-    const value = url.searchParams.get("inbox");
-    return value === null ? null : inboxOf(value, inboxes.known());
-  };
   const projectFilterOf = (url: URL): string | null => {
     const value = url.searchParams.get("project");
     if (value === null || value === "") return null;
@@ -4123,7 +4122,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       asideShownAt: revealLastShown([reveals?.star?.shownAt, reveals?.grill_me_tip?.shownAt]),
       // The tips outside the line (the Sidebar tip, the Launch tip, the Search tip, the message rail tip), the launch
       // dialog and the "Update Claude Code" alert: they start the gap too.
-      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt, reveals?.inboxes_tip?.usedAt ? undefined : reveals?.inboxes_tip?.shownAt, reveals?.old_claude_code?.shownAt,...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
+      tipShownAt: revealLastShown([reveals?.sidebar_tip?.shownAt, reveals?.launch_tip?.shownAt, reveals?.search_tip?.shownAt, reveals?.ticks_tip?.shownAt, inboxesOn() && !reveals?.inboxes_tip?.usedAt ? reveals?.inboxes_tip?.shownAt : undefined, reveals?.old_claude_code?.shownAt, ...Object.values(config.launch ?? {}).map((record) => record?.shownAt)]),
       // The launch dialog (launch-switch.ts), due here: ahead of everything, so the line holds until it is shown.
       launchDue: launchQueue.holdsLine(),
     };
@@ -4422,8 +4421,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       search_tip: searchTipDue(searchTipState(), now.toISOString()) && revealLineFree("setup", state, now),
       // The message rail tip (outside the line): the page may claim it beside the first thread that draws a rail.
       ticks_tip: ticksTipDue(ticksTipState(), now.toISOString()) && revealLineFree("setup", state, now),
-      // The New Inbox tip (outside the line): the page may claim it at the sidebar's header, one Inbox shown.
-      inboxes_tip: inboxesTipDue(inboxesTipState(), now.toISOString()) && revealLineFree("setup", state, now),
+      // The New Inbox tip (outside the line): the page may claim it at the sidebar's header, one Inbox shown. Off: absent.
+      ...(inboxesOn() ? { inboxes_tip: inboxesTipDue(inboxesTipState(), now.toISOString()) && revealLineFree("setup", state, now) } : {}),
       // The launch dialog (launch-switch.ts): due on this computer, so the page claims it now (`/api/inbox/launch-switch`).
       launch: launchQueue.due(),
     };
@@ -4627,6 +4626,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ask_ai: true,
     /** Whether `cswap` is on this computer, so the sidebar's Usage row is there before the first read. Looks on PATH, runs nothing. */
     cswap: accounts.installed(),
+    /** Multiple Inboxes (config.json `inboxMultipleInboxes`, config only): `{ on: true }` only while on; absent otherwise. */
+    ...(inboxesOn() ? { inboxes: { on: true } } : {}),
   });
 
   /** Save the knob for the hosts named, keeping the others as they are. `validateOnly`: check the input and write nothing. */
@@ -4706,7 +4707,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const streamPayload = (line: InboxLine) => {
     const payload = eventPayload(line);
     const threadId = line.kind === "message" || line.kind === "steps" || line.kind === "thread_pull" ? line.record.thread_id : line.kind === "question" ? (payload as { thread_id: string | null }).thread_id : null;
-    if (!threadId) return payload;
+    // Off: the line as before the feature, as the phone's and a linked machine's.
+    if (!threadId || !inboxesOn()) return payload;
     const inbox = store.inboxes.inboxOf(threadId);
     if (line.kind !== "message" && line.kind !== "question") return { ...payload, inbox };
     const root = store.message(threadId);
@@ -6945,7 +6947,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
         // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there.
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn());
-        const inboxShown = inboxShownOf(url);
+        // Multiple Inboxes: the Inbox a window's list is of (`?inbox=`, unknown: the first), or null (off, or none asked): every Inbox's rows.
+        const inboxShown = inboxes.shownOf(url);
         const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM, gridRead, inboxShown));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const remembered = (all: Record<string, string>) => {
@@ -7783,7 +7786,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
         // `inbox` (additive, multiple Inboxes): the Inbox the window shows, where a new thread starts (inbox-inboxes.ts).
         // Kept as the Inbox the person last had in front of them when the window has focus (any window, tailnet too).
-        if (body.used === true && isInboxId("box", body.inbox)) store.inboxes.setLastShown(body.inbox);
+        inboxes.noteShown(body);
         windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
@@ -8274,13 +8277,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const id = body.id;
+        // The New Inbox tip is claimable only while Multiple Inboxes is on; off, `inboxes_tip` is an unknown id.
+        const tipOfInboxes = inboxesOn();
         if (body.answer !== undefined && body.answer !== "not_now") throw new InboxError("validation_error", "answer: not_now.", { field: "answer" });
         // A claim: Snooze, the agent note or an offer of the line. Not now: an offer of the queue (an update-day dialog's
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || id === "inboxes_tip" || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, inboxes_tip, old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || (id === "inboxes_tip" && tipOfInboxes) || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, ${tipOfInboxes ? "inboxes_tip, " : ""}old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -8290,7 +8295,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(key))) throw new InboxError("validation_error", "key: 8 to 64 letters, digits, - or _.", { field: "key" });
         // `used`: the Group tip (a band's menu opened) and the New Inbox tip (the Inboxes card opened): it retires the
         // tip, never shows it.
-        if (body.used !== undefined && (body.used !== true || (id !== "band_tip" && id !== "inboxes_tip"))) throw new InboxError("validation_error", "used: true, with id band_tip or inboxes_tip only.", { field: "used" });
+        if (body.used !== undefined && (body.used !== true || (id !== "band_tip" && id !== "inboxes_tip"))) throw new InboxError("validation_error", tipOfInboxes ? "used: true, with id band_tip or inboxes_tip only." : "used: true, with id band_tip only.", { field: "used" });
         const load = revealLoadId(req.headers.get("x-plannotator-load"));
         // Not now on an offer already shown: the line waits three days. Nothing is claimed.
         if (body.answer === "not_now") {
@@ -8953,7 +8958,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         // Multiple Inboxes: a window names the Inbox it shows, and only that Inbox's threads change. Without it (the
         // phone, an older window): every Inbox's, as before.
-        const batchInbox = isInboxId("box", body.inbox) ? inboxOf(body.inbox, store.inboxes.live()) : "all";
+        const batchInbox = inboxes.batchOf(body);
         if (action === "read") {
           const { error, ...batch } = markProjectRead(store, projectId, batchInbox);
           for (const id of batch.read) scheduleSetAside(id);

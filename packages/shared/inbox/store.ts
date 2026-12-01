@@ -8501,8 +8501,8 @@ export class InboxStore {
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
-    // Multiple Inboxes: the started session's own new threads start in its launch thread's Inbox.
-    this.inboxes.bindSession(outcome.to.session, this.inboxes.inboxOf(message.thread_id));
+    // Multiple Inboxes: the started session's own new threads start in its launch thread's Inbox. Off: nothing written.
+    if (this.inboxes.on()) this.inboxes.bindSession(outcome.to.session, this.inboxes.inboxOf(message.thread_id));
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
     // or to the chat's Orca id goes to that session too, but what another connection holds now.

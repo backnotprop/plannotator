@@ -4,11 +4,25 @@
  * Inbox), never a server global. The list read asks for it (`inboxListQuery`), the window's presence report carries
  * it (where a new thread starts), and the list model's `inboxes` (every Inbox and what waits in each) lands here.
  * No React here: api.ts reads it.
+ *
+ * Off unless the Inbox's settings say `inboxes: { on: true }` (config.json `inboxMultipleInboxes`, config only). Off,
+ * nothing here reaches a request (no `?inbox=`, no `inbox` field), the list's `inboxes` is not learned, and nothing is
+ * written to the address or to storage. While on, the switch is kept in storage so the next load's first list read
+ * already asks for its Inbox; it is removed when the settings say off.
  */
 import { INBOX_FIRST_ID, type InboxesWire } from '@plannotator/core/inbox-inboxes';
 
 const STORAGE_KEY = 'plannotator-inbox-current';
+const ON_KEY = 'plannotator-inbox-inboxes-on';
 const ID = /^box_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function storedOn(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(ON_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function initial(): string {
   try {
@@ -24,16 +38,49 @@ function initial(): string {
 
 let current = typeof window === 'undefined' ? INBOX_FIRST_ID : initial();
 let wire: InboxesWire | null = null;
+let on = storedOn();
 /** Every switch counts one (readsInView). */
 let switches = 0;
 const listeners = new Set<() => void>();
 let reader: (() => unknown) | null = null;
-let snapshot: { current: string; wire: InboxesWire | null } = { current, wire };
+let snapshot: { current: string; wire: InboxesWire | null; on: boolean } = { current, wire, on };
 
 const emit = () => {
-  snapshot = { current, wire };
+  snapshot = { current, wire, on };
   for (const listener of listeners) listener();
 };
+
+/** Whether the Inbox has Multiple Inboxes on (its settings' `inboxes`), as this window last heard. */
+export function inboxesOn(): boolean {
+  return on;
+}
+
+/** The settings answer's word on the feature: true or false, or null before a settings answer. */
+export function inboxesOnIn(settings: object | null | undefined): boolean | null {
+  if (!settings) return null;
+  return (settings as { inboxes?: { on?: unknown } }).inboxes?.on === true;
+}
+
+/**
+ * The settings said on or off. A change says so to every listener (App reads the list again). Off: every Inbox's
+ * state of this page is dropped, and the window is the one Inbox again.
+ */
+export function setInboxesOn(next: boolean): boolean {
+  if (next === on) return false;
+  on = next;
+  try {
+    if (next) window.localStorage.setItem(ON_KEY, '1');
+    else window.localStorage.removeItem(ON_KEY);
+  } catch {
+    // Kept for this page only.
+  }
+  if (!next) {
+    wire = null;
+    current = INBOX_FIRST_ID;
+  }
+  emit();
+  return true;
+}
 
 function writeAddress(id: string): void {
   try {
@@ -52,15 +99,20 @@ export function currentInbox(): string {
   return current;
 }
 
-/** The list read's query part: this window's Inbox. */
+/** The list read's query part: this window's Inbox (off: nothing). */
 export function inboxListQuery(): string {
-  return `&inbox=${encodeURIComponent(current)}`;
+  return on ? `&inbox=${encodeURIComponent(current)}` : '';
+}
+
+/** A write's `inbox` field (New message, a project's batch, the window's report): this window's Inbox (off: none). */
+export function inboxBody(): { inbox?: string } {
+  return on ? { inbox: current } : {};
 }
 
 /** A list model read: its `inboxes` (an older Inbox sends none). The server names the Inbox it listed. */
 export function learnInboxes(model: object): void {
   const read = (model as { inboxes?: InboxesWire }).inboxes;
-  if (!read) return;
+  if (!read || !on) return;
   wire = read;
   if (wire.current !== current) {
     switches += 1;
@@ -109,6 +161,6 @@ export function subscribeInboxes(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function inboxesSnapshot(): { current: string; wire: InboxesWire | null } {
+export function inboxesSnapshot(): { current: string; wire: InboxesWire | null; on: boolean } {
   return snapshot;
 }

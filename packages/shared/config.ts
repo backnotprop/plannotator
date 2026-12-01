@@ -747,6 +747,13 @@ export interface PlannotatorConfig {
    */
   inboxBranchReviews?: boolean;
   /**
+   * Multiple Inboxes (draft; packages/server/inbox-inboxes.ts): off unless `true`. Config only: no Settings row, no
+   * env var, no agent text. Off: the Inbox is the one Inbox it was before the feature: its routes answer as unknown
+   * ones, nothing is written for it, no answer, stream line or request carries a field of it, and the window draws
+   * nothing of it. Read on every request.
+   */
+  inboxMultipleInboxes?: boolean;
+  /**
    * Who the one-time "themes" dialog is for (approval "inbox-theme-chooser";
    * packages/shared/inbox/theme-chooser.ts). Written only by the Inbox server,
    * at the first release start of the version that ships the dialog: `dueAt`

@@ -19,7 +19,9 @@ import { INBOX_FIRST_ID, type InboxWithWaits } from '@plannotator/core/inbox-inb
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
-const { learnInboxes } = (hasDom ? await import('./current') : {}) as typeof import('./current');
+const { learnInboxes, setInboxesOn } = (hasDom ? await import('./current') : {}) as typeof import('./current');
+// The feature on for this file (config.json `inboxMultipleInboxes`, said by the settings answer); off is switchOff.test.tsx.
+if (hasDom) setInboxesOn(true);
 const tip = (hasDom ? await import('./newInbox') : {}) as typeof import('./newInbox');
 const { noteOneTimeDialogShown, resetOneTimeDialogShownForTests } = (hasDom ? await import('../reveal') : {}) as typeof import('../reveal');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');

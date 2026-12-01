@@ -1,7 +1,8 @@
 /**
  * Multiple Inboxes (core rules in packages/core/inbox-inboxes.ts; the side files and the one rule for a thread's Inbox
- * in packages/shared/inbox/inboxes.ts, held by the store as `store.inboxes`). The window's routes (same origin and the
- * page's `serverSession`, as every window write):
+ * in packages/shared/inbox/inboxes.ts, held by the store as `store.inboxes`). Off unless config.json
+ * `inboxMultipleInboxes` is `true` (`on`, read on every request): off, nothing below exists. The window's routes (same
+ * origin and the page's `serverSession`, as every window write):
  *
  *   GET  /api/inbox/inboxes[?thread=<id>]     `{ inboxes, thread_inbox? }`: every Inbox in order (and a thread's Inbox)
  *   POST /api/inbox/inboxes                   `{ name, colour }`: New Inbox · `{ order: [ids] }`: reorder
@@ -47,9 +48,17 @@ export function createInboxInboxes(options: {
   continuesOf?: (session: string) => string[];
   /** Another site's page: its answer (a write is refused), or null. */
   refuseCrossSite?: (req: Request) => Response | null;
+  /**
+   * The feature's switch (config.json `inboxMultipleInboxes`, read on every call; absent: off). Off, this module is
+   * not there: its routes answer null (the server's unknown route), no thread is placed, nothing is written, and the
+   * list, the batch actions and the window's report read as before the feature.
+   */
+  on?: () => boolean;
 }) {
   const { store, serverSession, json } = options;
+  const on = options.on ?? (() => false);
   const state = store.inboxes;
+  state.switchedBy(on);
   const known = (): Set<string> => state.live();
   /** The one rule for a thread's Inbox (far rows of a linked computer: the first). */
   const inboxOfThread = (threadId: string, ids: ReadonlySet<string> = known()): string => state.inboxOf(threadId, ids);
@@ -60,6 +69,7 @@ export function createInboxInboxes(options: {
   let asked: string | null = null;
 
   const place = (root: InboxMessage): string | null => {
+    if (!on()) return null;
     if (root.author.kind !== "agent") return asked ?? lastShown();
     const session = root.author.session?.trim() || null;
     if (!session) return lastShown();
@@ -81,6 +91,7 @@ export function createInboxInboxes(options: {
    * Inbox the person last had in front of them). The live session it goes to, when it has no Inbox yet, takes it too.
    */
   const startIn = <T extends { message: InboxMessage }>(inbox: unknown, start: () => T): T => {
+    if (!on()) return start();
     // A window still showing an Inbox deleted elsewhere: the ladder, not the tombstone.
     asked = isInboxBoxId(inbox) && !state.isDeleted(inbox) ? inbox : null;
     try {
@@ -122,7 +133,22 @@ export function createInboxInboxes(options: {
     return { current, list: state.list().map((def) => ({ ...def, ...inboxWaitsOf(sectionsOf(by.get(def.id) ?? [])) })) };
   };
 
+  /** The Inbox a window's list read names (`?inbox=`; unknown: the first), or null: every Inbox's rows (and off). */
+  const shownOf = (url: URL): string | null => {
+    const value = url.searchParams.get("inbox");
+    return value === null || !on() ? null : inboxOf(value, known());
+  };
+
+  /** The Inbox a project's batch (Mark all as read, Archive all) is limited to: the one its body names, else every one. */
+  const batchOf = (body: Record<string, unknown>): string | "all" => (on() && isInboxBoxId(body.inbox) ? inboxOf(body.inbox, known()) : "all");
+
+  /** A focused window's report (`POST /api/inbox/window` `used`) names the Inbox it shows: kept as the one last in front. */
+  const noteShown = (body: Record<string, unknown>): void => {
+    if (on() && body.used === true && isInboxBoxId(body.inbox)) state.setLastShown(body.inbox);
+  };
+
   const route = async (req: Request, url: URL): Promise<Response | null> => {
+    if (!on()) return null;
     const one = INBOX_ONE_PATH.exec(url.pathname);
     const move = INBOX_THREAD_INBOX_PATH.exec(url.pathname);
     if (!one && !move && url.pathname !== INBOX_INBOXES_PATH) return null;
@@ -175,5 +201,5 @@ export function createInboxInboxes(options: {
     return json({ inbox: created, inboxes: state.list() }, 201);
   };
 
-  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn };
+  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn, shownOf, batchOf, noteShown, on };
 }

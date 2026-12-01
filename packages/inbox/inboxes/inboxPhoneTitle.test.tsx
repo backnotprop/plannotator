@@ -14,8 +14,10 @@ import { INBOX_FIRST_ID } from '@plannotator/core/inbox-inboxes';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxPhoneTitle } = (hasDom ? await import('./InboxPhone') : {}) as typeof import('./InboxPhone');
-const { learnInboxes } = (hasDom ? await import('./current') : {}) as typeof import('./current');
+const { learnInboxes, setInboxesOn } = (hasDom ? await import('./current') : {}) as typeof import('./current');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
+// The feature on for this file (config.json `inboxMultipleInboxes`, said by the settings answer); off is switchOff.test.tsx.
+if (hasDom) setInboxesOn(true);
 
 /** The list header's title as InboxList draws it (refresh on the name, ↻ inside the button, the mark slot first). */
 function Title({ onRefresh }: { onRefresh: () => void }) {

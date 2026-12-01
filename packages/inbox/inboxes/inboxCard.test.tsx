@@ -17,7 +17,7 @@ import { INBOX_FIRST_ID, type InboxWithWaits } from '@plannotator/core/inbox-inb
 
 const hasDom = typeof document !== 'undefined';
 const { InboxSwitcher, MoveToInboxItem, MoveToInboxList } = (hasDom ? await import('./InboxSwitcher') : {}) as typeof import('./InboxSwitcher');
-const { learnInboxes, registerInboxListReader, currentInbox } = (hasDom ? await import('./current') : {}) as typeof import('./current');
+const { learnInboxes, registerInboxListReader, currentInbox, setInboxesOn } = (hasDom ? await import('./current') : {}) as typeof import('./current');
 
 const OPEN_SOURCE = 'box_01M8PV5Z31XYPWTBAVWNMJYG2W';
 const PERSONAL = 'box_01M8PV5Z31H3K1Z5NW7696ZYG1';
@@ -44,6 +44,7 @@ afterEach(() => {
   posted.length = 0;
   reads = 0;
   registerInboxListReader(null);
+  setInboxesOn(false);
   globalThis.fetch = savedFetch;
   window.history.replaceState(null, '', '/');
 });
@@ -64,6 +65,8 @@ async function render(node: React.ReactNode) {
     if (path === '/api/inbox/inboxes' && init?.method === 'POST') return Response.json({ inbox: { id: MADE, name: body.name, colour: body.colour, order: 3, created_at: at } }, { status: 201 });
     return Response.json({ ok: true });
   }) as typeof fetch;
+  // The feature on (config.json `inboxMultipleInboxes`, said by the settings answer).
+  act(() => void setInboxesOn(true));
   act(() => learnInboxes({ inboxes: { current: INBOX_FIRST_ID, list: LIST } }));
   registerInboxListReader(() => {
     reads += 1;

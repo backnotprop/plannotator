@@ -37,6 +37,8 @@ function setup(dir?: string) {
   let crossSite = false;
   const continues = new Map<string, string[]>();
   const inboxes = createInboxInboxes({
+    // The feature's switch on (config.json `inboxMultipleInboxes`); off is inbox-inboxes-off.test.ts.
+    on: () => true,
     store,
     serverSession: SESSION,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,

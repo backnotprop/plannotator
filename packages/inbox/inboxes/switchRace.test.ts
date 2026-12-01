@@ -8,17 +8,20 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { INBOX_FIRST_ID } from '@plannotator/core/inbox-inboxes';
 import { inboxApi, resetListReads } from '../api';
-import { currentInbox, learnInboxes, switchInbox } from './current';
+import { currentInbox, learnInboxes, setInboxesOn, switchInbox } from './current';
 
 const OTHER = 'box_01M8PV5Z31XYPWTBAVWNMJYG2W';
 const saved = globalThis.fetch;
 beforeEach(() => {
   resetListReads();
+  // The feature on (config.json `inboxMultipleInboxes`, said by the settings answer).
+  setInboxesOn(true);
   learnInboxes({ inboxes: { current: INBOX_FIRST_ID, list: [] } });
 });
 afterEach(() => {
   globalThis.fetch = saved;
   learnInboxes({ inboxes: { current: INBOX_FIRST_ID, list: [] } });
+  setInboxesOn(false);
 });
 
 /** The Inbox a list model says it listed (its additive `inboxes`). */

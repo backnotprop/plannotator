@@ -169,6 +169,8 @@ export class InboxInboxes {
   private readonly listeners = new Set<(change: InboxesChange) => void>();
   /** The computer's own `ibx_` id for stamps (set by the server); null in a bare store. */
   private stamper: () => string | null = () => null;
+  /** The feature's switch (config.json `inboxMultipleInboxes`, given by the server); off in a bare store. */
+  private switch: () => boolean = () => false;
 
   constructor(
     private readonly dir: string,
@@ -185,6 +187,15 @@ export class InboxInboxes {
 
   stampAs(by: () => string | null): void {
     this.stamper = by;
+  }
+
+  /** The server's switch for the feature. Off (the default), the store writes nothing of it on its own. */
+  switchedBy(on: () => boolean): void {
+    this.switch = on;
+  }
+
+  on(): boolean {
+    return this.switch();
   }
 
   onChange(listener: (change: InboxesChange) => void): () => void {
