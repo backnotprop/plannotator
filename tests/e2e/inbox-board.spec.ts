@@ -620,6 +620,8 @@ test.describe('iPhone 15 (WebKit)', () => {
     test(`a stacked list with Done and Cancelled folded; an opened card full screen (${scheme})`, async () => {
       const { ids } = world;
       const context = await browser!.newContext({ ...device, colorScheme: scheme });
+      // A phone shows swipeable columns unless the stacked list was chosen (inbox-board-columns.spec.ts walks the columns).
+      await context.addInitScript(() => localStorage.setItem('plannotator-inbox:board-phone-view', 'list'));
       try {
         const page = await context.newPage();
         await page.goto(`${world.url}#board`);
@@ -662,6 +664,7 @@ test.describe('iPhone 15 (WebKit)', () => {
 
   test('a week on, the Done fold ends in All done (N); tapping it shows the older cards and focus goes to the first of them', async () => {
     const context = await browser!.newContext({ ...device, colorScheme: 'light' });
+    await context.addInitScript(() => localStorage.setItem('plannotator-inbox:board-phone-view', 'list'));
     try {
       const page = await context.newPage();
       // Every card here was done minutes ago: eight days on they are out of the fold's last week.

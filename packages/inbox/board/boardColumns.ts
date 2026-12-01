@@ -4,7 +4,8 @@
  */
 import type { InboxCardWire, InboxLane, InboxLaneKind } from '@plannotator/core/inbox-types';
 import { INBOX_LANE_NAME_MAX, INBOX_LANES_MAX, inboxLaneNameKey } from '@plannotator/core/inbox-types';
-import { InboxApiError, type BoardLaneEdit } from '../api';
+import { InboxApiError } from '../api';
+import type { BoardLaneEdit } from '../data/boardLanesApi';
 import { laneOfCard, type BoardColumns } from './model';
 
 export { INBOX_LANE_NAME_MAX, INBOX_LANES_MAX };

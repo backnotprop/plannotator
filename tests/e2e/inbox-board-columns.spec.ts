@@ -487,7 +487,7 @@ test('keyboard: Edit columns is reachable and operable without a pointer', async
   await expect(page.locator('[data-board-edit-columns]')).toBeFocused();
 });
 
-test('an iPhone: the stacked columns, Edit columns, and a card moved to a custom column', async () => {
+test('an iPhone: swipeable columns, a held card moved by its sheet, Edit columns, and the stacked list on request', async () => {
   const { ids } = world;
   const phoneBrowser = await webkit.launch();
   try {
@@ -497,30 +497,69 @@ test('an iPhone: the stacked columns, Edit columns, and a card moved to a custom
     page.on('pageerror', (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: 'light' });
     await page.goto(`${world.url}#board`);
-    await expect(page.locator('.ib-bstack')).toBeVisible();
-    await expect(page.locator('.ib-bgroup-h').first()).toBeVisible();
+    // Columns by default: a strip of chips over lanes that snap one at a time, the next lane's edge showing.
+    await expect(page.locator('[data-board-phone] .ib-blanes[data-phone]')).toBeVisible();
+    const tabs = page.locator('[data-board-tab]');
+    expect(await tabs.count()).toBeGreaterThan(3);
+    await expect(tabs.first()).toHaveAttribute('aria-current', 'true');
     await blur(page);
     await shot(page, '10-phone-board.png');
     await expectNoSidewaysScroll(page);
+    const width = devices['iPhone 14'].viewport.width;
+    const first = await page.locator('.ib-blanes[data-phone] [data-lane]').first().boundingBox();
+    expect(first!.width).toBeLessThan(width - 20);
+    expect(first!.width).toBeGreaterThan(width * 0.7);
+    // A tap on a chip brings its column in front; a swipe (the scroll) moves the chip with it.
+    const second = tabs.nth(1);
+    await second.tap();
+    await expect(second).toHaveAttribute('aria-current', 'true');
+    await shot(page, '10b-phone-board-second-column.png');
+    await page.evaluate(() => {
+      const el = document.querySelector('.ib-blanes[data-phone]') as HTMLElement;
+      el.scrollTo({ left: el.scrollWidth, behavior: 'auto' });
+    });
+    await expect(tabs.nth(await tabs.count() - 1)).toHaveAttribute('aria-current', 'true');
+    await page.evaluate(() => (document.querySelector('.ib-blanes[data-phone]') as HTMLElement).scrollTo({ left: 0, behavior: 'auto' }));
+    await expect(tabs.first()).toHaveAttribute('aria-current', 'true');
+    // Edit columns on a phone.
     await page.locator('[data-board-edit-columns]').tap();
     const dialog = page.locator('[data-dialog="edit-columns"]');
     await expect(dialog).toBeVisible();
     await shot(page, '11-phone-edit-columns.png');
     const box = await dialog.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(devices['iPhone 14'].viewport.width + 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
     await dialog.locator('[data-lanes-new-name]').fill('Phone made');
     await dialog.locator('[data-lanes-add]').tap();
     await dialog.locator('[data-lanes-save]').tap();
     await expect(dialog).toHaveCount(0);
+    await expect(page.locator('[data-board-tab]', { hasText: 'Phone made' })).toBeVisible();
+    // Hold a card: the Move sheet opens (the card does not), and a pick moves it to the new column.
+    const card = page.locator(`.ib-blanes[data-phone] .ib-bcard[data-card-id="${ids.todo}"]`);
+    await card.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(600); // a scroll in flight would (rightly) cancel a hold
+    await page.evaluate((id) => {
+      const el = document.querySelector(`.ib-bcard[data-card-id="${id}"] [data-card-open]`) as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const init = { bubbles: true, pointerType: 'touch', clientX: r.x + 10, clientY: r.y + 10, isPrimary: true };
+      el.dispatchEvent(new PointerEvent('pointerdown', init));
+    }, ids.todo);
+    await expect(page.locator('[data-board-move-sheet]')).toBeVisible();
+    await shot(page, '12-phone-move-sheet.png');
+    await page.evaluate(() => document.querySelector('.ib-blanes')!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })));
+    await page.locator('[data-board-move-sheet] [data-board-move-to]', { hasText: 'Phone made' }).tap();
+    await expect(page.locator('[data-board-move-sheet]')).toHaveCount(0);
+    await expect(page.locator('.ib-blanes[data-phone] [data-lane]', { hasText: 'Phone made' }).locator(`.ib-bcard[data-card-id="${ids.todo}"]`)).toHaveCount(1);
+    // The stacked list is one tap away, kept for next time, and has its way back.
+    await page.locator('[data-board-as-list]').tap();
+    await expect(page.locator('.ib-bstack')).toBeVisible();
     await expect(page.locator('.ib-bgroup-h', { hasText: 'Phone made' })).toBeVisible();
-    // Open a card full screen and move it to the new column from its column menu.
-    await page.locator(`.ib-bcard[data-card-id="${ids.todo}"] [data-card-open]`).first().tap().catch(async () => {
-      await page.locator('.ib-bgroup-h button').first().tap();
-      await page.locator(`.ib-bcard[data-card-id="${ids.todo}"] [data-card-open]`).first().tap();
-    });
-    await page.locator('.ib-crdp-col').tap();
-    await page.locator('[data-card-move-to]', { hasText: 'Phone made' }).tap();
+    await page.reload();
+    await expect(page.locator('.ib-bstack')).toBeVisible();
+    await page.locator('[data-board-as-board]').tap();
+    await expect(page.locator('.ib-blanes[data-phone]')).toBeVisible();
+    // A card opens full screen from a column too.
+    await page.locator(`.ib-blanes[data-phone] .ib-bcard[data-card-id="${ids.todo}"] [data-card-open]`).first().tap();
     await expect(page.locator('.ib-crdp-col')).toContainText('Phone made');
     expect(errors).toEqual([]);
     await context.close();

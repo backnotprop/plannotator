@@ -1,14 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
-import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
-import { knownProjectName, useKnownProjects } from '../projectPictures';
-import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, displayInboxSubject, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
-import { formatCount, fullTime, whenTime } from '../format';
-import { AuthorMark, Icon } from '../icons';
-import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
-import { DeliveryTick } from '../components/DeliveryTick';
+import { formatCount } from '../format';
+import { Icon } from '../icons';
+import { Tip } from '../components/Tip';
 import { SidebarTrigger } from '../shell/sidebar';
 import { pageInFront } from '../sound';
 import { useComposeSessions } from '../compose/useComposeSessions';
@@ -23,15 +20,12 @@ import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { OnceButton } from './OnceButton';
 import { runCardTry } from './cardTry';
-import { RefMark, markLabel } from './RefMark';
 import { useCardMarks } from './useCardMarks';
-import { LaneDot } from './LaneDot';
-import { LaneMenu } from './LaneMenu';
-import { AddColumn } from './AddColumn';
 import { EditColumnsDialog } from './EditColumnsDialog';
 import { MoveCardsDialog } from './MoveCardsDialog';
-import { canRemoveLane, cleanLaneName, laneCounts, laneNameTaken } from './boardColumns';
-import { useBoardColumns, type BoardColumnOps } from './useBoardColumns';
+import { readPhoneView, writePhoneView } from './PhoneColumns';
+import { laneCounts } from './boardColumns';
+import { useBoardColumns } from './useBoardColumns';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
 import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
@@ -41,48 +35,12 @@ import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
-import {
-  type BoardLane,
-  DEFAULT_BOARD,
-  laneOfCard,
-  type BoardColumns,
-  boardCounts,
-  boardLanes,
-  boardProjects,
-  cardsInInitiative,
-  cardsInProject,
-  initiativeCounts,
-  initiativeDeletedToast,
-  liveInitiatives,
-  newCardInitiative,
-  inDoneLane,
-  BOARD_FILTER_ROW_BELOW,
-  cardAge,
-  cardLabel,
-  cardLine,
-  cardMenuToast,
-  cardMessageBody,
-  cardUndoStillApplies,
-  messageKey,
-  lanesThatFit,
-  laneWindowStart,
-  cardOwnerName,
-  boardLookOf,
-  boardProjectNames,
-  cardShowsUnread,
-  moveSaid,
-  sentTo,
-  youLinkLabel,
-  youThread,
-  unseenDrops,
-  waitingLinkLabel,
-  waitingThread,
-  type BoardMove,
-  type BoardView,
-} from './model';
+import { DEFAULT_BOARD, laneOfCard, type BoardColumns, boardCounts, boardProjects, cardsInInitiative, cardsInProject, initiativeCounts, initiativeDeletedToast, liveInitiatives, newCardInitiative, inDoneLane, BOARD_FILTER_ROW_BELOW, cardMenuToast, cardMessageBody, cardUndoStillApplies, messageKey, cardOwnerName, boardProjectNames, moveSaid, unseenDrops, type BoardMove, type BoardView } from './model';
 import { newUuid } from '../uuid';
 import { noteOneTimeDialogShown } from '../snoozeIntro';
-
+import { BoardCard, DroppedList, type CardCommon } from './BoardCard';
+import { Lanes } from './Lanes';
+import { PhoneBoard } from './PhoneBoard';
 export type { BoardMove } from './model';
 
 export interface BoardPageProps {
@@ -186,6 +144,9 @@ export function BoardPage(props: BoardPageProps) {
   const everyLaneCount = useMemo(() => laneCounts(allCards, board), [allCards, board]);
   /** Edit columns (the header's button): the whole list in one dialog. */
   const [editingColumns, setEditingColumns] = useState(false);
+  /** A phone's Board: swipeable columns (the default) or the stacked list; kept on this device. */
+  const [phoneView, setPhoneViewState] = useState<'columns' | 'list'>(readPhoneView);
+  const setPhoneView = (next: 'columns' | 'list') => (writePhoneView(next), setPhoneViewState(next));
   /** A column Delete is asking about: its cards go where the person says first. */
   const [deletingLane, setDeletingLane] = useState<{ id: string; error: string | null; busy: boolean } | null>(null);
   const [creating, setCreating] = useState<null | 'backlog' | 'send'>(null);
@@ -641,7 +602,22 @@ export function BoardPage(props: BoardPageProps) {
         {showAll}
       </div>
     );
-  else if (phone) body = <PhoneBoard cards={cards} counts={counts} board={board} {...common} onRestore={(card) => move(card, { op: 'restore' })} />;
+  else if (phone && phoneView === 'list') body = <PhoneBoard cards={cards} counts={counts} board={board} {...common} onRestore={(card) => move(card, { op: 'restore' })} onColumns={() => setPhoneView('columns')} />;
+  else if (phone)
+    body = (
+      <Lanes
+        cards={cards}
+        board={board}
+        ops={columnOps}
+        counts={everyLaneCount}
+        {...common}
+        openLane={null}
+        onMove={(card, lane) => void move(card, { op: 'move', column: lane.column, ...(lane.id !== lane.column ? { lane: lane.id } : {}) })}
+        onDelete={(id) => ((everyLaneCount.get(id) ?? 0) === 0 ? void deleteLane(id, null) : setDeletingLane({ id, error: null, busy: false }))}
+        onList={() => setPhoneView('list')}
+        cancelled={{ cards: cards.filter((c) => c.column === 'dropped'), count: counts.dropped, onRestore: (card) => move(card, { op: 'restore' }) }}
+      />
+    );
   else if (view === 'done')
     body = (
       <CardList
@@ -892,28 +868,6 @@ function SendDialog({
   );
 }
 
-interface CardCommon {
-  visitLook: number | null;
-  /** Each linked machine's look (`boardLookOf`). */
-  machineLooks: Readonly<Record<string, number | null>>;
-  handled: ReadonlySet<string>;
-  now: number;
-  phone: boolean;
-  openId: string | null;
-  /** The card whose right-click menu is open: its hover look and a muted fill. */
-  menuId: string | null;
-  /** `aria-keyshortcuts` for the card's right-click menu (Shift+F10, the thread rows' key). */
-  menuKeys: string | undefined;
-  rowOf: (threadId: string) => InboxListRow | null;
-  /** The card's lane mark (its linked PR or issue), null when it links neither. */
-  markOf: (card: InboxCardWire) => InboxCardMark | null;
-  /** The card's project for its head row, or null while the Board shows one project's cards. */
-  projectOfCard: (card: InboxCardWire) => { name: string; root: string } | null;
-  onOpen: (card: InboxCardWire) => void;
-  /** The "You: …" line's way in: the thread where the person makes the call (`youThread`). */
-  onOpenThread: (card: InboxCardWire, threadId: string) => void;
-}
-
 function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: boolean; startName?: string; onOpen: () => void }) {
   const button = (
     <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" disabled={disabled} aria-haspopup="dialog" onClick={onOpen} aria-label={phone ? 'New card' : undefined}>
@@ -922,383 +876,6 @@ function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: 
     </button>
   );
   return disabled ? <Tip content="A card needs a project: an agent's first message makes one.">{button}</Tip> : button;
-}
-
-function Lanes({
-  cards,
-  board,
-  ops,
-  counts,
-  onMove,
-  onDelete,
-  openLane,
-  ...common
-}: CardCommon & {
-  cards: readonly InboxCardWire[];
-  board: BoardColumns;
-  ops: BoardColumnOps;
-  /** Cards in each lane (Cancelled left out), by lane id. */
-  counts: ReadonlyMap<string, number>;
-  openLane: string | null;
-  onMove: (card: InboxCardWire, lane: BoardLane) => void;
-  onDelete: (id: string) => void;
-}) {
-  const [dragging, setDragging] = useState<InboxCardWire | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  /** A column being dragged by its heading (to reorder), and the one it would go before. */
-  const [laneDrag, setLaneDrag] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [laneError, setLaneError] = useState<string | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const lanes = boardLanes(cards, common.now, board);
-  // With a card open the lanes narrow to as many whole lanes as fit (never a cut sliver of one),
-  // the open card's lane among them: the window centres on it, held at the ends (the mock).
-  const [fit, setFit] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openLane || !el) {
-      setFit(null);
-      return;
-    }
-    const measure = () => {
-      const style = getComputedStyle(el);
-      const width = el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-      setFit(lanesThatFit(width, board.lanes.length));
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [openLane, board.lanes.length]);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openLane || !el || fit === null) return;
-    const index = board.lanes.findIndex((lane) => lane.id === openLane);
-    if (index < 0) return;
-    const start = laneWindowStart(index, fit, board.lanes.length);
-    const lane = el.querySelectorAll<HTMLElement>('[data-lane]')[start];
-    if (lane) el.scrollLeft = lane.offsetLeft - el.querySelector<HTMLElement>('[data-lane]')!.offsetLeft;
-  }, [openLane, common.openId, fit]);
-  const reorder = async (from: number, to: number) => {
-    setLaneError(await ops.reorder(from, to));
-  };
-  return (
-    <div
-      className="ib-blanes"
-      ref={scroller}
-      data-dragging={dragging ? '' : undefined}
-      data-fit={fit ?? undefined}
-      style={fit ? ({ '--ib-lanes-fit': fit } as CSSProperties) : undefined}
-    >
-      {lanes.map((lane, index) => {
-        const target = dragging !== null && laneOfCard(dragging, board).id !== lane.id;
-        const dragOver = (event: DragEvent) => {
-          if (laneDrag !== null) {
-            if (laneDrag === lane.id) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            if (over !== lane.id) setOver(lane.id);
-            return;
-          }
-          if (!target) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-          if (over !== lane.id) setOver(lane.id);
-        };
-        const config = board.lanes[index]!;
-        return (
-          <section
-            key={lane.id}
-            className="ib-lane"
-            aria-labelledby={`ib-lane-${lane.id}`}
-            data-lane={lane.id}
-            data-lane-kind={lane.column}
-            data-drop={target ? '' : undefined}
-            data-over={(target || (laneDrag !== null && laneDrag !== lane.id)) && over === lane.id ? '' : undefined}
-            data-lane-dragging={laneDrag === lane.id ? '' : undefined}
-            onDragOver={dragOver}
-            onDragEnter={dragOver}
-            onDragLeave={(event) => {
-              if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) setOver((current) => (current === lane.id ? null : current));
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              if (laneDrag !== null) {
-                const from = board.lanes.findIndex((l) => l.id === laneDrag);
-                setLaneDrag(null);
-                setOver(null);
-                if (from >= 0 && from !== index) void reorder(from, index);
-                return;
-              }
-              const card = dragging;
-              setDragging(null);
-              setOver(null);
-              if (card && laneOfCard(card, board).id !== lane.id) onMove(card, lane);
-            }}
-          >
-            <h2
-              className="ib-lane-h"
-              id={`ib-lane-${lane.id}`}
-              tabIndex={-1}
-              draggable={renaming !== lane.id}
-              onDragStart={(event) => {
-                event.dataTransfer.setData('application/x-plannotator-lane', lane.id);
-                event.dataTransfer.effectAllowed = 'move';
-                setLaneDrag(lane.id);
-              }}
-              onDragEnd={() => {
-                setLaneDrag(null);
-                setOver(null);
-              }}
-            >
-              <LaneDot column={lane.column} color={lane.color} />
-              {renaming === lane.id ? (
-                <LaneRename
-                  name={lane.label}
-                  taken={(name) => laneNameTaken(board.lanes, name, lane.id)}
-                  onDone={async (name) => {
-                    setRenaming(null);
-                    if (name !== null && name !== lane.label) setLaneError(await ops.rename(lane.id, name));
-                    requestAnimationFrame(() => document.getElementById(`ib-lane-${lane.id}`)?.focus());
-                  }}
-                />
-              ) : (
-                <span className="ib-lane-l" dir="auto" title={lane.label}>
-                  {lane.label}
-                </span>
-              )}
-              <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-              {renaming !== lane.id && (
-                <LaneMenu
-                  lane={config}
-                  index={index}
-                  count={board.lanes.length}
-                  isDefault={board.default_lane === lane.id}
-                  canDelete={canRemoveLane(board.lanes, lane.id)}
-                  onRename={() => setRenaming(lane.id)}
-                  onColor={(color) => void ops.color(lane.id, color).then(setLaneError)}
-                  onMove={(delta) => void reorder(index, index + delta)}
-                  onDefault={() => void ops.makeDefault(lane.id).then(setLaneError)}
-                  onDelete={() => onDelete(lane.id)}
-                />
-              )}
-            </h2>
-            {lane.cards.length > 0 ? (
-              <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.id}`}>
-                {lane.cards.map((card) => (
-                  <BoardCard
-                    key={card.id}
-                    card={card}
-                    {...common}
-                    draggable
-                    dragging={dragging?.id === card.id}
-                    onDragStart={() => setDragging(card)}
-                    onDragEnd={() => {
-                      setDragging(null);
-                      setOver(null);
-                    }}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="ib-lane-empty">{laneEmpty(config)}</p>
-            )}
-          </section>
-        );
-      })}
-      {/* The default Board is exactly as it was (its five lanes fill the page); Add column joins the end once the person has set the columns up, and Edit columns always offers a new one. */}
-      {board.rev > 0 && <AddColumn taken={(name) => laneNameTaken(board.lanes, name, null)} onAdd={(name) => ops.add(name)} />}
-      {laneError && (
-        <div className="ib-error ib-lane-err" role="alert" data-lane-error="">
-          {laneError}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A heading's name field while renaming: Enter or leaving keeps it, Escape does not. An empty or taken name is not kept. */
-function LaneRename({ name, taken, onDone }: { name: string; taken: (name: string) => boolean; onDone: (name: string | null) => void }) {
-  const [draft, setDraft] = useState(name);
-  const field = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-  const finish = (keep: boolean) => {
-    if (done.current) return;
-    done.current = true;
-    const clean = cleanLaneName(draft);
-    onDone(keep && clean && !taken(clean) ? clean : null);
-  };
-  return (
-    <input
-      ref={field}
-      type="text"
-      className="ib-inid-in ib-lane-rename"
-      aria-label="Column name"
-      maxLength={40}
-      value={draft}
-      dir="auto"
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => finish(true)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          finish(true);
-        } else if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          finish(false);
-        }
-      }}
-      data-lane-rename=""
-    />
-  );
-}
-
-/** What an empty column says: the built-in column's own line for a built-in id, a plain line for the person's own. */
-function laneEmpty(lane: { id: string; kind: InboxCardColumn }): string {
-  return LANE_EMPTY[lane.id as InboxCardColumn] && lane.id === lane.kind ? (LANE_EMPTY[lane.kind] ?? '') : 'No cards here yet. Drag one in, or move it from its menu.';
-}
-
-const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
-  backlog: 'No ideas here. A card here is not sent to any agent.',
-  todo: 'Nothing asked and waiting to start.',
-  in_progress: 'No agent is working on anything.',
-  in_review: 'Nothing waits on your review.',
-  done: 'Nothing done in the last 7 days.',
-};
-
-/** A lane card's title is cut (clamped at three lines, or a word cut at the edge): its button overflows. */
-const titleCut = (trigger: Element) => isTextCut(trigger.closest('.ib-bc-main'));
-
-function BoardCard({
-  card,
-  visitLook,
-  machineLooks,
-  handled,
-  now,
-  phone,
-  openId,
-  menuId,
-  menuKeys,
-  rowOf,
-  markOf,
-  projectOfCard,
-  onOpen,
-  onOpenThread,
-  draggable = false,
-  dragging = false,
-  onDragStart,
-  onDragEnd,
-}: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
-  const unread = cardShowsUnread(card, boardLookOf(card, visitLook, machineLooks), handled);
-  const line = cardLine(card);
-  const sent = sentTo(card);
-  const delivery = sent && card.sent ? (rowOf(card.sent.thread_id)?.delivery ?? null) : null;
-  const age = cardAge(card.heard_at, now);
-  const mark = markOf(card);
-  const cardProject = projectOfCard(card);
-  const label = cardLabel(card, unread, now, cardProject?.name ?? null) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
-  const thread = line?.you ? youThread(card, rowOf) : null;
-  // "Waiting on you" (columns v2, display only): a card before In review whose linked thread waits on the person.
-  const waiting = line?.you ? null : waitingThread(card, rowOf);
-  const waitingSubject = waiting ? displayInboxSubject(rowOf(waiting)?.subject) : null;
-  // "Title row" (approval board-lane-card, r1): a card is its title row, the marks and the age at its right.
-  // A second line only when the person owes something ("You: …", "Waiting on you") or a send is pending
-  // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.
-  const oneLine = !sent && !line?.you && !waiting;
-  const owner = cardOwnerName(card);
-  const meta = (
-    <span className="ib-bc-meta">
-      {mark && <RefMark mark={mark} />}
-      <BoardProjectMark projectId={card.project_id} />
-      <Tip content={owner === 'You' ? 'Your card' : owner}>
-        <span className="ib-bc-who" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
-          {card.agent ? <AuthorMark author={card.agent} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
-        </span>
-      </Tip>
-      <Tip content={`Last heard ${fullTime(card.heard_at)}`}>
-        <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>
-      </Tip>
-    </span>
-  );
-  return (
-    <li
-      className="ib-bcard"
-      data-card-id={card.id}
-      data-column={card.column}
-      data-unread={unread ? '' : undefined}
-      data-dragging={dragging ? '' : undefined}
-      data-open={openId === card.id ? '' : undefined}
-      data-menu={menuId === card.id ? '' : undefined}
-      data-sent={sent ? '' : undefined}
-      draggable={draggable && !phone ? true : undefined}
-      onClick={(event) => {
-        // The card's buttons do their own thing; a click anywhere else on it opens the card, as its title does.
-        if ((event.target as Element).closest('button, a')) return;
-        onOpen(card);
-      }}
-      onDragStart={(event) => {
-        if (!draggable || phone) return;
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', card.title);
-        onDragStart?.();
-      }}
-      onDragEnd={onDragEnd}
-    >
-      {cardProject && (
-        <span className="ib-bc-head">
-          <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
-            <bdi className="ib-bc-proj" data-card-project="">
-              {cardProject.name}
-            </bdi>
-          </Tip>
-          {meta}
-        </span>
-      )}
-      <span className="ib-bc-top">
-        <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
-          {!cardProject && meta}
-          {/* The clamp (three lines) is on the button, not on the inline title: measure the button. */}
-          <Tip content={card.title} when={titleCut}>
-            <span className="ib-bc-t" dir="auto">
-              {card.title}
-            </span>
-          </Tip>
-        </button>
-      </span>
-      {!oneLine && (
-        <span className="ib-bc-bot">
-          <span className="ib-bc-line" dir="auto">
-            {sent ? (
-              <span className="ib-bc-sent">
-                {delivery ? <DeliveryTick delivery={delivery} /> : <Icon name="clock" size={13} />}
-                <span className="ib-bc-sentt">Sent to {sent}</span>
-              </span>
-            ) : waiting ? (
-              <button type="button" className="ib-bc-youlink" data-card-waiting={waiting} aria-label={waitingLinkLabel(waitingSubject)} onClick={() => onOpenThread(card, waiting)}>
-                <b className="ib-bc-youw">Waiting on you:</b> <span className="ib-bc-yout">{waitingSubject ?? 'a question'}</span>
-                <Icon name="arrowUpRight" size={12} />
-              </button>
-            ) : line?.you && thread ? (
-              <button type="button" className="ib-bc-youlink" data-card-you-link={thread} aria-label={youLinkLabel(line.text)} onClick={() => onOpenThread(card, thread)}>
-                <b className="ib-bc-youw">You:</b> <span className="ib-bc-yout">{line.text}</span>
-                <Icon name="arrowUpRight" size={12} />
-              </button>
-            ) : (
-              // No thread to go to: plain words (a click on them opens the card, as anywhere on it), no second tab stop.
-              <>
-                <b className="ib-bc-youw">You:</b> {line?.text}
-              </>
-            )}
-          </span>
-        </span>
-      )}
-    </li>
-  );
 }
 
 /** "2 cancelled by an agent", with each title and reason, until the person has looked. */
@@ -1418,161 +995,6 @@ function CancelledPage({
     <div className="ib-blists">
       <DroppedList cards={dropped} onRestore={onRestore} inProject={inProject} />
     </div>
-  );
-}
-
-function DroppedList({ cards, onRestore, inProject = null }: { cards: readonly InboxCardWire[]; onRestore: (card: InboxCardWire) => unknown; inProject?: ReactNode }) {
-  const id = useId();
-  return (
-    <section className="ib-blist" aria-labelledby={id} data-dropped-list="">
-      <h2 id={id} className="ib-blist-h" tabIndex={-1}>
-        Cancelled <span className="ib-lane-n">{formatCount(cards.length)}</span>
-      </h2>
-      {cards.length > 0 ? (
-        <ul className="ib-drops">
-          {cards.map((card) => {
-            const by = card.dropped?.by.kind === 'agent' ? cardOwnerName({ ...card, agent: card.dropped.by }) : 'you';
-            return (
-              <li key={card.id} className="ib-drop" data-dropped-row={card.id}>
-                <span className="ib-drop-t">
-                  <span className="ib-drop-title" dir="auto">
-                    {card.title}
-                  </span>
-                  <span className="ib-drop-meta" dir="auto">
-                    {card.dropped ? `Cancelled ${whenTime(card.dropped.at)} by ${by}` : 'Cancelled'}
-                    {card.dropped?.reason ? `: ${card.dropped.reason}` : ''}
-                  </span>
-                </span>
-                <OnceButton className="ib-btn ib-sm" data-card-restore={card.id} onClick={() => onRestore(card)} aria-label={`Restore “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[card.aside_from ?? 'backlog']}`}>
-                  Restore
-                </OnceButton>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="ib-lane-empty">{inProject ? <>Nothing cancelled in {inProject}.</> : 'Nothing cancelled. A cancelled card is kept here and can be restored.'}</p>
-      )}
-    </section>
-  );
-}
-
-/**
- * A phone: the lanes as one stacked list in column order, each foldable
- * (Done, its last seven days, and Cancelled folded at the end), Done ending
- * in "All done" when older cards are done. No drag: a card opens full
- * screen, where its column menu moves it.
- */
-function PhoneBoard({
-  cards,
-  counts,
-  board,
-  onRestore,
-  ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; board: BoardColumns; onRestore: (card: InboxCardWire) => unknown }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set([...board.lanes.filter((l) => l.kind === 'done').map((l) => l.id), 'dropped']));
-  const [allDone, setAllDone] = useState(false);
-  const toggle = (key: string) =>
-    setFolded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const list = (items: readonly InboxCardWire[], empty: string) =>
-    items.length ? (
-      <ul className="ib-lane-cards">
-        {items.map((card) => (
-          <BoardCard key={card.id} card={card} {...common} />
-        ))}
-      </ul>
-    ) : (
-      <p className="ib-lane-empty">{empty}</p>
-    );
-  const stackRef = useRef<HTMLDivElement | null>(null);
-  // "All done" leaves the page when tapped: focus goes to the first card it shows, never to the body.
-  const [focusCard, setFocusCard] = useState<string | null>(null);
-  useEffect(() => {
-    if (!focusCard) return;
-    setFocusCard(null);
-    stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
-  }, [focusCard]);
-  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now, board).map((lane) => {
-    const own = board.lanes.find((l) => l.id === lane.id)!;
-    if (lane.column !== 'done') return { key: lane.id, label: lane.label, count: lane.cards.length, body: list(lane.cards, laneEmpty(own)) };
-    // A Done column's last seven days, then "All done" for the older cards that are in it.
-    const done = cards.filter((c) => c.column === 'done' && laneOfCard(c, board).id === lane.id);
-    const recent = new Set(lane.cards.map((card) => card.id));
-    const older = done.filter((card) => !recent.has(card.id));
-    const showAll = allDone && older.length > 0;
-    return {
-      key: lane.id,
-      label: lane.label,
-      count: showAll ? done.length : lane.cards.length,
-      body: (
-        <>
-          {showAll ? list(done, '') : list(lane.cards, laneEmpty(own))}
-          {older.length > 0 && !showAll && (
-            <button
-              type="button"
-              className="ib-lnk ib-bdoneall"
-              data-board-done-all=""
-              onClick={() => {
-                setAllDone(true);
-                setFocusCard(older[0]!.id);
-              }}
-            >
-              All done ({formatCount(done.length)})
-            </button>
-          )}
-        </>
-      ),
-    };
-  });
-  const dropped = cards.filter((c) => c.column === 'dropped');
-  groups.push({
-    key: 'dropped',
-    label: 'Cancelled',
-    count: counts.dropped,
-    body: dropped.length > 0 ? <DroppedList cards={dropped} onRestore={onRestore} /> : <p className="ib-lane-empty">Nothing cancelled.</p>,
-  });
-  return (
-    <div ref={stackRef} className="ib-bstack">
-      {groups.map((group) => {
-        const opened = !folded.has(group.key);
-        const bodyId = `ib-bstack-${group.key}`;
-        return (
-          <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
-            <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
-              <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
-                <span className="ib-lane-dot" data-col={group.key} aria-hidden="true" />
-                <span className="ib-lane-l">{group.label}</span>
-                <span className="ib-lane-n">{formatCount(group.count)}</span>
-                <span className="ib-bsp" />
-                <Icon name={opened ? 'chevU' : 'chevD'} size={16} />
-              </button>
-            </h2>
-            <div id={bodyId} hidden={!opened}>
-              {group.body}
-            </div>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
-function BoardProjectMark({ projectId }: { projectId: string }) {
-  const { marks } = useRowMarks();
-  useKnownProjects();
-  const name = knownProjectName(projectId);
-  if (!showsProjects(marks.what) || !name) return null;
-  return (
-    <Tip content={name}>
-      <span className="ib-bc-proj">
-        <ProjectMark projectId={projectId} name={name} size={16} solid={marks.style === 'avatar'} />
-      </span>
-    </Tip>
   );
 }
 

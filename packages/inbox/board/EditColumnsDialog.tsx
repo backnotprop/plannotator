@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { INBOX_LANE_KINDS, INBOX_LANE_KIND_LABELS, INBOX_TAG_SWATCHES, type InboxLane, type InboxLaneKind } from '@plannotator/core/inbox-types';
-import { inboxApi, type BoardLaneEdit } from '../api';
+import { resetBoardLanes, setBoardLanes, type BoardLaneEdit } from '../data/boardLanesApi';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { Modal } from '../components/Updates';
@@ -104,7 +104,7 @@ export function EditColumnsDialog({
         move_to[row.id] = to.id ?? cleanLaneName(to.name)!;
       }
       const chosen = target(defaultKey);
-      await inboxApi.setBoardLanes({ lanes, default_lane: chosen?.id ?? cleanLaneName(chosen?.name ?? '') ?? undefined, if_rev: openedRev.current, move_to });
+      await setBoardLanes({ lanes, default_lane: chosen?.id ?? cleanLaneName(chosen?.name ?? '') ?? undefined, if_rev: openedRev.current, move_to });
       onSaved();
       onClose();
     } catch (cause) {
@@ -119,7 +119,7 @@ export function EditColumnsDialog({
     setBusy(true);
     setError(null);
     try {
-      await inboxApi.resetBoardLanes(openedRev.current);
+      await resetBoardLanes(openedRev.current);
       onSaved();
       onClose();
     } catch (cause) {
@@ -141,6 +141,21 @@ export function EditColumnsDialog({
     setDragKey(null);
   };
   const list = useRef<HTMLUListElement>(null);
+  // The list fades at its bottom edge while more is below it (a long list on a short screen).
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const read = () => setMore(el.scrollHeight - el.clientHeight - el.scrollTop > 4);
+    read();
+    el.addEventListener('scroll', read, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', read);
+      observer?.disconnect();
+    };
+  }, [rows.length]);
   return (
     <Modal label="Edit columns" testId="edit-columns" onClose={onClose} ownKeys initialFocus="[data-lane-name]" className={`ib-inid ib-lanes-dlg${phone ? ' ib-inid-phone' : ''}`}>
       <div className="ib-dlg-in">
@@ -156,7 +171,7 @@ export function EditColumnsDialog({
           <span>Counts as</span>
           <span>New cards</span>
         </div>
-        <ul className="ib-lanes-list" aria-label="Columns" ref={list}>
+        <ul className="ib-lanes-list" aria-label="Columns" ref={list} data-scrolls={more ? '' : undefined}>
           {rows.map((row, at) => {
             const cards = row.id ? (counts.get(row.id) ?? 0) : 0;
             const others = live.filter((r) => r.key !== row.key);
@@ -179,7 +194,7 @@ export function EditColumnsDialog({
                     {cards > 0 && (
                       <label className="ib-lanes-to">
                         {cards === 1 ? 'Its card goes to' : `Its ${cards} cards go to`}
-                        <select value={row.to} onChange={(event) => patch(row.key, { to: event.target.value })} data-lane-move-to="" aria-label={`Where the cards of ${row.name} go`}>
+                        <select className="ib-lane-select" value={row.to} onChange={(event) => patch(row.key, { to: event.target.value })} data-lane-move-to="" aria-label={`Where the cards of ${row.name} go`}>
                           {others.map((r) => (
                             <option key={r.key} value={r.key}>
                               {cleanLaneName(r.name) ?? '…'}

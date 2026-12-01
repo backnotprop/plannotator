@@ -44,6 +44,7 @@
   "inbox-bitbucket-pulls.spec.ts": 4,
   "inbox-board-card-menu.spec.ts": 16,
   "inbox-board-card-phone-bar.spec.ts": 32,
+  "inbox-board-columns.spec.ts": 45,
   "inbox-board-filter.spec.ts": 24,
   "inbox-board-new-card-phone.spec.ts": 17,
   "inbox-board-reveal.spec.ts": 68,

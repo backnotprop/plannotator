@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { inboxApi, type BoardLaneEdit } from '../api';
+import { setBoardLanes, type BoardLaneEdit } from '../data/boardLanesApi';
 import { addLane, boardRefusal, colorLane, laneEdits, moveLane, renameLane } from './boardColumns';
 import type { BoardColumns } from './model';
 
@@ -13,7 +13,7 @@ export function useBoardColumns(board: BoardColumns, onChanged: () => void) {
   const send = useCallback(
     async (lanes: BoardLaneEdit[], extra: { default_lane?: string; move_to?: Record<string, string> } = {}): Promise<string | null> => {
       try {
-        await inboxApi.setBoardLanes({ lanes, if_rev: board.rev, ...extra });
+        await setBoardLanes({ lanes, if_rev: board.rev, ...extra });
         onChanged();
         return null;
       } catch (cause) {
