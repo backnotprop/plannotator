@@ -16,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FEEDBACK_HEREDOC_END, FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import { FEEDBACK_PROMPT_TEXT_LINE, feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { FEEDBACK_FAQ, type FeedbackFaqAction } from './feedbackFaq';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { FeedbackDialog, forgetUnsentFeedback } = (hasDom ? await import('./components/FeedbackDialog') : {}) as typeof import('./components/FeedbackDialog');
@@ -60,6 +61,7 @@ function render(
     simpleListOn?: boolean;
     hiddenAnswers?: readonly string[];
     onClose?: () => void;
+    tab?: 'message' | 'questions';
   } = {},
 ) {
   const host = document.createElement('div');
@@ -79,6 +81,7 @@ function render(
         simpleListOn={overrides.simpleListOn}
         hiddenAnswers={overrides.hiddenAnswers}
         onClose={overrides.onClose ?? (() => {})}
+        tab={overrides.tab}
       />,
     ),
   );
@@ -136,7 +139,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     const calls = stubFetch(() => Response.json({ ok: true }));
     const dialog = render();
     // The box takes focus on open: the person types at once.
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
     // The line says what is sent, naming this version (the data it must keep truthful), the OS and the agents.
     expect(dialog.what().textContent).toContain('0.28.33');
     expect(dialog.what().textContent).toMatch(/\bOS\b/);
@@ -216,7 +219,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     opener.remove();
     act(() => root?.unmount());
     root = null;
-    expect(document.activeElement).toBe(heading);
+    expectFocusOn(heading, 'the page heading');
     expect(heading.getAttribute('tabindex')).toBe('-1');
   });
 
@@ -225,7 +228,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     const dialog = render();
     await press(dialog.send());
     expect(dialog.error()).not.toBeNull();
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
     type(dialog.box(), '   ');
     await press(dialog.send());
     expect(calls).toHaveLength(0);
@@ -303,7 +306,6 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     expect(dialog.questions().id).toBe(dialog.tab('questions').getAttribute('aria-controls')!);
     expect(dialog.form().hidden).toBe(false);
     expect(dialog.questions().hidden).toBe(true);
-    expect(document.activeElement).toBe(dialog.box());
   });
 
   test('the privacy line has no icon and says it is anonymous unless an email is added', () => {
@@ -346,7 +348,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     expect(dialog.form().hidden).toBe(false);
     expect(dialog.questions().hidden).toBe(true);
     expect(dialog.box().value).toBe('list moves too much');
-    expect(document.activeElement).toBe(dialog.box());
+    expectFocusOn(dialog.box(), 'the message box');
   });
 
   test('an answer\'s action hands its setting to the window, and Simple list says when it is already on', async () => {
@@ -422,7 +424,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     });
     expect(dialog.tab('questions').getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(dialog.tab('questions'));
+    expectFocusOn(dialog.tab('questions'), 'the Common questions tab');
     act(() => {
       list.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
     });
@@ -492,7 +494,7 @@ describe('the copy prompt', () => {
 });
 
 describe.skipIf(!hasDom)('the sidebar row', () => {
-  function sidebar(onFeedback?: () => void) {
+  function sidebar(onFeedback?: (tab: 'message' | 'questions') => void) {
     const host = document.createElement('div');
     host.className = 'pn-inbox';
     document.body.appendChild(host);
@@ -524,21 +526,37 @@ describe.skipIf(!hasDom)('the sidebar row', () => {
     return host;
   }
 
-  test('Feedback sits in the foot right above the Settings row and opens the dialog', async () => {
-    let opened = 0;
-    const host = sidebar(() => (opened += 1));
-    const row = host.querySelector<HTMLButtonElement>('[data-feedback-nav]')!;
-    expect(row.closest('.ib-side-foot')).not.toBeNull();
-    // Each sidebar item sits in a `display: contents` wrapper (`.ib-side-item`), so the rows are the wrappers' children.
-    expect(row.closest('.ib-side-item')?.nextElementSibling?.querySelector(':scope > .ib-setrow')).not.toBeNull();
-    expect(row.getAttribute('aria-haspopup')).toBe('dialog');
-    await act(async () => row.click());
-    expect(opened).toBe(1);
+  // Feedback left the foot as a row of its own (2026-11-30): it is in the Help menu on the Settings row, with Common questions.
+  const pickInHelp = async (host: HTMLElement, item: 'feedback' | 'questions') => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-help-button]')!.click());
+    await act(async () => document.querySelector<HTMLElement>(`[data-help-menu] [data-help-item="${item}"]`)!.click());
+  };
+  test('Feedback is no row of the foot: the Help menu on the Settings row opens the dialog on Message, Common questions on its tab', async () => {
+    const opened: string[] = [];
+    const host = sidebar((tab) => opened.push(tab));
+    expect(host.querySelector('[data-feedback-nav]')).toBeNull();
+    expect(host.querySelector('.ib-setrow [data-help-button]')).not.toBeNull();
+    await pickInHelp(host, 'feedback');
+    await pickInHelp(host, 'questions');
+    expect(opened).toEqual(['message', 'questions']);
   });
 
-  test('no handler, no row', () => {
+  test('no handler, no Help menu', () => {
     const host = sidebar(undefined);
-    expect(host.querySelector('[data-feedback-nav]')).toBeNull();
+    expect(host.querySelector('[data-help-button]')).toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('the dialog opened on Common questions (the Help menu\'s row)', () => {
+  test('the Common questions tab is chosen and its panel shows; Message is a press away', async () => {
+    const d = render({ tab: 'questions' });
+    await act(async () => {});
+    expect(d.tab('questions').getAttribute('aria-selected')).toBe('true');
+    expect(d.questions().hidden).toBe(false);
+    expect(d.form().hidden).toBe(true);
+    // Focus on that tab is proved in a real browser (tests/e2e/inbox-sidebar-help.spec.ts).
+    await act(async () => d.tab('message').click());
+    expect(d.form().hidden).toBe(false);
   });
 });
 

@@ -31,6 +31,7 @@
 @import "./themes/cursor-hc.css";
 @import "./themes/cursor-midnight.css";
 @import "./themes/colorblind.css";
+@import "./themes/tritanopia.css";
 @import "./themes/everforest.css";
 @import "./themes/everforest-hard.css";
 @import "./themes/everforest-soft.css";
@@ -39,6 +40,7 @@
 @import "./themes/github.css";
 @import "./themes/one-dark-pro.css";
 @import "./themes/night-owl.css";
+@import "./themes/nightfox.css";
 @import "./themes/ayu-dark.css";
 @import "./themes/poimandres.css";
 @import "./themes/material.css";
@@ -922,6 +924,53 @@ body:has([data-pn-document-scroll="true"]) > #root {
   padding-left: max(1rem, var(--pn-safe-left));
 }
 
+/* Stop background scrolling without fixing the body or rewriting scrollY:
+ * choosing a heading may still scroll the document programmatically. */
+html[data-pn-panel-scroll-lock="true"],
+html[data-pn-panel-scroll-lock="true"] body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* Compact panels share one short slide/fade, including interrupted exits. */
+[data-pn-panel-side] {
+  --pn-panel-offset: 100%;
+  transform: none;
+  opacity: 1;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out;
+}
+
+[data-pn-panel-side="left"] { --pn-panel-offset: -100%; }
+
+[data-pn-panel-state="closed"] {
+  transform: translateX(var(--pn-panel-offset));
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-pn-panel-drag] {
+  --pn-panel-drag-sign: 1;
+  transition: none;
+  opacity: 1;
+}
+
+[data-pn-panel-side="left"][data-pn-panel-drag] { --pn-panel-drag-sign: -1; }
+
+[data-pn-panel-drag="closing"] {
+  transform: translateX(calc(var(--pn-panel-drag-sign) * min(100%, var(--pn-panel-drag-distance))));
+}
+
+@starting-style {
+  [data-pn-panel-state="open"] {
+    transform: translateX(var(--pn-panel-offset));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-pn-panel-side] { transition: none; transform: none; }
+}
+
 /* Full-stage compact surfaces (for example the Plan navigator) use the same
  * observed visual viewport as portaled dialogs without inheriting their 1rem
  * ornamental margin. The stage owns its safe areas and contains scroll-chain
@@ -1032,6 +1081,26 @@ html:has([data-pn-compact-touch-layout='true']) [data-pn-touch-target] {
 html:has([data-pn-compact-touch-layout='true'])
   [data-pn-touch-target][data-pn-touch-target-icon] {
   min-inline-size: var(--pn-touch-target);
+}
+
+/* A phone's file header is as slim as a desktop's (32 px,
+ * COMPACT_FILE_HEADER_HEIGHT) so more of the diff fits. Its controls are
+ * drawn 28px tall and centred, and each is at least 44px wide, so
+ * neighbours never share a hit area. The hit area is the header's full
+ * height and stops at its bottom edge: a tap on the row under a stuck
+ * header reaches that row. Centred above the header's 1px bottom border, a
+ * control sits 1.5px under its top and 2.5px over its bottom. */
+[data-file-header][data-file-header-compact] [data-pn-touch-target] {
+  position: relative;
+  min-block-size: 28px;
+  min-inline-size: var(--pn-touch-target);
+  touch-action: manipulation;
+}
+
+[data-file-header][data-file-header-compact] [data-pn-touch-target]::after {
+  content: '';
+  position: absolute;
+  inset: -1.5px 0 -2.5px;
 }
 
 html:has([data-pn-compact-touch-layout='true'])

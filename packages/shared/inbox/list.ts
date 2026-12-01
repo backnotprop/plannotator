@@ -38,6 +38,11 @@
  *             holds "Answered, not sent" (work that waits only for the
  *             person's Send) and sits above Quiet without claiming a
  *             question waits; the row is not bold for a draft alone
+ *   new       a guided review the person has not answered
+ *             (`guide_unanswered`: no reply or verdict after the thread's
+ *             latest guide, no Mark read after it; the owner's pick: the
+ *             thread "stays in 'New since you looked', not bold, and doesn't
+ *             add to any count"). Mark read and the archive end it (above)
  *   quiet     the remainder
  *
  * An archived thread is the exception: archiving is the person's explicit
@@ -65,7 +70,7 @@
  */
 
 import {
-  INBOX_SECTIONS,
+  INBOX_LOCAL_SECTIONS,
   type InboxListRow,
   type InboxListSection,
   inboxHasUnsent,
@@ -79,11 +84,12 @@ import { inboxUrgencyOf } from "@plannotator/core/inbox-questions";
 export type InboxSectionFacts = Pick<
   InboxListRow,
   "resolved_at" | "questions" | "answered_not_sent" | "sent" | "unseen"
-> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null };
+> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean };
 
 export { inboxHasUnsent };
 
-export function inboxSectionOf(row: InboxSectionFacts): InboxSectionId {
+/** This Inbox's placement: never Tagged you (its type says so), which only a Spaces server places. */
+export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECTIONS)[number]["id"] {
   if (row.resolved_at !== null && row.back_from_archive !== true) return "quiet";
   const unsent = inboxHasUnsent(row.unsent);
   // Mark unread took the look back from a Mark read that still stands (store.markUnread): its news is new again.
@@ -106,7 +112,24 @@ export function inboxSectionOf(row: InboxSectionFacts): InboxSectionId {
   if (row.answered_not_sent) return "new";
   if (row.sent !== null && row.sent.checked_at === null) return "sent";
   if (row.unseen > 0) return "new";
-  return unsent ? "new" : "quiet";
+  // A guided review not answered is a floor like unsent work: only where the row would be Quiet.
+  return unsent || row.guide_unanswered === true ? "new" : "quiet";
+}
+
+/**
+ * A routine's run is going in the thread (the owner, 2026-11-24: while a routine's run is going, its thread sits under
+ * New, with its Running mark, until the run ends). A run starts with the person's divider, which its session takes at
+ * once, so by the rules above the thread is Sent for a moment and then Quiet (folded) for the whole run. New is the
+ * floor while it goes: Sent and Quiet come up to New, whatever the delivery or a Mark read says; Stopped on you,
+ * Holding up work and Waiting on you keep their place (never a demotion), and an archived thread stays archived (the
+ * archive is the person's "done"; the run's reply brings it back as any agent's does). When the run ends the row is
+ * placed by the rules above again: New when the run left agent words not looked at, else Quiet. It is not bold and
+ * counts nowhere (`unread`, `unseen` and the waiting counts are the rules' own): it is shown, not announced. Applied
+ * where the run line is known (packages/server/inbox-launch.ts `decorate`), so every reader of the list agrees.
+ */
+export function inboxSectionWhileRoutineRuns(row: Pick<InboxListRow, "section" | "resolved_at" | "back_from_archive">): InboxSectionId {
+  if (inboxRowArchived(row)) return row.section;
+  return row.section === "sent" || row.section === "quiet" ? "new" : row.section;
 }
 
 /**
@@ -118,10 +141,29 @@ export function inboxSectionOf(row: InboxSectionFacts): InboxSectionId {
  * the latest message ... Then they just stay where they are"). A row in New is
  * bold, except one there only for the person's own unsent words or comments
  * (`draftOnly`): nothing new arrived, and its "Draft" label says what is there.
+ * A row in Tagged you (only a Spaces server sends it) is bold until the person
+ * has seen the message that tagged them, as in the other sections that wait on
+ * them.
  */
 export function inboxRowUnread(section: InboxSectionId, unseen: number, draftOnly: boolean): boolean {
-  if (section === "stopped" || section === "holding" || section === "waiting") return unseen > 0;
-  return section === "new" && !draftOnly;
+  switch (section) {
+    case "stopped":
+    case "holding":
+    case "waiting":
+    case "tagged":
+      return unseen > 0;
+    case "new":
+      return !draftOnly;
+    case "sent":
+    case "quiet":
+      return false;
+    default: {
+      // A section this code does not know is a type error; at run time it is not bold.
+      const unknown: never = section;
+      void unknown;
+      return false;
+    }
+  }
 }
 
 /**
@@ -132,6 +174,21 @@ export function inboxRowDraftOnly(section: InboxSectionId, unseen: number, answe
   return section === "new" && unseen === 0 && !answeredNotSent && inboxHasUnsent(unsent);
 }
 
+/**
+ * A row in New that announces nothing: nothing new arrived and no picks wait for Send; it is there for the person's
+ * own unsent work (`inboxRowDraftOnly`) or for a guided review they have not answered (`guide_unanswered`). Not bold
+ * (what `inboxRowUnread` takes as `draftOnly`).
+ */
+export function inboxRowShownOnly(
+  section: InboxSectionId,
+  unseen: number,
+  answeredNotSent: boolean,
+  unsent: InboxRowUnsent | null | undefined,
+  guideUnanswered: boolean | undefined,
+): boolean {
+  return inboxRowDraftOnly(section, unseen, answeredNotSent, unsent) || (section === "new" && unseen === 0 && !answeredNotSent && guideUnanswered === true);
+}
+
 function byId(left: InboxListRow, right: InboxListRow): number {
   return left.thread_id.localeCompare(right.thread_id);
 }
@@ -140,9 +197,12 @@ function newestFirst(left: InboxListRow, right: InboxListRow): number {
   return right.last_at.localeCompare(left.last_at) || byId(left, right);
 }
 
-/** Every section, in the approved order, each with its rows in order (empty ones included). */
+/**
+ * Every section this Inbox places rows in (`INBOX_LOCAL_SECTIONS`: never Tagged you), in the approved order, each with
+ * its rows in order (empty ones included).
+ */
 export function inboxListSections(rows: readonly InboxListRow[]): InboxListSection[] {
-  return INBOX_SECTIONS.map(({ id, label }) => ({
+  return INBOX_LOCAL_SECTIONS.map(({ id, label }) => ({
     id,
     label,
     threads: rows.filter((row) => row.section === id).sort(newestFirst),

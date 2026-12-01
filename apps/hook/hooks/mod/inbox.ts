@@ -64,7 +64,12 @@ import {
   INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_ORCA_CHAT_POLL_FIELD,
   INBOX_TITLE_POLL_FIELD,
+  INBOX_MODEL_POLL_FIELD,
+  INBOX_EFFORT_POLL_FIELD,
+  INBOX_EFFORT_LEVELS,
+  INBOX_CONTEXT_POLL_FIELD,
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
@@ -76,6 +81,9 @@ import {
   inboxToolResultText,
   inboxToolsWithoutBro,
   INBOX_HELD_POLL_FIELD,
+  INBOX_OFF_POLL_FIELD,
+  INBOX_OFF_TOOL_TEXT,
+  inboxOffRefuses,
   inboxBlockedField,
   type InboxBlockedKind,
   INBOX_SEND_NOW_POLL_FIELD,
@@ -114,16 +122,26 @@ import type { TurnTracker } from './turns'
  */
 export const SESSION_APPEND_MIN_ENGINE = '2.1.301'
 
-/** Whether an engine version (`$.session.version()`'s `base`, else `version`) is at least SESSION_APPEND_MIN_ENGINE. */
-export function engineHasSessionAppend(version: string | null | undefined): boolean {
+export const SESSION_USAGE_MIN_ENGINE = '2.1.322'
+
+export function engineAtLeast(version: string | null | undefined, min: string): boolean {
   const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === 'string' ? version.trim() : '')
   if (!parts) return false
-  const min = SESSION_APPEND_MIN_ENGINE.split('.').map(Number)
+  const want = min.split('.').map(Number)
   const have = parts.slice(1, 4).map(Number)
   for (let i = 0; i < 3; i++) {
-    if (have[i]! !== min[i]!) return have[i]! > min[i]!
+    if (have[i]! !== want[i]!) return have[i]! > want[i]!
   }
   return true
+}
+
+/** Whether an engine version (`$.session.version()`'s `base`, else `version`) is at least SESSION_APPEND_MIN_ENGINE. */
+export function engineHasSessionAppend(version: string | null | undefined): boolean {
+  return engineAtLeast(version, SESSION_APPEND_MIN_ENGINE)
+}
+
+export function effortLevelOf(value: unknown): string | null {
+  return typeof value === 'string' && (INBOX_EFFORT_LEVELS as readonly string[]).includes(value) ? value : null
 }
 
 /** plugin.json's `version` (the plugin this process loaded); null when unreadable. */
@@ -1135,6 +1153,9 @@ export interface InboxLinkOptions {
   label?: () => string | Promise<string>
   /** Set by the host, never by the model. */
   title?: () => string | Promise<string>
+  model?: () => Promise<string | null>
+  effort?: () => string | null
+  contextPercent?: () => Promise<number | null>
   /**
    * The session's first start, given this link's (`STORE_INBOX_SESSION_STARTS`): earlier when an earlier link of the
    * same session kept one (a module reload makes a new link). Sent as INBOX_FIRST_STARTED_POLL_FIELD, so the Agents
@@ -1153,6 +1174,12 @@ export interface InboxLinkOptions {
    * nothing sent.
    */
   place?: () => Promise<InboxPlace | null>
+  /**
+   * The Orca chat this session is (`inboxOrcaChatFromEnv`), read for every poll and sent as
+   * INBOX_ORCA_CHAT_POLL_FIELD when there is one: the Inbox wakes that chat through Orca while the session sleeps.
+   * Set by the host, never by the model. Absent, null or a rejection: nothing sent.
+   */
+  orcaChat?: () => Promise<string | null>
   /** Names this process in the lease and the claims. */
   instanceId: string
   /** Who the session is in the Inbox (a T3 Code thread); absent: the Claude Code session `sessionId`. */
@@ -1190,6 +1217,7 @@ export interface InboxLinkOptions {
    * Absent: no launched wake carries it.
    */
   launchReminder?: () => Promise<InboxLaunchReminder | null>
+  owedSentence?: () => InboxLaunchReminder | null
 }
 
 /** The reminder a launched session's first wake carries, and its record once the turn was taken. */
@@ -1248,6 +1276,8 @@ export class InboxLink {
    * person's own prompt or a turn start says input moves again.
    */
   private heldForInput = false
+  private inboxOff = false
+  private lastOff = false
   /** When this link started (the session, near enough), and the turn state last told the Inbox (step 8). */
   private startedAt = 0
   /** The session's first start (`InboxLinkOptions.firstStart`), asked once; 0 until known. */
@@ -1309,6 +1339,14 @@ export class InboxLink {
 
   get isDisposed(): boolean {
     return this.disposed
+  }
+
+  get isInboxOff(): boolean {
+    return this.inboxOff
+  }
+
+  setInboxOff(off: boolean): void {
+    this.inboxOff = off
   }
 
   /** The reminder a launched session's first wake carries (`launchReminder`), or null; a failure is none. */
@@ -1434,6 +1472,7 @@ export class InboxLink {
    * `projectFolder()`'s unless the agent named one.
    */
   async callTool(input: unknown, cwd: string): Promise<{ text: string } | { deny: string }> {
+    if (this.inboxOff && inboxOffRefuses(input)) return { deny: INBOX_OFF_TOOL_TEXT }
     await this.touch()
     // A thread's first send can come before its own signal does: asked a little longer, so the poll starts
     // before the message lands. The send says the reply arrives either way, as a confirmed one does.
@@ -1583,21 +1622,23 @@ export class InboxLink {
     // Whether a Send now reply could go in right now: never while this session's own Ask question holds it.
     const sendNow = await this.sendNowNow()
     const held = this.heldForInput
+    const off = this.inboxOff
     const blocked = this.options.blocked?.(now) ?? null
     if (this.blockedAt === null) this.blockedAt = now
     else if (blocked !== this.lastBlocked) this.blockedAt = Math.max(now, this.blockedAt + 1)
-    if (busy !== this.busy || sendNow !== this.lastSendNow || held !== this.lastHeld || blocked !== this.lastBlocked) {
+    if (busy !== this.busy || sendNow !== this.lastSendNow || held !== this.lastHeld || off !== this.lastOff || blocked !== this.lastBlocked) {
       const known = this.busy !== null
       if (busy !== this.busy && !busy) this.idleSince = now
       this.busy = busy
       this.lastSendNow = sendNow
       this.lastHeld = held
+      this.lastOff = off
       this.lastBlocked = blocked
       // A turn started or ended: the Inbox's live sessions say so (step 8), whether Send now can go in,
       // whether Claude Code holds this session's replies until the person types (the window's "Stopped"), and
       // what it waits on in its terminal (the Agents list's mark; the kind only).
       if (known && this.leader)
-        void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'state', busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: sendNow, [INBOX_HELD_POLL_FIELD]: held, ...inboxBlockedField(blocked, this.blockedAt) })
+        void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'state', busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: sendNow, [INBOX_HELD_POLL_FIELD]: held, [INBOX_OFF_POLL_FIELD]: off, ...inboxBlockedField(blocked, this.blockedAt) })
     }
     if (now - this.leaseCheckedAt >= LEASE_EVERY_MS) {
       await this.holdLease(now)
@@ -1620,7 +1661,7 @@ export class InboxLink {
       this.idleTicks < 2 &&
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
       (this.steerableTurn() !== null || !this.options.isBusy())
-    if (!this.delivering && !this.heldForInput && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
+    if (!this.delivering && !this.heldForInput && !this.inboxOff && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
       this.delivering = true
       void this.deliverNext(urgent).finally(() => {
         this.delivering = false
@@ -1756,7 +1797,11 @@ export class InboxLink {
     const label = await this.labelNow()
     const title = this.options.title ? await Promise.resolve().then(this.options.title).catch(() => '') : null
     const continues = this.options.continues ? await this.options.continues().catch(() => [] as readonly string[]) : []
+    const model = this.options.model ? await this.options.model().catch(() => null) : null
+    const effort = this.options.effort ? this.options.effort() : null
+    const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
+    const orcaChat = this.options.orcaChat ? await this.options.orcaChat().catch(() => null) : null
     if (this.startedAt && !this.firstStartedAt && this.options.firstStart) {
       const started = this.startedAt
       this.firstStartedAt = await this.options.firstStart(started).catch(() => started)
@@ -1767,10 +1812,15 @@ export class InboxLink {
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
+      // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
+      ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),
       ...(title === null ? {} : { [INBOX_TITLE_POLL_FIELD]: title }),
+      ...(model === null ? {} : { [INBOX_MODEL_POLL_FIELD]: model }),
+      ...(effort === null ? {} : { [INBOX_EFFORT_POLL_FIELD]: effort }),
+      ...(context === null ? {} : { [INBOX_CONTEXT_POLL_FIELD]: context }),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.firstStartedAt ? { [INBOX_FIRST_STARTED_POLL_FIELD]: this.firstStartedAt } : {}),
       ...(this.busy === null ? {} : { busy: this.busy, idle_since: this.idleSince }),
@@ -1778,6 +1828,7 @@ export class InboxLink {
       ...((await this.sendNowNow()) ? { [INBOX_SEND_NOW_POLL_FIELD]: true } : {}),
       // Claude Code refused a reply and holds them all until the person types there: the window says "Stopped".
       ...(this.heldForInput ? { [INBOX_HELD_POLL_FIELD]: true } : {}),
+      [INBOX_OFF_POLL_FIELD]: this.inboxOff,
       // A prompt up in its terminal (the kind only): said again on every poll while it lasts.
       ...inboxBlockedField(this.lastBlocked, this.blockedAt ?? undefined),
       [INBOX_STEER_POLLS_POLL_FIELD]: true,
@@ -1927,7 +1978,9 @@ export class InboxLink {
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
     const reminder = command.launched ? await this.launchReminderOf() : null
-    const wake = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+    const owed = this.options.owedSentence?.() ?? null
+    const words = reminder ? `${inboxWakeText(command)}\n\n${reminder.text}` : inboxWakeText(command)
+    const wake = owed ? `${owed.text}\n\n${words}` : words
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
@@ -1969,6 +2022,7 @@ export class InboxLink {
         await this.host.submit(wake)
       }
       await reminder?.entered().catch(() => undefined)
+      await owed?.entered().catch(() => undefined)
     } catch (error) {
       this.submitting = null
       if (error instanceof PromptDropped) {
@@ -1992,6 +2046,62 @@ export class InboxLink {
     this.settle(command.id)
     this.unacked.add(command.id)
     await this.acknowledge(command.id)
+  }
+
+  /**
+   * The Orca doorbell (#3869, `isInboxOrcaDoorbell`): the Inbox's mail woke this chat, and the oldest reply waiting
+   * here goes into that very turn as its prompt's context, under the same lease, claim, `delivered` and
+   * acknowledgement as a wake turn. Null when none waits (the person took it back), the Inbox does not answer, or a
+   * delivery is under way here: the doorbell's note then ends the turn, and what waits goes in as any reply does.
+   * `entered` says, once, whether the prompt went in; until then no other delivery starts here.
+   */
+  async takeForDoorbell(): Promise<{ words: string; entered: (ok: boolean) => Promise<void> } | null> {
+    if (this.disposed || this.delivering || this.inboxOff || !(await this.ownsSession())) return null
+    if (!(await this.host.exists(this.registryPath)) || !(await this.ensureDir()) || this.delivering) return null
+    this.delivering = true
+    let handed = false
+    try {
+      const fresh = await this.pendingNow(0)
+      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
+      if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
+      const dir = this.claimDir(command.id)
+      const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+      if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
+        this.pending.delete(command.id)
+        this.elsewhere.set(command.id, { command, since: await this.host.now() })
+        return null
+      }
+      if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) return null
+      this.submitting = command.id
+      this.held.add(command.id)
+      await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+      // No launch reminder here: the doorbell is a prompt of its own, and `prompt.submit` gives it the conversation's
+      // first-prompt reminder itself (a second copy would be the same words twice).
+      const words = inboxWakeText(command)
+      this.host.debug(`inbox: delivering ${command.type} ${command.id} into the Orca doorbell's turn`)
+      handed = true
+      let said = false
+      return {
+        words,
+        entered: async (ok) => {
+          if (said) return
+          said = true
+          this.submitting = null
+          try {
+            // Not entered: the claim is given back, and it goes in as any reply does.
+            if (!ok) return await this.release(command.id)
+            await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+            this.settle(command.id)
+            this.unacked.add(command.id)
+            await this.acknowledge(command.id)
+          } finally {
+            this.delivering = false
+          }
+        },
+      }
+    } finally {
+      if (!handed) this.delivering = false
+    }
   }
 
   /** One debug line for a reply not submitted now, at most once a minute per reason. */

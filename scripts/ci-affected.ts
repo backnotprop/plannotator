@@ -22,12 +22,18 @@
  * Tree-scanning tests (a test-side file that lists folders of the checkout:
  * readdir, Glob, git ls-files) can read any file, so they run on every change.
  *
- * Fail safe: the plan is `all` (every job and every test, exactly as on main) on
- * anything it cannot decide. Skipping is the risky direction. See RUN_ALL and
- * plan() for the list; a picker error, a run that is not a pull_request, or the
- * repo variable CI_AFFECTED=off also give `all`. A docs-only change (the
+ * Fail safe: the plan is `all` (every job and every test) on anything it cannot
+ * decide. Skipping is the risky direction. See RUN_ALL and plan() for the list;
+ * a picker error, a run that is neither a pull_request nor a push to main, or
+ * the repo variable CI_AFFECTED=off also give `all`. A push to main plans its
+ * commits since the last one whose Test run passed (pushChanges), and only
+ * when every path they change is the site or the docs (PUSH_LIGHT); any other
+ * push, or a base it cannot read, gives `all`. A docs-only change (the
  * allowlist of scripts/ci-docs-only.sh) gives `docs`: only the plan job and
- * Gitleaks run. The native app's files (apps/mobile/ios, apps/mobile/android:
+ * Gitleaks run. A website-only change (websiteOnly: the marketing site, with
+ * docs at most) gives `site`: no Checks, no test lane and no gated job, only
+ * test.yml's Website job (the site's build, its own tests, the tests the change
+ * reaches and the core guards). The native app's files (apps/mobile/ios, apps/mobile/android:
  * nativeAppFile) are left out of every plan: only mobile-ios.yml builds them.
  *
  * scripts/ci-affected-map.test.ts holds the workflows to this map: every job has
@@ -36,7 +42,7 @@
  */
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
-import { HEAVY_LANES, DOM_SHARDS, UNIT_SHARDS, bunfigIgnorePatterns, domList, laneNames } from './ci-test-lane';
+import { HEAVY_LANES, DOM_SHARDS, UNIT_SHARDS, bunfigIgnorePatterns, domList, heavyFiles, laneNames } from './ci-test-lane';
 
 export const repoRoot = resolve(import.meta.dir, '..');
 
@@ -74,6 +80,18 @@ export const CORE_GUARDS = [
   'scripts/ci-affected-map.test.ts',
 ];
 
+/**
+ * The guards that scan every test file (apps/marketing's included) for a live
+ * endpoint. A website-only plan leaves the tree-scanning tests out, so the
+ * Website job and the site lane run these with the site's own tests: a site
+ * test that reaches the live daily ping, feedback URL or a Spaces host fails there.
+ */
+export const SITE_GUARDS = [
+  'tests/daily-ping-live-guard.test.ts',
+  'tests/feedback-live-url.test.ts',
+  'tests/spaces-host-pin.test.ts',
+];
+
 /** Top-level entries the picker knows. A change under any other one runs everything. */
 export const KNOWN_TOP = [
   'apps', 'packages', 'scripts', 'tests', 'build', 'docs', 'adr', 'spec', 'bin', 'patches', 'vendor', '.github', '.agents',
@@ -86,10 +104,12 @@ export const KNOWN_TOP = [
 const KNOWN_EXT = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'md', 'mdx', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'txt',
   'css', 'html', 'astro', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'icns', 'woff', 'woff2', 'mp4', 'webm',
-  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz',
+  'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz', 'mmd',
 ]);
 // Package.resolved: a Swift lockfile (the native app's), data no Bun test reads; it plans like any data file.
-const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|Package\.resolved|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir)$/;
+const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|Package\.resolved|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
+// .plannotator-installed: the empty marker of a skill the installers own (apps/skills/core/diagram); it reaches the
+// code that names it (the installers, uninstall.ts, inbox-skills.ts) like any data file.
 
 /**
  * The native app's own file kinds (apps/mobile/ios, apps/mobile/android):
@@ -176,8 +196,8 @@ export const SMOKE_ROOTS = [
   'apps/hook/server/index.ts',
   'apps/hook/index.tsx', 'apps/hook/vite.config.ts',
   'apps/review/index.tsx', 'apps/review/vite.config.ts', 'apps/review/diagram-engine/build.ts',
-  'apps/inbox/index.tsx', 'apps/inbox/shape.tsx', 'apps/inbox/surface.tsx',
-  'apps/inbox/vite.config.ts', 'apps/inbox/vite.shape.config.ts', 'apps/inbox/vite.surface.config.ts',
+  'apps/inbox/index.tsx', 'apps/inbox/surface.tsx',
+  'apps/inbox/vite.config.ts', 'apps/inbox/vite.surface.config.ts',
 ];
 
 const closures = new WeakMap<Graph, Map<string, Set<string>>>();
@@ -215,7 +235,7 @@ export const GATES: Record<string, Gate[]> = {
     },
     {
       key: 'claude_code_mod', title: 'Claude Code mod (engine harness)',
-      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'scripts/test-claude-code-mod.sh'],
+      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'apps/hook-run/**', '.claude-plugin/marketplace.json', 'scripts/test-claude-code-mod.sh'],
     },
   ],
   'browser-smoke.yml': [
@@ -258,7 +278,8 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  * How every job of every workflow is decided on a PR. scripts/ci-affected-map.test.ts
  * fails on a job missing here, and checks each kind against the workflow:
  *  - `always`: every PR (the picker's own jobs, Gitleaks);
- *  - `code`: every PR but a docs-only one (test.yml checks);
+ *  - `code`: every PR but a docs-only or a website-only one (test.yml checks);
+ *  - `site`: a website-only PR only (test.yml site);
  *  - `lanes`: the plan's lane list (test.yml unit, dom);
  *  - `gate:<key>`: the gate job's output <key> (GATES; semgrep: the Semgrep plan);
  *  - `own-gate`: a path gate step of its own (guides-show);
@@ -270,7 +291,7 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  */
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
-    plan: 'always', checks: 'code', unit: 'lanes', dom: 'lanes',
+    plan: 'always', checks: 'code', unit: 'lanes', dom: 'lanes', site: 'site',
     'opencode-v2': 'gate:opencode', 'claude-code-mod': 'gate:claude_code_mod', 'guides-show': 'own-gate',
   },
   'browser-smoke.yml': { gate: 'always', smoke: 'gate:smoke' },
@@ -293,7 +314,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'e2e-slice.yml': { plan: 'slice', slice: 'slice' },
   'inbox-e2e.yml': { head: 'label', build: 'label', plan: 'label', 'inbox-window-e2e': 'label', blame: 'label', 'full-ci': 'label' },
   'dast.yml': { 'passive-baseline': 'no-pr' },
-  'deploy.yml': { 'detect-changes': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
+  'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
   'guides-show-deploy.yml': { publish: 'no-pr' },
   'snapshots-sign-check.yml': { 'sign-and-notarize': 'no-pr' },
 };
@@ -337,6 +358,7 @@ export function decideGates(workflow: string, mode: Mode, reasons: string[], cha
     const d = (run: boolean, why: string): Decision => ({ key: gate.key, title: gate.title, run, why });
     if (reasons.length && (!heavy || mode === 'all' && !changes.length)) return d(true, `everything runs: ${reasons[0]}`);
     if (mode === 'docs') return d(false, 'docs-only change');
+    if (mode === 'site') return d(false, 'a website-only change');
     if (heavy && failSafe) return d(true, `${failSafe.path} changed`);
     const globs = gatePaths(gate);
     const hit = changes.find((c) => globs.some((g) => match(g, c.path)));
@@ -723,8 +745,8 @@ export function scannerTests(g: Graph, tests: string[]): Set<string> {
 // The plan
 
 export type Change = { status: string; path: string; added: string[]; removed: string[] };
-export type Mode = 'all' | 'subset' | 'docs';
-export type Picked = { path: string; why: 'changed' | 'reached' | 'scanner' | 'all'; via?: string };
+export type Mode = 'all' | 'subset' | 'docs' | 'site';
+export type Picked = { path: string; why: 'changed' | 'reached' | 'scanner' | 'site' | 'all'; via?: string };
 export type Plan = {
   mode: Mode;
   reasons: string[];
@@ -733,10 +755,24 @@ export type Plan = {
   total: number;
   unit: { lanes: string[]; files: string[]; shards: number };
   dom: { lanes: string[]; files: string[]; shards: number };
+  /** `site` mode only: what test.yml's Website job runs (every file, and the DOM-list ones again with happy-dom). */
+  site: { unit: string[]; dom: string[] };
   gates: Decision[];
   semgrep: Semgrep;
   notes: string[];
 };
+
+/** The marketing site's folder: the public website. */
+export const SITE_DIR = 'apps/marketing/';
+
+/**
+ * A website-only change: every path light (PUSH_LIGHT: the site, less the files
+ * the product fetches at runtime, and docs) and at least one a site file. A
+ * shared package or skill the site imports is not light, so a change to one
+ * plans as app code. plan() still applies every safety valve first.
+ */
+export const websiteOnly = (changes: Change[]) =>
+  changes.length > 0 && changes.every((c) => pushLight(c.path)) && changes.some((c) => c.path.startsWith(SITE_DIR));
 
 /** A workspace package.json change that only adds subpath exports or `files` entries. */
 export function addsExportsOnly(c: Change): boolean {
@@ -871,13 +907,38 @@ export function plan(g: Graph, input: PlanInput): Plan {
     if (picked.size > all.length * MOST) reasons.push(`${picked.size} of ${all.length} test files are affected: the full lanes run`);
   }
 
-  const mode: Mode = reasons.length ? 'all' : docs ? 'docs' : 'subset';
-  const tests: Picked[] = mode === 'all' ? all.map((t) => ({ path: t, why: 'all' as const }))
+  let mode: Mode = reasons.length ? 'all' : docs ? 'docs' : 'subset';
+  let tests: Picked[] = mode === 'all' ? all.map((t) => ({ path: t, why: 'all' as const }))
     : mode === 'docs' ? [] : [...picked.values()].sort((a, b) => a.path.localeCompare(b.path));
+  // A tree-scanning test alone does not start a job: only the tests the change itself reaches do.
+  const affected = new Set(tests.filter((t) => t.why !== 'scanner').map((t) => t.path));
+  let gates = decideGates('test.yml', mode, reasons, changes, affected, g);
+
+  // A website-only change runs the site's own checks, not the app's suites: every
+  // test under the site and the tests the change reaches (the tree-scanning ones
+  // left out), with the live-endpoint guards (SITE_GUARDS) and the core guards. A change that reaches a heavy lane or a
+  // gated job keeps the ordinary plan.
+  let site: Plan['site'] = { unit: [], dom: [] };
+  if (mode === 'subset' && websiteOnly(changes)) {
+    const heavyHit = [...affected].find((t) => heavyFiles().includes(t));
+    const gateHit = gates.find((d) => d.run);
+    if (heavyHit || gateHit) notes.push(`a website-only change, but it reaches ${heavyHit ?? gateHit!.title}: the ordinary plan runs`);
+    else {
+      mode = 'site';
+      const list = new Set(domList());
+      const files = [...new Set([...affected, ...all.filter((t) => t.startsWith(SITE_DIR))])].sort();
+      tests = files.map((t) => (affected.has(t) ? picked.get(t)! : { path: t, why: 'site' as const }));
+      site = { unit: [...files.filter((t) => !CORE_GUARDS.includes(t) && !SITE_GUARDS.includes(t)), ...SITE_GUARDS, ...CORE_GUARDS], dom: files.filter((t) => list.has(t)) };
+      gates = decideGates('test.yml', mode, reasons, changes, affected, g);
+    }
+  }
 
   let unit = { ...{ lanes: allLanes().unit, files: [] as string[], shards: UNIT_SHARDS } };
   let dom = { ...{ lanes: allLanes().dom, files: [] as string[], shards: DOM_SHARDS } };
-  if (mode !== 'all') {
+  if (mode === 'site') {
+    unit = { lanes: [], files: [], shards: 0 };
+    dom = { lanes: [], files: [], shards: 0 };
+  } else if (mode !== 'all') {
     const heavy = Object.values(HEAVY_LANES).flat();
     const guards = new Set(CORE_GUARDS);
     const list = new Set(domList());
@@ -896,13 +957,10 @@ export function plan(g: Graph, input: PlanInput): Plan {
     };
     dom = { lanes: Array.from({ length: ds }, (_, i) => `dom-${i + 1}`), files: domFiles, shards: ds };
   }
-  // A tree-scanning test alone does not start a job: only the tests the change itself reaches do.
-  const affected = new Set(tests.filter((t) => t.why !== 'scanner').map((t) => t.path));
   return {
     mode, reasons, notes, tests, total: all.length,
     changed: input.changes.map((c) => `${c.status}\t${c.path}`),
-    unit, dom,
-    gates: decideGates('test.yml', mode, reasons, changes, affected, g),
+    unit, dom, site, gates,
     semgrep: semgrepPlan(mode, changes),
   };
 }
@@ -1009,6 +1067,119 @@ export function ciChanges(env = process.env, repo = repoRoot): { changes: Change
 }
 
 // ---------------------------------------------------------------------------
+// A push to main
+
+/**
+ * The passed Test runs of pushes to main, newest first. deploy.yml reads the
+ * same list for its BEFORE_SHA (scripts/ci-affected-map.test.ts holds the two
+ * to it), so the plan's base is the commit the last deploy came from.
+ */
+export const PASSED_MAIN_RUNS = 'actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=50';
+
+/**
+ * The paths a push to main may change and still plan like a PR: the marketing
+ * site and the docs, which nothing the product ships is built from (the
+ * native app's own files count too: only mobile-ios.yml builds them). Any
+ * other path in the range runs everything, as main always did: main is the
+ * backstop for what a PR's plan leaves out. A path here still gets every
+ * safety valve of the plan (a manifest, a tsconfig, deleted code...).
+ */
+export const PUSH_LIGHT = ['apps/marketing/**', 'docs/**', 'adr/**', '.github/assets/**', '*.md', 'LICENSE-*'];
+
+/**
+ * Site files the product reads from plannotator.ai at runtime, so a change
+ * there reaches people the moment the site deploys, whatever the picker
+ * missed: never light. The Inbox's icon sets (INBOX_ICON_SETS_POINTER_DEFAULT),
+ * the decision post's banner (DECISION_POST_BANNER), the hand-uploaded hosted
+ * files (PERSONAL_AGENTS_BANNER_BASE), the announcement dialogs' footage and
+ * posters (MEDIA_BASE_URL), and the pages a cloud agent is told to follow
+ * (INBOX_CLOUD_SETUP_PAGE, INBOX_CLOUD_MUSE_PAGE) with their sources, and the
+ * launch switch with its art (LAUNCH_SWITCH_URL: public/launch.json, public/launch/).
+ */
+export const PUSH_RUNTIME_SITE: RegExp[] = [
+  /^apps\/marketing\/public\/(launch\.json$|launch\/)/,
+  /^apps\/marketing\/public\/assets\/(icon-sets|decisions|hosted)\//,
+  /^apps\/marketing\/public\/assets\/(ask-this-session|inbox-film|tui-herdr)[^/]*$/,
+  /^apps\/marketing\/src\/lib\/inbox-(cloud-agent|muse)\.md$/,
+  /^apps\/marketing\/src\/pages\/\[inbox\]\//,
+];
+
+export const pushLight = (path: string) =>
+  nativeAppFile(path) || (PUSH_LIGHT.some((g) => match(g, path)) && !PUSH_RUNTIME_SITE.some((r) => r.test(path)));
+
+const SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * The commit of the newest passed Test run of a push to main that is older
+ * than this run: deploy.yml's BEFORE_SHA (`[.workflow_runs[] | select(.id <
+ * TEST_RUN_ID)] | first | .head_sha`). Null when there is none or the answer
+ * is not the shape expected.
+ */
+export function lastPassedSha(runs: unknown, runId: number): string | null {
+  const list = (runs as { workflow_runs?: unknown } | null)?.workflow_runs;
+  if (!Array.isArray(list)) return null;
+  const hit = list.find((r) => typeof r?.id === 'number' && r.id < runId);
+  return typeof hit?.head_sha === 'string' && SHA.test(hit.head_sha) ? hit.head_sha : null;
+}
+
+/** A GET on this repository's API (a path after `repos/<owner>/<repo>/`). */
+export type RepoApi = (path: string) => Promise<unknown>;
+
+function githubApi(env = process.env): RepoApi {
+  return async (path) => {
+    const token = env.GH_TOKEN;
+    if (!token) throw new Error('no GH_TOKEN');
+    const res = await fetch(`${env.GITHUB_API_URL || 'https://api.github.com'}/repos/${env.GITHUB_REPOSITORY}/${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`GitHub API ${res.status} on ${path.split('?')[0]}`);
+    return res.json();
+  };
+}
+
+/**
+ * In a push to main: the last main commit whose Test run passed, and the
+ * pushed commit. A run can cover several commits (a newer push replaces a
+ * waiting run), and a failed run's commits are tested again by the next one,
+ * so the base is never just the parent. Anything it cannot tell (the first
+ * run, an API error, a base that the pushed commit does not contain) is why
+ * everything runs.
+ */
+export async function pushRange(env = process.env, api: RepoApi = githubApi(env), repo = repoRoot): Promise<{ base: string; head: string } | { why: string }> {
+  if ((env.CI_AFFECTED ?? '').trim().toLowerCase() === 'off') return { why: 'the repo variable CI_AFFECTED is off' };
+  if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== 'refs/heads/main') return { why: `not a pull_request run or a push to main (${env.GITHUB_EVENT_NAME || 'no event'})` };
+  const runId = Number(env.GITHUB_RUN_ID);
+  if (!Number.isSafeInteger(runId) || runId <= 0) return { why: 'a push to main without a run id' };
+  try {
+    const head = git(['rev-parse', 'HEAD'], repo).trim();
+    const base = lastPassedSha(await api(PASSED_MAIN_RUNS), runId);
+    if (!base) return { why: 'a push to main with no earlier passed Test run to plan from' };
+    // "ahead": the pushed commit contains the base (history was not rewritten).
+    const order = ((await api(`compare/${base}...${head}`)) as { status?: unknown } | null)?.status;
+    if (order !== 'ahead') return { why: `a push to main that is ${String(order)} of the last passed commit ${base.slice(0, 9)}, not ahead` };
+    try { git(['cat-file', '-e', `${base}^{commit}`], repo); } catch { git(['fetch', '--no-tags', '--depth=1', 'origin', base], repo); }
+    return { base, head };
+  } catch (e) {
+    return { why: `a push to main whose last passed commit could not be read: ${(e as Error).message.split('\n')[0]}` };
+  }
+}
+
+/**
+ * The change a push to main plans for: everything since the last passed
+ * commit, when every path in it is a light one (PUSH_LIGHT); otherwise why
+ * everything runs.
+ */
+export async function pushChanges(env = process.env, api?: RepoApi, repo = repoRoot): Promise<{ changes: Change[]; docsOnly: boolean; base: string } | { why: string }> {
+  const range = await pushRange(env, api, repo);
+  if ('why' in range) return range;
+  const changes = changesBetween(range.base, range.head, repo);
+  const heavy = changes.find((c) => !pushLight(c.path));
+  if (heavy) return { why: `a push to main whose commits since ${range.base.slice(0, 9)} change more than the site and docs (${heavy.path})` };
+  return { changes, docsOnly: docsOnly(range.base, range.head, repo), base: range.base };
+}
+
+// ---------------------------------------------------------------------------
 // Reports
 
 const MAX_LIST = 400;
@@ -1019,22 +1190,25 @@ export function report(p: Plan, extra: Decision[] = []): string {
   const reached = by('reached');
   const scanners = by('scanner');
   const lines: string[] = [];
-  lines.push(`Mode: ${p.mode}${p.mode === 'all' ? ` (every job and every test, as on main): ${p.reasons.slice(0, 5).join('; ')}${p.reasons.length > 5 ? `; and ${p.reasons.length - 5} more` : ''}` : p.mode === 'docs' ? ' (docs only: no tests run)' : ''}`);
+  lines.push(`Mode: ${p.mode}${p.mode === 'all' ? ` (every job and every test, as on main): ${p.reasons.slice(0, 5).join('; ')}${p.reasons.length > 5 ? `; and ${p.reasons.length - 5} more` : ''}` : p.mode === 'docs' ? ' (docs only: no tests run)' : p.mode === 'site' ? ' (website only: the site\'s build and its own checks, no app test suite)' : ''}`);
   lines.push(`Changed files: ${p.changed.length}`);
   if (p.mode === 'subset') {
     lines.push(`Test files: ${p.tests.length} of ${p.total} (${changedTests.length} changed by the PR, ${reached.length} reached by the change, ${scanners.length} tree-scanning), plus ${CORE_GUARDS.length} guards in Checks`);
   } else if (p.mode === 'all') {
     lines.push(`Test files: all ${p.total}`);
+  } else if (p.mode === 'site') {
+    lines.push(`Test files: ${p.tests.length} of ${p.total} (every site test, and ${changedTests.length + reached.length} changed by the PR or reached by the change), plus ${SITE_GUARDS.length + CORE_GUARDS.length} guards`);
   }
   lines.push('');
   lines.push('Jobs:');
   const lane = (name: string, lanes: string[], files: number) => `  ${lanes.length ? 'run    ' : 'skipped'} ${name}: ${lanes.length ? `${lanes.join(', ')}${p.mode === 'all' ? '' : ` (${files} files)`}` : 'no affected test file'}`;
-  lines.push(`  ${p.mode === 'docs' ? 'skipped' : 'run    '} Checks (types, release version, guards)`);
+  lines.push(`  ${p.mode === 'docs' || p.mode === 'site' ? 'skipped' : 'run    '} Checks (types, release version, guards)`);
+  lines.push(`  ${p.mode === 'site' ? 'run    ' : 'skipped'} Website (the site's build, ${p.site.unit.length} test files${p.site.dom.length ? `, ${p.site.dom.length} of them DOM` : ''})${p.mode === 'site' ? '' : ': not a website-only change'}`);
   lines.push(lane('Unit tests', p.unit.lanes, p.unit.files.length));
   lines.push(lane('DOM tests', p.dom.lanes, p.dom.files.length));
   for (const d of [...p.gates, ...extra]) lines.push(`  ${d.run ? 'run    ' : 'skipped'} ${d.title}: ${d.why}`);
   lines.push(`  ${p.semgrep.mode === 'skip' ? 'skipped' : 'run    '} Semgrep CE (${p.semgrep.mode}): ${p.semgrep.why}`);
-  if (p.mode === 'subset') {
+  if (p.mode === 'subset' || p.mode === 'site') {
     lines.push('');
     lines.push(`Tests the PR changed or the change reaches (${changedTests.length + reached.length}):`);
     for (const t of [...changedTests, ...reached].slice(0, MAX_LIST)) lines.push(`  ${t.path}${t.via ? `  (via ${t.via})` : '  (changed)'}`);
@@ -1069,6 +1243,7 @@ function notice(p: Plan): string {
   ];
   const head = p.mode === 'all' ? `Every test runs (${p.reasons[0]}).`
     : p.mode === 'docs' ? 'Docs only: no tests run.'
+    : p.mode === 'site' ? `Website only: the Website job builds the site and runs ${p.site.unit.length} test files (the site's own, ${direct.length} changed or reached, the live-endpoint and core guards); no app test suite.`
     : `${direct.length} test files changed or reached by the change: ${direct.slice(0, 40).join(', ')}${direct.length > 40 ? `, and ${direct.length - 40} more (job log)` : ''}. Plus ${p.tests.length - direct.length} tree-scanning tests.`;
   return `${head} Skipped: ${skipped.length ? skipped.join(', ') : 'nothing'}.`;
 }
@@ -1096,6 +1271,8 @@ function planOutputs(p: Plan): Record<string, string> {
     dom_tests: p.mode === 'all' ? '' : JSON.stringify(p.dom.files),
     unit_shards: String(p.unit.shards),
     dom_shards: String(p.dom.shards),
+    site_tests: JSON.stringify(p.site.unit),
+    site_dom_tests: JSON.stringify(p.site.dom),
     ...flags,
   };
 }
@@ -1105,26 +1282,33 @@ function allPlan(why: string): Plan {
     mode: 'all', reasons: [why], changed: [], tests: [], total: 0, notes: [],
     unit: { lanes: allLanes().unit, files: [], shards: UNIT_SHARDS },
     dom: { lanes: allLanes().dom, files: [], shards: DOM_SHARDS },
+    site: { unit: [], dom: [] },
     gates: GATES['test.yml']!.map((g) => ({ key: g.key, title: g.title, run: true, why: `everything runs: ${why}` })),
     semgrep: { mode: 'full', files: [], why: 'everything runs' },
   };
 }
 
-/** The Test workflow's plan job. Never fails: any error is a plan that runs everything. */
-function ciPlan() {
+/**
+ * The Test workflow's plan job. Never fails: any error is a plan that runs everything.
+ * A push to main plans its commits since the last passed one when they are all light
+ * (pushChanges); a PR its merge commit; anything else runs everything.
+ */
+async function ciPlan() {
   let p: Plan;
+  const push = process.env.GITHUB_EVENT_NAME === 'push';
   try {
-    const got = ciChanges();
+    const got = push ? await pushChanges() : ciChanges();
     if ('why' in got) p = plan({ files: [], graph: {} }, { changes: [], docsOnly: false, forceAll: got.why });
     else {
       p = plan(buildGraph(), { changes: got.changes, docsOnly: got.docsOnly });
-      if (got.preview) p.notes.push('a manual preview: planned as if a PR changed only the as_if_changed paths');
+      if ('preview' in got && got.preview) p.notes.push('a manual preview: planned as if a PR changed only the as_if_changed paths');
+      if ('base' in got) p.notes.push(`a push to main: planned for every commit since ${got.base.slice(0, 9)}, the last one whose Test run passed (only the site and docs changed)`);
     }
   } catch (e) {
     p = allPlan(`the picker failed: ${(e as Error).message.split('\n')[0]}`);
   }
   const text = report(p);
-  console.log('==== ci-affected: what this PR runs ====');
+  console.log(`==== ci-affected: what this ${push ? 'push' : 'PR'} runs ====`);
   console.log(text);
   const scanners = p.tests.filter((t) => t.why === 'scanner');
   if (scanners.length) {
@@ -1132,7 +1316,7 @@ function ciPlan() {
     for (const t of scanners) console.log(`  ${t.path}`);
   }
   console.log('==== end ====');
-  console.log(`::notice title=Tests this PR runs (${p.mode})::${esc(notice(p))}`);
+  console.log(`::notice title=Tests this ${push ? 'push' : 'PR'} runs (${p.mode})::${esc(notice(p))}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMarkdown(p));
   setOutputs(planOutputs(p));
 }
@@ -1199,7 +1383,7 @@ function localPrint(args: string[]) {
 
 if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
-  if (cmd === 'plan') ciPlan();
+  if (cmd === 'plan') await ciPlan();
   else if (cmd === 'gate' && rest[0]) ciGate(rest[0]);
   else if (cmd === '--print' || cmd === 'print' || process.argv.includes('--print')) localPrint(process.argv.slice(2));
   else {

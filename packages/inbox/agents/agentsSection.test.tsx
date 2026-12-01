@@ -12,12 +12,13 @@
  * Web Animations and IntersectionObserver are stood in for (happy-dom has neither to watch). DOM-gated: runs under
  * DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxComposeLaunch, InboxListRow } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import type { SidebarProps } from '../components/Sidebar';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -254,6 +255,125 @@ test.skipIf(!hasDom)('an agent waiting on the person keeps its place, and its ro
   expect(rows()[1]!.querySelector('.ib-proj .ib-sr')!.textContent).toBe(', Claude Code');
 });
 
+test.skipIf(!hasDom)('Show agent status sorts waiting then working and puts the waiting count on the Agents heading, including linked machines', () => {
+  const local = [
+    agent('ses_idle_1'),
+    agent('ses_working', { status_mark: { state: 'working' } }),
+    agent('ses_waiting_1', { status_mark: { state: 'blocked', where: 'inbox' } }),
+    agent('ses_idle_2'),
+  ];
+  const linked = [
+    agent('ses_waiting_2', { status_mark: { state: 'blocked', kind: 'question', where: 'terminal' } }),
+    agent('ses_linked_idle'),
+  ];
+  setInboxAgents([{ ...group(local, SELF), status_marks: true }, group(linked, MAC)]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel([view(SELF, 'Studio'), view(MAC, 'MacBook')]) })} />);
+  const groups = [...surface()!.querySelectorAll<HTMLElement>('[data-agents-machine]')];
+  expect([...groups[0]!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((row) => row.dataset.sidebarAgent)).toEqual([
+    'ses_waiting_1',
+    'ses_working',
+    'ses_idle_1',
+    'ses_idle_2',
+  ]);
+  expect([...groups[1]!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((row) => row.dataset.sidebarAgent)).toEqual(['ses_waiting_2', 'ses_linked_idle']);
+  expect(document.querySelector('[data-sidebar-section="agents"]')!.textContent).toContain('2 waiting');
+});
+
+test.skipIf(!hasDom)('with the pointer on the list no row moves when an agent starts waiting; leaving it lets the waiting agent up', () => {
+  const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
+  const order = () => [...surface()!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((row) => row.dataset.sidebarAgent);
+  setInboxAgents(listed(false));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  expect(order()).toEqual(['ses_a', 'ses_b', 'ses_c']);
+  // React's pointer enter and leave come from pointerover / pointerout with the element left or entered.
+  act(() => void surface()!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body })));
+  act(() => setInboxAgents(listed(true)));
+  expect(order()).toEqual(['ses_a', 'ses_b', 'ses_c']);
+  expect(document.querySelector('[data-sidebar-section="agents"]')!.textContent).toContain('1 waiting');
+  act(() => void surface()!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })));
+  expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
+});
+
+/** The list held by a resting pointer, and an agent that has just started waiting (held below the others). */
+function heldWithAWaitingAgent() {
+  const listed = (waits: boolean) => [{ ...group([agent('ses_a'), agent('ses_b'), agent('ses_c', waits ? { status_mark: { state: 'blocked', where: 'inbox' } } : {})]), status_marks: true }];
+  const order = () => [...surface()!.querySelectorAll<HTMLElement>('[data-sidebar-agent]')].map((row) => row.dataset.sidebarAgent);
+  setInboxAgents(listed(false));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  act(() => void surface()!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body })));
+  act(() => setInboxAgents(listed(true)));
+  expect(order()).toEqual(['ses_a', 'ses_b', 'ses_c']);
+  return order;
+}
+
+test.skipIf(!hasDom)('the window losing focus lets go of a held order (an app switch with the mouse resting on the list)', () => {
+  const order = heldWithAWaitingAgent();
+  act(() => void window.dispatchEvent(new Event('blur')));
+  expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
+});
+
+test.skipIf(!hasDom)('the tab going hidden lets go of a held order', () => {
+  const order = heldWithAWaitingAgent();
+  const own = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  try {
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  } finally {
+    if (own) Object.defineProperty(document, 'visibilityState', own);
+    else delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+  }
+  expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
+});
+
+test.skipIf(!hasDom)('a pointer resting still holds the order at most 4 seconds; moving on the list holds it again', () => {
+  jest.useFakeTimers();
+  try {
+    const order = heldWithAWaitingAgent();
+    act(() => void jest.advanceTimersByTime(3_000));
+    act(() => void surface()!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })));
+    act(() => void jest.advanceTimersByTime(3_999));
+    expect(order()).toEqual(['ses_a', 'ses_b', 'ses_c']);
+    act(() => void jest.advanceTimersByTime(1));
+    expect(order()).toEqual(['ses_c', 'ses_a', 'ses_b']);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test.skipIf(!hasDom)('unmounting the list leaves no hold timer and no blur or visibility listener behind', () => {
+  const added: Array<[EventTarget, string, unknown]> = [];
+  const removed: Array<[EventTarget, string, unknown]> = [];
+  const undo: Array<() => void> = [];
+  for (const target of [window, document] as EventTarget[]) {
+    const add = target.addEventListener;
+    const remove = target.removeEventListener;
+    target.addEventListener = function (this: EventTarget, type: string, fn: unknown, opts?: unknown) {
+      added.push([target, type, fn]);
+      return add.call(this, type, fn as EventListener, opts as AddEventListenerOptions);
+    } as typeof add;
+    target.removeEventListener = function (this: EventTarget, type: string, fn: unknown, opts?: unknown) {
+      removed.push([target, type, fn]);
+      return remove.call(this, type, fn as EventListener, opts as EventListenerOptions);
+    } as typeof remove;
+    undo.push(() => {
+      target.addEventListener = add;
+      target.removeEventListener = remove;
+    });
+  }
+  jest.useFakeTimers();
+  try {
+    heldWithAWaitingAgent();
+    const watched = added.filter(([target, type]) => (target === window && type === 'blur') || (target === document && type === 'visibilitychange'));
+    expect(watched.length).toBeGreaterThan(0);
+    unmountAll();
+    for (const [target, type, fn] of watched) expect(removed.some(([t, ty, f]) => t === target && ty === type && f === fn)).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+    for (const step of undo) step();
+  }
+});
+
 test.skipIf(!hasDom)('with no machine linked the agents are one flat list; an Inbox with no agents field and no link has no section', () => {
   const alone = machinesModel([view(SELF, 'Studio')]);
   mount(<Sidebar {...sidebarProps({ machines: alone })} />);
@@ -477,13 +597,13 @@ test.skipIf(!hasDom)('Add agent opens New message with "New … session" chosen:
   const inDialog = (selector: string) => document.querySelector('dialog[data-compose]')?.querySelector<HTMLElement>(selector) ?? null;
   open('pi', { id: 'prj_bill', root: '/Users/me/code/billing-svc', name: 'billing-svc' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project looked at in To');
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Pi session');
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
+  expectFocusOn(inDialog('textarea'), 'the message box');
   unmountAll();
   // Nothing started yet, no project looked at: the first agent in the most recently active project.
   open(null, null);
   await until(() => inDialog('[data-compose-folder="prj_web"]') !== null, 'the first project in To');
-  expect(inDialog('[data-compose-to]')!.textContent).toContain('New Claude Code session');
+  expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Claude Code session');
 });
 
 const ART = Object.fromEntries((motion.AGENT_FACES ?? []).filter((face) => face !== 'agent').map((face) => [face, `<i data-art="${face}"></i>`])) as Parameters<typeof motion.setAgentFaceArt>[0];
@@ -575,4 +695,78 @@ test.skipIf(!hasDom)('perf: off screen a mark pauses everything and starts no fi
   unmountAll();
   expect(made.filter((an) => an.playState === 'running' || an.playState === 'paused')).toEqual([]);
   expect([...watcher.seen].filter((seen) => (seen as HTMLElement).hasAttribute?.('data-agent-mark'))).toEqual([]);
+});
+
+// The owner, 2026-11-30: "Shouldn't cloud agents appear in their own section under agents".
+test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption: with one computer too, where its own agents keep no caption', () => {
+  const grok = (id: string) => agent(id, { host: 'cloud-grok', project: null });
+  const groupOf = (el: Element) => el.closest<HTMLElement>('.ib-agents-group')!;
+  const rowsOf = (g: Element) => [...g.querySelectorAll('[data-sidebar-agent]')].map((r) => r.getAttribute('data-sidebar-agent'));
+  const cloudCap = () => surface()!.querySelector('[data-agents-cloud] .ib-agents-cap');
+  // One computer: its agents flat as before, no machine caption; the cloud agent after them under its caption.
+  setInboxAgents([group([agent('ses_a'), grok('cloud.0123456789ab'), agent('ses_b')])]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  const groups = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(groups.map(rowsOf)).toEqual([['ses_a', 'ses_b'], ['cloud.0123456789ab']]);
+  expect(surface()!.querySelector('[data-machine]')).toBeNull();
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  expect(groupOf(cloudCap()!)).toBe(groups[1]!);
+  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
+  expect(cloudCap()!.querySelector('button')).toBeNull();
+  expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  // Only cloud agents: the caption still says what they are.
+  act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));
+  expect([...surface()!.querySelectorAll('.ib-agents-group')].map(rowsOf)).toEqual([['cloud.0123456789ab']]);
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  // Two computers: each its caption and its own agents, then every cloud agent in one group, last.
+  act(() => setInboxAgents([group([agent('ses_s'), grok('cloud.aaaaaaaaaaaa')], SELF), group([grok('cloud.bbbbbbbbbbbb'), agent('ses_l')], MAC)]));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop')]) })} />);
+  const linked = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(linked.map((g) => g.querySelector('.ib-agents-cap .ib-name')?.textContent)).toEqual(['Studio', 'Laptop', 'Cloud agents']);
+  expect(linked.map(rowsOf)).toEqual([['ses_s'], ['ses_l'], ['cloud.aaaaaaaaaaaa', 'cloud.bbbbbbbbbbbb']]);
+  // No cloud agent left (one local agent): no "Cloud agents" caption.
+  act(() => setInboxAgents([group([agent('ses_s')], SELF)]));
+  expect(cloudCap()).toBeNull();
+});
+
+// A cloud agent paired on a linked machine that is away is still that machine's agent in everything but its group:
+// drawn as away, offered nothing that machine would not take now, and stopped through that machine.
+test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Cloud agents", drawn away, no face picker, Rename… or New message…, and Stop goes to that machine', async () => {
+  const id = 'cloud.bbbbbbbbbbbb';
+  const grok = agent(id, { host: 'cloud-grok', launch: { id, thread_id: 'msg_grok', started: true, run: 'working' } });
+  setInboxAgents([group([agent('ses_s')], SELF), group([grok], MAC)]);
+  const stopped: [string, string | null][] = [];
+  const machines = machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop', { state: 'offline' })]);
+  mount(
+    <Sidebar
+      {...sidebarProps({
+        machines,
+        onMessageAgent: noop,
+        agentNewMessage: { linked: true },
+        onAgentRename: async () => true,
+        onAgentStop: (a, machine) => stopped.push([a.id, machine]),
+      })}
+    />,
+  );
+  const row = surface()!.querySelector<HTMLElement>(`[data-sidebar-agent="${id}"]`)!;
+  expect(row.closest('[data-agents-cloud]')).not.toBeNull();
+  // Away: the quiet row of an away machine's agent; its face is not set from here (the machine takes no faces).
+  expect(row.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  expect(row.querySelector('[data-picks="none"]')).not.toBeNull();
+  // Its menu: Stop only (no Rename…, which that machine does not take, and no New message… to an away machine).
+  const press = async (el: Element) => {
+    await act(async () => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      (el as HTMLElement).click();
+    });
+    await wait(20);
+  };
+  await press(row.querySelector('[data-agent-more]')!);
+  const actions = [...document.querySelectorAll('[data-agent-action]')].map((el) => el.getAttribute('data-agent-action'));
+  expect(actions).toEqual(['stop']);
+  await press(document.querySelector('[data-agent-action="stop"]')!);
+  expect(stopped).toEqual([[id, MAC]]);
 });

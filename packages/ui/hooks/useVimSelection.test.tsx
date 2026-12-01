@@ -3,6 +3,7 @@ import React, { useRef } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { EditorMode } from '../types';
+import { expectFocusNotOn, expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const hookModule = hasDom ? await import('./useVimSelection') : null;
@@ -305,7 +306,7 @@ describe.if(hasDom)('useVimSelection', () => {
       expect(copied).toEqual(['Alpha ']);
       expect(richWrites).toEqual([]);
       expect(article.dataset.phase).toBe('text');
-      expect(document.activeElement).toBe(article);
+      expectFocusOn(article, 'the document');
       expect(window.getSelection()?.isCollapsed).toBe(true);
     } finally {
       act(() => root.unmount());
@@ -341,14 +342,14 @@ describe.if(hasDom)('useVimSelection', () => {
     act(() => root.render(<VimHarness {...props} blocked />));
     act(() => outside.focus());
     act(() => root.render(<VimHarness {...props} />));
-    expect(document.activeElement).toBe(outside);
+    expectFocusOn(outside, 'the button outside');
 
     // A later, unrelated blocked transition must not consume the old action's
     // focus-restoration request after focus has intentionally moved elsewhere.
     act(() => outside.blur());
     act(() => root.render(<VimHarness {...props} blocked />));
     act(() => root.render(<VimHarness {...props} />));
-    expect(document.activeElement).not.toBe(article);
+    expectFocusNotOn(article, 'the document');
 
     act(() => root.unmount());
     outside.remove();

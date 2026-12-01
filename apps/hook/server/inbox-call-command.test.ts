@@ -20,6 +20,7 @@ import { INBOX_TIDY_INSTRUCTION } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
+import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { startInboxServer, type InboxServer } from "@plannotator/server/inbox";
 import { createAgentEnvironmentFor } from "@plannotator/server/inbox-agents";
 import { codexRolloutDayFolders } from "@plannotator/server/inbox-codex-wake";
@@ -313,6 +314,19 @@ describe("what a script gets", () => {
     expect(sent.code).toBe(0);
     expect(JSON.parse(sent.stdout).question_openers_with_text).toEqual([{ line: 2, directive: ":::question" }]);
     expect(sent.stderr).toBe(`${questionOpenersWithTextText([{ line: 2, directive: ":::question" }]).trim()}\n`);
+  });
+
+  test("a Recommended line naming none of the choices: sent, stdout still one JSON value, the advice on stderr with the no-choices one, in question order", async () => {
+    const box = await world();
+    const unmatched = [":::question", "Which queue should failed webhook deliveries retry on?", "", "- [ ] Jobs queue", "- [ ] Retry queue", "", "Recommended: The second queue", ":::"].join("\n");
+    const noChoices = [":::question", "Which approach do we take?", "", "Rewrite or patch, your call.", ":::"].join("\n");
+    const sent = await cli(box, ["send_message", JSON.stringify({ body: [unmatched, "", noChoices].join("\n"), thread: "Queues" })]);
+    expect(sent.code).toBe(0);
+    const result = JSON.parse(sent.stdout);
+    expect(result.recommended_unmatched).toEqual([{ key: expect.stringMatching(/^q-/), position: 1, recommended_unmatched: "The second queue" }]);
+    expect(result.questions_to_check).toEqual([{ key: expect.stringMatching(/^q-/), position: 2, no_choices: ":::question" }]);
+    // Both lists, merged and in question order: the unmatched recommendation (question 1) before the no-choices advice (question 2).
+    expect(sent.stderr).toContain(`${questionsToCheckText(result.message_id, [...result.recommended_unmatched, ...result.questions_to_check]).trim()}\n`);
   });
 
   test("inside an agent Ask AI started the Inbox is off: nothing is started or sent", async () => {

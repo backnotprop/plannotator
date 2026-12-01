@@ -6,7 +6,7 @@
  * stored without them, and the read-back check compares the read form of what was stored. Turned on later, the item
  * takes its default place.
  */
-import { inboxSidebarCheck, inboxSidebarRead, type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
+import { inboxSidebarCheck, inboxSidebarForStore, inboxSidebarRead, type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
@@ -21,6 +21,14 @@ export function inboxSidebarState(): InboxSidebarState {
   return { sidebar: inboxSidebarRead(config.inboxSidebar), rev: typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0 ? rev : 0 };
 }
 
+/**
+ * The items never written now: each capability's that is off (Plans), and Grid's while its experimental switch is off
+ * (approval "inbox-agent-grid": off, nothing of Grid is written).
+ */
+export function inboxSidebarOff(capabilities: readonly { key: string; on(): boolean }[], gridOn: boolean): string[] {
+  return [...capabilities.filter((capability) => !capability.on()).map((capability) => capability.key), ...(gridOn ? [] : ["grid"])];
+}
+
 /** The layout as stored: without the items named in `off`. */
 export function inboxSidebarStored(sidebar: InboxSidebarLayout, off: readonly string[]): InboxSidebarLayout {
   if (off.length === 0) return sidebar;
@@ -32,7 +40,8 @@ export function inboxSidebarStored(sidebar: InboxSidebarLayout, off: readonly st
 export function saveInboxSidebar(input: unknown, options: { off: readonly string[]; validateOnly?: boolean }): { sidebar: InboxSidebarLayout; rev: number } {
   const checked = inboxSidebarCheck(input);
   if (!checked) throw new InboxError("validation_error", "sidebar: { top, bottom, hidden }, each a list of sidebar item names.", { field: "sidebar" });
-  const stored = inboxSidebarStored(checked, options.off);
+  // With Help hidden, Feedback and Keyboard shortcuts are stored hidden too, for an older Inbox reading this file (core `FOLDED_INTO_HELP`).
+  const stored = inboxSidebarForStore(inboxSidebarStored(checked, options.off));
   const sidebar = inboxSidebarRead(stored)!;
   const rev = inboxSidebarState().rev + 1;
   if (options.validateOnly) return { sidebar, rev };

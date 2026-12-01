@@ -67,6 +67,11 @@ function checksOffSource(env: NodeJS.ProcessEnv): string | null {
   return resolveUpdateCheck(loadConfig(), env) ? null : '{ "updateCheck": false } in config.json';
 }
 
+/** The way out when a certificate is refused even with this computer's roots. */
+const EXTRA_CA_ADVICE =
+  "If your network inspects HTTPS with its own certificate, point NODE_EXTRA_CA_CERTS at that certificate:\n" +
+  "  NODE_EXTRA_CA_CERTS=/path/to/its-root.pem plannotator update\n";
+
 export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps): Promise<number> {
   const out = deps.out ?? ((t: string) => process.stdout.write(t));
   const err = deps.err ?? ((t: string) => process.stderr.write(t));
@@ -111,7 +116,10 @@ export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps):
     // the release page), so it works when this check does not.
     err(
       `Could not ask GitHub for the latest release: ${checked.error}\n` +
-        `To install the newest release anyway, run:\n  ${command}\n`,
+        `To install the newest release anyway, run:\n  ${command}\n` +
+        // Still refused with this computer's roots too (#2701): the same way out as a download's certificate error.
+        // Its command line is POSIX shell, so not on Windows.
+        (platform !== "win32" && /certificate/i.test(checked.error) ? EXTRA_CA_ADVICE : ""),
     );
     return 1;
   }
@@ -207,9 +215,7 @@ export async function runUpdateCommand(args: string[], deps: UpdateCommandDeps):
     }
     // A failed download can be a lasting local condition (a proxy, a network
     // that inspects HTTPS), so the way out is always shown.
-    const extraCa =
-      "If your network inspects HTTPS with its own certificate, point NODE_EXTRA_CA_CERTS at that certificate:\n" +
-      "  NODE_EXTRA_CA_CERTS=/path/to/its-root.pem plannotator update\n";
+    const extraCa = EXTRA_CA_ADVICE;
     if (tls === "untrusted" && platform === "darwin") {
       // macOS curl still trusts emSign G3: should a network that holds a
       // leaked key get "untrusted" instead of "revoked", the release page
