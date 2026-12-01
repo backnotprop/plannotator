@@ -280,6 +280,47 @@ describe("POST /api/inbox/threads/:id/mark-unread", () => {
     expect((await rowOf(server, threadId)).unread).toBe(true);
   });
 
+  test("`undo: true` puts the same Mark read back with its question closed; once told, Mark unread then Undo sends the agent nothing", async () => {
+    const { server, threadId } = await setup();
+    await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
+    await Bun.sleep(DELAY + 400);
+    // The set-aside note went: the agent was told.
+    expect(server.store.thread(threadId)!.messages).toHaveLength(2);
+    const read = server.store.message(threadId)!;
+    await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
+    expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["open"]);
+    const undo = (await (await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession, undo: true })).json()) as { thread: InboxListRow; wrote: boolean };
+    expect(undo.wrote).toBe(true);
+    expect(server.store.message(threadId)!.person_read_seq).toBe(read.person_read_seq);
+    expect(undo.thread.read_at).toBe(read.person_read_at ?? null);
+    expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["closed"]);
+    await Bun.sleep(DELAY + 400);
+    expect(server.store.thread(threadId)!.messages).toHaveLength(2);
+    // A second Undo has nothing to put back.
+    expect(((await (await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession, undo: true })).json()) as { wrote: boolean }).wrote).toBe(false);
+  });
+
+  test("once told, Mark unread with no Undo sends one reopened note after the Undo window", async () => {
+    const { server, threadId } = await setup();
+    await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
+    await Bun.sleep(DELAY + 400);
+    await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
+    expect(server.store.thread(threadId)!.messages).toHaveLength(2);
+    await Bun.sleep(DELAY + 400);
+    const notes = server.store.thread(threadId)!.messages.filter((m) => (m.reopened?.length ?? 0) > 0);
+    expect(notes).toHaveLength(1);
+  });
+
+  test("`look_only: true` takes the look alone: a standing Mark read and its closed question stay", async () => {
+    const { server, threadId } = await setup();
+    await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
+    const answer = (await (await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession, look_only: true })).json()) as { thread: InboxListRow; wrote: boolean };
+    expect(answer.wrote).toBe(true);
+    expect(answer.thread.read_at).not.toBeNull();
+    expect(answer.thread).toMatchObject({ section: "new", unread: true });
+    expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["closed"]);
+  });
+
   test("a second click writes nothing and says so", async () => {
     const { server, threadId } = await setup();
     await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });

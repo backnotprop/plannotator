@@ -119,13 +119,100 @@ describe("Mark unread", () => {
     expect(store.markUnread(first.id).thread).toMatchObject({ read_at: null, section: "new", unread: true, unseen: 2 });
   });
 
-  test("once the agent was told the question was set aside, Mark unread tells it the question is open again", () => {
-    const { store, asked } = markedRead();
+  const reopenedNotes = (store: InboxStore, threadId: string) => store.thread(threadId)!.messages.filter((m) => (m.reopened?.length ?? 0) > 0);
+  const setAsideNotes = (store: InboxStore, threadId: string) => store.thread(threadId)!.messages.filter((m) => (m.set_aside?.length ?? 0) > 0);
+
+  test("once the agent was told the question was set aside, Mark unread tells it the question is open again, after its Undo window", () => {
+    const { store, asked, clock } = markedRead();
     store.tellSetAside(asked.id, 0);
     store.markUnread(asked.id);
     expect(questionStates(store, asked.id)).toEqual(["open"]);
-    expect(store.thread(asked.id)!.messages.filter((m) => (m.reopened?.length ?? 0) > 0)).toHaveLength(1);
     expect(rowOf(store, asked.id)).toMatchObject({ read_at: null, unread: true });
+    // Held while the notice's Undo can still take it back.
+    expect(reopenedNotes(store, asked.id)).toHaveLength(0);
+    expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+    clock.now += 10_000;
+    expect(store.setAsideDue(10_000)).toContain(asked.id);
+    expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(1);
+    expect(reopenedNotes(store, asked.id)).toHaveLength(1);
+    // Told once.
+    clock.now += 10_000;
+    expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+    expect(store.setAsideDue(10_000)).not.toContain(asked.id);
+  });
+
+  test("Mark unread then its Undo on a thread whose agent was told: the agent is told nothing, then or later", () => {
+    const { store, asked, clock } = markedRead();
+    store.tellSetAside(asked.id, 0);
+    const notes = store.thread(asked.id)!.messages.length;
+    store.markUnread(asked.id);
+    clock.now += 3_000;
+    expect(store.undoMarkUnread(asked.id).wrote).toBe(true);
+    clock.now += 60_000;
+    expect(store.setAsideDue(10_000)).not.toContain(asked.id);
+    expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+    expect(store.thread(asked.id)!.messages).toHaveLength(notes);
+    expect(reopenedNotes(store, asked.id)).toHaveLength(0);
+    expect(setAsideNotes(store, asked.id)).toHaveLength(1);
+    expect(questionStates(store, asked.id)).toEqual(["closed"]);
+  });
+
+  test("Mark unread's Undo puts back the same Mark read exactly: its seq and time, the look, what it closed, a 👍 tied to it, a snooze", () => {
+    const { store, dir, asked, clock } = markedRead();
+    const root = store.message(asked.id)!;
+    const setAside = store.questionsOf(asked.id).map((q) => q.state);
+    const until = new Date(clock.now + 86_400_000).toISOString();
+    store.setSnooze(asked.id, until);
+    const before = rowOf(store, asked.id);
+    const snoozed = () => store.snoozes().filter((s) => s.thread_id === asked.id);
+    expect(snoozed()).toHaveLength(1);
+    const snooze = snoozed();
+    const question = store.questionsOf(asked.id)[0]!;
+
+    clock.now += 2_000;
+    store.markUnread(asked.id);
+    expect(rowOf(store, asked.id)).toMatchObject({ read_at: null, unread: true });
+    clock.now += 2_000;
+    expect(store.undoMarkUnread(asked.id)).toMatchObject({ wrote: true, thread: { read_at: before.read_at, unread: before.unread, unseen: before.unseen, section: before.section } });
+
+    const now = store.message(asked.id)!;
+    expect(now.person_read_seq).toBe(root.person_read_seq);
+    expect(now.person_read_at).toBe(root.person_read_at);
+    expect(now.person_seen_seq).toBe(root.person_seen_seq);
+    expect(now.person_seen_before_read).toBe(root.person_seen_before_read);
+    expect(store.questionsOf(asked.id).map((q) => q.state)).toEqual(setAside);
+    expect(question.state).toBe("closed");
+    expect(snoozed()).toEqual(snooze);
+    // A replay agrees, and E (Move back) still reopens what that Mark read closed.
+    expect(rowOf(InboxStore.open(dir), asked.id)).toMatchObject({ read_at: before.read_at });
+    store.markRead(asked.id, false);
+    expect(questionStates(store, asked.id)).toEqual(["open"]);
+  });
+
+  test("Mark unread's Undo on a read a 👍 made: the 👍 is tied to that read again, so taking it back ends the read as before", () => {
+    const { store, first, update } = setup();
+    store.ackMessage(update.id, true);
+    const readSeq = store.message(first.id)!.person_read_seq;
+    expect(store.message(update.id)!.ack?.read_seq).toBe(readSeq);
+    store.markUnread(first.id);
+    expect(store.undoMarkUnread(first.id).wrote).toBe(true);
+    expect(store.message(first.id)!.person_read_seq).toBe(readSeq);
+    expect(rowOf(store, first.id).read_at).not.toBeNull();
+    store.ackMessage(update.id, false);
+    expect(rowOf(store, first.id).read_at).toBeNull();
+  });
+
+  test("Mark unread's Undo writes nothing once the thread changed, or with nothing of its own to undo", () => {
+    const { store, asked, project } = markedRead();
+    expect(store.undoMarkUnread(asked.id).wrote).toBe(false);
+    store.markUnread(asked.id);
+    store.sendMessage({ project_id: project.id, author: { ...AGENT, session: "ses_b" }, body: "Also: the export button works.", reply_to: asked.id });
+    expect(store.undoMarkUnread(asked.id)).toMatchObject({ wrote: false, thread: { read_at: null } });
+    // Only once.
+    const fresh = markedRead();
+    fresh.store.markUnread(fresh.asked.id);
+    expect(fresh.store.undoMarkUnread(fresh.asked.id).wrote).toBe(true);
+    expect(fresh.store.undoMarkUnread(fresh.asked.id).wrote).toBe(false);
   });
 
   test("a 👍 that marked the thread read stays: Mark unread does not take it back", () => {

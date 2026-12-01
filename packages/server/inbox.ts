@@ -912,7 +912,7 @@ const ERROR_STATUS: Record<string, number> = {
   // an id that names no question of the thread.
   question_superseded: 422,
   invalid_supersedes: 422,
-  // A pick on a question a Mark read closed: Move back first.
+  // A pick on a question a Mark read closed: end that Mark read first (Mark unread, `E`, the toast's Undo).
   question_set_aside: 409,
   // Re-ask: every question of that session is answered, picked or closed already.
   nothing_to_reask: 409,
@@ -8665,7 +8665,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
         const row = store.markRead(readMatch[1]!, read);
-        if (read) scheduleSetAside(readMatch[1]!);
+        // A move back while Mark unread's reopened notes are held keeps them held: they go with the set-aside notes.
+        scheduleSetAside(readMatch[1]!);
         return json({ thread: row });
       }
 
@@ -8692,7 +8693,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json(store.markUnread(unreadMatch[1]!));
+        const threadId = unreadMatch[1]!;
+        // `undo`: Mark unread's own Undo, exact on a thread it took out of Mark read (store.undoMarkUnread).
+        // `look_only`: the look alone, a standing Mark read left as it is (store.takeLookBack: Mark read's Undo on a
+        // row whose look was taken back). An older Inbox ignores both and does its look-only Mark unread.
+        if (body.undo === true) return json(store.undoMarkUnread(threadId));
+        if (body.look_only === true) return json(store.takeLookBack(threadId));
+        const result = store.markUnread(threadId);
+        // Reopened notes it held go once its Undo window has passed (store.tellSetAside).
+        scheduleSetAside(threadId);
+        return json(result);
       }
 
       // Remove an agent from a thread, and the toast's Undo (approval "inbox-remove-agent-from-thread"): `{ session }`.

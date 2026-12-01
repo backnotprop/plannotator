@@ -203,7 +203,7 @@ import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } 
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
-import { undoMarkUnread } from './undoMarkUnread';
+import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
@@ -2742,7 +2742,7 @@ function Inbox() {
     }
     if (!before) return;
     const { warn, ...copy } = markReadToast(before, place);
-    // A Mark read that stood (Mark unread took its look back) only got its look back: Undo takes it again, never a Move back.
+    // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack).
     const stood = (before.read_at ?? null) !== null;
     showToast({
       ...copy,
@@ -2752,7 +2752,7 @@ function Inbox() {
         const restoring = restoreSnooze(threadId, before.snoozed);
         if (!stood) return void restoring.then(() => markRead(threadId, false, listAtPress));
         dismissToast();
-        void restoring.then(() => markUnread(threadId));
+        void restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say('Moved back.')), showError);
       },
       ...(warn
         ? {
@@ -2807,24 +2807,24 @@ function Inbox() {
   };
 
   /**
-   * Mark unread (the owner's ask, 2026-10-31; markRead.ts `canMarkUnread`):
-   * the latest agent message is new again: the row is bold in New (or, with questions waiting, in their group, its
-   * questions as they were), as if never opened; on a thread marked read the Mark read ends too, what it closed reopened
-   * (store.markUnread). From the open thread the thread closes, as a mail app's Mark unread does: left
-   * open, its next look would read it again, and the list shows the row where it now goes. Undo: undoMarkUnread.ts. When the server wrote nothing (a stale row: the thread was new
-   * already, an agent having written there behind "N new") the row on screen
-   * takes the server's row in place, bold with Mark read: no toast, nothing to
-   * undo, and no dead click left behind.
+   * Mark unread (the owner's ask, 2026-10-31; markRead.ts `canMarkUnread`): the latest agent message is new again: the
+   * row is bold in New (or, with questions waiting, in their group), as if never opened; on a thread marked read the
+   * Mark read ends too (store.markUnread). From the open thread the thread closes, as a mail app's Mark unread does:
+   * left open, its next look would read it again. Writes and Undo: undoMarkUnread.ts. When the server wrote nothing (a
+   * stale row: an agent wrote there behind "N new") the row on screen takes the server's row in place, bold with Mark
+   * read: no toast, nothing to undo, and no dead click left behind.
    */
   const markUnread = async (threadId: string) => {
     // The row and the header read as looked at from the moment the look goes out (`looking`), so Mark unread can come
     // first: the server would find the message new still and write nothing, and the look landing after would read
     // the thread again.
     await awaitLooks(threadId);
+    await rowWrites.pendingRead(threadId); // A Mark read on its way goes first, or it would land after and stand.
     const before = rowOf(threadId);
+    const wasRead = (before?.read_at ?? null) !== null;
     let written: Awaited<ReturnType<typeof inboxApi.markUnread>>;
     try {
-      written = await inboxApi.markUnread(threadId);
+      written = await markUnreadWrite(threadId, wasRead);
       // The look was slower than the wait (a slow network, a linked machine), so the server had nothing to make
       // unread yet: once the look lands, try once more, or the click is lost and the look reads the thread anyway.
       const slowLooks = written.wrote ? undefined : looksInFlight.current.get(threadId);
@@ -2833,7 +2833,7 @@ function Inbox() {
         await Promise.race([Promise.all(slowLooks), new Promise<void>((done) => (timer = setTimeout(done, MARK_UNREAD_RETRY_WAIT_MS)))]);
         clearTimeout(timer);
         const stalled = looksInFlight.current.has(threadId);
-        written = await inboxApi.markUnread(threadId);
+        written = await markUnreadWrite(threadId, wasRead);
         if (!written.wrote && stalled) {
           await afterWrite();
           showToast({ lead: 'Not marked unread', detail: 'This thread’s read has not reached the Inbox yet. Try again in a moment.', icon: 'warn' });
@@ -2869,7 +2869,7 @@ function Inbox() {
         dismissToast();
         void (async () => {
           try {
-            await undoMarkUnread(threadId, written.through_seq, (before?.read_at ?? null) !== null);
+            await undoMarkUnread(threadId, written.through_seq, wasRead);
           } catch (cause) {
             showError(cause);
             return;

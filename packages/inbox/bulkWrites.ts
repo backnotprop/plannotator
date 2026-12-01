@@ -11,7 +11,7 @@ import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plann
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxSnoozeRunning, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { InboxHeldError, inboxApi, type ListModel } from './api';
-import { undoMarkUnread } from './undoMarkUnread';
+import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
@@ -283,14 +283,14 @@ export function bulkWrites(host: BulkHost) {
       if (before) setShown((current) => (current ? replaceHeldRow(current, before) : current));
     });
     void afterWrite(ids(outcomes)).finally(() => drawings.forEach((drawing) => drawing.done()));
-    // Mark read ended a snooze: its Undo puts that back too. A thread the person had read before (a read stamp, then
-    // Mark unread) goes back by Mark unread, as the project menu's Undo does (project-batch.ts `looked`): a full move
-    // back would leave it more unread than it was.
+    // Mark read ended a snooze: its Undo puts that back too. A thread whose Mark read stood (its look taken back) only
+    // got its look back: Undo takes the look again, as the project menu's Undo does (project-batch.ts `looked`); a
+    // full move back would leave it more unread than it was.
     finish(
       'read',
       outcomes,
       undoWith(outcomes, async ({ row }) => {
-        if ((row.read_at ?? null) !== null) await inboxApi.markUnread(row.thread_id);
+        if ((row.read_at ?? null) !== null) await takeLookBack(row.thread_id);
         else await inboxApi.markRead(row.thread_id, false);
         await host.restoreSnooze(row.thread_id, row.snoozed);
       }),
@@ -343,7 +343,9 @@ export function bulkWrites(host: BulkHost) {
   };
 
   const markUnread = async (rows: readonly InboxListRow[]) => {
-    const outcomes = await eachRow(rows, (row) => inboxApi.markUnread(row.thread_id));
+    // A Mark read of one of these still on its way goes first (App.tsx `markUnread`).
+    await Promise.all(rows.map((row) => rowWrites.pendingRead(row.thread_id)));
+    const outcomes = await eachRow(rows, (row) => markUnreadWrite(row.thread_id, (row.read_at ?? null) !== null));
     await afterWrite(ids(outcomes));
     // The open thread closes, as its own Mark unread does: left open, its next look would read it again.
     if (routeRef.current.thread && ids(outcomes).includes(routeRef.current.thread)) host.closeThread();

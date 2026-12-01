@@ -1090,6 +1090,8 @@ interface ModelThread {
   checked: number;
   /** Questions a set-aside note named and no reopened note took back. */
   told: Set<string>;
+  /** Mark unread reopened told questions: their reopened note waits for the next tell (its Undo window passed). */
+  heldReopen?: boolean;
   /** Words in the reply box, saved as a reply draft. */
   draft?: boolean;
 }
@@ -1339,7 +1341,11 @@ class ThreadStateModel {
         q.setAside = null;
       }
     }
-    for (const m of thread.messages) {
+    // Mark unread holds its reopened notes until its Undo window has passed (the next tell writes them).
+    // A move back while such notes are held keeps holding them.
+    const hold = keepAck || thread.heldReopen === true;
+    if (keepAck && reopened.size > 0) thread.heldReopen = true;
+    for (const m of hold ? [] : thread.messages) {
       const qs = reopened.get(m);
       if (!qs) continue;
       this.addPerson(thread, tick, "reopened");
@@ -1539,6 +1545,16 @@ class ThreadStateModel {
           if (qs.length === 0) continue;
           this.addPerson(thread, tick, "set_aside");
           for (const q of qs) thread.told.add(q.id);
+        }
+        if (thread.heldReopen) {
+          for (const m of thread.messages) {
+            if (m.author !== "agent" || this.closedByArchive(thread, m)) continue;
+            const qs = m.questions.filter((q) => thread.told.has(q.id) && !q.setAside && !q.superseded);
+            if (qs.length === 0) continue;
+            this.addPerson(thread, tick, "reopened");
+            for (const q of qs) thread.told.delete(q.id);
+          }
+          thread.heldReopen = false;
         }
         return "ok";
       case "deliver": {
