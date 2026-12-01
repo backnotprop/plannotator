@@ -579,11 +579,14 @@ test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claud
   // way in order: the saved check, Send's side padding (by the words' two shrinking 6 px sides, 8 px kept), the chevron.
   const sendRule = ruleIn(phone, `${P} .ib-cp-send[data-send-words]`);
   const [, sendMinX] = px(sendRule, 'padding');
-  // A width (a flex-basis on an empty box counts for nothing in the words' size: Send lost its sides with room to spare).
-  const side = ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl::after`);
-  expect(side).toContain('flex: 0 1 auto');
-  const [sendSide] = px(side, 'width');
-  expect(sendMinX! + sendSide!).toBe(sendX!);
+  // The sides are the words' grid's: 6 px at full width, nothing at the least (a flex-basis counted for nothing, so Send
+  // lost its sides with room to spare; a fixed width never gave way). Send's least is its words, not the arrow's 36 px
+  // (which let Send shrink under "Trust and start" while the pill kept its room).
+  const sides = /grid-template-columns: minmax\(0, (\d+)px\) auto minmax\(0, (\d+)px\)/.exec(ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl`));
+  const sendSide = Number(sides?.[1]);
+  expect(Number(sides?.[2])).toBe(sendSide);
+  expect(sendMinX! + sendSide).toBe(sendX!);
+  expect(sendRule).toContain('min-width: auto');
   expect(sendX! - sendMinX!).toBeLessThanOrEqual(6);
   const withMic = besideTrust - clip! - gap!;
   expect(withMic).toBeLessThan(needs);
