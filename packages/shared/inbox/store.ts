@@ -47,6 +47,7 @@ import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twi
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
 import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import {
   checkInboxActionResult,
   composeInboxActionsReply,
@@ -707,6 +708,19 @@ function withoutFailedResume(message: InboxMessage): InboxMessage {
   return launch && inboxSavedResume(launch) && launch.error ? rest : message;
 }
 
+/**
+ * A start's outcome records for Rex, T3 Code and Orca, each keeping the place the person picked for that message at
+ * Send ("Starts in": `rex.place`, `t3.worktree`, `orca.workspace`): a settle never drops it, so Try again and a restart
+ * go to the same place (or fail the same way), never elsewhere.
+ */
+function withPicks(launch: InboxLaunchRecord, outcome: Pick<InboxLaunchRecord, "rex" | "t3" | "orca">): Pick<InboxLaunchRecord, "rex" | "t3" | "orca"> {
+  return {
+    ...(outcome.rex ? { rex: { ...outcome.rex, ...(launch.rex?.place ? { place: launch.rex.place } : {}) } } : {}),
+    ...(outcome.t3 ? { t3: { ...outcome.t3, ...(launch.t3?.worktree ? { worktree: launch.t3.worktree } : {}) } } : {}),
+    ...(outcome.orca ? { orca: { ...outcome.orca, ...(launch.orca?.workspace ? { workspace: launch.orca.workspace } : {}) } } : {}),
+  };
+}
+
 /** The tag a person's message carries for `session`, or null. */
 function tagOf(message: InboxMessage, session: string): InboxTag | null {
   return message.tags?.find((tag) => tag.session === session) ?? null;
@@ -1101,6 +1115,11 @@ export class InboxStore {
    * action item's mark, a comment, a 👍, a review's ticks), kept as each line is applied: the list row's `acted_at` reads it. A re-read builds it again.
    */
   private readonly personActs = new Map<string, string>();
+  /**
+   * Per thread, the person's latest send (`personLastSent`) with the `threadVersion` it was read at: a list read with
+   * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
+   */
+  private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
   private readonly threadLines = new Map<string, number>();
   /**
@@ -4042,8 +4061,9 @@ export class InboxStore {
 
   /**
    * A note written as the person, at once, about what they did on an agent's message: a `:::run` they ran, a
-   * `:::secret` they saved (packages/server/inbox-run-routes.ts). Delivered like any reply (the wake). The caller
-   * makes sure it never carries a secret's value.
+   * `:::secret` they saved (packages/server/inbox-run-routes.ts). Delivered like any reply (the wake), marked
+   * `run_note` (the Inbox's words, not the person's: never their "last sent"). The caller makes sure it never carries
+   * a secret's value.
    */
   appendPersonNote(messageId: string, body: string): InboxMessage {
     const message = this.messages.get(messageId);
@@ -4060,6 +4080,7 @@ export class InboxStore {
       created_at: at,
       resolved_at: null,
       idempotency_key: null,
+      run_note: true,
     };
     this.appendMessage(note, at);
     return note;
@@ -7557,6 +7578,7 @@ export class InboxStore {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
+    this.lastSends.clear();
     this.threadLines.clear();
     this.latest.clear();
     this.projectsById.clear();
@@ -8698,7 +8720,7 @@ export class InboxStore {
       "clone" in outcome
         ? { ...message, launch: { ...(outcome.made_inode === null ? unmade : message.launch), clone: outcome.clone, ...(outcome.made_inode ? { made_folder: true as const, made_inode: outcome.made_inode } : {}) } }
         : "error" in outcome
-          ? { ...message, launch: { ...message.launch, error: outcome.error, ...(outcome.rex ? { rex: outcome.rex } : {}), ...(outcome.t3 ? { t3: outcome.t3 } : {}), ...(outcome.orca ? { orca: outcome.orca } : {}) } }
+          ? { ...message, launch: { ...message.launch, error: outcome.error, ...withPicks(message.launch, outcome) } }
           : { ...message, launch: { ...message.launch, deleted_at: outcome.deleted_at } };
     this.appendMessage(next, this.stamp());
     return next;
@@ -8721,7 +8743,7 @@ export class InboxStore {
       ...(delivered ? kept : message),
       to,
       // Started in T3 Code: what T3 runs it on (`inner`). Fell back to the background: why (`t3`).
-      launch: { ...message.launch!, session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.rex ? { rex: outcome.rex } : {}), ...(outcome.t3 ? { t3: outcome.t3 } : {}), ...(outcome.orca ? { orca: outcome.orca } : {}), ...(outcome.inner ? { inner: outcome.inner } : {}) },
+      launch: { ...message.launch!, session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
@@ -8907,6 +8929,26 @@ export class InboxStore {
    */
   personActedAt(threadId: string): string | null {
     return this.personActs.get(threadId) ?? null;
+  }
+
+  /**
+   * The person's latest send in the thread (core inbox-last-sent.ts), or null; a message they took back is none. Kept
+   * per thread until one of its messages changes (`lastSends`, by `threadVersion`), so a list read costs a lookup per
+   * row; worked out again, it reads from the newest message back. Only the list the window and the phone read carries
+   * it (`last_sent`): never anything an agent reads.
+   */
+  personLastSent(threadId: string): InboxRowLastSent | null {
+    const version = this.threadVersion(threadId);
+    const kept = this.lastSends.get(threadId);
+    if (kept?.version === version) return kept.sent;
+    const ids = this.threadMembers.get(threadId) ?? [];
+    let sent: InboxRowLastSent | null = null;
+    for (let i = ids.length - 1; i >= 0 && !sent; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message]);
+    }
+    this.lastSends.set(threadId, { version, sent });
+    return sent;
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */

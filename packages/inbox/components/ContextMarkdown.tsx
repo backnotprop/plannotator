@@ -24,6 +24,7 @@ export function ContextMarkdown({
   onImage = noop,
   className,
   refRepo = null,
+  refUserLink,
   resolveLocalLink,
   ...data
 }: {
@@ -35,6 +36,8 @@ export function ContextMarkdown({
   onImage?: (src: string, alt: string) => void;
   /** The thread's repo, so `#123` and `owner/repo#123` link as in the message (none: `#123` stays plain, `owner/repo#123` links on github.com). */
   refRepo?: { display: string; host?: string } | null;
+  /** Where a bare `@name` links, by who wrote the markdown (`useMentionLink`). None: the repo's user page. */
+  refUserLink?: ((handle: string) => string | null) | null;
   /** What a path in the markdown is. None: the renderer's default, which is an address of this window. */
   resolveLocalLink?: LocalLinkResolver;
   /** The wrapper's classes: `ib-body` plus the place's own. */
@@ -68,6 +71,7 @@ export function ContextMarkdown({
         stickyActions={false}
         disableCodePathValidation
         refRepo={refRepo}
+        refUserLink={refUserLink}
         resolveLocalLink={resolveLocalLink}
         imageBaseDir={base}
         onImageClick={onImage}

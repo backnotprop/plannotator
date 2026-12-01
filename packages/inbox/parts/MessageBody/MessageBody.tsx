@@ -36,6 +36,7 @@ import { diagramFileReader } from '../../components/DiagramFileReader';
 import { useDiagramQuestionRoutes } from '../../ask/DiagramThreadScope';
 import { diagramAsk, messageSideSource } from '../../ask/sideSource';
 import { useBodyComments } from './useBodyComments';
+import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
 
 /** One message's text, with its question cards (exported for its DOM test). */
@@ -75,6 +76,8 @@ export function MessageBody({
 }: MessageBodyProps) {
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
+  // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
+  const refUserLink = useMentionLink(message.author, refRepo);
   const { side: diagramSide, reply: diagramReply, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
   // The body's pictures are drawn whole in a box; a very long one shows its top with "Show all"
   // (images.ts fitMessageImage, inbox.css). A click on a picture still opens it in the viewer.
@@ -132,6 +135,7 @@ export function MessageBody({
       onImageClick={onImageClick}
       resolveLocalLink={resolveLocalLink}
       refRepo={refRepo}
+      refUserLink={refUserLink}
       answerOnly
       htmlEmbeds={htmlEmbeds}
       readOnly
@@ -213,6 +217,7 @@ export function MessageBody({
         onQuestionPictureZoom={onOpenOptionSet ? onZoomChoice : undefined}
         resolveLocalLink={resolveLocalLink}
         refRepo={refRepo}
+        refUserLink={refUserLink}
         answerOnly
         htmlEmbeds={annotatableEmbeds}
         // `readOnly` is about the question cards (answerLocked locks them); with comments on, the text still takes them.

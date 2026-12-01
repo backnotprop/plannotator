@@ -10,6 +10,7 @@ import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxCo
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
+import { startInKeptKey } from './startPlaces';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 
 /** One live session with the project it works in: what To names. */
@@ -230,14 +231,14 @@ export interface ComposeSnapshot {
   startIn?: string | null;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
     files: (draft?.files ?? []).map((file) => file.upload_id),
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
-    startIn: draft?.start_in ?? null,
+    startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
   };
 }
 
@@ -662,3 +663,10 @@ export function launchGroups(input: {
   const groups = [...all].sort((a, b) => (at(a.id) === at(b.id) ? a.order - b.order : at(a.id) > at(b.id) ? -1 : 1)).map((g) => lead(g.group));
   return { grouped: true, groups };
 }
+
+/**
+ * The idempotency key of "Send to that thread" after the Send under `sendKey` was refused for its name: its own,
+ * since that key is already held for the Send's route (here, and by another computer's outbox and door), and the same
+ * for a retry of the same press, since the Send's key changes only when what would be sent does.
+ */
+export const joinThreadKey = (sendKey: string): string => `${sendKey}:thread`;
