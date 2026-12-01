@@ -110,6 +110,19 @@ describe("pi plan server revisions", () => {
 		}
 	}));
 
+	test("a push that only changes line endings is no revision (#3800)", async () => sandboxed(async () => {
+		const { v1 } = planPair();
+		const server = await startPlanReviewServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+		try {
+			expect(server.updatePlan(v1.replaceAll("\n", "\r\n"))).toEqual({ revision: 0, version: 1, unchanged: true });
+			const after = await getJson(`${server.url}/api/plan`);
+			expect(after.planRevision).toBe(0);
+			expect(after.versionInfo).toMatchObject({ version: 1, totalVersions: 1 });
+		} finally {
+			server.stop();
+		}
+	}));
+
 	test("a decision on an older revision is refused; one on the current revision settles with the current plan", async () => sandboxed(async (dataDir) => {
 		const { v1, v2 } = planPair();
 		const dir = join(dataDir, "custom-plans");

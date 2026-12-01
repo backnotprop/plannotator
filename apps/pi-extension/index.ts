@@ -33,6 +33,7 @@ import {
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
+import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
@@ -2261,9 +2262,11 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			checklistItems = parseChecklist(planContent);
 			// Edits made to the file after the reviewer's version was submitted
 			// were never reviewed; the message says so and execution ignores them.
+			// Line endings alone are no edit: a push that only changed them keeps
+			// the reviewer's text on the server (#3800).
 			let fileDiffers = true;
 			try {
-				fileDiffers = readFileSync(resolve(ctx.cwd, inputPath), "utf-8") !== planContent;
+				fileDiffers = !samePlanText(readFileSync(resolve(ctx.cwd, inputPath), "utf-8"), planContent);
 			} catch {
 				fileDiffers = true;
 			}
