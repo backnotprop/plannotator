@@ -62,16 +62,16 @@ export function autoSendDueEverywhere(stores: InboxRouter, session: string, opti
   return stores.everywhere("wake").flatMap((one) => heldOnly(stores, one, one.autoSendDue(session, options), (item) => item.thread_id));
 }
 
-/** Every Inbox's launched roots, the first's first. */
+/** Every Inbox's launched roots, the first's first; mid-move each once, as its holder reads it. */
 export function launchedRootsEverywhere(stores: InboxRouter): InboxMessage[] {
   const every = stores.everywhere("clock");
-  return every.length === 1 ? stores.first.launchedRoots() : every.flatMap((one) => one.launchedRoots());
+  return every.length === 1 ? stores.first.launchedRoots() : every.flatMap((one) => heldOnly(stores, one, one.launchedRoots(), (m) => m.thread_id));
 }
 
-/** Every Inbox's routine run launches, the first's first. */
+/** Every Inbox's routine run launches, the first's first; mid-move each once, as its holder reads it. */
 export function scheduledRunLaunchesEverywhere(stores: InboxRouter): InboxMessage[] {
   const every = stores.everywhere("clock");
-  return every.length === 1 ? stores.first.scheduledRunLaunches() : every.flatMap((one) => one.scheduledRunLaunches());
+  return every.length === 1 ? stores.first.scheduledRunLaunches() : every.flatMap((one) => heldOnly(stores, one, one.scheduledRunLaunches(), (m) => m.thread_id));
 }
 
 /** A routine was ever made in any Inbox. */

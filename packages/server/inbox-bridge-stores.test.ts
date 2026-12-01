@@ -3,12 +3,13 @@
  * first (inbox-bridge-stores.ts), with no Inbox running. What can regress: a delivery, a Send now's undo or an auto
  * send written to (or refused by) the first Inbox, which does not hold the item; a T3 hand or a poll's ask held
  * nowhere; a steps-only Tidy wake in that Inbox never withdrawn; its launches and routines unseen by the tips and the
- * Codex wake.
+ * Codex wake; mid-move, a launch counted twice or a Tidy wake withdrawn twice (its stale copy read as well as its holder's).
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { INBOX_TIDY_HOW, INBOX_TIDY_INSTRUCTION, inboxId } from "@plannotator/core/inbox-types";
 import { inboxStopNoticeId } from "@plannotator/shared/inbox/connection";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
@@ -122,4 +123,43 @@ test("another Inbox's launched roots and routines count", () => {
     updated_at: at,
   } as never);
   expect(scheduledEverMadeAnywhere(w.stores)).toBe(true);
+});
+
+/** A move of `threadId` into `to` that crashed right after the copy: the thread is in both stores, held by `to`. */
+const crashedMove = (w: ReturnType<typeof world>, threadId: string, to: string) =>
+  expect(() => w.stores.moveThread(threadId, to, { fault: (stage) => { if (stage === "copied") throw new Error("crash"); } })).toThrow("crash");
+
+test("a launched root and a routine's run launch caught mid-move are each counted once", () => {
+  const w = world();
+  const launch = (id: string) => ({ id, agent: "codex", session_ref: null, folder: "/work/ledger", scratch: false, started_at: "2026-11-30T09:00:00.000Z" });
+  const started = w.box.startPersonThread({ project_id: w.project.id, body: "Start on the rounding.", to: { host: "codex", session: "launch:lch_01KAAAAAAAAAAAAAAAAAAAAAAA" }, idempotency_key: "k1", launch: launch("lch_01KAAAAAAAAAAAAAAAAAAAAAAA") } as never).message;
+  const run = (n: number, thread: string | null, id: string) =>
+    w.box.writeScheduledLine({ project_id: w.project.id, thread_id: thread, name: "Morning triage", body: `Run ${n}`, key: `sch:run${n}`, to: { host: "codex", session: `launch:${id}` }, launch: launch(id) as never, scheduled_run: { scheduled_id: "sch_01KAAAAAAAAAAAAAAAAAAAAAAA", name: "Morning triage", run: n, due_at: `2026-11-3${n - 1}T14:00:00.000Z`, by: "schedule" } }).message;
+  const run1 = run(1, null, "lch_01KBBBBBBBBBBBBBBBBBBBBBBB");
+  const run2 = run(2, run1.thread_id, "lch_01KCCCCCCCCCCCCCCCCCCCCCCC");
+  crashedMove(w, started.thread_id, INBOX_FIRST_ID);
+  crashedMove(w, run1.thread_id, INBOX_FIRST_ID);
+  expect(w.stores.first.isThreadRoot(started.thread_id) && w.box.isThreadRoot(started.thread_id) && w.box.isThreadRoot(run1.thread_id)).toBe(true);
+  expect(launchedRootsEverywhere(w.stores).map((m) => m.id).sort()).toEqual([started.id, run1.id].sort());
+  expect(scheduledRunLaunchesEverywhere(w.stores).map((m) => m.id)).toEqual([run2.id]);
+});
+
+test("a steps-only Tidy wake caught mid-move is withdrawn once, in the Inbox holding it", () => {
+  const w = world();
+  const body = [INBOX_TIDY_INSTRUCTION, INBOX_TIDY_HOW, `1. Retry a 409? · ledger (reply_to ${w.asked.id})\n   - Your steps here: 0 of 2 done; doing: X, unchanged for 3 h. Update them if that changed (the steps action, thread_id ${w.asked.id}).`].join("\n\n");
+  const [note] = w.box.sendTidy({ run: inboxId("tdy"), to: { host: "claude-code", session: "ses_a" }, threadIds: [w.asked.id], body, idempotency_key: "t1" }).notes;
+  crashedMove(w, note!.thread_id, INBOX_FIRST_ID);
+  const holder = w.stores.forThread(note!.thread_id);
+  expect(holder).toBe(w.stores.first);
+  expect(holder.message(note!.id) && w.box.message(note!.id)).toBeTruthy();
+  const withdrawn: string[] = [];
+  const own = holder.recordTidyWithdrawn.bind(holder);
+  holder.recordTidyWithdrawn = (id, host) => (withdrawn.push(id), own(id, host));
+  try {
+    createInboxTidyWithdraw({ stores: w.stores, stepsOn: () => false }).withdrawStepsOnlyTidies();
+  } finally {
+    holder.recordTidyWithdrawn = own;
+  }
+  expect(withdrawn).toEqual([note!.id]);
+  expect(holder.message(note!.id)!.delivery?.host).toBe(INBOX_TIDY_WITHDRAWN_HOST);
 });
