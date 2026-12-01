@@ -4,7 +4,7 @@ import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
 import { findTarget, hostLabel } from '../compose/model';
 import { CardPanel } from './CardPanel';
-import { agentState, askWhereBody, messageKey, startBody, type BoardMove } from './model';
+import { agentState, askWhereBody, messageKey, startBody, type BoardColumns, type BoardMove } from './model';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
 
@@ -14,6 +14,7 @@ import { farMachine } from './farCards';
  * again when a link is added; never before a card is opened).
  */
 export function OpenedCard({
+  board,
   card,
   projectName,
   projectRoot,
@@ -34,6 +35,8 @@ export function OpenedCard({
   machine,
   onHeld,
 }: {
+  /** The Board's columns (inbox-lanes.ts). */
+  board: BoardColumns;
   card: InboxCardWire;
   projectName: string;
   projectRoot: string | null;
@@ -146,7 +149,8 @@ export function OpenedCard({
       phone={phone}
       now={now}
       onClose={onClose}
-      onColumn={(column) => onMove({ op: 'move', column })}
+      board={board}
+      onColumn={(choice) => onMove({ op: 'move', ...choice })}
       onShip={() => onMove({ op: 'move', column: 'done' })}
       onRestore={() => onMove({ op: 'restore' })}
       onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}

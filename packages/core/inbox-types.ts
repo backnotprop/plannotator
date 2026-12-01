@@ -23,6 +23,7 @@ import type { InboxCloudWake } from "./inbox-cloud";
 import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
+import type { InboxBoardLanes } from "./inbox-lanes";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
 import type { InboxPictureItPage } from "./picture-it-page";
 import type { InboxReviewVerdictRecord } from "./inbox-review";
@@ -52,6 +53,7 @@ export * from "./inbox-cards";
 export * from "./inbox-steps";
 // The Board's initiatives (approval "board-initiatives"), the same way.
 export * from "./inbox-initiatives";
+export * from "./inbox-lanes";
 export * from "./inbox-tag-colours";
 // Removing an agent from a thread (approval "inbox-remove-agent-from-thread"), the same way.
 export * from "./inbox-removed";
@@ -87,7 +89,7 @@ export { ulid } from "./ulid";
 import { ulid } from "./ulid";
 
 /** `upl`: a file the person uploaded for a message; `drf`: a draft of one (compose); `crd`: a Board card; `stp`: a session's steps in a thread; `ini`: a Board initiative; `lch`: a launch (an agent started from the Inbox); `sch`: a routine. */
-export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch";
+export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch" | "lan";
 
 export function inboxId(prefix: InboxIdPrefix, now?: number): string {
   return `${prefix}_${ulid(now)}`;
@@ -118,6 +120,8 @@ const ID_RE: Record<InboxIdPrefix, RegExp> = {
   ini: /^ini_[0-9A-HJKMNP-TV-Z]{26}$/,
   /** A routine (packages/server/inbox-scheduled.ts). */
   sch: /^sch_[0-9A-HJKMNP-TV-Z]{26}$/,
+  /** A Board column the person made (inbox-lanes.ts). */
+  lan: /^lan_[0-9A-HJKMNP-TV-Z]{26}$/,
 };
 
 export function isInboxId(prefix: InboxIdPrefix, value: unknown): value is string {
@@ -2638,7 +2642,7 @@ export interface InboxThread {
  * (inbox-scheduled-types.ts). A reader that does not know a kind
  * skips its lines.
  */
-export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled";
+export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "board_lanes";
 
 /** One line of the store: a full snapshot of one record. */
 export type InboxLine =
@@ -2650,7 +2654,8 @@ export type InboxLine =
   | { v: 1; seq: number; at: string; kind: "steps"; id: string; record: InboxSteps }
   | { v: 1; seq: number; at: string; kind: "initiative"; id: string; record: InboxInitiative }
   | { v: 1; seq: number; at: string; kind: "thread_pull"; id: string; record: InboxThreadPull }
-  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread };
+  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread }
+  | { v: 1; seq: number; at: string; kind: "board_lanes"; id: string; record: InboxBoardLanes };
 
 // ─────────────────────────────── Health ───────────────────────────────
 

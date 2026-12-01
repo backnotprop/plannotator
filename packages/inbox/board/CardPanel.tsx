@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
-  INBOX_CARD_LIVE_COLUMNS,
   INBOX_SECTIONS,
   inboxAgentName,
   inboxCardLinkLabel,
@@ -29,7 +28,8 @@ import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
-import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
+import { cardAge, cardFoot, cardYou, columnChoices, DEFAULT_BOARD, historyWords, laneOfCard, refState, sentTo, youThread, type BoardColumns } from './model';
+import { LaneDot } from './LaneDot';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
@@ -50,7 +50,9 @@ export interface CardPanelProps {
   phone: boolean;
   now: number;
   onClose: () => void;
-  onColumn: (column: InboxCardColumn) => void;
+  /** The Board's columns (inbox-lanes.ts). Absent: the built-in five. */
+  board?: BoardColumns;
+  onColumn: (choice: { column: InboxCardColumn; lane: string }) => void;
   onShip: () => void;
   onRestore: () => unknown;
   /** `fromMenu`: the reason field was opened by Drop… on the card's right-click menu (and not closed since). */
@@ -188,7 +190,7 @@ export function CardPanel(props: CardPanelProps) {
             <span className="ib-bback-l">Board</span>
           </button>
         )}
-        <ColumnMenu card={card} sent={sent !== null} onColumn={props.onColumn} onRestore={props.onRestore} />
+        <ColumnMenu card={card} board={props.board ?? DEFAULT_BOARD} sent={sent !== null} onColumn={props.onColumn} onRestore={props.onRestore} />
         {threadAt ? (
           <Tip content={props.rowOf(threadAt)?.subject ?? 'The card’s thread'}>
             <button
@@ -442,19 +444,20 @@ export function CardPanel(props: CardPanelProps) {
 }
 
 /** The card's column, as a Move menu: the live lanes (its own checked), then Done; Restore when it is Cancelled. */
-function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; sent: boolean; onColumn: (column: InboxCardColumn) => void; onRestore: () => void }) {
+function ColumnMenu({ card, board, sent, onColumn, onRestore }: { card: InboxCardWire; board: BoardColumns; sent: boolean; onColumn: (choice: { column: InboxCardColumn; lane: string }) => void; onRestore: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const choices = columnChoices(card);
+  const choices = columnChoices(card, board);
   const aside = card.column === 'dropped';
-  const lanes = INBOX_CARD_LIVE_COLUMNS.length;
+  const here = laneOfCard(card, board);
+  const colorOf = (id: string) => board.lanes.find((l) => l.id === id)?.color ?? null;
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${INBOX_CARD_COLUMN_LABELS[card.column]}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
-        <span className="ib-lane-dot" data-col={card.column} aria-hidden="true" />
-        <b className="ib-crdp-col-l">{INBOX_CARD_COLUMN_LABELS[card.column]}</b>
+      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${card.column === 'dropped' ? INBOX_CARD_COLUMN_LABELS.dropped : here.name}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
+        <LaneDot column={card.column} color={card.column === 'dropped' ? null : here.color} />
+        <b className="ib-crdp-col-l">{card.column === 'dropped' ? INBOX_CARD_COLUMN_LABELS.dropped : here.name}</b>
         {sent && <span className="ib-crdp-colsent">· sent</span>}
         <Icon name="chevD" size={14} />
       </Menu.Trigger>
@@ -471,17 +474,24 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
               </>
             )}
             {/* One choice, so radio items: a screen reader hears the card's column as checked. */}
-            <Menu.RadioGroup value={card.column} onValueChange={(value: InboxCardColumn) => value !== card.column && onColumn(value)} aria-label="Column">
-              {choices.slice(0, lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <span className="ib-lane-dot" data-col={choice.column} aria-hidden="true" />
+            <Menu.RadioGroup
+              value={card.column === 'dropped' ? '' : here.id}
+              onValueChange={(value: string) => {
+                const choice = choices.find((c) => c.lane === value);
+                if (choice && !choice.current) onColumn({ column: choice.column, lane: choice.lane });
+              }}
+              aria-label="Column"
+            >
+              {choices.filter((choice) => choice.column !== 'done').map((choice) => (
+                <Menu.RadioItem key={choice.lane} value={choice.lane} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.lane}>
+                  <LaneDot column={choice.column} color={colorOf(choice.lane)} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
                 </Menu.RadioItem>
               ))}
               <Menu.Separator className="ib-pm-sep" />
-              {choices.slice(lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
+              {choices.filter((choice) => choice.column === 'done').map((choice) => (
+                <Menu.RadioItem key={choice.lane} value={choice.lane} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.lane}>
                   <Icon name="checkCircle" size={15} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}

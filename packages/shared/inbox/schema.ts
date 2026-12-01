@@ -61,6 +61,8 @@ export const PULLS_FILE = "pulls.jsonl";
  */
 export const INITIATIVES_FILE = "initiatives.jsonl";
 export const SEQ_FLOOR_FILE = "seq.json";
+/** The Board's columns as the person set them (inbox-lanes.ts): one file in the inbox folder, a whole snapshot per line, the latest wins. An older Inbox never reads it. */
+export const LANES_FILE = "lanes.jsonl";
 /** Routines (inbox-scheduled-types.ts): one file in the inbox folder, like initiatives, so one with no project yet has a place. */
 export const SCHEDULED_FILE = "scheduled.jsonl";
 
@@ -68,7 +70,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "board_lanes"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can

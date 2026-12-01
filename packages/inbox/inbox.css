@@ -7469,6 +7469,91 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lane-dot[data-col="in_review"] { background: var(--warning, oklch(0.75 0.15 85)); }
 .ib-lane-dot[data-col="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-lane-dot[data-col="dropped"] { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+/* A column the person coloured (inbox-lanes.ts): the dot keeps its shape (open ring for Backlog and Todo, solid otherwise) in their colour. */
+.ib-lane-dot[data-color] { background: var(--ib-lane-color); box-shadow: none; }
+.ib-lane-dot[data-color][data-col="backlog"], .ib-lane-dot[data-color][data-col="todo"] { background: none; box-shadow: inset 0 0 0 1.75px var(--ib-lane-color); }
+.ib-lane-h[draggable="true"] { cursor: grab; }
+.ib-lane[data-lane-dragging] { opacity: 0.5; }
+.ib-lane-l { flex: 0 1 auto; }
+.ib-lane-n { margin-inline-end: auto; }
+.ib-lane-more { flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); opacity: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-h:hover .ib-lane-more, .ib-lane-more:focus-visible, .ib-lane-more[data-popup-open], .ib-lane-h:focus-within .ib-lane-more { opacity: 1; }
+@media (hover: none) { .ib-lane-more { opacity: 1; } }
+.ib-lane-more:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-rename { flex: 1; min-width: 0; height: 28px; }
+.ib-lane-err { position: absolute; left: 24px; right: 24px; bottom: 12px; margin: 0; z-index: 2; }
+.ib-lane-sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 18%, transparent); }
+.ib-lane-sw[data-none] { background: none; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
+.ib-lane-swb { width: 24px; height: 24px; border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-swb:hover { background: var(--ib-hover); }
+.ib-lane-swb[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ring); }
+/* The columns dialog's choices, drawn like the app's own fields: a flat box with the app's chevron (never the system's raised select), a ring on focus, and a round radio in the app's colour. */
+.ib-lane-select, .ib-lanes-to select { -webkit-appearance: none; appearance: none; height: 32px; max-width: 100%; border-radius: 7px; border: 1px solid var(--ib-line); background-color: var(--card); background-repeat: no-repeat; background-position: right 9px center; background-size: 12px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); padding: 0 28px 0 10px; text-overflow: ellipsis; cursor: pointer; }
+[dir="rtl"] .ib-lane-select, [dir="rtl"] .ib-lanes-to select { background-position: left 9px center; padding: 0 10px 0 28px; }
+.ib-lane-select:hover, .ib-lanes-to select:hover { border-color: color-mix(in oklch, var(--foreground) 24%, transparent); }
+.ib-lane-select:focus-visible, .ib-lanes-to select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-lane-select:disabled { opacity: 0.5; cursor: default; }
+.ib-lanes-start input[type="radio"] { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 50%; border: 1.5px solid color-mix(in oklch, var(--foreground) 35%, transparent); background: transparent; display: inline-grid; place-content: center; cursor: pointer; transition: border-color 120ms ease-out; }
+.ib-lanes-start input[type="radio"]::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); transform: scale(0); transition: transform 120ms ease-out; }
+.ib-lanes-start input[type="radio"]:checked { border-color: var(--primary); }
+.ib-lanes-start input[type="radio"]:checked::after { transform: scale(1); }
+.ib-lanes-start input[type="radio"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-lanes-start input[type="radio"]:disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ib-lanes-start input[type="radio"], .ib-lanes-start input[type="radio"]::after { transition: none; } }
+@media (pointer: coarse) { .ib-lane-select, .ib-lanes-to select { height: 44px; font-size: var(--ib-fs-16, 16px); } }
+.ib-lane-dlgp { margin: 12px 0 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+/* Add column: a quiet lane at the right end, GitHub Projects' "+". */
+.ib-lane-add { flex: 0 0 40px; min-width: 40px; background: transparent; box-shadow: inset 0 0 0 1px var(--ib-line); align-self: flex-start; }
+.ib-lane-add[data-open] { flex-basis: 188px; min-width: 188px; background: var(--ib-lane-bg); box-shadow: none; }
+.ib-lane-addb { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; cursor: pointer; }
+.ib-lane-addb:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-addf { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ib-lane-addrow { display: flex; gap: 6px; }
+.ib-blanes[data-fit] > .ib-lane-add { flex: 0 0 40px; }
+.ib-blanes[data-fit] > .ib-lane-add[data-open] { flex: 0 0 188px; }
+/* Edit columns. */
+.pn-inbox dialog.ib-inid.ib-lanes-dlg { width: min(720px, calc(100vw - 32px)); }
+.pn-inbox .ib-lanes-row .ib-inid-in { border-color: var(--ib-line); }
+.ib-lanes-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; }
+.ib-lanes-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; grid-template-areas: "grip name color kind start move del n"; align-items: center; gap: 6px; min-height: 40px; border-radius: 8px; }
+.ib-lanes-head { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; gap: 6px; margin: 14px 0 -8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-lanes-head span:nth-child(1) { grid-column: 2; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(2) { grid-column: 3; }
+.ib-lanes-head span:nth-child(3) { grid-column: 4; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(4) { grid-column: 5; white-space: nowrap; text-align: center; }
+.ib-lanes-head span:nth-child(5) { grid-column: 6; white-space: nowrap; text-align: center; }
+.ib-lanes-row[data-dragging] { opacity: 0.45; }
+.ib-lanes-row .ib-lanes-grip {  display: inline-flex; justify-content: center; color: var(--muted-foreground); cursor: grab; transform: rotate(90deg); }
+.pn-inbox .ib-lanes-row .ib-lanes-name {  flex: none; width: 100%; min-width: 0; }
+.ib-lanes-row .ib-lanes-color {  position: relative; display: inline-flex; }
+.ib-lanes-row .ib-lanes-kind {  min-width: 0; width: 100%; }
+.ib-lanes-row .ib-lanes-start {  display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--muted-foreground); cursor: pointer; }
+.ib-lanes-row [data-lane-up] {  }
+.ib-lanes-row [data-lane-down] {  }
+.ib-lanes-row [data-lane-delete] {  }
+.ib-lanes-row .ib-lanes-n {  }
+.ib-lanes-sws { position: absolute; z-index: 5; top: 28px; inset-inline-start: 0; display: grid; grid-template-columns: repeat(7, 24px); gap: 2px; padding: 6px; border-radius: 10px; background: var(--popover, var(--card)); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--ib-line); }
+.ib-lanes-start input:disabled { opacity: 0.3; }
+.ib-lanes-n { width: 22px; text-align: end; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+.ib-lanes-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 6px 4px 24px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-lanes-to { display: inline-flex; align-items: center; gap: 6px; }
+.ib-lanes-foot { align-items: center; }
+.ib-lanes-reset p { margin: 12px 0 4px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+.ib-grow { flex: 1; }
+.ib-lanes-gone { grid-column: 1 / -1; }
+/* A phone: each column is three lines (its name / what it counts as / start, colour, up, down, delete); the dialog is as tall as the screen and its list scrolls. */
+@media (max-width: 640px) {
+  .ib-lanes-head { display: none; }
+  .pn-inbox dialog.ib-lanes-dlg { max-height: calc(100dvh - 24px); overflow-y: auto; }
+  .ib-lanes-list { max-height: none; overflow: visible; }
+  .ib-lanes-row { grid-template-columns: 20px minmax(0, 1fr) 40px 40px 82px 40px; grid-template-areas: "grip name name name name name" ". kind kind kind kind kind" ". . start color move del"; row-gap: 4px; padding-block: 8px; }
+  .pn-inbox .ib-lanes-row .ib-lanes-name { height: 44px; }
+  .ib-lanes-row .ib-lanes-kind { height: 40px; }
+  .ib-lanes-row .ib-iconbtn, .ib-lanes-row .ib-lane-swb, .ib-lanes-color .ib-lane-swb { width: 40px; height: 40px; }
+  .ib-lanes-move { height: 40px; justify-self: start; }
+  .ib-lanes-row .ib-lanes-move .ib-iconbtn { width: 40px; }
+  .ib-lanes-row .ib-lanes-n { display: none; }
+}
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .ib-lane-empty { margin: 0; padding: 4px 14px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 
@@ -7596,6 +7681,62 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-bprojects legend { font-size: var(--ib-fs-13, 13px); font-weight: 550; margin-bottom: 6px; padding: 0; }
 .ib-bproject { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: var(--ib-fs-14, 14px); }
 .ib-bfield-err { margin: 10px 0 0; }
+
+/* Up and down are one paired control per column (a joined pair, one divider), the order buttons together. */
+.ib-lanes-move { justify-self: start; display: inline-flex; align-items: stretch; height: 32px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--ib-line); overflow: hidden; }
+.ib-lanes-move .ib-iconbtn { width: 32px; height: 100%; border-radius: 0; }
+.ib-lanes-move > :first-child { border-inline-end: 1px solid var(--ib-line); }
+.ib-lanes-move .ib-iconbtn:disabled { opacity: 0.35; }
+/* Polish. A column's name wraps to a second line before it is cut (the menu keeps its place, the count its own), the heading grows with it. */
+.ib-lane-h { height: auto; min-height: 44px; padding-block: 8px; }
+.ib-lane-l { flex: 1; min-width: 0; white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
+.ib-lane-n { flex: none; min-width: 20px; text-align: end; }
+/* Where the pointer can hover, the column menu takes the count's place while the heading is hovered, so the name keeps that width at rest. */
+@media (hover: hover) {
+  .ib-lane-h { position: relative; }
+  .ib-lane-h .ib-lane-more { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); }
+  .ib-lane-h:hover .ib-lane-n, .ib-lane-h:focus-within .ib-lane-n, .ib-lane-h:has(.ib-lane-more[data-popup-open]) .ib-lane-n { opacity: 0; }
+}
+/* The dialog's list never clips a field's focus ring or an open colour row at its edges, and says it scrolls by fading out. */
+.ib-lanes-list { padding: 4px 4px 10px; margin-inline: -4px; }
+.ib-lanes-list[data-scrolls] { -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
+/* The colour button is a field of its own, the height of the name's, with one clear swatch (none is a slashed ring, never a second radio). */
+.ib-lanes-color .ib-lane-swb { width: 32px; height: 32px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--ib-line); background: var(--card); }
+.ib-lanes-color .ib-lane-swb:hover { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 24%, transparent); background: var(--card); }
+.ib-lanes-color .ib-lane-swb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-lanes-color .ib-lane-sw { width: 16px; height: 16px; }
+.ib-lanes-color .ib-lane-sw[data-none], .ib-lanes-sws .ib-lane-sw[data-none] { background: none; box-shadow: none; border: 1.5px dashed color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
+.ib-lanes-sws .ib-lane-swb { box-shadow: none; }
+.ib-lanes-sws .ib-lane-swb[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ring); }
+.ib-lanes-row .ib-lanes-name:focus-visible, .pn-inbox .ib-lanes-row .ib-inid-in:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-color: transparent; }
+
+/* A phone's columns: one column wide at a time (the next one's edge peeking), swiped like a carousel under a strip of chips. */
+.ib-bphone { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.ib-bmain > .ib-bphone { padding: 0; }
+.ib-bphone > .ib-blanes { min-width: 0; }
+.ib-btabs { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 8px 12px 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.ib-btabs::-webkit-scrollbar { display: none; }
+.ib-btab { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 550; white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
+.ib-btab[aria-current="true"] { color: var(--foreground); background: var(--ib-lane-bg); box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--primary) 55%, transparent); }
+.ib-btab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-btab { max-width: 72vw; }
+.ib-btab-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-btab-n { flex: none; font-weight: 450; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.ib-btabbar { flex: none; display: flex; align-items: center; min-width: 0; padding-inline-end: 8px; }
+.ib-btabbar > .ib-btabs { flex: 1; min-width: 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+[dir="rtl"] .ib-btabbar > .ib-btabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
+.ib-btab-list { flex: none; min-height: 36px; padding: 0 10px; box-shadow: none; }
+[data-board-move-sheet] .ib-sheet-words { flex: 1; text-align: start; }
+.ib-blanes[data-phone] { scroll-snap-type: x mandatory; scroll-padding-inline: 12px; gap: 10px; padding: 4px 12px calc(12px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.ib-blanes[data-phone] > .ib-lane { flex: 0 0 calc(100% - 32px); min-width: 0; scroll-snap-align: center; scroll-snap-stop: always; }
+.ib-blanes[data-phone] .ib-lane-h { height: 48px; }
+.ib-blanes[data-phone] .ib-lane-cards { padding: 2px 8px calc(14px + env(safe-area-inset-bottom)); gap: 8px; -webkit-overflow-scrolling: touch; }
+.ib-blanes[data-phone] .ib-bcard { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ib-blanes[data-phone] .ib-lane-more { width: 44px; height: 44px; margin-inline-end: -10px; }
+.ib-blanes[data-phone] .ib-lane > .ib-blist { padding: 0 8px; overflow-y: auto; }
+.ib-bviewbar { display: flex; justify-content: flex-end; padding: 8px 16px 0; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-bmove-card { margin: 0 20px 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-board-move-sheet] .ib-sheet-row[aria-pressed="true"] { font-weight: 600; }
 
 /* A phone: the stacked list in column order, Done and Cancelled folded at the end. */
 .ib-bstack { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 calc(10px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
@@ -13130,3 +13271,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+
+/* The row's items by place (a tooltip wraps some of them): grip, name, colour, kind, start, up, down, delete, count. */
+.ib-lanes-row > :nth-child(1) { grid-area: grip; }
+.ib-lanes-row > :nth-child(2) { grid-area: name; }
+.ib-lanes-row > :nth-child(3) { grid-area: color; }
+.ib-lanes-row > :nth-child(4) { grid-area: kind; }
+.ib-lanes-row > :nth-child(5) { grid-area: start; }
+.ib-lanes-row > :nth-child(6) { grid-area: move; }
+.ib-lanes-row > :nth-child(7) { grid-area: del; }
+.ib-lanes-row > :nth-child(8) { grid-area: n; }
+.ib-lanes-row > .ib-lanes-gone { grid-area: auto; }

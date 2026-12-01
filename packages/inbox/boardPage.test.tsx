@@ -433,10 +433,35 @@ test.if(hasDom)('an empty Board says "No cards yet" with Copy prompt', async () 
   expect($('[data-board-empty]')!.textContent).toContain('No cards yet');
 });
 
-test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end', async () => {
+const PHONE_VIEW = 'plannotator-inbox:board-phone-view';
+
+test.if(hasDom)('a phone: swipeable columns under a strip of chips by default; List shows the stacked list, kept for next time, and Show as columns comes back', async () => {
+  localStorage.clear();
   scriptFetch();
   draw({ phone: true });
   await settle();
+  expect($('.ib-blanes[data-phone]')).not.toBeNull();
+  expect($('.ib-bstack')).toBeNull();
+  const chips = $$('[data-board-tab]');
+  // Every column has a chip, Cancelled is the last, and the first column is the one in front.
+  expect(chips.length).toBeGreaterThan(5);
+  expect(chips.at(-1)!.dataset.boardTab).toBe('dropped');
+  expect(chips[0]!.getAttribute('aria-current')).toBe('true');
+  act(() => ($('[data-board-as-list]') as HTMLButtonElement).click());
+  expect($('.ib-bstack')).not.toBeNull();
+  expect(localStorage.getItem(PHONE_VIEW)).toBe('list');
+  act(() => ($('[data-board-as-board]') as HTMLButtonElement).click());
+  expect($('.ib-blanes[data-phone]')).not.toBeNull();
+  expect(localStorage.getItem(PHONE_VIEW)).toBe('columns');
+  localStorage.clear();
+});
+
+test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end', async () => {
+  localStorage.setItem(PHONE_VIEW, 'list');
+  scriptFetch();
+  draw({ phone: true });
+  await settle();
+  localStorage.clear();
   expect($('[data-board-view="phone"]')).not.toBeNull();
   expect($('.ib-blanes')).toBeNull();
   const folds = $$('[data-board-fold]');

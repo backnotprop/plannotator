@@ -63,6 +63,7 @@ import {
   inboxCardMarkRef,
   isInboxCardDropUnseen,
   inboxCardColumnIndex,
+  inboxLaneOf,
   INBOX_CARD_MARKS_MAX,
   type InboxCardColumn,
   type InboxCardWire,
@@ -1043,6 +1044,11 @@ const ERROR_STATUS: Record<string, number> = {
   initiative_not_found: 404,
   initiative_exists: 409,
   initiative_person_only: 403,
+  // The Board's columns (packages/core/inbox-lanes.ts).
+  lane_not_found: 404,
+  lane_not_empty: 409,
+  board_changed: 409,
+  board_person_only: 403,
   // Over your tailnet (packages/server/inbox-tailscale.ts).
   tailscale_env_decides: 409,
   // Settings → Capabilities → Experimental, while PLANNOTATOR_EXPERIMENTAL decides.
@@ -2512,6 +2518,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(steps ? { steps } : {}),
       initiatives: store.initiatives(),
       initiative_threads: initiativeThreads,
+      // `board_lanes` (additive): the Board's columns, left to right (inbox-lanes.ts). Absent from an Inbox before it: the built-in columns.
+      board_lanes: store.board(),
     };
   };
 
@@ -2546,7 +2554,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (columns && !columns.has(card.column)) continue;
         listed.add(card.id);
         const initiative = card.initiative ? (merged.idOn(machine, card.initiative) ?? card.initiative) : null;
-        cards.push({ ...card, initiative, machine });
+        // Its column on this Board: a lane id this Board has (a built-in one), else the first of its kind: the other machine's lanes are its own.
+        const mine = card.column === "dropped" ? null : store.board().lanes.find((l) => l.id === card.lane && l.kind === card.column);
+        const lane = card.column === "dropped" ? null : (mine?.id ?? inboxLaneOf({ column: card.column }, store.board()).id);
+        cards.push({ ...card, initiative, lane, machine });
         for (const id of card.threads) if (!(id in threads) && !store.message(id)) threads[id] = board.threads[id] ?? null;
       }
     }
@@ -2566,8 +2577,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
     switch (body.op) {
       case "move":
-        if (body.column === undefined) throw new InboxError("validation_error", "column: where the card goes.", { field: "column" });
-        return store.updateCard(id, { by, column: body.column, reason: body.column === "dropped" ? reason : undefined });
+        if (body.column === undefined && body.lane === undefined) throw new InboxError("validation_error", "column or lane: where the card goes.", { field: "column" });
+        return store.updateCard(id, { by, column: body.column, lane: body.lane, reason: body.column === "dropped" ? reason : undefined });
       case "icebox":
         return store.updateCard(id, { by, column: "backlog" });
       case "drop":
@@ -4601,6 +4612,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "initiative":
         // A Board initiative (approval "board-initiatives"): silent. A reader that does not know the kind skips it.
         return { seq: line.seq, kind: line.kind, id: line.id, initiative: line.record };
+      case "board_lanes":
+        // The Board's columns were set up: silent; the window reads them again. A reader that does not know the kind skips it.
+        return { seq: line.seq, kind: line.kind, id: line.id, board: line.record };
       case "thread_pull":
         // A thread's PRs changed (approval "inbox-pr-binding"): silent, never a notification or unread. `thread_id` so a
         // window reads that thread's PRs again (and its row). A reader that does not know the kind skips it.
@@ -8372,9 +8386,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // that thread's project, sent, in Todo.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
-        if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
-        const column = asked === "icebox" ? "backlog" : asked;
+        // A New card starts where the person said (a column of the Board: `lane`), else in the Board's default column.
+        const lane = body.lane === undefined || body.lane === null ? undefined : body.lane;
+        const asked = body.column === undefined || body.column === null ? (lane === undefined ? undefined : "") : body.column;
+        if (asked !== undefined && asked !== "" && asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
+        const column = asked === "icebox" ? "backlog" : asked === "" ? undefined : asked;
         let projectId: unknown = body.project;
         if (body.thread_id !== undefined && body.thread_id !== null) {
           const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
@@ -8391,6 +8407,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           by: { kind: "person" },
           title: body.title,
           column,
+          lane,
           notes: body.notes,
           refs,
           idempotency_key: body.idempotency_key,
@@ -8399,6 +8416,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           initiative: body.initiative ?? undefined,
         });
         return json({ card: store.cardWire(made.card), replayed: made.replayed });
+      }
+      // The Board's columns (inbox-lanes.ts): the person sets them up. `op` set (`lanes`, `default_lane`, `if_rev`, `move_to`) or reset (`if_rev`).
+      if (path === "/api/inbox/board/lanes") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const by = { kind: "person" } as const;
+        // The window always sends the list's `rev`: a write without it could lay an old list over a newer one.
+        if ((body.op === "set" || body.op === "reset") && typeof body.if_rev !== "number") throw new InboxError("validation_error", "if_rev: the rev of the columns you edited (the Board read shows it).", { field: "if_rev" });
+        if (body.op === "set") return json({ board: store.setBoardLanes({ by, lanes: body.lanes, default_lane: body.default_lane, if_rev: body.if_rev, move_to: body.move_to }) });
+        if (body.op === "reset") return json({ board: store.resetBoardLanes({ by, if_rev: body.if_rev }) });
+        throw new InboxError("validation_error", "op: set or reset.", { field: "op" });
       }
       // The Board's initiatives (approval "board-initiatives"): the person makes one (`POST`, `name`).
       if (path === "/api/inbox/initiatives") {

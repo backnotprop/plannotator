@@ -234,6 +234,19 @@ import {
 } from "@plannotator/core/inbox-types";
 import type { InboxActivityModel } from "@plannotator/core/inbox-types";
 import {
+  INBOX_LANES_MAX,
+  inboxDefaultLanes,
+  inboxLaneNamed,
+  inboxLaneOf,
+  inboxLanesProblem,
+  isInboxBoardLanesRecord,
+  isInboxLaneKind,
+  normalizeInboxLaneColor,
+  normalizeInboxLaneName,
+  type InboxBoardLanes,
+  type InboxLane,
+} from "@plannotator/core/inbox-types";
+import {
   inboxHashtags,
   inboxInitiativeBareName,
   inboxInitiativeJoinKey,
@@ -1039,6 +1052,8 @@ export class InboxStore {
   private readonly pullEvents = new Map<string, InboxThreadPullEvent[]>();
   /** The Board's initiatives, by id, deleted ones too (approval "board-initiatives"). Read by the Board only. */
   private readonly initiativesById = new Map<string, InboxInitiative>();
+  /** The Board's columns as the person set them (null: the built-in ones). Read by the Board and the card tool only. */
+  private boardLanesRecord: InboxBoardLanes | null = null;
   /**
    * Hashtags (approval "board-hashtags"): every thread a message (an agent's or the person's) tags, by the
    * tag's key (`inboxInitiativeTagKey`, so a rename needs no rebuild): each thread's latest tagging seq, and
@@ -1327,6 +1342,10 @@ export class InboxStore {
       case "initiative":
         // The Board's initiatives (approval "board-initiatives"): read by the Board only.
         if (isInboxInitiativeRecord(line.record)) this.initiativesById.set(line.record.id, line.record);
+        break;
+      case "board_lanes":
+        // The Board's columns: the latest whole snapshot wins; one this reader cannot use leaves the last good one.
+        if (isInboxBoardLanesRecord(line.record) && line.record.rev >= (this.boardLanesRecord?.rev ?? 0)) this.boardLanesRecord = line.record;
         break;
       default:
         break;
@@ -7462,6 +7481,7 @@ export class InboxStore {
     this.pullIdsByThread.clear();
     this.pullEvents.clear();
     this.initiativesById.clear();
+    this.boardLanesRecord = null;
     this.tagThreads.clear();
     this.personTagsByMessage.clear();
     this.personTagMessages.clear();
@@ -9199,7 +9219,127 @@ export class InboxStore {
     // A raw line an older Inbox wrote has no field: it reads the initiative the store kept (apply carries it).
     const held = card.initiative === undefined ? this.cards.get(card.id)?.initiative : card.initiative;
     const initiative = held ? (this.initiativesById.get(held)?.deleted_at === null ? held : null) : null;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
+    // The lane it is drawn in: always one the Board has (inboxLaneOf), none in Cancelled.
+    const lane = card.column === "dropped" ? null : inboxLaneOf(card, this.board()).id;
+    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, lane, heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
+  }
+
+  // ─────────────────────────── the Board's columns ───────────────────────────
+  // The person's own columns (inbox-lanes.ts): one snapshot of the whole list in `lanes.jsonl`, the latest wins, so
+  // a reorder or a rename is one atomic line. A lane's id never changes; a card names its lane (`lane`) and keeps the
+  // built-in column its lane follows (`column`), so older Inboxes and agents read it as before. Nothing is stored until
+  // the person changes something. After any change every card still reads in the lane it showed in, unless that lane
+  // was removed: those cards go where the person said (never lost, never hidden).
+
+  /** The Board's columns: the person's, or the built-in ones (rev 0) when they never changed them. */
+  board(): InboxBoardLanes {
+    return this.boardLanesRecord ?? { id: "board", rev: 0, lanes: inboxDefaultLanes(), default_lane: "backlog", updated_at: "", updated_by: { kind: "person" } };
+  }
+
+  /** How many cards read in each lane of the Board (Cancelled left out), by lane id. */
+  laneCardCounts(): Map<string, number> {
+    const board = this.board();
+    const counts = new Map<string, number>(board.lanes.map((lane) => [lane.id, 0]));
+    for (const card of this.cards.values()) {
+      if (card.column === "dropped") continue;
+      const id = inboxLaneOf(card, board).id;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  /**
+   * The person's edit of the Board's columns: the whole list, left to right (`lanes`: `{id?, name, color?, kind?}`;
+   * no id makes a new lane, a known id keeps its identity whatever it is called), and `default_lane` (an id or a name;
+   * kept when left out). `if_rev` refuses an edit made on an older list (409 board_changed). A lane left out is
+   * removed: its cards go to `move_to[<its id>]` (an id or a name of a column that stays); a lane with cards and no
+   * destination refuses the whole edit (409 lane_not_empty) before anything is written. `by_kind` (the reset) sends
+   * them to the first column of their kind instead.
+   */
+  setBoardLanes(input: { by: InboxAuthor; lanes: unknown; default_lane?: unknown; if_rev?: unknown; move_to?: unknown; by_kind?: boolean }): InboxBoardLanes {
+    if (input.by.kind !== "person") throw new InboxError("board_person_only", "Only the person sets up the Board's columns.");
+    const current = this.board();
+    if (input.if_rev !== undefined && input.if_rev !== null && input.if_rev !== current.rev) {
+      throw new InboxError("board_changed", "The Board's columns changed since you opened them: look again and redo the edit.", { rev: current.rev });
+    }
+    if (!Array.isArray(input.lanes)) throw new InboxError("validation_error", "lanes: the columns, left to right.", { field: "lanes" });
+    if (input.lanes.length > INBOX_LANES_MAX) throw new InboxError("validation_error", `lanes: at most ${INBOX_LANES_MAX} columns.`, { field: "lanes" });
+    const old = new Map(current.lanes.map((lane) => [lane.id, lane]));
+    const lanes: InboxLane[] = input.lanes.map((raw: unknown) => {
+      const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const named = normalizeInboxLaneName(item.name);
+      if ("error" in named) throw new InboxError("validation_error", `lanes: ${named.error}`, { field: "lanes" });
+      const color = normalizeInboxLaneColor(item.color);
+      if (color === undefined) throw new InboxError("validation_error", "lanes: a colour is #rrggbb, or none.", { field: "lanes" });
+      const known = typeof item.id === "string" ? old.get(item.id) : undefined;
+      if (item.id !== undefined && item.id !== null && !known && !(typeof item.id === "string" && isInboxLaneKind(item.id))) {
+        if (typeof item.id !== "string" || !isInboxId("lan", item.id)) throw new InboxError("validation_error", `lanes: ${String(item.id)} is not a column id.`, { field: "lanes" });
+      }
+      const id = typeof item.id === "string" ? item.id : inboxId("lan");
+      const kind = item.kind === undefined || item.kind === null ? (known?.kind ?? (isInboxLaneKind(id) ? id : "in_progress")) : item.kind;
+      if (!isInboxLaneKind(kind)) throw new InboxError("validation_error", `lanes: kind is one of backlog, todo, in_progress, in_review, done.`, { field: "lanes" });
+      return { id, name: named.name, color, kind };
+    });
+    const asked = input.default_lane === undefined || input.default_lane === null ? current.default_lane : input.default_lane;
+    const defaultLane = inboxLaneNamed(asked, { lanes })?.id ?? (lanes.find((lane) => lane.kind !== "done")?.id ?? lanes[0]?.id ?? "");
+    const problem = inboxLanesProblem(lanes, defaultLane);
+    if (problem) throw new InboxError("validation_error", problem, { field: problem.startsWith("default_lane") ? "default_lane" : "lanes" });
+    const next = new Map(lanes.map((lane) => [lane.id, lane]));
+    const nextBoard = { lanes, default_lane: defaultLane };
+    const moveTo = (input.move_to && typeof input.move_to === "object" ? input.move_to : {}) as Record<string, unknown>;
+    // Where each card of the Board will read, and the writes that takes (planned in full before the first is made).
+    const writes: { card: InboxCard; target: InboxLane; relocated: boolean; follows: boolean }[] = [];
+    const blocked = new Map<string, number>();
+    for (const card of this.cards.values()) {
+      if (card.column === "dropped") continue;
+      const was = inboxLaneOf(card, current);
+      let target = next.get(was.id);
+      let relocated = false;
+      if (!target) {
+        relocated = true;
+        const said = moveTo[was.id];
+        const chosen = input.by_kind ? (lanes.find((lane) => lane.kind === was.kind) ?? next.get(defaultLane)) : typeof said === "string" ? inboxLaneNamed(said, { lanes }) : null;
+        if (!chosen) {
+          blocked.set(was.id, (blocked.get(was.id) ?? 0) + 1);
+          continue;
+        }
+        target = chosen;
+      }
+      // The column follows the lane's kind when the card was moved out of a removed lane, or when the lane's kind was changed
+      // while the card still had the old one; a card an orchestrator holds in another state keeps it.
+      const follows = relocated || (target.kind !== was.kind && card.column === was.kind);
+      if ((follows && card.column !== target.kind) || inboxLaneOf(card, nextBoard).id !== target.id) writes.push({ card, target, relocated, follows });
+    }
+    if (blocked.size > 0) {
+      const [laneId, cards] = [...blocked.entries()][0]!;
+      const name = old.get(laneId)?.name ?? laneId;
+      throw new InboxError("lane_not_empty", `The column ${name} holds ${cards} card${cards === 1 ? "" : "s"}: say which column they go to (move_to).`, { lane: laneId, cards });
+    }
+    const person: InboxAuthor = { kind: "person" };
+    // Cards first, the list last: a crash between leaves cards in lanes that still exist or read by their kind, never hidden; the same edit again finishes it.
+    for (const { card, target, relocated, follows } of writes) {
+      const at = this.stamp();
+      const column = follows ? target.kind : card.column;
+      const moves = column !== card.column;
+      const next2: InboxCard = {
+        ...card,
+        column,
+        lane: target.id,
+        you: moves && !isInboxCardPersonColumn(column) ? null : card.you,
+        ...(relocated || moves ? { moved_at: at, moved_by: person, heard_at: at, heard_by: person } : {}),
+        ...(moves && column === "done" ? { done_prs: inboxCardDonePrs(card, card.done_prs) } : {}),
+      };
+      this.appendCard(next2, at);
+    }
+    const at = this.stamp();
+    const record: InboxBoardLanes = { id: "board", rev: current.rev + 1, lanes, default_lane: defaultLane, updated_at: at, updated_by: input.by };
+    this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "board_lanes", id: "board", record });
+    return record;
+  }
+
+  /** Back to the built-in columns. Every card goes to the first built-in column of its kind; none is lost. */
+  resetBoardLanes(input: { by: InboxAuthor; if_rev?: unknown }): InboxBoardLanes {
+    return this.setBoardLanes({ by: input.by, lanes: inboxDefaultLanes(), default_lane: "backlog", if_rev: input.if_rev, by_kind: true });
   }
 
   // ─────────────────────────── initiatives ───────────────────────────
@@ -9805,6 +9945,35 @@ export class InboxStore {
   }
 
   /**
+   * Where a caller's `column` / `lane` send a card. `lane` (an id or a name on the Board) is exact: the card takes its
+   * kind as `column`. A `column` that is a built-in column keeps the card's lane when it is of that kind (`lane`
+   * undefined: the caller says nothing about it); one that is a lane's name or id is that lane. Anything else is refused,
+   * naming what is valid.
+   */
+  private cardTarget(column: unknown, lane: unknown): { column: InboxCardColumn; lane: string | undefined } {
+    const given = (value: unknown) => value !== undefined && value !== null && value !== "";
+    const board = this.board();
+    const names = () => board.lanes.map((l) => `${l.id} (${l.name})`).join(", ");
+    if (given(lane)) {
+      const found = inboxLaneNamed(lane, board);
+      if (!found) throw new InboxError("lane_not_found", `lane: no column ${String(lane)}. The Board has: ${names()}.`, { field: "lane" });
+      // Both given: the lane is where the card is drawn, the column is the state the rules read (an orchestrator that keeps
+      // "waiting on you" apart from the stage it is in). Only a lane: its kind is the column.
+      const asked = given(column) ? this.cardColumn(column) : found.kind;
+      // Finished work and the rest are never mixed: a card is drawn in a Done column only when it is done, and a done card only there.
+      if ((asked === "done") !== (found.kind === "done")) {
+        throw new InboxError("validation_error", `column ${asked} does not match lane ${found.id}, which is ${found.kind}: pass one of them.`, { field: "column" });
+      }
+      return { column: asked, lane: found.id };
+    }
+    const builtin = inboxCardColumnOf(column);
+    if (builtin !== null) return { column: builtin, lane: undefined };
+    const found = inboxLaneNamed(column, board);
+    if (found) return { column: found.kind, lane: found.id };
+    throw new InboxError("validation_error", `column: one of ${Object.keys(INBOX_CARD_COLUMN_LABELS).join(", ")}, or a column of the Board by id or name: ${names()}.`, { field: "column" });
+  }
+
+  /**
    * A new card in `project_id`. From a thread (`threads`), the title defaults
    * to the thread's subject. Unless a column is given it starts in Todo when
    * an agent makes it (it took an ask) and in Backlog when the person does; a
@@ -9818,6 +9987,8 @@ export class InboxStore {
     by: InboxAuthor;
     title?: unknown;
     column?: unknown;
+    /** A column of the Board by id or name (inbox-lanes.ts); exact where `column` is only its kind. */
+    lane?: unknown;
     say?: unknown;
     you?: unknown;
     threads?: readonly unknown[];
@@ -9875,7 +10046,12 @@ export class InboxStore {
     // Checked here, after a replay answered (a retry makes no initiative), and made only just before the card is written.
     const pick = givenName ? this.initiativePick(input.initiative_name) : null;
     // Sent to an agent: Todo (the person asked for it). Otherwise an agent's card is work it took on (Todo), the person's an idea (Backlog).
-    const column = input.column === undefined || input.column === null ? (byAgent || target ? "todo" : "backlog") : this.cardColumn(input.column);
+    const hasColumn = input.column !== undefined && input.column !== null && input.column !== "";
+    const hasLane = input.lane !== undefined && input.lane !== null && input.lane !== "";
+    // The person's New card with nothing said starts in the lane the person chose for new cards.
+    const starting = !hasColumn && !hasLane && !byAgent && !target ? this.board().lanes.find((l) => l.id === this.board().default_lane) : undefined;
+    const picked = hasColumn || hasLane ? this.cardTarget(input.column, input.lane) : starting ? { column: starting.kind, lane: starting.id } : { column: (byAgent || target ? "todo" : "backlog") as InboxCardColumn, lane: undefined };
+    const column = picked.column;
     if (column === "dropped") throw new InboxError("validation_error", "column: a new card starts in a live column (or done), never dropped.", { field: "column" });
     if (target && column !== "backlog" && column !== "todo") throw new InboxError("validation_error", "thread_id: a card sent to an agent starts in Todo.", { field: "thread_id" });
     const said = input.say === undefined || input.say === null ? null : this.cardText(input.say, "say", INBOX_CARD_LINE_MAX);
@@ -9898,6 +10074,7 @@ export class InboxStore {
       title,
       // A sent card goes to Todo: the send asks the agent to do it.
       column: target ? "todo" : column,
+      lane: target ? null : (picked.lane ?? null),
       you,
       said,
       threads,
@@ -9944,6 +10121,8 @@ export class InboxStore {
     input: {
       by: InboxAuthor;
       column?: unknown;
+      /** A column of the Board by id or name (inbox-lanes.ts): exact, where `column` is only its kind. */
+      lane?: unknown;
       say?: unknown;
       you?: unknown;
       title?: unknown;
@@ -9963,6 +10142,7 @@ export class InboxStore {
     const given = (value: unknown) => value !== undefined && value !== null;
     if (
       !given(input.column) &&
+      !given(input.lane) &&
       !given(input.say) &&
       !given(input.you) &&
       !given(input.title) &&
@@ -9975,18 +10155,27 @@ export class InboxStore {
     ) {
       throw new InboxError("validation_error", "Nothing to change: pass column, say, you, title, thread_id, pr or initiative.");
     }
+    const board = this.board();
     let column = card.column;
+    // The lane the card will name: undefined says nothing (kept while the column is the lane's kind), a string is exact, null none.
+    let laneChoice: string | null | undefined;
     if (input.restore) {
       if (byAgent) throw new InboxError("card_person_only", "Only the person restores a cancelled card.");
       if (card.column !== "dropped") {
         throw new InboxError("validation_error", `Card ${id} is in ${INBOX_CARD_COLUMN_LABELS[card.column]}, not Cancelled: nothing to restore.`);
       }
       column = card.aside_from ?? "backlog";
-    } else if (given(input.column)) {
-      column = this.cardColumn(input.column);
+      laneChoice = card.aside_lane && board.lanes.some((l) => l.id === card.aside_lane && l.kind === column) ? card.aside_lane : null;
+    } else if (given(input.column) || given(input.lane)) {
+      const target = this.cardTarget(input.column, input.lane);
+      column = target.column;
+      laneChoice = target.lane;
     }
     const moves = column !== card.column;
-    if (moves && byAgent) {
+    const nextLane: string | null = column === "dropped" ? null : laneChoice !== undefined ? laneChoice : moves ? null : (card.lane ?? null);
+    // A move to another lane of the same kind changes no rule an agent or the Board's logic reads, but it is still the person's or the agent's move.
+    const shifts = moves || (column !== "dropped" && inboxLaneOf({ column, lane: nextLane }, board).id !== inboxLaneOf(card, board).id);
+    if (shifts && byAgent) {
       if (card.column === "backlog" && card.moved_by?.kind === "person") {
         throw new InboxError(
           "card_backlog_person_only",
@@ -10043,13 +10232,15 @@ export class InboxStore {
       ...card,
       title,
       column,
+      lane: nextLane,
+      aside_lane: moves && column === "dropped" ? (card.column === "dropped" ? (card.aside_lane ?? null) : inboxLaneOf(card, board).id) : moves ? null : (card.aside_lane ?? null),
       you,
       said,
       threads,
       prs,
       refs,
-      moved_at: moves ? at : card.moved_at,
-      moved_by: moves ? input.by : (card.moved_by ?? null),
+      moved_at: shifts ? at : card.moved_at,
+      moved_by: shifts ? input.by : (card.moved_by ?? null),
       heard_at: at,
       heard_by: input.by,
       dropped,
@@ -10222,6 +10413,7 @@ export class InboxStore {
     const next: InboxCard = {
       ...card,
       column: "todo",
+      lane: moves ? null : (card.lane ?? null),
       moved_at: moves ? at : card.moved_at,
       moved_by: moves ? { kind: "person" } : (card.moved_by ?? null),
       threads: card.threads.includes(thread) ? card.threads : [...card.threads, thread],
@@ -10278,6 +10470,7 @@ export class InboxStore {
     const next: InboxCard = {
       ...card,
       column: "done",
+      lane: null,
       you: null,
       moved_at: at,
       moved_by: by,

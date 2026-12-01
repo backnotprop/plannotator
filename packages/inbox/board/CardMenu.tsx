@@ -4,8 +4,9 @@ import { Menu } from '@base-ui/react/menu';
 import type { InboxCardColumn, InboxCardWire, InboxInitiative, InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { useContextMenuTrigger, type MenuSlot } from '../components/useContextMenuTrigger';
-import { cardMenuItems, youThread, type CardMenuItem } from './model';
+import { cardMenuItems, DEFAULT_BOARD, laneOfCard, youThread, type BoardColumns, type CardMenuItem } from './model';
 import { CardInitiativeItems } from './BoardFilter';
+import { LaneDot } from './LaneDot';
 
 export interface CardMenuProps {
   className: string;
@@ -14,8 +15,10 @@ export interface CardMenuProps {
   rowOf: (threadId: string) => InboxListRow | null;
   /** The card whose menu is open (its hover look and a muted fill), or null when it closes. */
   onTarget: (id: string | null) => void;
-  /** A lane or Done picked (never the card's own column). */
-  onColumn: (card: InboxCardWire, column: InboxCardColumn) => void;
+  /** The Board's columns (inbox-lanes.ts): the menu's choices. Absent: the built-in five. */
+  board?: BoardColumns;
+  /** A lane or Done picked (never the card's own column): its kind and its exact lane. */
+  onColumn: (card: InboxCardWire, choice: { column: InboxCardColumn; lane: string }) => void;
   onRestore: (card: InboxCardWire) => void;
   /** Drop…: the card opens with its reason field open and focused. */
   onDrop: (card: InboxCardWire) => void;
@@ -65,7 +68,7 @@ export function CardMenu(props: CardMenuProps) {
     // A dropped card has no menu (its row has Restore); one dropped while its menu is open closes it.
     has: (id) => {
       const card = props.cardOf(id);
-      return card !== null && cardMenuItems(card, null).length > 0;
+      return card !== null && cardMenuItems(card, null, props.board ?? DEFAULT_BOARD).length > 0;
     },
     buttonFor: (id) => cardEl(id)?.querySelector<HTMLElement>('[data-card-open]') ?? null,
     slotOf,
@@ -75,7 +78,8 @@ export function CardMenu(props: CardMenuProps) {
     onTarget: props.onTarget,
   });
   const card = menu.targetId ? props.cardOf(menu.targetId) : null;
-  const groups = card ? cardMenuItems(card, youThread(card, props.rowOf)) : [];
+  const board = props.board ?? DEFAULT_BOARD;
+  const groups = card ? cardMenuItems(card, youThread(card, props.rowOf), board) : [];
   const pick = (item: CardMenuItem) => {
     if (!card) return;
     switch (item.kind) {
@@ -86,7 +90,7 @@ export function CardMenu(props: CardMenuProps) {
         return;
       case 'column':
         menu.follow(card.id);
-        props.onColumn(card, item.column);
+        props.onColumn(card, { column: item.column, lane: item.lane });
         return;
       case 'restore':
         menu.follow(card.id);
@@ -106,11 +110,11 @@ export function CardMenu(props: CardMenuProps) {
     </Menu.Item>
   );
   const column = (item: Extract<CardMenuItem, { kind: 'column' }>) => (
-    <Menu.RadioItem key={item.column} value={item.column} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.column}>
+    <Menu.RadioItem key={item.lane} value={item.lane} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.lane}>
       {item.column === 'done' ? (
         <Icon name="checkCircle" size={15} />
       ) : (
-        <span className="ib-lane-dot" data-col={item.column} aria-hidden="true" />
+        <LaneDot column={item.column} color={board.lanes.find((l) => l.id === item.lane)?.color ?? null} />
       )}
       {item.label}
       {item.current && <Icon name="check" size={15} className="ib-pmi-check" />}
@@ -159,11 +163,11 @@ export function CardMenu(props: CardMenuProps) {
                     {index > 0 && <Menu.Separator className="ib-pm-sep" />}
                     {index === firstColumns ? (
                       <Menu.RadioGroup
-                        value={card.column}
-                        onValueChange={(value: InboxCardColumn) => {
+                        value={laneOfCard(card, board).id}
+                        onValueChange={(value: string) => {
                           // The card's own column does nothing (as the Move menu).
-                          if (value === card.column) return;
-                          const item = columnGroups.flat().find((choice) => choice.kind === 'column' && choice.column === value);
+                          if (value === laneOfCard(card, board).id) return;
+                          const item = columnGroups.flat().find((choice) => choice.kind === 'column' && choice.lane === value);
                           if (item) pick(item);
                         }}
                         aria-label="Column"
