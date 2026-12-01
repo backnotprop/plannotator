@@ -58,3 +58,65 @@ export function personCardMove(stores: InboxRouter, id: string, body: Record<str
   };
   return { card: moved(), store };
 }
+
+/**
+ * The person's New card (`POST /api/inbox/cards`, moved out of inbox.ts): a title, notes and links, in Backlog (sent
+ * to no agent; a window from before v2 says icebox, which folded into it); or sent to an agent: `thread_id` is the
+ * thread the window just started for it with compose's Send (its body the notes), and the card lands in that thread's
+ * project, sent, in Todo. Multiple Inboxes: a sent card is made in the Inbox holding its thread; a card sent to no
+ * agent in the first (placement is step 5). With one Inbox both are the first store, unasked, as before.
+ */
+export function personNewCard(stores: InboxRouter, body: Record<string, unknown>) {
+  const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
+  if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
+  const column = asked === "icebox" ? "backlog" : asked;
+  let projectId: unknown = body.project;
+  let store = stores.first;
+  if (body.thread_id !== undefined && body.thread_id !== null) {
+    if (typeof body.thread_id === "string") store = stores.forMessage(body.thread_id);
+    const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
+    if (!message) throw new InboxError("thread_not_found", `No thread ${String(body.thread_id)}.`);
+    projectId = message.project_id;
+  }
+  if (!isInboxId("prj", projectId)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
+  if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
+  const refs = body.refs === undefined || body.refs === null ? [] : body.refs;
+  if (!Array.isArray(refs)) throw new InboxError("validation_error", "refs: a list of issue or PR links.", { field: "refs" });
+  // One store op: the send is checked before the card is written, so a refused thread leaves no card.
+  const made = store.createCard({
+    project_id: projectId,
+    by: { kind: "person" },
+    title: body.title,
+    column,
+    notes: body.notes,
+    refs,
+    idempotency_key: body.idempotency_key,
+    send_thread_id: body.thread_id ?? undefined,
+    // A New card on a Board filtered to an initiative starts in it (approval "board-initiatives").
+    initiative: body.initiative ?? undefined,
+  });
+  return { card: store.cardWire(made.card), replayed: made.replayed };
+}
+
+/**
+ * The person looked at Dropped (`POST /api/inbox/cards/dropped/seen`, moved out of inbox.ts): an agent's drops there
+ * are seen (in `project`, or everywhere). Multiple Inboxes: the project is any Inbox's, and each Inbox marks the drops
+ * it holds. With one Inbox it is the first store's own call, as before.
+ */
+export function personCardDropsSeen(stores: InboxRouter, body: Record<string, unknown>) {
+  const every = stores.everywhere("feed");
+  let projectIds: Set<string> | null = null;
+  if (body.project !== undefined && body.project !== null) {
+    if (!isInboxId("prj", body.project)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
+    const project = body.project;
+    if (!every.some((one) => one.project(project))) throw new InboxError("project_not_found", `No project ${project}.`);
+    projectIds = new Set([project]);
+  }
+  // The drops the window showed the person: a drop that landed after the page drew is not seen.
+  const ids = body.cards;
+  if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => !isInboxId("crd", id))) {
+    throw new InboxError("validation_error", "cards: the crd_ ids of the drops the person was shown (at most 1000).", { field: "cards" });
+  }
+  const shown = new Set(ids as string[]);
+  return every.flatMap((one) => one.markCardDropsSeen(projectIds, shown).map((card) => one.cardWire(card)));
+}

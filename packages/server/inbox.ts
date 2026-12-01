@@ -444,7 +444,7 @@ import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxUndoSettles } from "./inbox-undo-settles";
 import { createInboxEventPayload } from "./inbox-event-payload";
-import { cardStoreOf, personCardMove } from "./inbox-card-move";
+import { cardStoreOf, personCardDropsSeen, personCardMove, personNewCard } from "./inbox-card-move";
 import { createInboxFindProjects } from "./inbox-find-projects";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -8364,33 +8364,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // that thread's project, sent, in Todo.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
-        if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
-        const column = asked === "icebox" ? "backlog" : asked;
-        let projectId: unknown = body.project;
-        if (body.thread_id !== undefined && body.thread_id !== null) {
-          const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
-          if (!message) throw new InboxError("thread_not_found", `No thread ${String(body.thread_id)}.`);
-          projectId = message.project_id;
-        }
-        if (!isInboxId("prj", projectId)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
-        if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
-        const refs = body.refs === undefined || body.refs === null ? [] : body.refs;
-        if (!Array.isArray(refs)) throw new InboxError("validation_error", "refs: a list of issue or PR links.", { field: "refs" });
-        // One store op: the send is checked before the card is written, so a refused thread leaves no card.
-        const made = store.createCard({
-          project_id: projectId,
-          by: { kind: "person" },
-          title: body.title,
-          column,
-          notes: body.notes,
-          refs,
-          idempotency_key: body.idempotency_key,
-          send_thread_id: body.thread_id ?? undefined,
-          // A New card on a Board filtered to an initiative starts in it (approval "board-initiatives").
-          initiative: body.initiative ?? undefined,
-        });
-        return json({ card: store.cardWire(made.card), replayed: made.replayed });
+        return json(personNewCard(stores, body));
       }
       // The Board's initiatives (approval "board-initiatives"): the person makes one (`POST`, `name`).
       if (path === "/api/inbox/initiatives") {
@@ -8427,18 +8401,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        let projectIds: Set<string> | null = null;
-        if (body.project !== undefined && body.project !== null) {
-          if (!isInboxId("prj", body.project)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
-          if (!store.project(body.project)) throw new InboxError("project_not_found", `No project ${body.project}.`);
-          projectIds = new Set([body.project]);
-        }
-        // The drops the window showed the person: a drop that landed after the page drew is not seen.
-        const ids = body.cards;
-        if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => !isInboxId("crd", id))) {
-          throw new InboxError("validation_error", "cards: the crd_ ids of the drops the person was shown (at most 1000).", { field: "cards" });
-        }
-        return json({ cards: store.markCardDropsSeen(projectIds, new Set(ids as string[])).map((card) => store.cardWire(card)) });
+        return json({ cards: personCardDropsSeen(stores, body) });
       }
       // The lane cards' marks (inbox-card-marks.ts): the state of each card's one marked link, for the
       // cards on screen. Only the owner's window, only while the Board is on; never on the device
@@ -8461,7 +8424,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // merged, one of them new since it was last in Done, moves it to Done (inboxCardAutoShip).
         const shipping: { id: string; refs: InboxCardRef[] }[] = [];
         for (const id of new Set(ids as string[])) {
-          const card = store.card(id);
+          const card = cardStoreOf(stores, id).card(id);
           // A linked machine's card (its Board as last read) gets its mark from here; only its own machine ships it.
           const shown = card ?? machines.farCard(id);
           const ref = shown ? inboxCardMarkRef(shown) : null;
@@ -8483,9 +8446,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // Checked again against the card as it is now (it may have moved while gh ran); an unknown state does nothing.
         for (const { id } of shipping) {
-          const card = store.card(id);
+          const home = cardStoreOf(stores, id);
+          const card = home.card(id);
           const prs = card ? inboxCardAutoShip(card, (url) => resolved.get(url)?.state) : null;
-          if (prs) store.autoShipCard(id, prs);
+          if (prs) home.autoShipCard(id, prs);
         }
         return json({ serverSession, marks });
       }

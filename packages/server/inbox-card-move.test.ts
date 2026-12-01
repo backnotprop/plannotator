@@ -7,7 +7,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { cardStoreOf, personCardMove } from "./inbox-card-move";
+import { cardStoreOf, personCardDropsSeen, personCardMove, personNewCard } from "./inbox-card-move";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -26,4 +26,32 @@ test("a card in a second Inbox is found and moved there, nothing written in the 
   expect([moved.store === box, moved.card.column]).toEqual([true, "in_progress"]);
   expect(box.card(card.id)!.column).toBe("in_progress");
   expect(stores.first.changesSince(0)).toEqual([]);
+});
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-card-new-stores-")));
+  roots.push(root);
+  const stores = openInboxStores(join(root, "data"));
+  const box = stores.of("box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+  const project = box.ensureProject({ name: "harbor", root: "/work/harbor" });
+  return { stores, box, project };
+}
+
+test("a New card sent to a second Inbox's thread is made there, in that thread's project, nothing written in the first", () => {
+  const { stores, box, project } = world();
+  const thread = box.startPersonThread({ project_id: project.id, body: "Retry the worker.", to: { host: "claude-code", session: "ses_a" }, idempotency_key: "k1" }).message;
+  const made = personNewCard(stores, { title: "Retry worker", column: "todo", thread_id: thread.id });
+  expect(made.card.project_id).toBe(project.id);
+  expect(box.card(made.card.id)).not.toBeNull();
+  expect(stores.first.changesSince(0)).toEqual([]);
+});
+
+test("the person's look at Dropped marks an agent's drop seen in the Inbox holding it", () => {
+  const { stores, box, project } = world();
+  const agent = { kind: "agent" as const, host: "claude-code", session: "ses_a", name: null };
+  const { card } = box.createCard({ project_id: project.id, by: agent, title: "Old idea" });
+  box.updateCard(card.id, { by: agent, column: "dropped", reason: "Not needed." });
+  const seen = personCardDropsSeen(stores, { project: project.id, cards: [card.id] });
+  expect(seen.map((one) => one.id)).toEqual([card.id]);
+  expect(box.card(card.id)!.dropped?.seen_at).toBeTruthy();
 });
