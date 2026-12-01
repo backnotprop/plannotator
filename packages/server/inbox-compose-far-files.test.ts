@@ -117,11 +117,13 @@ describe("files in a New message to another computer", () => {
       ["own.txt", sha("made on B")],
     ]);
 
-    // B asleep: the reply with A's file waits on A (202, queued), and lands once, file and all, when B is back.
+    // B asleep: the reply with A's file waits on A (202, queued), and lands once, file and all, when B is back. What the
+    // person saw is read while B is there, as the window had it open.
+    const seenNow = (await getJson(a, `/api/inbox/m/${B}/threads/${answer.thread_id}`)).cursor as number;
+    expect(typeof seenNow).toBe("number");
     b.stop();
     await waitFor("A sees B away", async () => (await stateOfB()) === "offline", 30_000);
     const later = await upload(a, "later.md", "# Later\n");
-    const seenNow = (await getJson(a, `/api/inbox/m/${B}/threads/${answer.thread_id}`)).cursor as number;
     const held = await windowPost(a, `/api/inbox/m/${B}/messages/${onB.id}/reply`, { idempotency_key: "far-files-3", words: "While you slept.", questions: [], seen_through_seq: seenNow, uploads: [later] });
     expect(held.status).toBe(202);
     expect(((await held.json()) as Json).outbox.state).toBe("queued");
