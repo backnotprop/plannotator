@@ -22,6 +22,7 @@ import {
   inboxAgentName,
   inboxCardRefsOf,
   inboxCardColumnOf,
+  inboxLaneNamed,
   inboxCardInitiativeMadeNudge,
   inboxCardInitiativeTaggedNote,
   inboxCardTitleHint,
@@ -66,6 +67,8 @@ function columnInput(value: unknown): unknown {
 /** One card as one line of text: every fact an agent acts on. `initiativeName` names its initiative (a live one; the wire nulls a deleted one). */
 export function cardLineText(card: InboxCardWire, initiativeName: (id: string) => string | null = () => null, names?: SessionNameOf): string {
   const parts = [`- ${card.id}`, JSON.stringify(card.title), INBOX_CARD_COLUMN_LABELS[card.column]];
+  // Where the person's own columns differ from the built-in one the card follows: name the exact column.
+  if (card.lane && card.lane !== card.column && card.column !== "dropped") parts.push(`column ${card.lane}`);
   const initiative = card.initiative ? initiativeName(card.initiative) : null;
   if (initiative) parts.push(`initiative ${JSON.stringify(initiative)}`);
   if (card.you && isInboxCardPersonColumn(card.column)) parts.push(`You: ${JSON.stringify(card.you)}`);
@@ -117,6 +120,8 @@ export interface CardCallInput {
   card_id?: string;
   title?: string;
   column?: string;
+  /** One of the Board's columns by id or name (`list` shows them): exact where `column` is only the kind. */
+  lane?: string;
   say?: string;
   you?: string;
   thread_id?: string;
@@ -157,13 +162,13 @@ function cardInScope(context: InboxMcpContext, id: string | undefined, projectId
 
 /** Fields each op takes; any other is refused by name (a column on a say would otherwise be dropped silently). */
 export const INBOX_CARD_OP_FIELDS: Record<InboxCardOp, readonly (keyof CardCallInput)[]> = {
-  create: ["title", "column", "say", "you", "thread_id", "pr", "ref", "initiative", "idempotency_key"],
-  move: ["card_id", "column", "say", "you", "thread_id", "pr", "ref", "reason"],
+  create: ["title", "column", "lane", "say", "you", "thread_id", "pr", "ref", "initiative", "idempotency_key"],
+  move: ["card_id", "column", "lane", "say", "you", "thread_id", "pr", "ref", "reason"],
   say: ["card_id", "say", "you", "title", "initiative"],
   link: ["card_id", "thread_id", "pr", "ref", "say"],
   ship: ["card_id", "say", "pr", "ref", "thread_id"],
   drop: ["card_id", "reason", "say"],
-  list: ["asked_by", "include_resolved"],
+  list: ["asked_by", "include_resolved", "lane"],
   initiative_delete: ["initiative"],
 };
 const OP_COMMON = new Set<keyof CardCallInput>(["op", "project_path", "agent_session", "agent_name", "agent_host"]);
@@ -266,6 +271,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
       by,
       title: input.title,
       column: input.column,
+      lane: input.lane,
       say: input.say,
       you: input.you,
       threads: input.thread_id ? [input.thread_id] : [],
@@ -278,7 +284,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   }
 
   const card = cardInScope(context, input.card_id, every ? null : projectIds);
-  if (input.op === "move" && !input.column) throw new InboxError("validation_error", "column: where the card goes (move).", { field: "column" });
+  if (input.op === "move" && !input.column && !input.lane) throw new InboxError("validation_error", "column: where the card goes (move).", { field: "column" });
   if (input.op === "say" && !input.say && !input.you && !input.title && input.initiative === undefined) {
     throw new InboxError("validation_error", "say: your last word (or `you`, what the person owes; `title`; or `initiative`).", { field: "say" });
   }
@@ -287,6 +293,7 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   const next = store.updateCard(card.id, {
     by,
     column,
+    lane: input.op === "ship" || input.op === "drop" ? undefined : input.lane,
     say: input.say,
     you: input.you,
     title: input.title,
@@ -296,8 +303,9 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
     reason: input.reason,
     initiative_name: input.initiative,
   });
-  const verb = next.column !== card.column ? `Moved to ${INBOX_CARD_COLUMN_LABELS[next.column]}` : "Updated";
   const wire = store.cardWire(next);
+  const laneName = (id: string | null | undefined) => store.board().lanes.find((l) => l.id === id)?.name ?? null;
+  const verb = next.column !== card.column ? `Moved to ${laneName(wire.lane) ?? INBOX_CARD_COLUMN_LABELS[next.column]}` : wire.lane !== store.cardWire(card).lane ? `Moved to ${laneName(wire.lane)}` : "Updated";
   // With no `initiative` in the call, only a linked thread's tag can have moved it.
   const tagDecided = input.initiative === undefined && wire.initiative !== store.cardWire(card).initiative;
   return answer(verb, wire, {}, input.title ? next.title : null, tagDecided);
@@ -315,21 +323,37 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => store.cardWire(card));
+  const board = store.board();
+  // `lane` filters to one of the person's columns (by id or name).
+  const only = input.lane ? inboxLaneNamed(input.lane, board) : null;
+  if (input.lane && !only) throw new InboxError("lane_not_found", `lane: no column ${input.lane}. The Board has: ${board.lanes.map((l) => `${l.id} (${l.name})`).join(", ")}.`, { field: "lane" });
+  const cards = store
+    .listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null })
+    .map((card) => store.cardWire(card))
+    .filter((card) => !only || card.lane === only.id);
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")
     ? "\nA card the person put in Backlog is not asked for yet: leave its work alone until they send it to you."
     : "";
   const summary = cardInitiativesSummary(store);
+  // The Board's columns, left to right, with their stable ids: an agent moves a card to one by `column` (its id or name).
+  const customized = board.rev > 0;
+  const lanesLine = customized ? `Columns: ${board.lanes.map((l) => `${l.id} (${l.name}${l.kind !== l.id ? `, ${l.kind}` : ""})`).join(" · ")}.` : "";
   const projectOf = (card: InboxCardWire) => {
     const project = store.project(card.project_id);
     return project ? ` · project ${JSON.stringify(project.name)}` : "";
   };
   const lines = cards.map((card) => `${cardLineText(card, initiativeName, context.sessionName)}${scope ? "" : projectOf(card)}`).join("\n");
   return {
-    text: `${cards.length > 0 ? `${head}\n${lines}${parked}` : head}${summary.line ? `\n${summary.line}` : ""}`,
-    structured: { project: scope ? { id: scope.project.id, name: scope.project.name, root: scope.project.root } : null, cards, total: cards.length, initiatives: summary.initiatives },
+    text: `${cards.length > 0 ? `${head}\n${lines}${parked}` : head}${summary.line ? `\n${summary.line}` : ""}${lanesLine ? `\n${lanesLine}` : ""}`,
+    structured: {
+      project: scope ? { id: scope.project.id, name: scope.project.name, root: scope.project.root } : null,
+      cards,
+      total: cards.length,
+      initiatives: summary.initiatives,
+      lanes: board.lanes.map((l) => ({ id: l.id, name: l.name, kind: l.kind, color: l.color })),
+    },
   };
 }
 
@@ -347,6 +371,7 @@ export function registerInboxCardTool(server: McpServer, context: InboxMcpContex
           title: z.string().optional().describe("2–5 words naming the work (\"Pi update fix\"), never a sentence; status goes in say. Create with thread_id: pass one, as subjects run long."),
           // The schema lists the v2 ids only; an id from before v2 (a cached tool list, older help) is read as its v2 column first.
           column: z.preprocess(columnInput, z.enum(INBOX_CARD_COLUMNS)).optional().describe(CARD_COLUMN_DESCRIPTION),
+          lane: z.string().optional().describe("One of the person's Board columns by id or name (list shows them); exact where column is only its kind. In list: only that column."),
           say: z.string().optional().describe(`Your last word: where the work is, one line. ${INBOX_REF_LINK_POINTER}`),
           you: z.string().optional().describe(`What the person owes, one line. ${INBOX_REF_LINK_POINTER}`),
           pr: z.string().optional().describe("owner/repo#123 or a PR URL."),

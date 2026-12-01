@@ -26,6 +26,7 @@
  */
 
 import { resolve } from "node:path";
+import { inboxCardColumnOf } from "@plannotator/core/inbox-types";
 import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { CARD_COMMAND_USAGE } from "./cli";
@@ -44,6 +45,7 @@ export type ParsedCardCommand =
 
 const VALUE_FLAGS: Record<string, string> = {
   "--column": "column",
+  "--lane": "lane",
   "--say": "say",
   "--you": "you",
   "--thread": "thread_id",
@@ -102,6 +104,12 @@ export function parseCardCommand(argv: readonly string[]): ParsedCardCommand {
     const field = names[index]!;
     if (field in args) return { ok: false, error: `${field} given twice.` };
     args[field] = value;
+  }
+  // A column that is not one of the built-in ones is one of the person's own (`card move crd_… QA`): the tool's `lane`.
+  if (typeof args.column === "string" && inboxCardColumnOf(args.column) === null) {
+    if ("lane" in args) return { ok: false, error: `${args.column} is not a column, and --lane is given too.` };
+    args.lane = args.column;
+    delete args.column;
   }
   if (op === "create" && args.title === undefined && args.thread_id === undefined) return { ok: false, error: "card create needs a title, or --thread <id>." };
   return { ok: true, op, args, project, json };
