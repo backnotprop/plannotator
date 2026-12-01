@@ -100,6 +100,7 @@ import {
   inboxSavedResume,
   inboxPersonAnsweredSince,
   isInboxActionReport,
+  isInboxRunDivider,
   inboxActionInDraft,
   inboxAgentName,
   INBOX_HOST_NAMES,
@@ -2583,8 +2584,9 @@ export class InboxStore {
       if (message.author.kind === "agent") lastAgent = message;
       // The person's reply is a look; the Inbox's own notes (Mark read's
       // set-aside note, a late Undo's reopened note) are not.
-      // An action item's report (written by the Inbox after the Undo window) is not a look either.
-      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message)) lastPersonSeq = seqOf(message);
+      // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
+      // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new).
+      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPersonSeq = seqOf(message);
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -2733,8 +2735,9 @@ export class InboxStore {
       ...(waits.length > 0 ? { waits } : {}),
     };
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
-    // (New), not Sent; `sent` stays on the row for its delivery tick.
-    const section = inboxSectionOf(isInboxActionReport(lastReal) && unseen > 0 ? { ...facts, sent: null } : facts);
+    // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
+    // or one that didn't start) after an earlier run's result the person has not opened.
+    const section = inboxSectionOf((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts);
     // In New only for the person's own unsent words or comments: not bold.
     const draftOnly = inboxRowDraftOnly(section, unseen, facts.answered_not_sent, unsent);
     return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, draftOnly) };
@@ -3381,7 +3384,7 @@ export class InboxStore {
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
       if (message.author.kind === "agent") latestAgent = Math.max(latestAgent, seq);
-      else if (!isInboxNote(message) && !isInboxActionReport(message)) lastPerson = Math.max(lastPerson, seq);
+      else if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPerson = Math.max(lastPerson, seq);
     }
     const wrote = latestAgent > 0 && lastPerson < latestAgent && (root.person_seen_seq ?? 0) >= latestAgent;
     // Every agent message but the latest stays looked at.
@@ -4264,7 +4267,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
-      } else if (message && !isInboxNote(message) && !isInboxActionReport(message)) seen = Math.max(seen, seq);
+      } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) seen = Math.max(seen, seq);
     }
     if (latestAgent > seen) {
       const at = this.stamp();
