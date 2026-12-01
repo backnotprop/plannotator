@@ -89,14 +89,14 @@ function gitlabRowNamedShort<T extends Pick<InboxThreadPull, "pull" | "url">>(pu
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-/** Post (or update) a thread's decisions on one of its pull requests. */
+/** Post (or update) a thread's decisions on one of its pull requests (`agent`: an agent's `export-decisions --pr`). */
 export async function postThreadDecisions(
   store: InboxStore,
   threadId: string,
   input: { pull: unknown; tz?: unknown },
-  deps: { runtime: PRRuntime; version: string; now?: () => Date; destination?: unknown; signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>> },
+  deps: { runtime: PRRuntime; version: string; now?: () => Date; destination?: unknown; signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>>; agent?: boolean },
 ): Promise<InboxDecisionPostResult> {
-  const built = threadDecisionExport(store, threadId, { tz: typeof input.tz === "string" && input.tz ? input.tz : inboxDecisionsZone(), version: deps.version, now: deps.now });
+  const built = threadDecisionExport(store, threadId, { tz: typeof input.tz === "string" && input.tz ? input.tz : inboxDecisionsZone(), version: deps.version, now: deps.now, agent: deps.agent });
   if (!built) return refused(404, "thread_not_found", "No such thread.");
   const parsed = parseInboxThreadPullRef(input.pull);
   if ("error" in parsed) return refused(422, "validation_error", `pull: ${parsed.error}`);
