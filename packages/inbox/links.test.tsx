@@ -258,6 +258,35 @@ test.skipIf(!hasDom)('in a message, a link to a plan an earlier message attached
   expect(opened).toEqual(['att_plan_2']);
 });
 
+// A reply that attaches nothing gives the thread a new messages array. Every message's links resolve through the
+// thread's files, so a new array of the same files rebuilt every raw-HTML block of the thread, taking out and putting
+// back the players in it: the "untouched" video of inbox-inline-media.spec.ts was touched too (PR #4319 CI, WebKit).
+test.skipIf(!hasDom)('a reply that attaches nothing leaves every raw-HTML block of the thread as drawn; a newly attached file rebuilds it', async () => {
+  const raw = message('<p>The run: <a href="docs/harbor-plan.md">the plan</a> <span>kept</span></p>', []);
+  const withThread = (thread: readonly InboxAttachment[]) => (
+    <MessageBody
+      message={raw}
+      projectRoot={ROOT}
+      threadAttachments={thread}
+      onOpenAttachment={() => {}}
+      readOnly={false}
+      answers={new Map()}
+      onPick={() => {}}
+      footerFor={() => null}
+    />
+  );
+  const thread = (messages: object[]) => threadLinkAttachments(messages.map((m) => ({ thread_id: 'thr_raw', ...m })) as unknown as InboxMessageWire[]);
+  const first = [{ attachments: [PLAN_V1] }, { attachments: [] }];
+  await mount(withThread(thread(first)));
+  const drawn = host!.querySelector('[data-block-type="html"] span, .html-block span, p span');
+  expect(drawn?.textContent).toBe('kept');
+  await act(async () => root!.render(withThread(thread([...first, { attachments: [] }]))));
+  expect(host!.contains(drawn)).toBe(true);
+  // A file attached anew changes what the links open: the block is drawn again, with the new send.
+  await act(async () => root!.render(withThread(thread([...first, { attachments: [PLAN_V2] }]))));
+  expect(host!.contains(drawn)).toBe(false);
+});
+
 // The owner, 2026-11-11 ("why don't those URLs work"): `[the mock](mock.html?variant=2)` opens the page with that
 // query, as a tab would. The query used to be dropped, so every such link opened the same default page.
 test.skipIf(!hasDom)("a link to an attached HTML page hands over the link's query and fragment; a Markdown file's are not", async () => {

@@ -194,11 +194,15 @@ export function threadArtifacts(
 }
 
 const linkAttachments = new WeakMap<readonly InboxMessageWire[], readonly InboxAttachment[]>();
+/** Per thread, the last answer and what it was made of: a thread that changed no file keeps its array. */
+const lastLinkAttachments = new Map<string, { said: string; out: readonly InboxAttachment[] }>();
 
 /**
  * What a link in any message of a thread may open beyond its own message's files (links.ts
  * `messageAttachmentForLink`, #4108): each file the thread's messages attached, once, as its newest send, as the
- * Artifacts grid shows it. The same array for the same messages, so a message's body does not draw again for nothing.
+ * Artifacts grid shows it. The same array while the files are the same, even when the messages are a new array (a
+ * reply came, a message was read): every message's links resolve through it, and a new array redraws every raw-HTML
+ * block of the thread (HtmlBlock), taking out and putting back the sound and video players in them.
  */
 export function threadLinkAttachments(messages: readonly InboxMessageWire[]): readonly InboxAttachment[] {
   let out = linkAttachments.get(messages);
@@ -206,6 +210,11 @@ export function threadLinkAttachments(messages: readonly InboxMessageWire[]): re
     const newest = new Map<string, InboxAttachment>();
     for (const message of messages) for (const attachment of message.attachments ?? []) newest.set(attachment.path, attachment);
     out = [...newest.values()];
+    const thread = messages[0]?.thread_id ?? '';
+    const said = JSON.stringify(out);
+    const last = lastLinkAttachments.get(thread);
+    if (last?.said === said) out = last.out;
+    else lastLinkAttachments.set(thread, { said, out });
     linkAttachments.set(messages, out);
   }
   return out;
