@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction, UnifiedGroup } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -77,7 +77,7 @@ export interface InboxListProps {
   titleNote?: string | null;
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
-  sections: readonly InboxListSection[];
+  sections: readonly InboxListSection[]; /** The Conversations view's filter bar (under the header) and its end of list (Load more, empty and error states): drawn only while that view is on. */ unified?: { top: ReactNode; bottom: ReactNode };
   /** One project is shown: its rows drop the project label. */
   filtered: boolean;
   /**
@@ -702,7 +702,7 @@ export function InboxList(props: InboxListProps) {
   const [look, setLook] = useListLook(props.rememberLook !== false);
   // Grouped (the default) or List (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws List's one list whatever it is.
   const [view, setView] = useListView(props.rememberLook !== false);
-  const asList = view === 'list' || props.sort?.by !== undefined;
+  const unified = view === 'unified' && props.unified !== undefined, asList = view === 'list' || view === 'unified' || props.sort?.by !== undefined;
   // Agents (agentsView/): its drawn rows (Select all picks only those), its Shows (each opens the agents rows land under).
   const asAgents = view === 'agents' && !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
   // The starred threads as pills above the list, or (off, the default) the sidebar's Starred section (starredPills.ts).
@@ -1151,7 +1151,7 @@ export function InboxList(props: InboxListProps) {
           bands={bands}
         >
           {onRowAction && <RowSwipeLayer ref={swipeLayerRef} />}
-          {props.stale}
+          {props.stale}{unified && props.unified?.top}
           {props.ask}
           {awayLines.map((line) => (
             // A linked machine that is away: one quiet line, as a thread's meta line reads (its rows are greyed below).
@@ -1168,11 +1168,11 @@ export function InboxList(props: InboxListProps) {
           {visible.every((section) => section.id === 'snoozed' || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
-          {flat && flat.rows.length > 0 && (
+          {flat && (flat.rows.length > 0 || unified) && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
-            <div className="ib-group" data-section-id="list" data-flat-list="">
+            <UnifiedGroup unified={unified} bottom={props.unified?.bottom}>
               {flat.rows.map(({ row, drawn }) => renderRow(row, drawn))}
-            </div>
+            </UnifiedGroup>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
           {/* List and Agents draw only the Snoozed band, folded under the rows as the groups draw it. */}

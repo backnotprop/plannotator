@@ -1,0 +1,77 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { BulkWrites } from '../bulkWrites';
+import { ConversationBar } from '../parts/ConversationBar';
+import { ConversationMore } from '../parts/ConversationMore';
+import type { ListView } from '../listView';
+import type { Route } from './route';
+import { useConversationFilter } from './conversationFilter';
+import { readRow, readRows } from '../data/safeRead';
+import { conversationSections, useConversations } from './useConversations';
+
+/**
+ * The unified conversation list for the window (inbox/conversations.ts). It serves the whole Inbox or one project
+ * while the Conversations view is on; a list scoped by agent, tag or machine, and every other view, keep the sections
+ * the window reads as before (`fallback`). Returns the props InboxList takes: its sections, and the filter bar and the
+ * list's end (Load more, the empty and error states) to draw around the rows. While it is on, Mark read (a row's, the
+ * picks' and the list menu's) never closes a question (`safeRead.ts`), and the open thread's row stays in a filtered
+ * list until the thread is closed, so reading it does not take it from under the person.
+ */
+export function useUnifiedList(view: ListView, route: Route, merged: boolean, tick: number | null, go: (route: Route) => void) {
+  const [filter, setFilter] = useConversationFilter();
+  const [agent, setAgent] = useState<string | null>(null);
+  const on = view === 'unified' && route.page === 'inbox' && !route.agent && !route.tag && !route.machine && !route.reviews;
+  const project = route.project ?? null;
+  // An agent picked in the bar belongs to the list it was picked in: another project starts without it.
+  useEffect(() => setAgent(null), [project]);
+  const list = useConversations({ on, filter, project, agent, machines: merged, tick });
+  const open = route.page === 'inbox' ? (route.thread ?? null) : null;
+  const key = `${filter}|${project ?? ''}|${agent ?? ''}`;
+  const known = useRef<{ key: string; rows: Map<string, InboxListRow> }>({ key, rows: new Map() });
+  if (known.current.key !== key) known.current = { key, rows: new Map() };
+  for (const row of list.rows) known.current.rows.set(row.thread_id, row);
+  const rows = useMemo(() => {
+    const kept = open && filter !== 'all' && !list.rows.some((row) => row.thread_id === open) ? known.current.rows.get(open) : undefined;
+    return kept ? [...list.rows, kept] : list.rows;
+  }, [list.rows, open, filter]);
+  const sections = useMemo(() => conversationSections(rows), [rows]);
+  return (fallback: readonly InboxListSection[], markRead?: (row: InboxListRow) => void, bulk?: BulkWrites) => ({
+    sections: on ? sections : fallback,
+    // The held list (rows keep their place until Show) is for the grouped lists: here a message moves its row to the top
+    // at once. The funnel's picks filter the window's own sections, which this list does not draw: the bar is the filter.
+    ...(on
+      ? {
+          sort: undefined,
+          notice: null,
+          empty: null,
+          listFilter: undefined,
+          ...(markRead ? { onMarkRead: (row: InboxListRow) => void readRow(row, markRead) } : {}),
+          ...(bulk ? { bulk: { ...bulk, markRead: (picked: readonly InboxListRow[]) => readRows(picked, bulk.markRead), markAllRead: (picked: readonly InboxListRow[]) => readRows(picked, bulk.markAllRead) } as BulkWrites } : {}),
+        }
+      : {}),
+    unified: on
+      ? {
+          top: <ConversationBar filter={filter} onFilter={setFilter} counts={list.counts} project={project} onProject={(next) => go({ page: 'inbox', project: next, thread: route.thread })} agent={agent} onAgent={setAgent} />,
+          bottom: (
+            <ConversationMore
+              loaded={list.rows.length}
+              total={list.total}
+              hasMore={list.hasMore}
+              loading={list.loading}
+              loadingMore={list.loadingMore}
+              error={list.error}
+              filtered={filter !== 'all' || project !== null || agent !== null}
+              filter={filter}
+              onMore={list.loadMore}
+              onRetry={list.refresh}
+              onClear={() => {
+                setFilter('all');
+                setAgent(null);
+                if (project) go({ page: 'inbox', project: null, thread: route.thread });
+              }}
+            />
+          ),
+        }
+      : undefined,
+  });
+}

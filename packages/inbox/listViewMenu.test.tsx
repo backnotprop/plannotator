@@ -145,11 +145,11 @@ const rowIds = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody [data-thr
 const bands = (el: HTMLElement) => [...el.querySelectorAll('.ib-lbody .ib-band')].map((node) => node.closest('[data-section-id]')!.getAttribute('data-section-id'));
 
 describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
-  test('three choices a screen reader hears with their state, Grouped chosen in an untouched browser', async () => {
+  test('four choices a screen reader hears with their state, Grouped chosen in an untouched browser', async () => {
     const popup = await openMenu(render());
     const radios = [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groups', 'Simple list', 'Agents']);
-    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groups', 'Simple list', 'Agents', 'Conversations']);
+    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false']);
     // Under its own label, before the rows' options, as the menu's other groups are.
     const group = radios[0]!.closest('[role="group"]')!;
     expect(document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent).toBe('View');
@@ -167,7 +167,7 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
     expect(bands(el)).toEqual(['snoozed']);
     // The snoozed thread keeps the grouped view's rule: folded in its band.
     expect(el.querySelector('[data-thread-id="zz"]')).toBeNull();
-    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect([...popup.querySelectorAll('[role="menuitemradio"]')].map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false', 'false']);
     // The menu stays open, as a tick leaves it.
     expect(document.querySelector('[data-tidy-menu-popup]')).not.toBeNull();
   });
