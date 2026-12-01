@@ -3,6 +3,10 @@ import { INBOX_OFF_AGENT_TEXT } from "@plannotator/shared/inbox/connection";
 import { clearInboxSessionsOff, isInboxSessionOff, setInboxSessionOff } from "@plannotator/shared/inbox/session-off";
 import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { openCode1ReminderLine, openCodeInboxSilent, openCodeRootInboxOff } from "./inbox-off";
+import serverPlugin from "./server";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const START_OFF = Symbol.for("plannotator.inbox.startOff");
 const keptStartOff = (globalThis as Record<symbol, unknown>)[START_OFF];
@@ -55,4 +59,31 @@ test("PLANNOTATOR_INBOX=off: on typed inside a subagent lifts it for that subage
   expect(await openCodeRootInboxOff("ses_root", parentOf)).toBe(true);
   setInboxSessionOff("ses_root", true);
   expect(await openCode1ReminderLine("ses_sub2", parentOf, () => "the reminder")).toBeNull();
+});
+
+test("PLANNOTATOR_INBOX=off: OpenCode 2 reads it at setup even when no Inbox is found", async () => {
+  delete (globalThis as Record<symbol, unknown>)[START_OFF];
+  const keys = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX", "PLANNOTATOR_INBOX_CONNECT"] as const;
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-oc2-start-off-"));
+  try {
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    process.env.PLANNOTATOR_INBOX_CONNECT = "0";
+    process.env.PLANNOTATOR_INBOX = "off";
+    const context = {
+      options: {},
+      agent: { list: async () => ({ data: [] }), transform: async () => ({ dispose: async () => {} }) },
+      session: { get: async () => ({}), hook: async () => ({ dispose: async () => {} }) },
+      tool: { transform: async () => ({ dispose: async () => {} }) },
+    };
+    const cleanup = await serverPlugin.setup(context as never);
+    expect(isInboxSessionOff("ses_root")).toBe(true);
+    if (typeof cleanup === "function") await cleanup();
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

@@ -1530,6 +1530,10 @@ export function register(on: On) {
   // Matched by name: an unmatched hook makes the engine credit Plannotator on every plugin's command answer.
   on('command.run', { command: [...Object.keys(COMMANDS), INBOX_COMMAND.name] }, async ($: Engine, e: any, next: Next) => {
     const name: string = typeof e.command === 'string' ? e.command : ''
+    if (name === INBOX_COMMAND.name && allowed && !inboxToolName && !silentInboxSpec && inboxSilent() && inboxOffArgument(e.args) === 'on') {
+      endInboxSilence()
+      inboxOffState().off = false
+    }
     const offWord = name === INBOX_COMMAND.name && allowed && (inboxToolName || silentInboxSpec) ? inboxOffArgument(e.args) : null
     if (offWord) {
       const instance = await currentMod($)

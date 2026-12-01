@@ -23,7 +23,7 @@ function engineOver(env: Record<string, string>, options: { refuseInboxTool?: bo
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
   ])
-  if (!options.notTurnedOn) files.set(`${DATA}/inbox/turned-on`, '{"on":true,"by":"command"}')
+  files.set(`${DATA}/inbox/turned-on`, options.notTurnedOn ? '{"on":false,"by":"command"}' : '{"on":true,"by":"command"}')
   const timers = new Set<{ ms: number; fn: () => void; due: number }>()
   let clock = 1_000_000
   const world = {
@@ -220,6 +220,17 @@ describe('PLANNOTATOR_INBOX=off: a Claude Code session that starts with the Inbo
     expect(world.tools).not.toContain(INBOX_TOOL)
     expect(world.contexts).toEqual([null])
     await reloaded('session.end')(world.$, {}, pass)
+  })
+
+  test('with no Inbox tool here, on ends the start: the command and a later bare one answer as without the setting', async () => {
+    const hook = await freshHooks('start-off-no-tool-on')
+    const world = engineOver({ PLANNOTATOR_INBOX: 'off' }, { notTurnedOn: true })
+    await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    const on = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: 'on' }, pass)
+    const bare = await hook('command.run')(world.$, { command: 'plannotator-inbox', args: '' }, pass)
+    expect(on.context?.length).toBe(1)
+    expect(bare.context?.length).toBe(1)
+    await hook('session.end')(world.$, {}, pass)
   })
 
   test('without the setting the tool registers and the first prompt carries the reminder', async () => {
