@@ -62,6 +62,7 @@ class JsonlInboxLog implements InboxLog {
     // The Board's initiatives: one file for every project, on the same seq.
     this.readLines(join(this.dir, INITIATIVES_FILE), lines);
     this.readLines(join(this.dir, SCHEDULED_FILE), lines);
+    this.readLines(join(this.dir, CARDS_FILE), lines);
     const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
     if (!existsSync(projectsDir)) return { lines, seqFloor };
     for (const key of readdirSync(projectsDir)) {
@@ -136,15 +137,26 @@ class JsonlInboxLog implements InboxLog {
     }
   }
 
-  deleteProject(project: InboxProject, seq: number): void {
+  deleteProject(project: InboxProject, seq: number, topCards: ReadonlySet<string>): void {
     this.keepSeqFloor(seq);
     rmSync(this.folder(project), { recursive: true, force: true });
+    if (topCards.size === 0) return;
+    const path = join(this.dir, CARDS_FILE);
+    const kept = readFileSync(path, "utf8")
+      .split("\n")
+      .filter((raw) => {
+        const line = parseInboxLine(raw);
+        return line !== null && !(line.kind === "card" && topCards.has(line.record.id));
+      });
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
+    renameSync(temp, path);
   }
 
-  cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[] {
+  cardLines(project: InboxProject | null, cardId: string): { seq: number; card: InboxCard }[] {
     let text = "";
     try {
-      text = readFileSync(join(this.folder(project), CARDS_FILE), "utf8");
+      text = readFileSync(project ? join(this.folder(project), CARDS_FILE) : join(this.dir, CARDS_FILE), "utf8");
     } catch {
       // No file to read (removed under us): the card as it stands is all there is.
     }

@@ -133,7 +133,7 @@ export function inboxTidyPlan(store: InboxStore, options: InboxTidyOptions): Inb
 
   // The cards in view, and on the Board the sessions and threads Tidy looks at.
   const projectIds = projectId ? new Set([projectId]) : null;
-  const cards = options.boardOn ? store.listCards({ projectIds }) : [];
+  const cards = options.boardOn ? store.listCards({ projectIds }).filter((card): card is InboxCard & { project_id: string } => card.project_id !== null) : [];
   const boardSessions = new Set<string>();
   const boardThreads = new Set<string>();
   if (options.surface === "board") {

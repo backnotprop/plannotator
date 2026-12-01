@@ -47,7 +47,7 @@ import { configStore } from '@plannotator/ui/config';
 import { selectionToolbarShowing } from './selectionToolbar';
 import { storage } from '@plannotator/ui/utils/storage';
 import { setSidebarSectionOpen } from './sidebarSections';
-import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
+import { INBOX_NO_PROJECT, inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
 import { DecisionMode } from './decisions/DecisionMode';
 import { DecisionPill } from './decisions/entry';
 import {
@@ -1265,7 +1265,7 @@ function Inbox() {
    * id filters as it stands, so a filtered link never flashes every card.
    */
   const boardFilter =
-    route.page === 'board' && route.project && (latest === null || latest.projects.some((p) => p.id === route.project)) ? route.project : null;
+    route.page === 'board' && route.project && (route.project === INBOX_NO_PROJECT || latest === null || latest.projects.some((p) => p.id === route.project)) ? route.project : null;
   /**
    * The initiative the Board is filtered to (`#board&initiative=ini_…`, or `none`; approval
    * "board-initiatives"). One the Inbox does not hold (deleted, a stale link) is no filter once the
@@ -3999,7 +3999,7 @@ function Inbox() {
   const listReadToken = useMemo(() => ({ shown, latest }), [shown, latest]);
   const listTidy = useTidy(route.page === 'inbox' ? (route.project ?? null) : null, 'list', listReadToken, route.page === 'inbox' && !firstRun, machines);
   listTidyRead.current = listTidy.listRead ?? null;
-  const boardTidy = useTidy(boardFilter, 'board', cards, route.page === 'board');
+  const boardTidy = useTidy(boardFilter, 'board', cards, route.page === 'board' && boardFilter !== INBOX_NO_PROJECT);
   // The first-run screen shows who is running now ("Message Claude Code") and moves on by itself
   // once an agent is installed or turned on: it reads the agents again when the window comes back
   // into focus (the person ran the install command in a terminal) and every few seconds while shown.
@@ -5139,7 +5139,7 @@ function Inbox() {
             initiative: boardInitiative,
             thread: null,
             board: route.board ?? 'lanes',
-            card: open && (project === null || open.project_id === project) ? open.id : null,
+            card: open && (project === null || open.project_id === (project === INBOX_NO_PROJECT ? null : project)) ? open.id : null,
           });
         }}
         initiative={boardInitiative}

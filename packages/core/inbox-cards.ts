@@ -50,6 +50,8 @@ import type { InboxAuthor } from "./inbox-types";
  */
 export const INBOX_CARD_ACTION_ON: boolean = true;
 
+export const INBOX_NO_PROJECT = "none";
+
 export const INBOX_CARD_PRIORITIES = ["urgent", "high", "medium", "low"] as const;
 
 export type InboxCardPriority = (typeof INBOX_CARD_PRIORITIES)[number];
@@ -286,7 +288,7 @@ export interface InboxCardDrop {
 export interface InboxCard {
   /** `crd_` + ULID. */
   id: string;
-  project_id: string;
+  project_id: string | null;
   title: string;
   column: InboxCardColumn;
   /**
@@ -623,6 +625,7 @@ export type InboxCardHistoryEntry =
   /** Put in an initiative (its `ini_` id; the window names it), or taken out of one (null). */
   | { at: string; by: InboxAuthor; kind: "initiative"; initiative: string | null }
   | { at: string; by: InboxAuthor; kind: "priority"; priority: InboxCardPriority | null }
+  | { at: string; by: InboxAuthor; kind: "project"; project_id: string }
   | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked (Start), not a new one. */ existing_thread: boolean };
 
 /**
@@ -658,6 +661,7 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
     if ((card.notes ?? null) !== (before.notes ?? null)) out.push({ at, by, kind: "notes" });
     if ((card.initiative ?? null) !== (before.initiative ?? null)) out.push({ at, by, kind: "initiative", initiative: card.initiative ?? null });
     if ((card.priority ?? null) !== (before.priority ?? null)) out.push({ at, by, kind: "priority", priority: card.priority ?? null });
+    if (card.project_id !== null && before.project_id === null) out.push({ at, by, kind: "project", project_id: card.project_id });
     if (card.column !== before.column) {
       if (card.column === "dropped") out.push({ at, by, kind: "dropped", reason: card.dropped?.reason ?? null });
       else if (card.column === "done" && card.auto_shipped && card.auto_shipped.at !== before.auto_shipped?.at) {

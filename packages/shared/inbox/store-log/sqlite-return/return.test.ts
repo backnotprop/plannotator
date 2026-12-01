@@ -115,3 +115,21 @@ test("an Inbox that never ran on SQLite is left as it is", () => {
   expect(returnFromSqlite(dataDir, { now: NOW })).toBeNull();
   expect(tree(join(dataDir, "inbox"))).toEqual(before);
 });
+
+test("a card with no project returns to the top-level cards.jsonl and reads back with no project", () => {
+  const dataDir = onSqlite();
+  const inbox = join(dataDir, "inbox");
+  const own = "crd_01M7BKPDXTEPV4G1RGBPJJOWN1";
+  const db = new Database(join(inbox, INBOX_DB_FILE));
+  db.run(
+    `INSERT INTO events (seq, at, v, kind, subject_id, project_id, data)
+     SELECT (SELECT MAX(seq) FROM events) + 1, at, v, kind, ?1, NULL, replace(replace(data, subject_id, ?1), '"project_id":"' || project_id || '"', '"project_id":null')
+     FROM events WHERE kind = 'card' LIMIT 1`,
+    [own],
+  );
+  db.close();
+  returnFromSqlite(dataDir, { now: NOW });
+  expect(readFileSync(join(inbox, "cards.jsonl"), "utf8")).toContain(own);
+  const card = InboxStore.open(dataDir, { now: NOW }).card(own);
+  expect(card?.project_id).toBeNull();
+});

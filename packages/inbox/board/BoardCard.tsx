@@ -188,11 +188,11 @@ export function BoardCard({
   );
 }
 
-export function BoardProjectMark({ projectId }: { projectId: string }) {
+export function BoardProjectMark({ projectId }: { projectId: string | null }) {
   const { marks } = useRowMarks();
   useKnownProjects();
-  const name = knownProjectName(projectId);
-  if (!showsProjects(marks.what) || !name) return null;
+  const name = projectId === null ? null : knownProjectName(projectId);
+  if (!showsProjects(marks.what) || !name || projectId === null) return null;
   return (
     <Tip content={name}>
       <span className="ib-bc-proj">

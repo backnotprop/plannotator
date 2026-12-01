@@ -1,15 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { StatusMark } from './StatusMark';
-import { Menu } from '@base-ui/react/menu';
 import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ComposeSessionsModel, ProjectFolder } from '../api';
-import { tildePath } from '../format';
 import { HostMark, Icon } from '../icons';
 import { Modal } from '../components/Updates';
 import { HashtagFieldMenu } from '../components/HashtagFieldMenu';
 import { useHashtagPicker, useInitiativeTags } from '../hashtags';
 import { SessionDetail, ToPicker } from '../compose/ToPicker';
 import { composeGroups, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
+import { NewCardProjectPicker } from './ProjectPicker';
 
 /** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
 export type NewCardMode = 'backlog' | 'send';
@@ -82,7 +81,7 @@ export function NewCardDialog({
   const [notes, setNotes] = useState(fixed?.notes ?? '');
   const [links, setLinks] = useState('');
   const [mode, setMode] = useState<NewCardMode>(initialMode);
-  const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
+  const [project, setProject] = useState<string | null>(defaultProject);
   const [initiative, setInitiative] = useState<string | null>(defaultInitiative && initiatives.some((i) => i.id === defaultInitiative) ? defaultInitiative : null);
   const initiativeName = initiative ? (initiatives.find((i) => i.id === initiative)?.name ?? null) : null;
   const [chosen, setChosen] = useState<string | null>(null);
@@ -117,10 +116,6 @@ export function NewCardDialog({
     if (mode === 'send' && !target) {
       setError(anyLive ? 'Choose an agent to send it to.' : 'No agent is running. Add it to Backlog, and send it from the card when one is.');
       (toRef.current ?? titleRef.current)?.focus();
-      return;
-    }
-    if (mode !== 'send' && !project) {
-      setError('A card needs a project: an agent’s first message makes one.');
       return;
     }
     setBusy(true);
@@ -284,7 +279,7 @@ export function NewCardDialog({
           ) : (
             <>
               <span className="ib-ncd-l">In</span>
-              <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
+              <NewCardProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
             </>
           )}
           {fixed === null && initiativeName && (
@@ -347,41 +342,5 @@ export function NewCardDialog({
         </div>
       </form>
     </Modal>
-  );
-}
-
-/** The project a Backlog card goes in: a menu of the sidebar's projects. */
-function ProjectPicker({ projects, project, home, onPick }: { projects: readonly ProjectFolder[]; project: ProjectFolder | null; home: string | null; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  if (!project) return <span className="ib-ncd-none">No project yet</span>;
-  const label = (
-    <>
-      <Icon name="folder" size={15} />
-      <b dir="auto" className="ib-ncd-pname">
-        {project.name}
-      </b>
-      <span className="ib-cp-tod">{tildePath(project.root, home)}</span>
-    </>
-  );
-  if (projects.length < 2) return <span className="ib-ncd-proj">{label}</span>;
-  return (
-    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger className="ib-cp-tobtn" aria-label={`Project: ${project.name}. Change`} data-new-card-project={project.id}>
-        {label}
-        <Icon name="chevD" size={14} />
-      </Menu.Trigger>
-      <Menu.Portal container={typeof document !== 'undefined' ? (document.querySelector('dialog[data-dialog="new-card"]') as HTMLElement | null) ?? undefined : undefined}>
-        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
-          <Menu.Popup className="ib-pm" aria-label="Project">
-            {projects.map((p) => (
-              <Menu.Item key={p.id} className="ib-pmi" label={p.name} onClick={() => onPick(p.id)}>
-                <Icon name={p.id === project.id ? 'check' : 'folder'} size={15} />
-                <span dir="auto">{p.name}</span>
-              </Menu.Item>
-            ))}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
   );
 }

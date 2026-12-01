@@ -32,6 +32,7 @@ import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
 import { CardPriorityMenu } from './PriorityMark';
+import { CardProjectMenu, type ProjectPick } from './ProjectPicker';
 import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -81,6 +82,7 @@ export interface CardPanelProps {
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (initiative: string | null) => void;
   onPriority?: (priority: InboxCardPriority | null) => void;
+  projectPick?: ProjectPick;
 }
 
 /**
@@ -147,7 +149,7 @@ export function CardPanel(props: CardPanelProps) {
   const live = card.column !== 'dropped' && card.column !== 'done';
   const askable = (agent !== null || props.canAsk) && live;
   // Create thread: a card that links no thread, unless it is dropped (nothing is said about a dropped card).
-  const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
+  const creatable = threadAt === null && card.column !== 'dropped' && card.project_id !== null && (agent !== null || props.canAsk);
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
   const textSize = useInboxTextSize();
@@ -242,8 +244,14 @@ export function CardPanel(props: CardPanelProps) {
             </>
           ) : (
             <>
-              <Icon name="folder" size={15} />
-              <span dir="auto">{props.projectName}</span>
+              {card.project_id === null && props.projectPick ? (
+                <CardProjectMenu projects={props.projectPick.projects} onPick={props.projectPick.pick} />
+              ) : (
+                <>
+                  <Icon name="folder" size={15} />
+                  <span dir="auto">{props.projectName}</span>
+                </>
+              )}
               {notSent && (
                 <>
                   <span className="ib-tdot" aria-hidden="true" />
@@ -334,7 +342,7 @@ export function CardPanel(props: CardPanelProps) {
           ) : (
             <ol className="ib-crdp-hist">
               {props.history.map((entry, index) => {
-                const words = historyWords(entry, (id) => props.initiatives?.find((i) => i.id === id)?.name ?? null);
+                const words = historyWords(entry, (id) => props.initiatives?.find((i) => i.id === id)?.name ?? null, (id) => props.projectPick?.names.get(id) ?? null);
                 return (
                   <li key={`${entry.at}-${index}`}>
                     <span className="ib-crdp-hdot" aria-hidden="true" />

@@ -41,7 +41,7 @@ export function cardUrl(cardId: string, rest = ''): string {
 export function learnCards(model: CardsModel, local: Set<string>): CardsModel {
   setSelfMachine(model.self);
   rememberLocal(local);
-  for (const card of model.cards) rememberMachine([card.id, card.project_id, ...card.threads], card.machine);
+  for (const card of model.cards) rememberMachine([card.id, ...(card.project_id === null ? [] : [card.project_id]), ...card.threads], card.machine);
   for (const row of Object.values(model.threads ?? {})) if (row) rememberMachine([row.thread_id], row.machine);
   return model;
 }

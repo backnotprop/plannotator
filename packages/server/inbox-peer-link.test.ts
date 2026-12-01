@@ -51,7 +51,7 @@ interface DoorScript {
 }
 
 function door(script: DoorScript) {
-  const stats = { events: 0, threads: 0, cards: 0, posts: [] as string[], windowMarks: [] as (string | null)[], lastEventId: [] as (string | null)[], eventAsks: [] as string[], threadAsks: [] as string[] };
+  const stats = { events: 0, threads: 0, cards: 0, posts: [] as string[], windowMarks: [] as (string | null)[], lastEventId: [] as (string | null)[], eventAsks: [] as string[], threadAsks: [] as string[], cardAsks: [] as string[] };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -70,6 +70,7 @@ function door(script: DoorScript) {
       if (route === "artifacts" && script.artifacts) return script.artifacts(url.search);
       if (route === "cards" && req.method === "GET") {
         stats.cards += 1;
+        stats.cardAsks.push(url.search);
         return script.cards ? script.cards() : Response.json({ code: "device_route_not_found" }, { status: 404 });
       }
       if (route === "events") {
@@ -738,6 +739,21 @@ describe("the list (rule 5)", () => {
     // Its threads are named as its own; an id that is not a thread's is dropped.
     expect(Object.keys(peer.cards!.threads)).toEqual(["msg_01K0000000000000000000000A"]);
     expect(peer.cards!.threads.msg_01K0000000000000000000000A!.machine).toBe(B);
+  });
+
+  test("a machine's cards with no project are asked for (own=1) only from one that takes `own-cards`, and kept", async () => {
+    const own = { ...BOARD_CARD, id: "crd_01K0000000000000000000000B", project_id: null };
+    const reads: string[] = [];
+    for (const marks of [["cards"], ["cards", "own-cards"]]) {
+      const d = door({ cursor: 3, threads: () => Response.json({ cursor: 3, sections: [], marks }), cards: () => board(3, { cards: [BOARD_CARD, own] }) });
+      const { peer } = link(d.url);
+      peer.start();
+      await until("its list", () => peer.list !== null);
+      await peer.wantCards();
+      reads.push(...d.stats.cardAsks);
+      expect(peer.cards!.cards.map((c) => c.id)).toEqual([BOARD_CARD.id, own.id]);
+    }
+    expect(reads).toEqual(["", "?own=1"]);
   });
 
   test("a second Board request retries the linked machine after its first read fails", async () => {
