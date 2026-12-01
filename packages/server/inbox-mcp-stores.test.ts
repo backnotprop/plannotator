@@ -150,9 +150,10 @@ test("a reply's attachment into a second Inbox's thread is kept in that Inbox's 
   expect(w.work.usedBlobs().has(attachment!.sent_sha256)).toBe(true);
 });
 
-test("a new thread still starts in the first Inbox (placement is a later step)", async () => {
+test("a new thread from a session whose other thread is in a second Inbox still starts in the first (placement is a later step)", async () => {
   const w = world();
-  const sent = await w.tools().send_message!.handler({ subject: "Deploy window", body: "Friday or Monday?", project_path: w.projectRoot, agent_session: "ses_new", agent_host: "claude-code" }, {});
+  // The same session as the second Inbox's thread: a new thread never follows the session there before placement.
+  const sent = await w.tools().send_message!.handler({ subject: "Deploy window", body: "Friday or Monday?", project_path: w.projectRoot, agent_session: "ses_harbor", agent_host: "claude-code", agent_name: "Builder" }, {});
   expect(sent.isError).toBeUndefined();
   expect(w.stores.first.message(String(sent.structuredContent!.message_id))).not.toBeNull();
   expect(w.work.message(String(sent.structuredContent!.message_id))).toBeNull();

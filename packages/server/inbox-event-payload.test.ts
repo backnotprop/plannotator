@@ -29,10 +29,12 @@ describe("the event stream's lines from a second Inbox", () => {
     stores.subscribe((line) => void lines.push(line));
     const project = box.ensureProject({ name: "harbor", root: "/work/harbor" });
     const asked = box.sendMessage({ project_id: project.id, author: AGENT, body: QUESTION }).message;
+    // The person's name for it: the line's record keeps the folder's name; only its Inbox knows the shown one.
+    box.renameProject(project.id, "Harbor app");
     const payload = createInboxEventPayload(stores);
     const said = lines.map((line) => payload(line) as Record<string, unknown>);
     expect(said.find((p) => p.kind === "message" && p.id === asked.id)).toMatchObject({ first: true });
     expect(said.find((p) => p.kind === "question")).toMatchObject({ thread_id: asked.thread_id });
-    expect(said.find((p) => p.kind === "project")).toMatchObject({ project: { id: project.id, name: "harbor" } });
+    expect(said.filter((p) => p.kind === "project").at(-1)).toMatchObject({ project: { id: project.id, name: "Harbor app" } });
   });
 });
