@@ -332,6 +332,16 @@ describe.skipIf(!hasDom)('the Sidebar tip', () => {
     expect(card()).toBeNull();
   });
 
+  test('a window too narrow for the card beside the docked sidebar: no claim, so no hold is taken or counted', async () => {
+    stub(window, 'innerWidth', { get: () => 200 });
+    const render = await readThread();
+    render({ ...BASE, thread: null });
+    await settle();
+    await wait(TIMES.momentMs);
+    expect(claims()).toHaveLength(0);
+    expect(card()).toBeNull();
+  });
+
   test('shown means seen: the claim only holds it; on screen the dwell in a visible, focused page, it is seen', async () => {
     tip.SIDEBAR_TIP_TIMES.seenMs = 80;
     await shown();

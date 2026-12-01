@@ -39,6 +39,8 @@ export interface TicksTipState {
   /** This Inbox keeps first use (a release build). A dev build keeps none, so it asks for no tenure. */
   tenure: boolean;
   saved: TicksTipSaved | undefined;
+  /** The Sidebar tip's record (`inboxReveals.sidebar_tip`): no new drawing while a window holds that card unseen. */
+  other?: SeenTipSaved;
 }
 
 function tenured(state: TicksTipState, now: number): boolean {
@@ -66,7 +68,7 @@ export function ticksTipOnHide(saved: TicksTipSaved | undefined, at: string): Ti
  * to write (`inboxReveals.ticks_tip`), or null for nothing.
  */
 export function ticksTipClaim(state: TicksTipState, key: string | null, at: string, step: SeenTipStep | null = null): { show: boolean; save: TicksTipSaved | null } {
-  return seenTipClaim(state.saved, ticksTipDue(state, at), key, at, step);
+  return seenTipClaim(state.saved, ticksTipDue(state, at), key, at, step, state.other);
 }
 
 /** The page that holds the tip says at `at` it was seen (seen-tip.ts `seenTipSeen`); not after the rail was hidden. */

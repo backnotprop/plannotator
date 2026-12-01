@@ -4217,6 +4217,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null,
       tenure: snoozeIntroRelease,
       saved: config.inboxReveals?.sidebar_tip,
+      // The rail tip's card held unseen in some window: its gap has not started yet, so this one waits (seen-tip.ts).
+      other: config.inboxReveals?.ticks_tip,
     };
   };
   // At start too (after `capabilities`, which the save reads): an Inbox upgraded after a day of agents drops the pill
@@ -4298,6 +4300,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     firstUseAt: snoozeIntroSaved()?.firstUseAt ?? null,
     tenure: snoozeIntroRelease,
     saved: loadConfig().inboxReveals?.ticks_tip,
+    other: loadConfig().inboxReveals?.sidebar_tip,
   });
   /** `step`: held for that page until it says the card was seen (seen-tip.ts); none: an older page, stamped now. */
   const claimTicksTip = (key: string | null, step: SeenTipStep | null): boolean => {

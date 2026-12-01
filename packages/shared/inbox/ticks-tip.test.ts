@@ -120,6 +120,20 @@ describe("shown means seen: hold, then seen", () => {
     expect(ticksTipClaim(state({ saved: held }), "tab-key-2", plus(DAY_LATER, 10_000), "keep")).toEqual({ show: false, save: null });
   });
 
+  test("`keep` renews only this page's own hold: never one it never took, even once that hold lapsed, nor with no hold at all", () => {
+    const held = ticksTipClaim(state(), "tab-key-1", DAY_LATER, "hold").save!;
+    expect(ticksTipClaim(state({ saved: held }), "tab-key-2", plus(DAY_LATER, TICKS_TIP_HOLD_MS + 1), "keep")).toEqual({ show: false, save: null });
+    expect(ticksTipClaim(state(), "tab-key-2", DAY_LATER, "keep")).toEqual({ show: false, save: null });
+  });
+
+  test("the Sidebar tip's card held unseen in another window: no new drawing of this one (their gap has not started)", () => {
+    const sidebarHeld = { holds: 1, heldKey: "side-key-9", heldAt: DAY_LATER };
+    expect(ticksTipClaim(state({ other: sidebarHeld }), "tab-key-1", plus(DAY_LATER, 10_000), "hold")).toEqual({ show: false, save: null });
+    expect(ticksTipClaim(state({ other: sidebarHeld }), "old-page-1", plus(DAY_LATER, 10_000))).toEqual({ show: false, save: null });
+    // That hold lapsed (a closed tab): free again.
+    expect(ticksTipClaim(state({ other: sidebarHeld }), "tab-key-1", plus(DAY_LATER, TICKS_TIP_HOLD_MS + 1), "hold").show).toBe(true);
+  });
+
   test("a clock stepped back never stretches another window's hold", () => {
     const held = state({ saved: ticksTipClaim(state(), "tab-key-1", DAY_LATER, "hold").save! });
     // The server's clock stepped back an hour: the hold reads as lapsed, not as live for an hour and two minutes.

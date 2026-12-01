@@ -80,6 +80,12 @@ describe("shown means seen: hold, then seen", () => {
     expect(sidebarTipClaim(held, "tab-key-2", plus(AT, -60 * 60 * 1000), "hold").show).toBe(true);
   });
 
+  test("the message rail tip's card held unseen in another window: no new drawing of this one, until that hold lapses", () => {
+    const railHeld = { holds: 1, heldKey: "rail-key-9", heldAt: AT };
+    expect(sidebarTipClaim({ ...fresh, other: railHeld }, "tab-key-1", plus(AT, 10_000), "hold")).toEqual({ show: false, save: null });
+    expect(sidebarTipClaim({ ...fresh, other: railHeld }, "tab-key-1", plus(AT, SEEN_TIP_HOLD_MS + 1), "hold").show).toBe(true);
+  });
+
   test("left unseen three times: the third drawing is final at its claim", () => {
     let saved = sidebarTipClaim(fresh, "tab-key-1", AT, "hold").save!;
     saved = sidebarTipClaim(withSaved(saved), "tab-key-1", plus(AT, 60_000), "hold").save!;

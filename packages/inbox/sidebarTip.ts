@@ -97,6 +97,17 @@ export function sidebarTipTarget(root: ParentNode = document): { sidebar: HTMLEl
   return sidebar ? { sidebar, row: sidebar.querySelector<HTMLElement>('[data-inbox-nav]') } : null;
 }
 
+/**
+ * The card can stand beside the sidebar now: a sidebar is drawn and the window has room right of it (the card's height
+ * only moves it up or down). Checked before the claim, so a card that could not be placed never takes or counts a hold.
+ */
+export function sidebarTipRoom(root: ParentNode = document): boolean {
+  const target = sidebarTipTarget(root);
+  if (!target) return false;
+  const sidebar = target.sidebar.getBoundingClientRect();
+  return sidebarTipPlace({ viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, sidebar, row: null, cardHeight: 0 }) !== null;
+}
+
 export interface SidebarTipInput {
   /** The Inbox has it for this page (`sidebarTipDue`), on a desktop. */
   due: boolean;
@@ -133,7 +144,7 @@ export function useSidebarTip(input: SidebarTipInput) {
   const [seen, setSeen] = useState(false);
   const free = () => {
     const now = latest.current;
-    return now.clear && now.sidebar && !now.toast && !now.heldBack();
+    return now.clear && now.sidebar && !now.toast && !now.heldBack() && sidebarTipRoom();
   };
   const moment = useRevealMoment({
     wanted: input.due && !input.blocked,

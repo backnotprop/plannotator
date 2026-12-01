@@ -31,6 +31,8 @@ export interface SidebarTipState {
   /** This Inbox keeps first use (a release build). A dev build keeps none, so it asks for no tenure. */
   tenure: boolean;
   saved: SidebarTipSaved | undefined;
+  /** The message rail tip's record (`inboxReveals.ticks_tip`): no new drawing while a window holds that card unseen. */
+  other?: SeenTipSaved;
 }
 
 function tenured(state: SidebarTipState, now: number): boolean {
@@ -51,7 +53,7 @@ export function sidebarTipDue(state: SidebarTipState, at: string): boolean {
  */
 export function sidebarTipClaim(state: SidebarTipState, key: string | null, at: string, step: SeenTipStep | null = null): { show: boolean; save: SidebarTipSaved | null } {
   if (state.customized) return { show: false, save: null };
-  return seenTipClaim(state.saved, sidebarTipDue(state, at), key, at, step);
+  return seenTipClaim(state.saved, sidebarTipDue(state, at), key, at, step, state.other);
 }
 
 /** The page that holds the tip says at `at` it was seen (seen-tip.ts `seenTipSeen`). */

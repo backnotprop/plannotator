@@ -50,15 +50,18 @@ function unheld<T extends SeenTipSaved>(saved: T | undefined): T {
 
 /**
  * A page claims the tip at `at`; `due`: the tip's own rule says it may show. `show`: the page draws it (or keeps it up).
- * `save`: what to write, or null for nothing.
+ * `save`: what to write, or null for nothing. `other`: the other such tip's record: while any window holds that card
+ * up, unseen (so its `shownAt`, which starts the 40-minute gap, is not written yet), no new drawing of this one.
  */
-export function seenTipClaim<T extends SeenTipSaved>(saved: T | undefined, due: boolean, key: string | null, at: string, step: SeenTipStep | null): { show: boolean; save: T | null } {
+export function seenTipClaim<T extends SeenTipSaved>(saved: T | undefined, due: boolean, key: string | null, at: string, step: SeenTipStep | null, other?: SeenTipSaved): { show: boolean; save: T | null } {
   // The same page again once it is stamped: a retry after a lost answer, or its card still up. A new drawing never.
   if (step !== "hold" && key && saved?.shownAt && saved.key === key) return { show: true, save: null };
   if (!due || seenTipHeldElsewhere(saved, key, at)) return { show: false, save: null };
+  if (step !== "keep" && !other?.shownAt && seenTipHeldElsewhere(other, null, at)) return { show: false, save: null };
   if (step === null) return { show: true, save: { ...unheld(saved), shownAt: at, ...(key ? { key } : {}) } };
   if (!key) return { show: false, save: null };
-  if (step === "keep") return { show: true, save: { ...(saved ?? ({} as T)), heldKey: key, heldAt: at } };
+  // Renewing a hold is only for the page whose hold it is: one that lapsed into another's hands draws a new one.
+  if (step === "keep") return saved?.heldKey === key ? { show: true, save: { ...saved, heldKey: key, heldAt: at } } : { show: false, save: null };
   const before = saved?.holds;
   const holds = (typeof before === "number" && Number.isFinite(before) && before > 0 ? Math.floor(before) : 0) + 1;
   if (holds >= SEEN_TIP_MAX_HOLDS) return { show: true, save: { ...unheld(saved), holds, shownAt: at, key } };

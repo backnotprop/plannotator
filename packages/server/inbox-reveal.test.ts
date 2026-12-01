@@ -1504,6 +1504,12 @@ describe("the Sidebar tip: outside the line, stamped once when shown, never for 
     expect(await step(KEY, "hold")).toBe(false);
   });
 
+  test("another window holds the message rail tip's card unseen: the Sidebar tip is not drawn meanwhile (the gap holds across windows)", async () => {
+    const w = await world({ config: { inboxReveals: { ticks_tip: { holds: 1, heldKey: "rail-window-1", heldAt: new Date().toISOString() } } } });
+    expect((await (await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "hold" })).json()).show).toBe(false);
+    expect(w.saved().inboxReveals.sidebar_tip).toBeUndefined();
+  });
+
   test("never once a sidebar layout was saved, also one set back to the default; a save between the read and the claim refuses it unstamped", async () => {
     const customized = await world({ config: { inboxSidebar: { ...INBOX_SIDEBAR_DEFAULT, hidden: ["feedback"] }, inboxSidebarRev: 1 } });
     expect((await customized.settings()).reveal.sidebar_tip).toBe(false);
