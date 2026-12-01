@@ -38,6 +38,10 @@ export const LAUNCH_TIP_TIMES = {
 export const LAUNCH_TIP_WIDTH = 284;
 const BESIDE_GAP = 16;
 const EDGE = 12;
+/** Compose's box on a computer (inbox.css `dialog.ib-cp`, `width: min(736px, …)`), centred in the window. */
+export const COMPOSE_DIALOG_WIDTH = 736;
+/** The narrowest window the card stands beside the box in: the box, and on each side the card and its gaps (1360 px). */
+export const LAUNCH_TIP_BESIDE_FROM = COMPOSE_DIALOG_WIDTH + 2 * (LAUNCH_TIP_WIDTH + BESIDE_GAP + EDGE);
 /** The arrow's centre, from the card's top, where it stands level with To's centre. */
 const ARROW_Y = 26;
 
@@ -72,7 +76,7 @@ type Box = { left: number; right: number; top: number; bottom: number; width: nu
 /**
  * Where the card stands (the tour's rule for compose's To, Tour.tsx `SIDES['compose-to']`: right first, then below;
  * beside the dialog, never over the message being written). Right needs the card's width and its gaps between the box
- * and the window's edge (about 1376 px of window for the 736 px box); else it falls back under To. A phone always
+ * and the window's edge (`LAUNCH_TIP_BESIDE_FROM`, 1360 px of window for the 736 px box); else it falls back under To. A phone always
  * stands it over the foot's row, where its To is, edge to edge with 12 px margins.
  */
 export function launchTipPlace(input: { phone: boolean; viewportWidth: number; dialog: Box; row: Box; to: Box | null }): LaunchTipPlace {
