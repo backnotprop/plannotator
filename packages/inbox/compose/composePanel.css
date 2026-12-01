@@ -50,9 +50,6 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
 [data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
 
-/* Send shows its key (⌘↵), a keycap quiet on the primary fill. */
-.pn-inbox .ib-btn.ib-pri .ib-kbd.ib-cp-sendk { margin-left: 2px; border-color: color-mix(in oklch, var(--primary-foreground) 35%, transparent); background: color-mix(in oklch, var(--primary-foreground) 14%, transparent); color: var(--primary-foreground); }
-
 /* What a new session runs (ModelMenu.tsx): one quiet button by Send, "opus max" (the effort muted), and its menu, opening
    upward from the foot; the models as a list, each other setting a row opening a short list beside it. */
 .ib-mm-at { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }

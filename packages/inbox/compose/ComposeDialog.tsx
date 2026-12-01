@@ -66,7 +66,7 @@ import { useVoiceSession } from '../voice';
 import { Tip } from '../components/Tip';
 import { AgentPill } from '../components/AgentPill';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
-import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
+import { useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
@@ -1592,8 +1592,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <>
               <Icon name="send" size={15} />
               {sendLabel}
-              {/* Send's key, from the registry (⌘↵; Ctrl ↵ elsewhere), as "Show keys on buttons" says (V3 · Panel). */}
-              <ShortcutHint scope={inboxThreadShortcuts} action="send" className="ib-kbd ib-cp-sendk" />
             </>
           )}
         </button>

@@ -99,11 +99,11 @@ test.skipIf(!hasDom)('the model button sits in the foot just before Send, not on
   expect(button.parentElement!.querySelector('[data-compose-choices]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)("Send shows its key from the registry (⌘↵, or Ctrl ↵ off a Mac), drawn by CSS so the button's words stay \"Send\"", async () => {
+// The owner's rule "inbox-send-no-shortcut-hint" holds for New message too: no ⌘↵ drawn on Send, the key named for a screen reader.
+test.skipIf(!hasDom)('Send draws no key, and names it in aria-keyshortcuts', async () => {
   await openStarted();
   const send = inDialog('[data-compose-send]')!;
-  const cap = send.querySelector<HTMLElement>('kbd[data-shortcut-hint$=".send"]')!;
-  expect(cap.getAttribute('data-keycap')).toMatch(/^(⌘↵|Ctrl ↵)$/);
+  expect(send.querySelector('kbd, [data-shortcut-hint]')).toBeNull();
   expect(send.textContent).toBe('Send');
   expect(send.getAttribute('aria-keyshortcuts')).toBeTruthy();
 });
