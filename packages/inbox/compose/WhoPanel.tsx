@@ -142,7 +142,7 @@ export function WhoPanel({
               <div className="ib-pnl-col ib-pnl-rail" role="listbox" id={api.listId('rail')} aria-label="Computer">
                 <PanelCaption>Computer</PanelCaption>
                 {machines.map((m) => (
-                  <PanelRow key={m.key} id={api.idOf('rail', m.key)} on={m.key === rail} mark={<Icon name={m.asleep ? 'moon' : 'laptop'} size={16} />} title={m.name} sub={m.self ? 'this computer' : machineSub(m)} label={`${m.name}, ${m.self ? 'this computer' : machineSub(m)}`} attrs={{ 'data-compose-rail': m.key }} onHover={() => {}} onPick={() => toRail(m.key)} />
+                  <PanelRow key={m.key} id={api.idOf('rail', m.key)} on={m.key === rail} mark={<Icon name={m.asleep ? 'moon' : 'laptop'} size={16} />} title={m.name} sub={<span className="ib-pnl-cut">{m.self ? 'this computer' : machineSub(m)}</span>} label={`${m.name}, ${m.self ? 'this computer' : machineSub(m)}`} attrs={{ 'data-compose-rail': m.key }} onHover={() => {}} onPick={() => toRail(m.key)} />
                 ))}
               </div>
             )}
