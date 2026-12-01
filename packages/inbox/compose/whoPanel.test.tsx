@@ -12,6 +12,8 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeSession } from '@plannotator/core/inbox-types';
@@ -362,4 +364,45 @@ test.skipIf(!hasDom)("running rows: a Rex session's place on its row, a cut titl
 test.skipIf(!hasDom)('an ended To and nothing to start: the panel says "No live session matches."', () => {
   mount([{ ...studio, groups: [], launch: null }], 'ses_gone');
   expect(host!.querySelector('[data-compose-panel="who"] .ib-pnl-note')?.textContent).toBe('No live session matches.');
+});
+
+test('with another computer linked, the rail and the new-session column take only their content and a running title as long as "Claude Code · Reconcile the month-end…" shows whole', () => {
+  // The panel cut it to "Claude Code · Reconcile t…" (fixed 150 and 196 px side columns in the 680 px dialog). Text
+  // widths measured in Chromium in the Inbox's own font (Inter Variable), rounded up: the title at 14 px, 277 px; the
+  // rail's "this computer" at 12.5 px, 81 px; "Claude Code" at 14 px, 87 px; a start time ("5:56 AM"), 51 px.
+  const TITLE = 277;
+  const RAIL_TEXT = 81;
+  const AGENT = 87;
+  const TIME = 51;
+  const panel = readFileSync(join(import.meta.dir, 'composePanel.css'), 'utf8');
+  const inbox = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
+  const ruleIn = (css: string, selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    if (at < 0) throw new Error(`no rule for ${selector}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const px = (rule: string, prop: string) => {
+    const m = new RegExp(`(?:^|[;{\\s])${prop}: ([^;]+)`).exec(rule);
+    if (!m) throw new Error(`no ${prop} in ${rule.slice(0, 80)}`);
+    return m[1]!.trim().split(/\s+/).map((v) => (v === '0' ? 0 : Number(/^(-?[\d.]+)px$/.exec(v)?.[1] ?? NaN)));
+  };
+  const dialog = Number(/width: min\((\d+)px/.exec(ruleIn(inbox, '.pn-inbox dialog.ib-cp, dialog.ib-cp'))![1]);
+  const [, col] = px(ruleIn(panel, '.ib-pnl-col'), 'padding');
+  const row = ruleIn(panel, '.ib-pnl-row');
+  const [gap] = px(row, 'gap');
+  const [, rowX] = px(row, 'padding');
+  const [mark] = px(ruleIn(panel, '.ib-pnl-mark'), 'width');
+  const [check] = px(ruleIn(panel, '.ib-pnl-row .ib-cp-check'), 'width');
+  const [checkPull] = px(ruleIn(panel, '.ib-pnl-end + .ib-cp-check'), 'margin-left');
+  const railRow = ruleIn(panel, '.ib-pnl-rail .ib-pnl-row');
+  const [railGap] = px(railRow, 'gap');
+  const [railRight] = px(railRow, 'padding-right');
+  // Both side columns are sized by what they hold (never a fixed width that leaves the sessions short).
+  expect(ruleIn(panel, '[data-compose-panel="who"] .ib-pnl-rail')).toContain('width: max-content');
+  expect(ruleIn(panel, '[data-compose-panel="who"] .ib-pnl-side')).toContain('width: max-content');
+  const rail = 2 * col! + rowX! + mark! + railGap! + RAIL_TEXT + railRight!;
+  const side = 2 * col! + 2 * rowX! + mark! + gap! + AGENT + gap! + check!;
+  const main = dialog - rail - side;
+  const title = main - 2 * col! - 2 * rowX! - mark! - gap! - gap! - TIME - (gap! + checkPull!) - check!;
+  expect(title).toBeGreaterThanOrEqual(TITLE);
 });

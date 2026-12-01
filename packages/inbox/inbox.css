@@ -4901,9 +4901,11 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 .pn-inbox .ib-lhead-search[data-sidebar-closed] + .ib-lhead-compose[data-sidebar-closed] { margin-left: 0; }
 .pn-inbox .ib-lhead-compose[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 
-/* The dialog: pinned to the upper part of the window like the search palette, 680 px wide. */
+/* The dialog: pinned to the upper part of the window like the search palette, 736 px wide: with another computer
+   linked, the who panel's rail, running sessions and new-session column side by side keep a session's title whole
+   ("Claude Code · Reconcile the month-end…"); at the palette's 680 they cut it. */
 .pn-inbox dialog.ib-cp, dialog.ib-cp {
-  position: fixed; inset: auto 0; top: max(16px, 12vh); margin: 0 auto; width: min(680px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - max(16px, 12vh) - 16px); padding: 0; border: 0;
+  position: fixed; inset: auto 0; top: max(16px, 12vh); margin: 0 auto; width: min(736px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - max(16px, 12vh) - 16px); padding: 0; border: 0;
   background: var(--popover); color: var(--popover-foreground, var(--foreground)); border-radius: 10px; overflow: visible; font-size: var(--ib-fs-14, 14px); line-height: 1.45;
   box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent), 0 24px 60px -20px oklch(0 0 0 / 0.55), 0 8px 18px -10px oklch(0 0 0 / 0.35);
 }

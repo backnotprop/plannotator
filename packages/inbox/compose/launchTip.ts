@@ -72,7 +72,7 @@ type Box = { left: number; right: number; top: number; bottom: number; width: nu
 /**
  * Where the card stands (the tour's rule for compose's To, Tour.tsx `SIDES['compose-to']`: right first, then below;
  * beside the dialog, never over the message being written). Right needs the card's width and its gaps between the box
- * and the window's edge (about 1320 px of window for the 680 px box); else it falls back under To. A phone always
+ * and the window's edge (about 1376 px of window for the 736 px box); else it falls back under To. A phone always
  * stands it over the foot's row, where its To is, edge to edge with 12 px margins.
  */
 export function launchTipPlace(input: { phone: boolean; viewportWidth: number; dialog: Box; row: Box; to: Box | null }): LaunchTipPlace {
