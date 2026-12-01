@@ -146,6 +146,9 @@ test.skipIf(!hasDom)("resting on an X profile link opens X's small card and asks
   const open = shown?.querySelector<HTMLAnchorElement>('[data-ref-card-open]');
   expect(open?.textContent).toContain('Open on X');
   expect(open?.getAttribute('href')).toBe(X);
+  // One row: the button sits beside the handle, with no footer band holding it alone.
+  expect(open?.parentElement).toBe(shown!.querySelector('[data-ref-card-title]')!.parentElement);
+  expect(shown?.querySelector('[data-ref-card-foot]')).toBeNull();
   // No transport read and no request of any kind.
   expect(asked).toEqual([]);
   expect(fetched).toEqual([]);

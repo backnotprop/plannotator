@@ -18,7 +18,8 @@ import {
 } from '@plannotator/core/inbox-types';
 import type { InboxProjectRepo } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { useMentionLink } from '../mentionLinks';
 import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
@@ -858,8 +859,16 @@ function siteOf(url: string): string {
  * and full URLs link as written. The lane cards keep plain text.
  */
 function CardText({ text, repo }: { text: string; repo: InboxProjectRepo | null }) {
-  return <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />;
+  // A bare `@name`: the forge rule (mentionLinks.ts), so a name that forge cannot have stays plain.
+  const refUserLink = useMentionLink(CARD_AUTHOR, repo ? { display: repo.display, ...(repo.host ? { host: repo.host } : {}) } : null);
+  return (
+    <RefUserLinksContext.Provider value={refUserLink}>
+      <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />
+    </RefUserLinksContext.Provider>
+  );
 }
+
+const CARD_AUTHOR = { kind: 'person' } as const;
 
 /** Link an issue or PR from the opened card. */
 function LinkField({ ref, onLink, phone }: { ref?: Ref<HTMLInputElement>; onLink: (ref: string) => Promise<string | null>; phone: boolean }) {

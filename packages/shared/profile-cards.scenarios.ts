@@ -125,6 +125,15 @@ export function defineProfileCardScenarios(runtime: string, create: CreateProfil
       expect(group!.data).toMatchObject({ kind: "org", login: "quill-docs", bio: "The docs group.", avatarUrl: null });
     });
 
+    test("GitLab: an avatar on Gravatar is never fetched (it would learn who was hovered); the card has none", async () => {
+      const { cards, avatars } = stub(() =>
+        ok({ data: { user: { username: "bob_tully", name: "Bob Tully", avatarUrl: "https://secure.gravatar.com/avatar/0a1b2c?s=80&d=identicon", webUrl: "https://gitlab.com/bob_tully", bio: "", location: "", organization: "" }, group: null } }),
+      );
+      const user = await cards.get("https://gitlab.com/bob_tully");
+      expect(user).toMatchObject({ ok: true, data: { login: "bob_tully", avatarUrl: null } });
+      expect(avatars).toEqual([]);
+    });
+
     test("GitLab: neither a user nor a group is no card", async () => {
       const { cards } = stub(() => ok({ data: { user: null, group: null } }));
       expect(await cards.get("https://gitlab.com/nobody")).toMatchObject({ ok: false, error: "not_found" });

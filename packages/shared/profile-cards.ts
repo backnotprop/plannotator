@@ -54,12 +54,14 @@ function pageOn(host: string, value: unknown): string | null {
   return url.startsWith(`https://${host}/`) ? url : null;
 }
 
-/** Avatars only from the forge's own avatar hosts (the same rule as an issue card's people). */
+/**
+ * Avatars only from the forge's own hosts. No third party (Gravatar included): fetching one when a person is
+ * hovered would tell it who was looked at. Without one the card shows the initial.
+ */
 const githubAvatar = (url: string) => (/^https:\/\/avatars\.githubusercontent\.com\//.test(url) ? url : null);
 const gitlabAvatar = (host: string, url: string) => {
   if (url.startsWith("/") && !url.startsWith("//")) return `https://${host}${url}`;
-  if (url.startsWith(`https://${host}/`) || /^https:\/\/secure\.gravatar\.com\/avatar\//.test(url)) return url;
-  return null;
+  return url.startsWith(`https://${host}/`) ? url : null;
 };
 
 function parsed(stdout: string): Json | null {
