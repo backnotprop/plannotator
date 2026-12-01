@@ -249,7 +249,7 @@ import { createInboxAttachmentRoutes } from "./inbox-attachments";
 import { createInboxLiveSites, type InboxLiveBridgeSources, type InboxLiveSites } from "./inbox-live";
 import type { WebFraming } from "./inbox-web-prototypes";
 import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture } from "./inbox-message-images";
-import { INBOX_DECISION_EXPORT_ROUTE, inboxDecisionExportRoute } from "./inbox-decision-export";
+import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute } from "./inbox-decision-export";
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
@@ -446,6 +446,7 @@ import { createInboxCfAccess, type InboxCfAccess, type InboxCfAccessContext } fr
 import { CF_ACCESS_ROUTE, createCfAccessRoutes, type CfAccessRouteHooks } from "./inbox-cf-access-routes";
 import { hasCfEdgeHeaders } from "@plannotator/shared/inbox/cf-access";
 import { createInboxUpdates, type InboxUpdatesOptions } from "./inbox-updates";
+import { readWhatsNewSeen, whatsNewSeenRoute } from "./inbox-whats-new-seen";
 import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-new-images";
 
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
@@ -1487,6 +1488,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     onRestartWanted: () => requestRestart(),
   });
+  // The newest release whose What's new the person opened (inbox-whats-new-seen.ts): kept here, read once at start.
+  let whatsNewSeenNow = readWhatsNewSeen(dataDir);
 
   // Each project's git `origin` (#1840), for the window's `#123` links:
   // resolved for every known project once the server listens (below) and
@@ -2311,6 +2314,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       update: updates.current(),
       /** This Inbox started on a newer version than the last one: the sidebar's "What's new in X" link. */
       updated: updates.updated(),
+      /** The newest release whose What's new the person opened: the Help menu's dot goes once it reaches `updated`. Additive. */
+      whats_new_seen: whatsNewSeenNow,
       ...restartStatus(),
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
@@ -4656,7 +4661,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `restart_claude_code` (additive): the sidebar's "Reload Claude Code N" follows the sessions as they restart.
         const onStatus = (restartAgents: InboxRestartAgents) =>
           send(
-            `event: status\ndata: ${JSON.stringify({ update: updates.current(), updated: updates.updated(), ...restartStatus(restartAgents), update_check_failing: updates.checkFailing(), update_no_change: updates.noChange() })}\n\n`,
+            `event: status\ndata: ${JSON.stringify({ update: updates.current(), updated: updates.updated(), whats_new_seen: whatsNewSeenNow, ...restartStatus(restartAgents), update_check_failing: updates.checkFailing(), update_no_change: updates.noChange() })}\n\n`,
           );
         statusListeners.add(onStatus);
         // An Inbox window (not the phone's door): counted while its stream is open, with what it reported.
@@ -7846,7 +7851,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
           const body = await readBody(req);
           if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const result = await postThreadDecisions(store, posting[1]!, { pull: body.pull, tz: body.tz }, { runtime: options.prRuntime ?? prCommandRuntime, version, destination: loadConfig().inboxDecisionsPostTo, signedIn: (cli) => readSignedInHosts(options.refRunner ?? refCliRunner, cli) });
+          const result = await postThreadDecisions(store, posting[1]!, { pull: body.pull, tz: body.tz }, { runtime: options.prRuntime ?? prCommandRuntime, version, destination: loadConfig().inboxDecisionsPostTo, signedIn: (cli) => readSignedInHosts(options.refRunner ?? refCliRunner, cli), agent: inboxAgentReads(req, fromDeviceDoor.has(req)) });
           return json(result.status === 200 ? { serverSession, ...result.body } : result.body, result.status);
         }
       }
@@ -7857,7 +7862,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        return (await inboxDecisionExportRoute(url, store, { version }))!;
+        return (await inboxDecisionExportRoute(url, store, { version, agent: inboxAgentReads(req, fromDeviceDoor.has(req)) }))!;
       }
       // Settings → Storage's sizes walk every file in the store, so only that panel asks for them, when it is shown.
       // Where Post decisions puts them (config.json `inboxDecisionsPostTo`; the Post group's "Where" in Export decisions):
@@ -8132,6 +8137,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const show = claimSoundDialog(revealLoadId(req.headers.get("x-plannotator-load")));
         return json({ show, sound: soundState() });
       }
+
+      // What's new was looked at (inbox-whats-new-seen.ts): a person's write only, as answering a permission prompt is.
+      const whatsNewSeenAnswer = await whatsNewSeenRoute(req, path, {
+        dataDir,
+        serverSession,
+        readBody,
+        json,
+        door: (request) => fromDeviceDoor.get(request),
+        newestKnownRelease: () => updates.newestKnownRelease(),
+        changed: () => {
+          whatsNewSeenNow = readWhatsNewSeen(dataDir);
+          const restartAgents = live.restartAgents();
+          for (const listener of statusListeners) listener(restartAgents);
+        },
+      });
+      if (whatsNewSeenAnswer) return whatsNewSeenAnswer;
 
       // The one-time list options dialog (approval "inbox-list-options-intro"): the first of the owner's pages to
       // ask gets `show: true`, once per machine.

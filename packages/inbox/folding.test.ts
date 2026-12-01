@@ -42,6 +42,17 @@ test("the Inbox's own notes (set-aside, reopened) are not a look: news before a 
   expect(lookBoundary(thread([...messages, msg('m5', PERSON, 9)]))).toBe(9);
 });
 
+test("a routine's run divider is not a look: the earlier run's result the person has not opened stays new", () => {
+  const run = (n: number) => ({ scheduled_run: { scheduled_id: 'sch_1', name: 'Nightly ledger check', run: n, due_at: '2026-10-10T10:00:00.000Z', by: 'schedule' as const } });
+  // Run 1's divider starts the thread, its result lands, then run 2's divider: the person never opened the thread.
+  const messages = [msg('m1', PERSON, 1, run(1)), msg('m2', AGENT, 3), msg('m3', PERSON, 5, run(2))];
+  expect(lookBoundary(thread(messages))).toBe(0);
+  expect([...newSinceLook(messages, lookBoundary(thread(messages)))]).toEqual(['m2']);
+  // Their look still counts, and so does their own reply after it.
+  expect(lookBoundary(thread([{ ...messages[0]!, person_seen_seq: 3 }, ...messages.slice(1)]))).toBe(3);
+  expect(lookBoundary(thread([...messages, msg('m4', PERSON, 7)]))).toBe(7);
+});
+
 test("the fold plan keeps the last real message open when the Inbox's notes trail it (its reply line sits there)", () => {
   const messages = [msg('m1', AGENT, 2), msg('m2', AGENT, 3), msg('m3', PERSON, 5), msg('m4', PERSON, 7, { set_aside: ['m1/q-1'] })];
   expect([...planFolds(messages, new Set(), 9).folded]).toEqual(['m1', 'm2']);

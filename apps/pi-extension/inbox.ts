@@ -52,6 +52,7 @@ import {
 } from "./generated/inbox/agent-link.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
+import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
 import { isInboxTurnedOn } from "./generated/inbox/turned-on.ts";
 import { releasePiSessionClaim, writePiSessionClaim } from "./generated/inbox/pi-session-claim.ts";
 import { isCtxAlive, resolveIdleDeliveryOptions } from "./current-pi-session.ts";
@@ -179,6 +180,7 @@ export class PiTerminalPrompts {
  * Inbox connection applies to this Pi; undefined (and nothing done) otherwise.
  */
 export function setupPiInbox(pi: InboxPi, options: PiInboxOptions): Promise<void> | undefined {
+	readInboxStartOff(process.env);
 	const dataDir = getPlannotatorDataDir();
 	if (!existsSync(inboxRegistryFileOf(dataDir))) return undefined;
 	// With the Inbox tool on or off: the Inbox must never start a second Pi on a session this one runs.
@@ -459,6 +461,7 @@ export function registerPiInbox(
 	/** The reminder is already in the session's current path; set from the branch at session start and /tree. */
 	let reminderDelivered = false;
 	let toldOff = false;
+	let waitingForOn = false;
 	let lastSessionId: string | null = null;
 	const offNow = (current: ExtensionContext | null): boolean => {
 		try {
@@ -603,18 +606,30 @@ export function registerPiInbox(
 		if (event?.toolName === "bash") exportPiSessionProject(process.env, callCtx);
 	});
 
+	const stopWaiting = onInboxStartOffChange(() => {
+		const current = ctx;
+		if (!waitingForOn || !current || offNow(current)) return;
+		waitingForOn = false;
+		const active = pi.getActiveTools();
+		if (!active.includes(spec.name)) pi.setActiveTools([...active, spec.name]);
+		toolActive = true;
+		toldOff = true;
+	});
+
 	onInboxSessionChange(pi, (_event, startCtx) => {
 		ctx = startCtx;
+		const sessionId = startCtx.sessionManager.getSessionId();
 		if (!activationSettled) {
 			activationSettled = true;
 			const active = pi.getActiveTools();
 			const isActive = active.includes(spec.name);
-			if (startCtx.hasUI && !isActive) pi.setActiveTools([...active, spec.name]);
-			else if (!startCtx.hasUI && isActive) pi.setActiveTools(active.filter((tool) => tool !== spec.name));
-			toolActive = startCtx.hasUI;
+			waitingForOn = startCtx.hasUI && inboxStartedOff(sessionId);
+			const wanted = startCtx.hasUI && !waitingForOn;
+			if (wanted && !isActive) pi.setActiveTools([...active, spec.name]);
+			else if (!wanted && isActive) pi.setActiveTools(active.filter((tool) => tool !== spec.name));
+			toolActive = wanted;
 		}
 		reminderDelivered = branchHasReminder(startCtx);
-		const sessionId = startCtx.sessionManager.getSessionId();
 		toldOff = false;
 		const before = lastSessionId;
 		lastSessionId = sessionId;
@@ -684,6 +699,7 @@ export function registerPiInbox(
 	}
 
 	pi.on("session_shutdown", () => {
+		stopWaiting();
 		wake?.dispose();
 		wake = null;
 		ctx = null;
