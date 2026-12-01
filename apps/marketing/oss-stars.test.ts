@@ -101,6 +101,7 @@ describe('the star counts in the Spaces header', () => {
       'public/assets/spaces/r8/front-r10-1.js',
       'public/assets/spaces/r8/front-r10-2.js',
       'public/assets/spaces/r8/front-r11.js',
+      'public/assets/spaces/r8/front-art.js',
       'src/pages/workspaces/pricing.astro',
       'src/components/spaces/SpacesTopStrip.astro',
       'src/components/spaces/SpacesOssList.astro',
