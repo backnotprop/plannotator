@@ -278,3 +278,13 @@ div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
   outline: 2px solid var(--v);
   outline-offset: -2px;
 }
+
+/* The hero's phone hand note keeps its two lines below 350px: its longer line is about 12.8
+   times the font size wide, and at 320px only 286px are left inside the 16px insets, so the
+   size follows the width there (21.8px at 320). From 350px up the page's own 24px applies.
+   The div raises the weight above the page's .sfd-r8 .hero .hnm, whatever the load order. */
+@media (max-width: 349px) {
+  div.sfd-r8 .hero .hnm {
+    font-size: min(24px, 6.8vw);
+  }
+}
