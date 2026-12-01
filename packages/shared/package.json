@@ -176,6 +176,7 @@
     "./inbox/store": "./inbox/store.ts",
     "./inbox/grid-nudge-key": "./inbox/grid-nudge-key.ts",
     "./inbox/grid-nudge-row": "./inbox/grid-nudge-row.ts",
+    "./inbox/grid": "./inbox/grid.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",
     "./inbox/person-pictures": "./inbox/person-pictures.ts",

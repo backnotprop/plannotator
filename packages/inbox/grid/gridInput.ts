@@ -12,7 +12,7 @@
  * Pure.
  */
 import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import type { GridPullIn, GridThreadIn } from '../../shared/inbox/grid';
+import { gridPullOwners, type GridPullIn, type GridThreadIn } from '../../shared/inbox/grid';
 import { gridNudgeKeyRead } from '../../shared/inbox/grid-nudge-key';
 import { agentFinder, type ViewAgent } from '../agentsView/model';
 import { agentRowName, agentSessions, namedAgents } from '../agents/model';
@@ -43,16 +43,9 @@ function rowPulls(row: InboxListRow): GridPullIn[] {
   return items.map((item) => ({ key: item.key, label: labelOfKey(item.key), state: item.state, added_at: item.added_at, read_at: item.read_at, checks: item.checks, review: item.review }));
 }
 
-/** The thread each PR is the work of: the one it was put on first. */
+/** The thread each PR is the work of: the one it was put on first (`gridPullOwners`, the refusal's rule too). */
 function pullOwners(rows: readonly InboxListRow[]): Map<string, string> {
-  const first = new Map<string, { thread: string; at: string }>();
-  for (const row of rows) {
-    for (const item of row.pulls?.items ?? []) {
-      const was = first.get(item.key);
-      if (!was || item.added_at < was.at || (item.added_at === was.at && row.thread_id < was.thread)) first.set(item.key, { thread: row.thread_id, at: item.added_at });
-    }
-  }
-  return new Map([...first].map(([key, v]) => [key, v.thread]));
+  return gridPullOwners(rows.flatMap((row) => (row.pulls?.items ?? []).map((item) => ({ thread: row.thread_id, key: item.key, added_at: item.added_at }))));
 }
 
 export interface GridInputs {

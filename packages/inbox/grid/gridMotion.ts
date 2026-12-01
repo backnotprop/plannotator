@@ -7,10 +7,12 @@
  *
  * Cost: transform and opacity only, so it runs on the compositor. The slide reads the lines' places in a layout effect
  * (never during render), only after a draw that changed what the groups hold, when the browser lays the page out
- * anyway, and slides from the places the last such read left. With prefers-reduced-motion nothing moves, nothing is
- * read, and lines change group in place.
+ * anyway, and slides from the places the last such read left. Places that move without the groups changing (a window
+ * resize, a phone turned, the Inbox's font size, a question wrapping onto a second line) are read again when the work
+ * list's size changes (a ResizeObserver, after layout). With prefers-reduced-motion nothing moves, nothing is observed
+ * or read, and lines change group in place.
  */
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { GridGroup, GridModel } from '../../shared/inbox/grid';
 
 /** The approved curve. */
@@ -54,13 +56,10 @@ export function useGridMotion(list: RefObject<HTMLElement | null>, model: GridMo
     const drawnNow = shapeOf(all);
     if (drawnNow === shape.current) return;
     shape.current = drawnNow;
-    // The work list (the page's first; Earlier and Hidden come after it): what sits above it never shifts a slide.
-    const top0 = (root.querySelector('.ib-grid-list') ?? root).getBoundingClientRect().top;
-    const now = new Map<string, { el: HTMLElement; top: number }>();
-    for (const [key, el] of all) now.set(key, { el, top: el.getBoundingClientRect().top - top0 });
+    const now = placesOf(root, all);
     const moving = changed && [...next].some(([id, group]) => was.has(id) && was.get(id) !== group);
     if (moving) {
-      for (const [key, { el, top }] of now) {
+      for (const [key, { el, top }] of now.at) {
         const at = before.current.get(key);
         // A group heading that was not there comes in softly, as the approved take does.
         if (!at) {
@@ -80,9 +79,59 @@ export function useGridMotion(list: RefObject<HTMLElement | null>, model: GridMo
         }
       }
     }
-    // Where everything is now, for the next draw: a line by its group now; a heading's or a door's group is null.
-    before.current = new Map([...now].map(([key, { top }]) => [key, { top, group: key.startsWith('h:') || key.startsWith('d:') ? null : (next.get(key) ?? null) }]));
+    keep(now);
   });
+
+  // Where everything is now, for the next slide: a line by its group now; a heading's or a door's group is null. With
+  // the work list's size, so a change of size the draw itself made is not read twice.
+  const size = useRef('');
+  const keep = (now: Places) => {
+    size.current = now.size;
+    before.current = new Map([...now.at].map(([key, { top }]) => [key, { top, group: key.startsWith('h:') || key.startsWith('d:') ? null : (groups.current.get(key) ?? null) }]));
+  };
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
+
+  // The work list's size changed with the groups the same (a resize, a turn, a font size, a question re-wrapping): read
+  // the places again, after layout, so the next slide starts from where the lines really are. A slide running then is
+  // let finish first (its lines' places would read mid-way). Never under reduced motion.
+  useEffect(() => {
+    const root = list.current;
+    if (!root || typeof ResizeObserver !== 'function' || reducedMotion()) return;
+    const work = workOf(root);
+    let off = false;
+    const read = () => {
+      if (off || reducedMotion() || shape.current === '') return;
+      const sliding = [...sliders(root).values()].flatMap((el) => (typeof el.getAnimations === 'function' ? el.getAnimations() : []));
+      if (sliding.length > 0) {
+        void Promise.allSettled(sliding.map((a) => a.finished)).then(read);
+        return;
+      }
+      const all = sliders(root);
+      if (shapeOf(all) !== shape.current) return; // the next draw reads them
+      const now = placesOf(root, all);
+      if (now.size !== size.current) keepRef.current(now);
+    };
+    const watch = new ResizeObserver(read);
+    watch.observe(work);
+    return () => {
+      off = true;
+      watch.disconnect();
+    };
+  }, [list]);
+}
+
+type Places = { at: Map<string, { el: HTMLElement; top: number }>; size: string };
+
+/** The work list: the page's first list (Earlier and Hidden come after it). What sits above it never shifts a slide. */
+const workOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.ib-grid-list') ?? root;
+
+/** Every slider's top on the work list's coordinates, and the list's size. */
+function placesOf(root: HTMLElement, all: ReadonlyMap<string, HTMLElement>): Places {
+  const box = workOf(root).getBoundingClientRect();
+  const at = new Map<string, { el: HTMLElement; top: number }>();
+  for (const [key, el] of all) at.set(key, { el, top: el.getBoundingClientRect().top - box.top });
+  return { at, size: `${box.width}x${box.height}` };
 }
 
 /** What slides when a line changes group: every line, and each group's heading and "N more", by a key that outlives the draw. */
