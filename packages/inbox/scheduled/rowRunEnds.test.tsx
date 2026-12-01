@@ -152,6 +152,40 @@ test.skipIf(!hasDom)('the window shown again reads again while a run is under wa
   expect(badge(el)).toBeNull();
 });
 
+test.skipIf(!hasDom)('a run that read ended for a moment and goes on: its line moving back is read, so the row says Running again', async () => {
+  const server = inbox([running]);
+  resetScheduledForTests([running], true);
+  const el = render();
+  // Its session read idle for a second after it was seen busy: the run read "didn't finish".
+  server.rows = [ended('didnt_finish')];
+  await hear(frame('deliveries', '{"agents":true}'));
+  expect(badge(el)).toBe('failed');
+  // Busy again: only its run line moves back.
+  server.rows = [running];
+  await hear(frame('deliveries', '{"agents":true}'));
+  expect(badge(el)).toBe('running');
+});
+
+test.skipIf(!hasDom)('a run seen ending: `deliveries` frames read again only for a short while after', async () => {
+  const realNow = Date.now;
+  let ahead = 0;
+  Date.now = () => realNow() + ahead;
+  try {
+    const server = inbox([running]);
+    resetScheduledForTests([running], true);
+    const el = render();
+    server.rows = [ended('replied')];
+    await hear(frame('deliveries', '{}'));
+    expect(badge(el)).toBeNull();
+    expect(server.reads).toBe(1);
+    ahead = 60_000;
+    await hear(frame('deliveries', '{}'));
+    expect(server.reads).toBe(1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test.skipIf(!hasDom)('nothing running: a `deliveries` frame or the window shown reads nothing (a run start comes as its divider)', async () => {
   const idle = ended('replied');
   const server = inbox([idle]);
