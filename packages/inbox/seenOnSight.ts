@@ -21,6 +21,8 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isPersonLook } from './folding';
 import { pageInFront } from './sound';
 import { usePaneScope } from './panes/scope';
+/** The opening look says whether the person chose the thread (recentActs.ts, for Recent activity). */
+export { personOpened } from './recentActs';
 
 /** How long the first lines must stay on screen. */
 export const SEEN_DWELL_MS = 1000;
@@ -216,7 +218,9 @@ export interface SeenOnSightOptions {
  * restarts that message's dwell.
  */
 export function useSeenOnSight({ bodyRef, candidates, covered: cover, pill, onSeen }: SeenOnSightOptions): void {
-  const covered = cover || !usePaneScope().active;
+  // Read on every render, before the `||`: a skipped read would change the hooks' order whenever a cover comes or goes.
+  const paneActive = usePaneScope().active;
+  const covered = cover || !paneActive;
   const onSeenRef = useRef(onSeen);
   onSeenRef.current = onSeen;
   const state = useRef({ covered, pill });

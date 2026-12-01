@@ -11,31 +11,44 @@
  *
  * A real store in a temp dir and send_message's own handler; no Inbox
  * server, no network: the lookup after a send reads a stand-in forge.
+ * PLANNOTATOR_DATA_DIR points at a temp folder while each test runs, so
+ * nothing reaches the real data folder.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_THREAD_PULLS_MAX, parseInboxThreadPullRefs } from "@plannotator/core/inbox-types";
+import { inboxToolResultText } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxPullLookups } from "./inbox-pull-lookups";
 import { attachPullText, pullsNamedInBody, pullsToLookUp, QUESTION_OPTIONS_HINT, questionWithBareOptions, quietHint, type InboxKnownPulls } from "./inbox-mcp-hints";
 
 const roots: string[] = [];
+let savedDataDir: string | undefined;
+beforeEach(() => {
+  savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-hints-data-")));
+  roots.push(dataDir);
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+});
 afterEach(() => {
+  if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+  else process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 const PR = "https://github.com/acme/api/pull/12";
 const ask = (kind: string, ...lines: string[]) => [`:::${kind}`, "Which retry policy?", "", ...lines, ":::"].join("\n");
-const BARE = ask("question", "- [ ] Fixed delay", "- [ ] Backoff");
+const BARE = ask("question", "- [ ] Fixed delay", "- [ ] Backoff", "- [ ] Backoff with jitter");
 const keys = (body: string, known?: InboxKnownPulls) => pullsNamedInBody(body, null, known).map((ref) => ref.key);
 /** The approved line, word for word. */
 const nudge = (label: string, add: string) => `You named ${label}, which is on no thread's row. If it is this work's PR, attach it: thread_pulls with add ["${add}"].`;
 /** What the Inbox knows: the project is acme/api on github.com, and these keys are PRs (any other number is an issue or unknown). */
 const knowing = (...pulls: string[]): InboxKnownPulls => ({ repo: { host: "github.com", repo: "acme/api" }, isPull: (key) => pulls.includes(key) });
 
+/** A send's answer is two lines before any hint: the thread's link ends the first. */
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
 
 function world(options: { projectHost?: InboxMcpContext["projectHost"]; known?: InboxKnownPulls } = {}) {
@@ -59,6 +72,15 @@ function world(options: { projectHost?: InboxMcpContext["projectHost"]; known?: 
   return { store, project, send };
 }
 
+test("a #N only in a picture's alt text or caption, or in a URL, names no PR; the same #N in prose does, and the agent reads that line once", async () => {
+  const w = world({ known: knowing("github.com/acme/api#411") });
+  const quiet = await w.send("ses_a", { body: 'Before and after:\n\n![Header after #411](shots/after.png "the fix for #411")\n\nSee https://example.com/notes#411.', thread: "pictures" });
+  expect(quiet.lines).toHaveLength(2);
+  const named = await w.send("ses_a", { body: "This lands #411.", thread: "prose" });
+  expect(named.last).toBe(nudge("#411", "acme/api#411"));
+  expect(inboxToolResultText(named.result).text.split(named.last)).toHaveLength(2);
+});
+
 test("a PR's URL or a GitLab short ref in the agent's words is read; code, quotes, issues and unknown numbers are not", () => {
   expect(keys(`Opened ${PR} for this.`)).toEqual(["github.com/acme/api#12"]);
   expect(keys(`See [the PR](${PR}/files) and acme/web!7.`)).toEqual(["github.com/acme/api#12", "gitlab.com/acme/web#7:pull"]);
@@ -77,16 +99,25 @@ test("a PR's URL or a GitLab short ref in the agent's words is read; code, quote
   expect(keys("PR#13 is up.", knowing("github.com/acme/api#13"))).toEqual(["github.com/acme/api#13"]);
 });
 
-test("a question counts with two or more choices and no pros, cons or prototype anywhere", () => {
+test("a question counts with three or more choices and no pros, cons, prototype or scenario table anywhere", () => {
+  const three = ["- [ ] Fixed delay", "- [ ] Backoff", "- [ ] Backoff with jitter"];
   expect(questionWithBareOptions(BARE)).toBe(true);
-  expect(questionWithBareOptions(ask("question-multi", "- [ ] Yes", "- [ ] No"))).toBe(true);
-  expect(questionWithBareOptions(ask("question", "- [ ] Fixed delay", "    Pros: simple", "- [ ] Backoff"))).toBe(false);
-  expect(questionWithBareOptions(ask("question", "- [ ] Fixed delay", "    Cons: thundering herd", "- [ ] Backoff"))).toBe(false);
-  expect(questionWithBareOptions(ask("question", "- [ ] Fixed delay", "    Prototype: proto/a.html", "- [ ] Backoff"))).toBe(false);
-  expect(questionWithBareOptions(ask("question", "- [ ] Fixed delay", "- [ ] Backoff", "Prototype: proto/both.html"))).toBe(false);
+  expect(questionWithBareOptions(ask("question-multi", "- [ ] Yes", "- [ ] No", "- [ ] Later"))).toBe(true);
+  // Two choices (a yes/no) no longer count (approval "question-scenario-table", 2026-11-23).
+  expect(questionWithBareOptions(ask("question", "- [ ] Fixed delay", "- [ ] Backoff"))).toBe(false);
+  expect(questionWithBareOptions(ask("question-multi", "- [ ] Yes", "- [ ] No"))).toBe(false);
+  expect(questionWithBareOptions(ask("question", three[0]!, "    Pros: simple", three[1]!, three[2]!))).toBe(false);
+  expect(questionWithBareOptions(ask("question", three[0]!, "    Cons: thundering herd", three[1]!, three[2]!))).toBe(false);
+  expect(questionWithBareOptions(ask("question", three[0]!, "    Prototype: proto/a.html", three[1]!, three[2]!))).toBe(false);
+  expect(questionWithBareOptions(ask("question", ...three, "Prototype: proto/both.html"))).toBe(false);
+  // A scenario table already compares the options.
+  const table = ["", "| Situation | Fixed delay | Backoff | Backoff with jitter |", "| --- | --- | --- | --- |", "| The API is down an hour | Hammers it — every 5 s | Backs off — fewer calls | Backs off — spread out |"];
+  expect(questionWithBareOptions(ask("question", ...three, ...table))).toBe(false);
+  // A table that names no choice is context: the question still counts.
+  expect(questionWithBareOptions(ask("question", ...three, ...table.map((l) => l.replace("Fixed delay", "Something else"))))).toBe(true);
   expect(questionWithBareOptions(ask("question", "- [ ] Only this"))).toBe(false);
   expect(questionWithBareOptions(ask("question-text"))).toBe(false);
-  expect(questionWithBareOptions([":::action", "Rotate the key", "- [ ] In the console", "- [ ] With the CLI", ":::"].join("\n"))).toBe(false);
+  expect(questionWithBareOptions([":::action", "Rotate the key", "- [ ] In the console", "- [ ] With the CLI", "- [ ] Both", ":::"].join("\n"))).toBe(false);
 });
 
 test("a bare #N the Inbox knows as the project's PR is named once per thread; the same thread again is quiet, another thread hears it; an issue's number never", async () => {
@@ -94,32 +125,32 @@ test("a bare #N the Inbox knows as the project's PR is named once per thread; th
   const first = await w.send("ses_a", { body: "Opened #3405; it is like issue #7.", thread: "one" });
   expect(first.result.isError).toBeUndefined();
   expect(first.lines[0]).toStartWith("Sent to the Plannotator Inbox");
-  expect(first.lines).toHaveLength(2);
+  expect(first.lines).toHaveLength(3);
   expect(first.last).toBe(nudge("#3405", "acme/api#3405"));
   expect(first.result.structuredContent!.hint).toBe(first.last);
   // The same thread, any session: told already.
-  expect((await w.send("ses_a", { body: "#3405 is green.", reply_to: first.id })).lines).toHaveLength(1);
+  expect((await w.send("ses_a", { body: "#3405 is green.", reply_to: first.id })).lines).toHaveLength(2);
   // (Its one extra line is the "not read this thread" one.)
   expect((await w.send("ses_b", { body: "Reviewing #3405.", reply_to: first.id })).result.content[0]!.text).not.toContain("You named");
   // Another thread, the same session: still on no row, so said there too.
   expect((await w.send("ses_a", { body: "Follow-up to #3405.", thread: "two" })).last).toBe(nudge("#3405", "acme/api#3405"));
   // An issue's number (not a PR the Inbox knows): nothing.
-  expect((await w.send("ses_a", { body: "Fixes #7.", thread: "three" })).lines).toHaveLength(1);
+  expect((await w.send("ses_a", { body: "Fixes #7.", thread: "three" })).lines).toHaveLength(2);
 });
 
 test("owner/repo#N and a URL count; the line names the ref an agent passes back", async () => {
   const w = world({ known: knowing("github.com/acme/web#12") });
   const sent = await w.send("ses_a", { body: "Opened acme/web#12 and https://github.com/acme/api/pull/13; #99 is unknown here." });
-  expect(sent.lines.slice(1)).toEqual([nudge("#12", "acme/web#12"), nudge("#13", "acme/api#13")]);
+  expect(sent.lines.slice(2)).toEqual([nudge("#12", "acme/web#12"), nudge("#13", "acme/api#13")]);
 });
 
 test("no PR line when the PR is on any thread's row, passed in this send's pulls (even refused), or taken off this thread", async () => {
   const w = world({ known: knowing("github.com/acme/api#3405", "github.com/acme/api#3406") });
   const now = await w.send("ses_a", { body: "Opened #3405.", pulls: ["acme/api#3405"], thread: "one" });
-  expect(now.lines).toHaveLength(1);
-  expect(now.lines[0]).toContain("PRs: Added acme/api#3405.");
+  expect(now.lines).toHaveLength(2);
+  expect(now.lines[1]).toContain("PRs: Added acme/api#3405.");
   // On another thread's row: a roll-up that lists it is quiet.
-  expect((await w.send("ses_b", { body: "Release notes: #3405.", thread: "release" })).lines).toHaveLength(1);
+  expect((await w.send("ses_b", { body: "Release notes: #3405.", thread: "release" })).lines).toHaveLength(2);
   // This send's own `pulls`, refused because the thread holds its 20: no line telling it to add what it just tried.
   const full = await w.send("ses_a", { body: "Busy thread.", thread: "full" });
   const twenty = parseInboxThreadPullRefs(Array.from({ length: INBOX_THREAD_PULLS_MAX }, (_, i) => `acme/other#${i + 1}`), "add").refs!;
@@ -145,7 +176,7 @@ test("the store shows a PR too: its URL in an earlier message, the agent's or th
   // The person's words count the same way; a PR of another repository does not make this one's number a PR.
   w.store.sendReply(first.id, { words: "Also see https://github.com/acme/api/pull/3410 and https://github.com/acme/web/pull/3411.", idempotency_key: "p1" });
   const later = await w.send("ses_a", { body: "Next: #3410 and #3411.", thread: "three" });
-  expect(later.lines.slice(1)).toEqual([nudge("#3410", "acme/api#3410")]);
+  expect(later.lines.slice(2)).toEqual([nudge("#3410", "acme/api#3410")]);
 });
 
 test("a PR taken off a thread's row is known: quiet in that thread, still named in another", async () => {
@@ -162,17 +193,18 @@ test("five PRs in one message: three lines in text order and nothing more; a lat
   const w = world({ known: knowing(...numbers.map((n) => `github.com/acme/api#${n}`)) });
   const body = `Merged ${numbers.map((n) => `#${n}`).join(", ")}.`;
   const sent = await w.send("ses_a", { body, thread: "roll-up" });
-  expect(sent.lines.slice(1)).toEqual(numbers.slice(0, 3).map((n) => nudge(`#${n}`, `acme/api#${n}`)));
+  expect(sent.lines.slice(2)).toEqual(numbers.slice(0, 3).map((n) => nudge(`#${n}`, `acme/api#${n}`)));
   const again = await w.send("ses_a", { body, reply_to: sent.id });
-  expect(again.lines.slice(1)).toEqual(numbers.slice(3).map((n) => nudge(`#${n}`, `acme/api#${n}`)));
+  expect(again.lines.slice(2)).toEqual(numbers.slice(3).map((n) => nudge(`#${n}`, `acme/api#${n}`)));
   expect(attachPullText(parseInboxThreadPullRefs(numbers.map((n) => `acme/api#${n}`), "pulls").refs!).split("\n")).toHaveLength(3);
 });
 
 test("in a project on a self-hosted GitLab, send_message's short group/project!n lands on that host, and the same words in the body ask nothing", async () => {
   const w = world({ projectHost: async (projectId) => (projectId === w.project.id ? "gitlab.acme.dev" : null) });
   const sent = await w.send("ses_a", { body: "Opened acme/web!7.", pulls: ["acme/web!7"] });
-  expect(sent.lines).toHaveLength(1);
-  expect(sent.lines[0]).toContain("PRs: Added https://gitlab.acme.dev/acme/web/-/merge_requests/7.");
+  expect(sent.lines).toHaveLength(2);
+  // The URL ends at a space: the full stop after it is not part of the link.
+  expect(sent.lines[1]).toContain("PRs: Added https://gitlab.acme.dev/acme/web/-/merge_requests/7 .");
   expect(w.store.threadPulls(sent.thread).map((p) => p.url)).toEqual(["https://gitlab.acme.dev/acme/web/-/merge_requests/7"]);
   expect(keys("acme/web!7")).toEqual(["gitlab.com/acme/web#7:pull"]);
   expect(pullsNamedInBody("acme/web!7", "gitlab.acme.dev").map((ref) => ref.key)).toEqual(["gitlab.acme.dev/acme/web#7:pull"]);
@@ -186,7 +218,8 @@ test("one kind a send: the PR line first, the question line on a later send that
   const next = await w.send("ses_a", { body: `${PR}\n\n${BARE.replace("Which", "And which")}`, reply_to: both.id });
   expect(next.last).toBe(QUESTION_OPTIONS_HINT);
   const third = await w.send("ses_a", { body: `${PR}\n\n${BARE.replace("Which", "Then which")}`, reply_to: next.id });
-  expect(third.lines).toHaveLength(1);
+  expect(third.lines).toHaveLength(3);
+  expect(third.last).toStartWith(`- ${third.id}/q-`);
 });
 
 test("no hint on a refused send or a replay; a refused send does not use up the thread's line", async () => {
@@ -198,8 +231,10 @@ test("no hint on a refused send or a replay; a refused send does not use up the 
   expect(sent.last).toBe(nudge("#12", "acme/api#12"));
   const replay = await w.send("ses_c", { body: `Opened ${PR}.`, idempotency_key: "k1" });
   expect(replay.lines[0]).toStartWith("Already sent");
-  expect(replay.lines).toHaveLength(1);
-  expect((await w.send("", { body: BARE, thread: "anon" })).lines).toHaveLength(1);
+  expect(replay.lines).toHaveLength(2);
+  const anon = await w.send("", { body: BARE, thread: "anon" });
+  expect(anon.lines).toHaveLength(3);
+  expect(anon.last).toStartWith(`- ${anon.id}/q-`);
 });
 
 test("the picture-choices advice is said on every send it holds for, in any session", async () => {
@@ -306,6 +341,14 @@ test("a body naming 50,000 numbers: the send's lines and the lookup's pick stay 
   expect(picked.map((ref) => ref.number)).toEqual([1, 2, 3]);
   await forge.settled();
   expect(forge.reads).toEqual([1, 2, 3]);
+});
+
+test("an unknown number only in a picture's alt text or a URL is never looked up", async () => {
+  const forge = lookingUp({});
+  const w = world({ known: forge.known });
+  await w.send("ses_a", { body: "Before and after:\n\n![Header after #411](shots/after.png)\n\nSee https://example.com/notes#412.", thread: "one" });
+  await forge.settled();
+  expect(forge.reads).toEqual([]);
 });
 
 test("a number past GitHub's 32 bits is never a PR: never named, never looked up", async () => {

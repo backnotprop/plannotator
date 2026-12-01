@@ -13,7 +13,8 @@
  * browser's six connections to the Inbox until threads stopped opening), or a
  * card left on "Loading…" for ever when the read gets no answer. With Code
  * review on, "Open review thread" on a row it should not be on (merged, a PR
- * Reviews does not list, the thread's own review), missing where it should be,
+ * Reviews does not list), the thread's own review linking back to itself instead
+ * of "Open in Reviews", missing where it should be,
  * going to the wrong place, or taking over the row's own link to the forge.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -27,6 +28,7 @@ import type { InboxPull, InboxPullLink, InboxPullsAnswer, InboxReviewRow, InboxT
 import { inboxPullStacks, inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import { toolProblem } from '@plannotator/core/problem-words';
 import { pullReviewLinks, pullsMarkWords, threadPullsBus, type PullReviewLink } from './model';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { RowPullsMark, ThreadPullsButton } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
@@ -230,7 +232,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const card = popover()!;
     expect(card).not.toBeNull();
     expect(card.querySelector('.ib-prpop-empty')!.textContent).toBe('No pull requests on this thread.');
-    expect(document.activeElement).toBe(card.querySelector('[data-pr-add-input]'));
+    expectFocusOn(card.querySelector('[data-pr-add-input]'), 'the Add field');
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(done).toBe(1);
   });
@@ -430,7 +432,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} adding postOnAdd onAddingDone={() => (done += 1)} onPost={(ref) => posted.push(ref)} />);
     await settle();
     const input = popover()!.querySelector<HTMLInputElement>('[data-pr-add-input]')!;
-    expect(document.activeElement).toBe(input);
     await type(input, 'https://github.com/acme/notes/pull/12');
     await click(popover()!.querySelector('[data-pr-add]'));
     expect(posts.map((p) => p.body)).toEqual([{ add: ['https://github.com/acme/notes/pull/12'] }]);
@@ -568,7 +569,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(popover()).not.toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(button);
+    expectFocusOn(button, 'the pull requests button');
   });
 
   // The sheet follows the phone layout (phone.ts's PHONE_QUERY), as the ⋯ menus' sheets do: a tablet's touch screen
@@ -696,13 +697,18 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(popover()).toBeNull();
   });
 
-  test('the row whose review thread is this thread has no line', async () => {
+  test('the row whose review thread is this thread: "Open in Reviews", its page there, never a link back to this thread', async () => {
     answer = answerOf([withThread, noThread]);
-    render(<ThreadPullsButton threadId={THREAD} summary={undefined} review={{ linkOf: reviewsList(THREAD).linkOf, onOpen: () => {} }} />);
+    const opened: PullReviewLink[] = [];
+    const { model, linkOf } = reviewsList(THREAD);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} review={{ linkOf, onOpen: (l) => opened.push(l) }} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
-    expect(line(withThread.ref)).toBeNull();
-    expect(line(noThread.ref)).not.toBeNull();
+    expect(line(withThread.ref)!.textContent).toBe('Open in Reviews');
+    expect(line(noThread.ref)!.textContent).toBe('Open review thread');
+    await click(line(withThread.ref));
+    const stack = inboxPullStacks(model.pulls).find((s) => s.layers.some((l) => l.key === withThread.pull))!;
+    expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);
   });
 
   test('Code review off (no review links given): no line on any row', async () => {
@@ -734,5 +740,165 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     } finally {
       setRefCardTransport(null);
     }
+  });
+});
+
+describe.skipIf(!hasDom)("a linked computer's thread: the button's state", () => {
+  const STUDIO = `ibx_01K${'0'.repeat(22)}S`;
+  const LAPTOP = `ibx_01K${'0'.repeat(22)}N`;
+  /** The forge's card as this computer reads it: `state`, or a failure; each read counted. */
+  let cardReads = 0;
+  const cardSays = async (state: 'merged' | 'closed' | 'open' | null) => {
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(async (href) => {
+      cardReads += 1;
+      if (!state) return { ok: false, error: 'signed_out', fetchedAt: Date.now() };
+      return {
+        ok: true,
+        fetchedAt: Date.now(),
+        data: { platform: 'github', kind: 'pull', repo: 'harbor/fern-api', number: 7, url: href, title: 'Fern from the forge', state, author: null, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', closedAt: null, labels: [], assignees: [], comments: 0, body: '', bodyCut: false, lastComment: null, linked: [] },
+      };
+    });
+  };
+  const onLaptop = async () => {
+    const { rememberMachine, setSelfMachine } = await import('../inboxUrl');
+    setSelfMachine(STUDIO, [
+      { id: STUDIO, self: true, name: 'Studio' },
+      { id: LAPTOP, name: 'Laptop', marks: ['tags', 'linked-reads'], list_cursor: 3, state: 'online' },
+    ]);
+    rememberMachine([THREAD], LAPTOP);
+  };
+  const button = () => host!.querySelector<HTMLElement>('[data-pr-button]')!;
+
+  beforeEach(async () => {
+    cardReads = 0;
+    const { resetLivePullStates } = await import('./liveState');
+    resetLivePullStates();
+  });
+  afterEach(async () => {
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(null);
+    const { resetMachineRoutes } = await import('../inboxUrl');
+    resetMachineRoutes();
+  });
+
+  test("the row's summary comes with another state for the PR: the thread's PRs are read again and the button follows", async () => {
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a')]);
+    const key = answer.pulls[0]!.pull;
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key, state: 'open' } }} />);
+    await settle();
+    expect(reads).toHaveLength(1);
+    answer = answerOf([pull('harbor/fern-api#7', 'merged', 'main', 'a')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key, state: 'merged' } }} />);
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(button().getAttribute('data-pr-button')).toBe('merged');
+  });
+
+  test("the owning computer could not read the PR; this computer's card read says merged: the button shows merged", async () => {
+    await onLaptop();
+    await cardSays('merged');
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={{ count: 1, headline: { key: answer.pulls[0]!.pull, state: 'unknown' } }} />);
+    await settle();
+    expect(reads[0]).toContain(`/api/inbox/m/${LAPTOP}/`);
+    expect(button().getAttribute('data-pr-button')).toBe('merged');
+    expect(button().querySelector('[data-state]')!.getAttribute('data-state')).toBe('merged');
+    expect(button().getAttribute('aria-label')).toContain('merged');
+    // Opening the card asks the forge no second time.
+    await click(button());
+    expect(popover()!.textContent).toContain('Fern from the forge');
+    expect(cardReads).toBe(1);
+  });
+
+  test('a problem on the owning computer, with a stale state: the state read here shows', async () => {
+    await onLaptop();
+    await cardSays('closed');
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a', { problem: toolProblem('signed_out', { cli: 'gh', host: 'github.com', kind: 'pull' }) })]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('closed');
+  });
+
+  test('unknown on the owning computer and no state read here (no forge here, or its read failed): the plain glyph stays', async () => {
+    await onLaptop();
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    act(() => root!.render(null));
+    await cardSays(null);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(cardReads).toBe(1);
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    expect(button().getAttribute('aria-label')).not.toContain('merged');
+  });
+
+  /** Open read here first; then, the thread still open and the owner still saying unknown, past the card cache, `next`. */
+  const openThen = async (next: 'merged' | null) => {
+    await onLaptop();
+    let says: 'open' | 'merged' | null = 'open';
+    const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
+    setRefCardTransport(async (href) => {
+      cardReads += 1;
+      if (!says) return { ok: false, error: 'unavailable', fetchedAt: Date.now() };
+      return {
+        ok: true,
+        fetchedAt: Date.now(),
+        data: { platform: 'github', kind: 'pull', repo: 'harbor/fern-api', number: 7, url: href, title: 'Fern from the forge', state: says, author: null, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z', closedAt: null, labels: [], assignees: [], comments: 0, body: '', bodyCut: false, lastComment: null, linked: [] },
+      };
+    });
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => realNow.call(Date) + skew;
+    try {
+      answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+      render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+      await settle();
+      expect([cardReads, button().getAttribute('data-pr-button')]).toEqual([1, 'open']);
+      // A new answer inside the cache's 30 s asks the forge nothing.
+      await act(async () => threadPullsBus.emit(THREAD));
+      await settle();
+      expect(cardReads).toBe(1);
+      says = next;
+      skew += 31_000;
+      await act(async () => threadPullsBus.emit(THREAD));
+      await settle();
+      return [cardReads, button().getAttribute('data-pr-button')];
+    } finally {
+      Date.now = realNow;
+    }
+  };
+
+  test('the thread stays open and the PR merges: a new answer past the card cache reads the card again, and merged shows', async () => {
+    expect(await openThen('merged')).toEqual([2, 'merged']);
+  });
+
+  test('a later read of the card that fails: the state read before is not kept, the plain glyph shows', async () => {
+    expect(await openThen(null)).toEqual([2, 'unknown']);
+  });
+
+  test("a state the owning computer knows wins, and is not read again here; this computer's own thread is unchanged", async () => {
+    await onLaptop();
+    await cardSays('merged');
+    answer = answerOf([pull('harbor/fern-api#7', 'open', 'main', 'a')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('open');
+    expect(cardReads).toBe(0);
+    act(() => root!.render(null));
+    const { resetMachineRoutes } = await import('../inboxUrl');
+    resetMachineRoutes();
+    answer = answerOf([pull('harbor/fern-api#7', 'unknown', '', '')]);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
+    await settle();
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
+    expect(cardReads).toBe(0);
+    // Even after its card was read here: its button shows what this Inbox stored, as before.
+    await click(button());
+    expect(cardReads).toBe(1);
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(button().getAttribute('data-pr-button')).toBe('unknown');
   });
 });

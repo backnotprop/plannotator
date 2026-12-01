@@ -1,5 +1,5 @@
 /**
- * A fake `claude` (Claude Code 2.1.314) for the launch tests: the CLI
+ * A fake `claude` (Claude Code 2.1.314's behaviour; `--version` says 2.1.326, past every floor) for the launch tests: the CLI
  * contract recorded in .ops/work/bg-test/RESULTS.md and bg-perm-test/RESULTS.md,
  * and the Plannotator mod's bridge poll for the session it "starts". The real
  * Claude Code is never run. Node-safe CommonJS, run by the test runtime's own
@@ -235,7 +235,10 @@ function main() {
   const cfg = config();
   if (args[0] === "--version" || args[0] === "-v") {
     record({});
-    process.stdout.write(`${cfg.version || "2.1.314"} (Claude Code)\n`);
+    // Default: past both Plannotator's mod floor (CLAUDE_CODE_MOD_MIN_VERSION, 2.1.287, packages/core/inbox-types.ts)
+    // and launch's own (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314), so no spec meets "Claude Code too old for the mod" (Settings
+    // → Agents, the "Update Claude Code" dialog, New message holding Start) unless it asks for an older version.
+    process.stdout.write(`${cfg.version || "2.1.326"} (Claude Code)\n`);
     return;
   }
   // As 2.1.322 prints them; `helpModels` adds aliases.
@@ -564,7 +567,11 @@ async function session(sessionId) {
         method: "tools/call",
         params: { name: "send_message", arguments: { body, reply_to: command.id, project_path: agent.cwd, agent_session: sessionId, agent_host: "claude-code" } },
       }),
-    }).catch(() => {});
+    })
+      // Read the answer to its end, as a real session does: the Inbox answers with a stream, its headers at once
+      // and the stored message after, so going idle on the headers alone can end the run before the reply exists.
+      .then((answer) => answer.text())
+      .catch(() => {});
     busy = false;
     idleSince = new Date().toISOString();
     updateAgent(sessionId, { status: "idle" });

@@ -30,7 +30,7 @@ import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HostMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { HostMark, hostHasMark } from '@plannotator/ui/components/inbox-thread/icons';
 import type { InboxAttachmentState, InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 
@@ -131,8 +131,8 @@ function serve(canAsk: boolean, agent: { host: string | null; name: string } = {
       return Response.json({ attachment: NOTES, version: 'current', text: '# Notes\n\nThe budget is five attempts with a one second start.\n', html: null });
     }
     if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [NOTES], annotations: [] });
-    // The file's pin (#2926's artifact pins) reads the pins: none.
-    if (url.endsWith('/artifact-pins')) return Response.json({ pins: [] });
+    // The file's pin (#2926's artifact pins) reads the pins (every machine's: `?machines=1`): none.
+    if (url.includes('/artifact-pins')) return Response.json({ pins: [] });
     return Response.json({});
   }) as typeof fetch;
 }
@@ -307,6 +307,21 @@ test.skipIf(!hasDom)("a T3 Code thread: Side is T3 Code's mark, named for T3 Cod
   expect(side()!.textContent).toBe('');
   expect(side()!.querySelector('.ib-mk')!.isEqualNode(markOf('t3'))).toBe(true);
   expect(side()!.querySelector('[data-mark="t3"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("an Antigravity thread: Side is Antigravity's own mark, named for Antigravity, never the code glyph", async () => {
+  expect(hostHasMark('antigravity')).toBe(true);
+  serve(true, { host: 'antigravity', name: 'Antigravity' });
+  await mount(<MessageWithAsk />);
+  await until(async () => {
+    await select(host!, WORDS);
+    return side() !== null;
+  }, 'Side in the selection bar');
+  expect(barOrder()).toEqual(['Delete', 'Comment', 'Looks good', '|', 'Side chat with Antigravity', '|', 'Cancel']);
+  const mark = side()!.querySelector('.ib-mk')!;
+  expect(mark.isEqualNode(markOf('antigravity'))).toBe(true);
+  expect(mark.querySelector('[data-icon="code"]')).toBeNull();
+  expect(mark.querySelector('img')!.getAttribute('src')).toStartWith('data:image/svg+xml;base64,');
 });
 
 for (const agent of [

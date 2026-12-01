@@ -11,6 +11,8 @@ import type { AskingSession } from '../components/ReplyRoute';
 import type { ReviewOutcome } from '../components/ReviewCard';
 import type { SentAnswerGroup } from '../sentReply';
 import { answersItself, routeSendAnnotations, sendTargetsOf } from '../sendTargets';
+/** A script's post in the thread: its name and how it is told apart (Thread.tsx imports them here). */
+export { isScriptPost, messageAuthorName, SCRIPT_AUTHOR_NAME, threadAskerName } from '../scriptAuthor';
 
 export const noop = () => {};
 export const NO_ANNOTATIONS: never[] = [];
@@ -39,6 +41,15 @@ export interface FoldState {
 export const FOLD_STEP = 20;
 /** The part of a run still behind its fold: its oldest messages, all but the `shown` newest. */
 export const stillHidden = (ids: readonly string[], shown = 0): readonly string[] => (shown >= ids.length ? [] : ids.slice(0, ids.length - shown));
+
+/** The first message whose top is in the thread's view (`body`): what is above it may grow, it stays put. */
+export function topVisibleMessage(body: HTMLElement | null): string | null {
+  if (!body) return null;
+  const top = body.getBoundingClientRect().top;
+  const articles = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
+  const found = articles.find((a) => a.getBoundingClientRect().top >= top - 1) ?? articles[articles.length - 1];
+  return found?.getAttribute('data-message-article') ?? null;
+}
 
 /** "Today, 9:12 AM": a moment in the thread's meta line. */
 export function momentWords(iso: string): string {

@@ -28,6 +28,7 @@ import {
 	saveAnnotations,
 	saveFinalSnapshot,
 	saveToHistory,
+	samePlanText,
 } from "../generated/storage.ts";
 import { createEditorAnnotationHandler } from "./annotations.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
@@ -39,6 +40,8 @@ import {
 	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleLaunchSwitchRequest,
+	piLaunchSwitch,
 	handleReferenceSkillsRequest,
 	handleReferenceSkillContentRequest,
 	readDraftGenerationFromBody,
@@ -63,7 +66,7 @@ import {
 } from "./integrations.ts";
 import { buildAdvertisedUrl, isRemoteSession, listenOnPort } from "./network.ts";
 
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -168,7 +171,16 @@ export async function startPlanReviewServer(options: {
 	 * option); absent reads as false in the tab.
 	 */
 	approvalNotesSupported?: boolean;
+	/**
+	 * The Pi session's folder (`ctx.cwd`), which can differ from the folder Pi
+	 * was started in (#2438). The Files tab, relative links and images, the
+	 * repo badge and the plan's project resolve against it; absent, the
+	 * process's folder, as before.
+	 */
+	agentCwd?: string;
 }): Promise<PlanServerResult> {
+	const sessionRoot = (): string => options.agentCwd ?? process.cwd();
+	const sessionRootPaths = (): string[] => getAllowedRootPaths({ rootPath: sessionRoot() });
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	// The archive browser is not plan review: it sends nothing, as in the CLI.
 	if (options.mode !== "archive") schedulePiDailyPing("plan");
@@ -209,13 +221,13 @@ export async function startPlanReviewServer(options: {
 	// revision it shows on approve/deny, so a decision on a plan the agent has
 	// since replaced is refused (409) instead of approving unseen text.
 	let planRevision = 0;
-	const repoInfo = options.mode !== "archive" ? getRepoInfo() : null;
+	const repoInfo = options.mode !== "archive" ? getRepoInfo(sessionRoot()) : null;
 	// `slug` dates the archive files under plans/ (today's date, as always);
 	// `historySlug` keys history/{project}/ and stays on the chain this plan
 	// already started, so a review spanning midnight keeps its version diff
 	// (#1679; the Bun server does the same).
 	let slug = options.mode !== "archive" ? generateSlug(options.plan) : "";
-	const project = options.mode !== "archive" ? detectProjectName() : "";
+	const project = options.mode !== "archive" ? detectProjectName(sessionRoot()) : "";
 	let historySlug = options.mode !== "archive" ? resolveHistorySlug(project, slug) : "";
 	let historyResult =
 		options.mode !== "archive"
@@ -317,7 +329,7 @@ export async function startPlanReviewServer(options: {
 	// server's /api/doc serves it: inside the project.
 	const planDocumentDrafts = options.mode !== "archive"
 		? createDocumentDraftStore({
-				isAllowed: (path, anyPath) => isDocServeAllowed(path, null, getAllowedRootPaths(), anyPath),
+				isAllowed: (path, anyPath) => isDocServeAllowed(path, null, sessionRootPaths(), anyPath),
 				indexKey: documentDraftIndexKey(draftKey),
 			})
 		: null;
@@ -343,7 +355,7 @@ export async function startPlanReviewServer(options: {
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
-		? await createPiAIRuntime({ sessionBridge: options.sessionBridge, getServerPort: () => boundPort })
+		? await createPiAIRuntime({ cwd: sessionRoot(), sessionBridge: options.sessionBridge, getServerPort: () => boundPort })
 		: null;
 
 	/**
@@ -370,6 +382,8 @@ export async function startPlanReviewServer(options: {
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
+	// The launch switch's reader (generated/launch-switch.ts): in the background, never awaited.
+	piLaunchSwitch().start();
 	const server = createServer(async (req, res) => {
 		// Host allowlist first, before any route (request-host-guard.ts).
 		if (requestHostGuard.refuse(req, res)) return;
@@ -379,7 +393,7 @@ export async function startPlanReviewServer(options: {
 
 		if (handleHostControl(req, res, url, { token: hostControlToken, getServerPort: () => boundPort, control: hostControl })) return;
 		if (await handleRefCards(req, res, url, refCards, serverSession)) return;
-		if (refuseReferenceRead(req, res, url, getAllowedRootPaths)) return;
+		if (refuseReferenceRead(req, res, url, sessionRootPaths)) return;
 
 		if (url.pathname === "/api/done" && req.method === "POST") {
 			resolveDone?.();
@@ -458,7 +472,7 @@ export async function startPlanReviewServer(options: {
 					shareBaseUrl,
 					pasteApiUrl,
 					repoInfo,
-					projectRoot: process.cwd(),
+					projectRoot: sessionRoot(),
 					...(notionAvailable ? { notion: true } : {}),
 					serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 					...piUpdateAdvert(options.origin),
@@ -485,7 +499,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -493,6 +507,12 @@ export async function startPlanReviewServer(options: {
 				if (agentSwitch !== undefined) toSave.agentSwitch = agentSwitch;
 				if (body.displayName !== undefined) toSave.displayName = body.displayName;
 				if (body.diffOptions !== undefined) toSave.diffOptions = body.diffOptions;
+				// The plan / annotate Display settings and the markdown selection mode: a plain object or nothing is saved.
+				if (body.displayOptions !== undefined) {
+					const displayOptions = parseDisplayOptionsConfig(body.displayOptions);
+					if (!displayOptions) return json(res, { error: "Invalid displayOptions" }, 400);
+					toSave.displayOptions = displayOptions;
+				}
 				if (body.theme !== undefined) toSave.theme = body.theme;
 				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
@@ -515,8 +535,11 @@ export async function startPlanReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "plan", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (url.pathname.startsWith("/api/launch-switch/")) {
+			// The launch switch's one-time dialog (generated/launch-switch.ts).
+			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
 		} else if (url.pathname === "/api/image") {
-			handleImageRequest(res, url);
+			handleImageRequest(res, url, sessionRoot());
 		} else if (url.pathname === "/api/upload" && req.method === "POST") {
 			await handleUploadRequest(req, res);
 		} else if (url.pathname === "/api/draft") {
@@ -567,12 +590,12 @@ export async function startPlanReviewServer(options: {
 				json(res, crossOriginRefusalBody(), 403);
 				return;
 			}
-			await handleDocRequest(res, url, { anyPath: isThisMachineRequest(req), onDocumentServed: (path) => servedMediaDocuments.add(path) });
+			await handleDocRequest(res, url, { rootPaths: sessionRootPaths(), anyPath: isThisMachineRequest(req), onDocumentServed: (path) => servedMediaDocuments.add(path) });
 		} else if (url.pathname === "/api/annotate-media" && req.method === "GET") {
 			// A linked document's local <video> (HtmlBlock rewrites its src here).
 			handleAnnotateMediaRequest(req, res, url, servedMediaDocuments);
 		} else if (url.pathname === "/api/doc/exists" && req.method === "POST") {
-			await handleDocExistsRequest(res, req);
+			await handleDocExistsRequest(res, req, { rootPaths: sessionRootPaths() });
 		} else if (url.pathname === "/api/obsidian/vaults") {
 			handleObsidianVaultsRequest(res);
 		} else if (url.pathname === "/api/skills" && req.method === "GET") {
@@ -826,7 +849,7 @@ export async function startPlanReviewServer(options: {
 	if (isRemoteSession()) prewarmAppHtml(app.page(), likelyAppHtmlEncoding(false));
 
 	// Mirror the Bun server: bind first, then warm through the async shared walk.
-	void warmFileListCache(process.cwd(), "code");
+	void warmFileListCache(sessionRoot(), "code");
 
 	return {
 		reviewId,
@@ -853,7 +876,7 @@ export async function startPlanReviewServer(options: {
 		},
 		updatePlan: (plan) => {
 			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
-			if (plan === currentPlan) {
+			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
 			// Same bookkeeping a resubmission gets from a fresh server: slug from

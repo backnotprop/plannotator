@@ -31,8 +31,11 @@ const { setInboxAgents } = await import('./agentsList');
 
 const stored = new Map<string, string>();
 const saves: unknown[] = [];
-/** The cookie while Plans is off (it is, here): its row is left out (sidebarLayout.ts); the save sends the layout whole. */
-const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'plans') };
+/**
+ * The cookie while Plans and Grid are off (they are, here): their rows are left out (sidebarLayout.ts); the save sends
+ * the layout whole. Grid's cookie once it is on: grid/gridPage.test.tsx.
+ */
+const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'plans' && id !== 'grid') };
 let serverRev = 0;
 const realFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -81,7 +84,7 @@ function draw(over: Partial<SidebarProps> = {}, drawn?: ReadonlySet<InboxSidebar
     root = createRoot(host);
   }
   const props = { ...BASE, ...over };
-  const items = drawn ?? drawnSidebarItems({ board: Boolean(props.onBoard), reviews: Boolean(props.onPulls), shape: false, usage: false, phone: false });
+  const items = drawn ?? drawnSidebarItems({ board: Boolean(props.onBoard), reviews: Boolean(props.onPulls), usage: false, phone: false });
   act(() =>
     root!.render(
       <SidebarProvider>
@@ -128,10 +131,10 @@ test.skipIf(!hasDom)('the right-click menu: a checkbox per item that hides and i
   draw();
   await rightClick(document.querySelector('[data-board-nav]')!);
   expect(menu()).not.toBeNull();
-  // No Inbox or Settings (they never hide), no Reviews, Shape or Usage (not drawn here).
-  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'drafts', 'starred', 'projects', 'copy-prompt', 'feedback', 'shortcuts', 'theme']);
+  // No Inbox or Settings (they never hide), no Usage (not drawn here); Reviews, unticked: Code review is off here (sidebarShow.ts).
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'reviews', 'drafts', 'starred', 'projects', 'copy-prompt', 'help', 'theme']);
   const boxes = [...document.querySelectorAll('[data-sidebar-toggle]')];
-  expect(boxes.every((box) => box.getAttribute('role') === 'menuitemcheckbox' && box.getAttribute('aria-checked') === 'true')).toBe(true);
+  expect(boxes.every((box) => box.getAttribute('role') === 'menuitemcheckbox' && box.getAttribute('aria-checked') === String(box.getAttribute('data-sidebar-toggle') !== 'reviews'))).toBe(true);
   expect(menu()!.textContent).toContain('Customize sidebar…');
   expect(menu()!.textContent).not.toContain('Reset to default');
   expect(menu()!.textContent).not.toMatch(/Move|Hide /);
@@ -139,15 +142,15 @@ test.skipIf(!hasDom)('the right-click menu: a checkbox per item that hides and i
 
 test.skipIf(!hasDom)('a tick hides the row at once, leaves the menu open, saves the layout, and offers Reset; Reset puts it back', async () => {
   draw();
-  expect(document.querySelector('[data-feedback-nav]')).not.toBeNull();
+  expect(document.querySelector('[data-help-button]')).not.toBeNull();
   await rightClick(document.querySelector('[data-board-nav]')!);
-  await click(document.querySelector('[data-sidebar-toggle="feedback"]'));
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  await click(document.querySelector('[data-sidebar-toggle="help"]'));
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   expect(menu()).not.toBeNull();
-  expect(document.querySelector('[data-sidebar-toggle="feedback"]')!.getAttribute('aria-checked')).toBe('false');
-  expect(saves.at(-1)).toEqual({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['feedback'] });
-  // This browser remembers it for the next paint.
-  expect(stored.get(SIDEBAR_LAYOUT_COOKIE)).toBe(`${COOKIE_DEFAULT.top.join(',')};${COOKIE_DEFAULT.bottom.join(',')};feedback`);
+  expect(document.querySelector('[data-sidebar-toggle="help"]')!.getAttribute('aria-checked')).toBe('false');
+  expect(saves.at(-1)).toEqual({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['help'] });
+  // This browser remembers it for the next paint, with Feedback and Keyboard shortcuts named too for a page an older build draws.
+  expect(stored.get(SIDEBAR_LAYOUT_COOKIE)).toBe(`${COOKIE_DEFAULT.top.join(',')};${COOKIE_DEFAULT.bottom.join(',')};help,feedback,shortcuts`);
   // The logo and the Settings row's buttons hide too.
   await click(document.querySelector('[data-sidebar-toggle="logo"]'));
   await click(document.querySelector('[data-sidebar-toggle="theme"]'));
@@ -155,7 +158,7 @@ test.skipIf(!hasDom)('a tick hides the row at once, leaves the menu open, saves 
   expect(document.querySelector('[data-theme-toggle]')).toBeNull();
   expect(document.querySelector('.ib-setrow .ib-nav')).not.toBeNull();
   await click(document.querySelector('[data-sidebar-reset]'));
-  expect(document.querySelector('[data-feedback-nav]')).not.toBeNull();
+  expect(document.querySelector('[data-help-button]')).not.toBeNull();
   expect(document.querySelector('.ib-brand')).not.toBeNull();
   expect(saves.at(-1)).toEqual(INBOX_SIDEBAR_DEFAULT);
   expect(stored.has(SIDEBAR_LAYOUT_COOKIE)).toBe(false);
@@ -193,25 +196,31 @@ test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switc
   draw();
   await act(async () => openSidebarCustomizer(null));
   const rows = (stack: string) => [...panel()!.querySelectorAll(`[data-sbc-zone="${stack}"] [data-sbc-row]`)].map((el) => el.getAttribute('data-sbc-row'));
-  expect(rows('top')).toEqual(['search', 'new-message', 'inbox', 'board', 'artifacts', 'drafts']);
-  expect(rows('bottom')).toEqual(['copy-prompt', 'feedback', 'settings']);
+  // Reviews is listed with Code review off, its switch off (sidebarShow.ts).
+  expect(rows('top')).toEqual(['search', 'new-message', 'inbox', 'board', 'artifacts', 'reviews', 'drafts']);
+  expect(rows('bottom')).toEqual(['copy-prompt', 'settings']);
   // The logo heads Top; the Settings row's buttons sit under Settings: they hide, they have no grip.
   expect(panel()!.querySelector('[data-sbc-fixed="logo"] .ib-sbc-grip')).toBeNull();
-  expect(panel()!.querySelector('[data-sbc-fixed="shortcuts"]')).not.toBeNull();
+  expect(panel()!.querySelector('[data-sbc-fixed="help"]')).not.toBeNull();
   for (const locked of ['inbox', 'settings']) {
     expect(panel()!.querySelector(`[data-sbc-row="${locked}"] [role="switch"]`)).toBeNull();
     expect(panel()!.querySelector(`[data-sbc-row="${locked}"] [data-sbc-locked]`)!.textContent).toBe('Always shown');
   }
-  const feedback = panel()!.querySelector<HTMLElement>('[data-sidebar-switch="feedback"]')!;
-  expect(feedback.getAttribute('aria-checked')).toBe('true');
+  // One Help switch where Feedback and Keyboard shortcuts had theirs; light and dark keeps its own.
+  expect(panel()!.querySelector('[data-sidebar-switch="feedback"], [data-sidebar-switch="shortcuts"]')).toBeNull();
+  expect(panel()!.querySelector('[data-sidebar-switch="theme"]')).not.toBeNull();
+  const help = panel()!.querySelector<HTMLElement>('[data-sidebar-switch="help"]')!;
+  expect(help.getAttribute('aria-checked')).toBe('true');
   // Its name is the row's words.
-  expect(document.getElementById(feedback.getAttribute('aria-labelledby')!)!.textContent).toBe('Feedback');
-  await click(feedback);
-  expect(feedback.getAttribute('aria-checked')).toBe('false');
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  expect(document.getElementById(help.getAttribute('aria-labelledby')!)!.textContent).toBe('Help');
+  await click(help);
+  expect(help.getAttribute('aria-checked')).toBe('false');
+  expect(document.querySelector('[data-help-button]')).toBeNull();
+  // Light and dark stays one click away.
+  expect(document.querySelector('.ib-setrow [data-theme-toggle]')).not.toBeNull();
   await click(panel()!.querySelector('[data-sidebar-switch="copy-prompt"]'));
   expect(document.querySelector('[data-connect-prompt]')).toBeNull();
-  expect(saves.at(-1)).toEqual({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['copy-prompt', 'feedback'] });
+  expect(saves.at(-1)).toEqual({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['copy-prompt', 'help'] });
 });
 
 test.skipIf(!hasDom)('the grip\'s menu moves an item: Move to bottom, Move up, and Move up is off at the top of a stack', async () => {
@@ -242,7 +251,7 @@ test.skipIf(!hasDom)('Start from: a preset applies, says it is pressed, and a ch
   expect(stackOf('settings')).toBe('top');
   expect(preset('all-top').getAttribute('aria-pressed')).toBe('true');
   await click(preset('minimal'));
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   expect(item('new-message')).toBeNull();
   await click(panel()!.querySelector('[data-sidebar-switch="board"]'));
   expect(panel()!.querySelector('[data-sidebar-preset]')!.getAttribute('data-sidebar-preset')).toBe('custom');
@@ -273,19 +282,39 @@ test.skipIf(!hasDom)('an item a capability turns off is in neither the menu nor 
 
 test.skipIf(!hasDom)('another window\'s save arrives (event: sidebar) and the sidebar takes it; an older one is not taken', async () => {
   draw();
-  await act(async () => hearSidebarEvent({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['feedback'] }, 5));
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  await act(async () => hearSidebarEvent({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['help'] }, 5));
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   let doubted = false;
   await act(async () => hearSidebarEvent(INBOX_SIDEBAR_DEFAULT, 4, () => (doubted = true)));
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   expect(doubted).toBe(true);
+});
+
+test.skipIf(!hasDom)('the server switches the Connect agent pill off (event: sidebar): it leaves, the foot keeps its order, and its switch, named Connect agent, reads off', async () => {
+  draw();
+  const foot = () => [...document.querySelectorAll('.ib-side-foot [data-sidebar-item]')].map((el) => el.getAttribute('data-sidebar-item'));
+  expect(foot()).toEqual(['copy-prompt', 'settings']);
+  await rightClick(document.querySelector('[data-board-nav]')!);
+  expect(document.querySelector('[data-sidebar-toggle="copy-prompt"]')!.textContent).toBe('Connect agent');
+  await act(async () => hearSidebarEvent({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['copy-prompt'] }, 1));
+  expect(document.querySelector('[data-connect-prompt]')).toBeNull();
+  expect(foot()).toEqual(['settings']);
+  // The same switch the person would have used: off in the menu and in Customize sidebar, and on again in one press.
+  expect(document.querySelector('[data-sidebar-toggle="copy-prompt"]')!.getAttribute('aria-checked')).toBe('false');
+  await act(async () => openSidebarCustomizer(null));
+  const sw = panel()!.querySelector<HTMLElement>('[data-sidebar-switch="copy-prompt"]')!;
+  expect(document.getElementById(sw.getAttribute('aria-labelledby')!)!.textContent).toBe('Connect agent');
+  expect(sw.getAttribute('aria-checked')).toBe('false');
+  await click(sw);
+  expect(document.querySelector('[data-connect-prompt]')).not.toBeNull();
+  expect(saves.at(-1)).toEqual(INBOX_SIDEBAR_DEFAULT);
 });
 
 test.skipIf(!hasDom)('the tour\'s sidebar draws the default whatever is saved, and has no menu', async () => {
   draw();
-  await act(async () => hearSidebarEvent({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['feedback', 'logo'] }, 1));
+  await act(async () => hearSidebarEvent({ ...INBOX_SIDEBAR_DEFAULT, hidden: ['help', 'logo'] }, 1));
   draw({ rememberSections: false });
-  expect(document.querySelector('[data-feedback-nav]')).not.toBeNull();
+  expect(document.querySelector('[data-help-button]')).not.toBeNull();
   expect(document.querySelector('.ib-brand')).not.toBeNull();
   const event = await rightClick(document.querySelector('[data-board-nav]')!);
   expect(event.defaultPrevented).toBe(false);
@@ -324,7 +353,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
   expect(panel()!.querySelector('[data-sbc-zone="top"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(panel()!.querySelector('[data-sbc-zone="bottom"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   await rightClick(agentsHeading()!);
-  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'drafts', 'starred', 'agents', 'projects', 'copy-prompt', 'feedback', 'shortcuts', 'theme']);
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'reviews', 'drafts', 'starred', 'agents', 'projects', 'copy-prompt', 'help', 'theme']);
 });
 
 test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and a reload keeps it; showing puts it back', async () => {
@@ -356,9 +385,9 @@ test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and 
 
 test.skipIf(!hasDom)('a layout saved before Agents was an item shows the section, from the cookie and from the server', async () => {
   await act(async () => setInboxAgents([]));
-  stored.set(SIDEBAR_LAYOUT_COOKIE, `${INBOX_SIDEBAR_DEFAULT.top.join(',')};${INBOX_SIDEBAR_DEFAULT.bottom.join(',')};feedback`);
+  stored.set(SIDEBAR_LAYOUT_COOKIE, `${INBOX_SIDEBAR_DEFAULT.top.join(',')};${INBOX_SIDEBAR_DEFAULT.bottom.join(',')};help`);
   draw();
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   expect(agentsSection()).not.toBeNull();
   await act(async () => hearSidebarEvent({ top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['logo'] }, 3));
   expect(document.querySelector('.ib-brand')).toBeNull();
@@ -368,7 +397,7 @@ test.skipIf(!hasDom)('a layout saved before Agents was an item shows the section
 test.skipIf(!hasDom)('on a phone: the sheet lists Agents, and hidden it is gone from the sidebar there too', async () => {
   window.matchMedia = ((query: string) => ({ media: query, matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
   await act(async () => setInboxAgents([]));
-  draw({}, drawnSidebarItems({ board: true, reviews: false, shape: false, usage: false, phone: true }));
+  draw({}, drawnSidebarItems({ board: true, reviews: false, usage: false, phone: true }));
   expect(agentsSection()).not.toBeNull();
   await act(async () => openSidebarCustomizer(null));
   expect(panel()!.hasAttribute('data-phone')).toBe(true);
@@ -401,7 +430,7 @@ test.skipIf(!hasDom)('the panel lists Starred and Projects between Top and Botto
   expect(projectsHeading()).not.toBeNull();
   await act(async () => openSidebarCustomizer(null));
   const rows = [...panel()!.querySelectorAll('[data-sbc-fixed]')].map((row) => row.getAttribute('data-sbc-fixed'));
-  expect(rows).toEqual(['logo', 'starred', 'projects', 'shortcuts', 'theme']);
+  expect(rows).toEqual(['logo', 'starred', 'projects', 'help', 'theme']);
   for (const id of ['starred', 'projects']) {
     const row = panel()!.querySelector(`[data-sbc-fixed="${id}"]`)!;
     expect(row.textContent).toBe(id === 'starred' ? 'Starred' : 'Projects');
@@ -436,9 +465,9 @@ test.skipIf(!hasDom)('hiding Starred or Projects takes the whole section away, h
 });
 
 test.skipIf(!hasDom)('a layout saved before Starred and Projects were items shows both', async () => {
-  stored.set(SIDEBAR_LAYOUT_COOKIE, `${INBOX_SIDEBAR_DEFAULT.top.join(',')};${INBOX_SIDEBAR_DEFAULT.bottom.join(',')};feedback`);
+  stored.set(SIDEBAR_LAYOUT_COOKIE, `${INBOX_SIDEBAR_DEFAULT.top.join(',')};${INBOX_SIDEBAR_DEFAULT.bottom.join(',')};help`);
   draw(WITH_BOTH);
-  expect(document.querySelector('[data-feedback-nav]')).toBeNull();
+  expect(document.querySelector('[data-help-button]')).toBeNull();
   expect(starredSection()).not.toBeNull();
   expect(projectsHeading()).not.toBeNull();
   await act(async () => hearSidebarEvent({ top: [...INBOX_SIDEBAR_DEFAULT.top], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ['logo', 'agents'] }, 3));
@@ -448,7 +477,7 @@ test.skipIf(!hasDom)('a layout saved before Starred and Projects were items show
 
 test.skipIf(!hasDom)('on a phone: hidden Starred and Projects are gone from the sheet too', async () => {
   window.matchMedia = ((query: string) => ({ media: query, matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
-  draw(WITH_BOTH, drawnSidebarItems({ board: true, reviews: false, shape: false, usage: false, phone: true }));
+  draw(WITH_BOTH, drawnSidebarItems({ board: true, reviews: false, usage: false, phone: true }));
   expect(starredHeading()).not.toBeNull();
   expect(projectsHeading()).not.toBeNull();
   await act(async () => openSidebarCustomizer(null));

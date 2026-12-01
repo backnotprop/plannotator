@@ -18,19 +18,23 @@
  *  - the bytes are the Inbox's own copy: the sent blob (`inbox/blobs/<sha256>`,
  *    opened as the browser's `?version=sent` download opens it, no symlink
  *    followed) or the drawing (`inbox/markups/<name>`, the same);
- *  - a dotenv name, and a file past 100 MB (an upload's cap), are refused.
+ *  - a dotenv name, and a file past 100 MB (an upload's cap), are refused;
+ *  - for a paired cloud agent, a person's message's pictures read from a path on this disk are neither listed nor
+ *    served (`inboxPersonDiskPicture`), whenever they were captured; the person's attachments and drawings are.
  */
 
 import { constants, lstatSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { isDotenvFileName } from "@plannotator/core/annotatable";
-import { INBOX_UPLOAD_MAX_BYTES, isInboxTextKind, type InboxAttachment, type InboxMessageWire } from "@plannotator/core/inbox-types";
+import { INBOX_UPLOAD_MAX_BYTES, isInboxTextKind, type InboxAttachment, type InboxInlineImage, type InboxMessageWire } from "@plannotator/core/inbox-types";
 import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing";
 import { openInboxAttachmentVersion } from "@plannotator/shared/inbox/attachments";
 import { inboxMarkupsDir, isInboxMarkupName } from "@plannotator/shared/inbox/markups";
+import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxPictureFromUpload } from "./inbox-message-images";
 import { ok, type ToolResult } from "./inbox-mcp-result";
 
 /**
@@ -44,6 +48,8 @@ import { ok, type ToolResult } from "./inbox-mcp-result";
 export const INBOX_AGENT_FETCH_PIECE_BYTES = 1024 * 1024;
 
 const FIELDS = ["message_id", "file", "offset"] as const;
+/** What fetch_file takes, for a far message's pieces too (inbox-agent-door.ts). */
+export const inboxAgentFetchFields: readonly string[] = FIELDS;
 const MB = 1024 * 1024;
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const DRAWING_NAME = /^[0-9a-f]{64}\.(?:png|jpg|webp)/;
@@ -75,7 +81,23 @@ export function inboxDrawingsNamed(inboxDirPath: string, message: Pick<InboxMess
   return names;
 }
 
-function sourcesOf(inboxDirPath: string, message: InboxMessageWire): (Omit<AgentFile, "fetch"> & { source: Source })[] {
+/**
+ * Whether a picture of a message was read from a path on this computer's disk for a person's message (the capture
+ * on open, at any time): a paired cloud agent is never given it. The person's attached, pasted and dropped files are
+ * attachments, and their drawings are named by the markups folder, so neither is one of these.
+ */
+export function inboxPersonDiskPicture(inboxDirPath: string, message: Pick<InboxMessageWire, "author">, image: InboxInlineImage): boolean {
+  return message.author.kind === "person" && !inboxPictureFromUpload(inboxDirPath, image);
+}
+
+/** A message as a paired cloud agent reads it: without its person's pictures read from disk (`inboxPersonDiskPicture`). */
+export function inboxCloudReadMessage<M extends Pick<InboxMessageWire, "author" | "inline_images">>(inboxDirPath: string, message: M): M {
+  if (message.author.kind !== "person" || !message.inline_images?.length) return message;
+  return { ...message, inline_images: message.inline_images.filter((image) => !inboxPersonDiskPicture(inboxDirPath, message, image)) };
+}
+
+function sourcesOf(inboxDirPath: string, given: InboxMessageWire, cloud = false): (Omit<AgentFile, "fetch"> & { source: Source })[] {
+  const message = cloud ? inboxCloudReadMessage(inboxDirPath, given) : given;
   const records = [...(message.attachments ?? []), ...(message.inline_images ?? [])].map((record) => ({ file: record.id, name: record.name, kind: record.kind, size: record.size, path: record.path, source: { record } }));
   const drawings = inboxDrawingsNamed(inboxDirPath, message).flatMap((name) => {
     const path = join(inboxMarkupsDir(inboxDirPath), name);
@@ -94,9 +116,12 @@ export function inboxAgentFetchCommand(messageId: string, file: string): string 
   return `plannotator inbox call ${INBOX_AGENT_FETCH_FILE} '${JSON.stringify({ message_id: messageId, file })}'`;
 }
 
-/** A message's files as read_thread lists them through the door: attached files, the pictures its body shows, the person's drawings. */
-export function inboxAgentFilesOf(inboxDirPath: string, message: InboxMessageWire): AgentFile[] {
-  return sourcesOf(inboxDirPath, message).map(({ source: _source, ...file }) => ({ ...file, fetch: inboxAgentFetchCommand(message.id, file.file) }));
+/**
+ * A message's files as read_thread lists them through the door: attached files, the pictures its body shows, the
+ * person's drawings. `cloud`: a paired cloud agent's read, without a person's pictures read from disk.
+ */
+export function inboxAgentFilesOf(inboxDirPath: string, message: InboxMessageWire, options: { cloud?: boolean } = {}): AgentFile[] {
+  return sourcesOf(inboxDirPath, message, options.cloud).map(({ source: _source, ...file }) => ({ ...file, fetch: inboxAgentFetchCommand(message.id, file.file) }));
 }
 
 async function openSource(inboxDirPath: string, source: Source): Promise<{ handle: FileHandle; size: number; sha256: string; contentType: string }> {
@@ -122,15 +147,24 @@ async function openSource(inboxDirPath: string, source: Source): Promise<{ handl
   return { handle, size: stat.size, sha256: name.slice(0, 64), contentType: DRAWING_TYPES[name.slice(65)] ?? "application/octet-stream" };
 }
 
+/** A file of a message, found and opened for an agent: what it is, and its bytes' handle (the caller closes it). */
+export interface OpenedAgentFile {
+  file: string;
+  name: string;
+  kind: string;
+  handle: FileHandle;
+  size: number;
+  sha256: string;
+  contentType: string;
+}
+
 /**
- * `fetch_file` at the agent door, or null for any other action. `session` is
- * the agent's own, from its pairing: the read it may make is the one
- * read_thread makes for it.
+ * One file of a message read_thread shows `session` (null: a linked machine's agent, which reads as a guest), opened
+ * after the refusals: no such message or file, a dotenv name, the Inbox's own keys (own-secrets.ts), past 100 MB.
+ * `whose`: who is fetching, for the size refusal's words. `cloud`: a paired cloud agent, which gets the files its
+ * read_thread lists (`inboxAgentFilesOf` with `cloud`).
  */
-export async function inboxAgentFetchAction(store: InboxStore, session: string, tool: string, args: Record<string, unknown>): Promise<ToolResult | null> {
-  if (tool !== INBOX_AGENT_FETCH_FILE) return null;
-  const extra = Object.keys(args).find((field) => !(FIELDS as readonly string[]).includes(field));
-  if (extra) throw refuse("validation_error", `${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
+export async function openInboxAgentFile(store: InboxStore, session: string | null, args: Record<string, unknown>, whose = "a cloud agent", cloud = false): Promise<OpenedAgentFile> {
   const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
   if (!messageId) throw refuse("validation_error", "message_id: the id of the message the file is on, as read_thread shows it.");
   const stored = store.message(messageId);
@@ -140,18 +174,37 @@ export async function inboxAgentFetchAction(store: InboxStore, session: string, 
 
   const wanted = typeof args.file === "string" ? args.file.trim() : "";
   if (!wanted) throw refuse("validation_error", "file: one of the message's files, as read_thread lists it.");
-  const files = sourcesOf(store.dir, message);
+  const files = sourcesOf(store.dir, message, cloud);
   const listed = files.map((f) => (f.file === f.name ? f.file : `${f.file} (${f.name})`)).join(", ") || "none";
   const named = files.filter((f) => f.name === wanted);
   const hit = files.find((f) => f.file === wanted || f.path === wanted) ?? (named.length === 1 ? named[0] : undefined);
   if (!hit) throw refuse("file_not_found", `${messageId} has no file ${JSON.stringify(wanted)}${named.length > 1 ? " by that name alone" : ""}. Its files: ${listed}.`);
   if (isDotenvFileName(hit.name)) throw refuse("attachment_refused", `${hit.name}: the Inbox does not hand out a .env file.`);
+  const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
+  if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
+  const opened = await openSource(store.dir, hit.source);
+  if (opened.size > INBOX_UPLOAD_MAX_BYTES) {
+    await opened.handle.close().catch(() => {});
+    throw refuse("file_too_large", `${hit.name} is ${Math.ceil(opened.size / MB)} MB; ${whose} fetches a file of at most ${INBOX_UPLOAD_MAX_BYTES / MB} MB.`);
+  }
+  return { file: hit.file, name: hit.name, kind: hit.kind, ...opened };
+}
 
+/**
+ * `fetch_file` at the agent door, or null for any other action. `session` is
+ * the agent's own, from its pairing: the read it may make is the one
+ * read_thread makes for it.
+ */
+export async function inboxAgentFetchAction(store: InboxStore, session: string, tool: string, args: Record<string, unknown>): Promise<ToolResult | null> {
+  if (tool !== INBOX_AGENT_FETCH_FILE) return null;
+  const extra = Object.keys(args).find((field) => !(FIELDS as readonly string[]).includes(field));
+  if (extra) throw refuse("validation_error", `${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
   const offset = args.offset ?? 0;
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) throw refuse("validation_error", "offset: where the piece starts, in bytes from 0 (the next_offset of the piece before).");
-  const opened = await openSource(store.dir, hit.source);
+  const opened = await openInboxAgentFile(store, session, args, "a cloud agent", true);
+  const messageId = (args.message_id as string).trim();
+  const hit = opened;
   try {
-    if (opened.size > INBOX_UPLOAD_MAX_BYTES) throw refuse("file_too_large", `${hit.name} is ${Math.ceil(opened.size / MB)} MB; a cloud agent fetches a file of at most ${INBOX_UPLOAD_MAX_BYTES / MB} MB.`);
     if (offset > opened.size) throw refuse("validation_error", `offset: ${hit.name} has ${opened.size} bytes.`);
     const length = Math.min(INBOX_AGENT_FETCH_PIECE_BYTES, opened.size - offset);
     const bytes = Buffer.alloc(length);

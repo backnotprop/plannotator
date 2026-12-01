@@ -37,6 +37,19 @@ export const INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY = "antigravity.google/artifact
 /** The command the agent runs in its own shell to hand its conversation's agent API to the Inbox. */
 export const INBOX_ANTIGRAVITY_LINK_COMMAND = "plannotator inbox antigravity";
 
+/**
+ * The stdio shim's own `_meta` key on a `tools/call` it forwards from an agy
+ * print run (`agy -p`, found above the shim as the hand-over command finds it):
+ * that run ends after its turn, so nothing can wake it and it is never told to
+ * hand over.
+ */
+export const INBOX_ANTIGRAVITY_PRINT_META_KEY = "ai.plannotator/agy-print";
+
+/** Whether a call's `_meta` says it comes from an agy print run (INBOX_ANTIGRAVITY_PRINT_META_KEY). */
+export function antigravityPrintRun(meta: unknown): boolean {
+  return !!meta && typeof meta === "object" && (meta as Record<string, unknown>)[INBOX_ANTIGRAVITY_PRINT_META_KEY] === true;
+}
+
 /** Antigravity's products, by their data folder under `~/.gemini`. */
 export type InboxAntigravityProduct = "cli" | "app" | "ide";
 export const INBOX_ANTIGRAVITY_DATA_DIRS: Readonly<Record<InboxAntigravityProduct, string>> = {

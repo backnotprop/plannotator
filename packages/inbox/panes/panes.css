@@ -22,6 +22,11 @@
 .ib-layout > .pierre-layout-separator::after { content: ""; position: absolute; background: var(--ring); opacity: 0; transition: opacity 120ms ease-out; }
 .ib-layout > .pierre-layout-separator[data-direction="horizontal"]::after { top: 0; bottom: 0; left: calc(50% - 0.5px); width: 1px; }
 .ib-layout > .pierre-layout-separator[data-direction="vertical"]::after { left: 0; right: 0; top: calc(50% - 0.5px); height: 1px; }
+/* Its grab area stays 8 px across though the gutter is 4 (it draws nothing). Side by side, the extra lies on the
+   right pane's side, over its padding, so the left pane's classic scrollbar stays grabbable all the way across. */
+.ib-layout > .pierre-layout-separator::before { content: ""; position: absolute; }
+.ib-layout > .pierre-layout-separator[data-direction="horizontal"]::before { top: 0; bottom: 0; left: 0; right: -4px; }
+.ib-layout > .pierre-layout-separator[data-direction="vertical"]::before { left: 0; right: 0; top: -2px; bottom: -2px; }
 .ib-layout > .pierre-layout-separator:is(:hover, :focus-visible, [data-preview="true"]) { background: transparent; }
 .ib-layout > .pierre-layout-separator:is(:hover, :focus-visible, [data-preview="true"])::after { opacity: 1; }
 /* A pane is moved by its header. */

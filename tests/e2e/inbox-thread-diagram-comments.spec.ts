@@ -81,8 +81,8 @@ let world: World;
 const message = (page: Page, id: string) => page.locator(`[data-message-id="${id}"]`);
 const composer = (page: Page) => page.locator('[data-diagram-composer]');
 const badges = (scope: Page | Locator) => scope.locator('[data-diagram-badge]');
-/** A rendered part by its words: Mermaid's `g.node`, Graphviz's `g.node`. */
-const part = (scope: Locator, words: string) => scope.locator('[data-diagram-canvas] g.node', { hasText: words }).first();
+/** A rendered part by its words: Pele's `g.pele-node` (Mermaid's `g.node` for a fence that falls back), Graphviz's `g.node`. */
+const part = (scope: Locator, words: string) => scope.locator('[data-diagram-canvas] :is(g.node, g.pele-node)', { hasText: words }).first();
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`) });
@@ -244,8 +244,12 @@ test('a part in the thread and in the popout takes a comment; the draft survives
   await shot(page, '03-desktop-reply-list');
   await row.locator('button').first().click();
   await expect(mermaid).toHaveClass(/ib-q-target/);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(1);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(0);
+  // The part is pointed at: its ring pulses (motion is not reduced here), then stops.
+  // Read from the computed animation, not a class name: the pulse is Tailwind's motion-safe variant.
+  const pulsingRings = () =>
+    mermaid.locator('[data-diagram-mark] > div').evaluateAll((rings) => rings.filter((ring) => getComputedStyle(ring).animationName !== 'none').length);
+  await expect.poll(pulsingRings).toBe(1);
+  await expect.poll(pulsingRings).toBe(0);
 
   // Send: the agent reads which part each comment is on.
   if (await page.locator('.ib-annpop').count()) await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
@@ -293,11 +297,14 @@ test("the person's own message takes a comment on a diagram part (approval inbox
   await expect(composer(page)).toHaveCount(0);
 
   // Archived: the agent's message before the archive takes none either.
-  // Archive is in the header's ⋯ menu (no header button); the foot then names the archive.
+  // Archive is in the header's ⋯ menu (no header button); archiving closes the thread (the owner, 2026-11-29),
+  // so it is opened again by its link, where the foot names the archive.
   await page.locator('section.ib-pane [data-thread-more]').click();
   await page.getByRole('menuitem', { name: 'Archive thread' }).click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
   await page.reload();
+  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
   await page.locator(`[data-message-article="${id}"] [data-fold-head]`).first().click();
   await expect(message(page, id).locator('[data-diagram-svg] svg').first()).toBeVisible();
   await expect(message(page, id)).not.toHaveAttribute('data-text-comments', '');
@@ -467,7 +474,8 @@ test('on a phone, full screen: a pinch zooms about the fingers, one or two finge
       await page.waitForTimeout(80);
       await page.touchscreen.tap(at.x, at.y);
     };
-    /** The spot of the canvas nearest `near` with no part of the diagram and no control under it (double tap zooms from empty space; a part opens its composer). */
+    /** The spot of the canvas nearest `near` with no part of the diagram and no control under it (double tap zooms from empty space; a part opens its composer).
+     * A gap inside the drawing counts: zoomed in, Pele's wide layout of this diagram covers the whole canvas. */
     const emptyNear = async (near: Point): Promise<Point> => {
       const found = await page.evaluate(
         ({ near, box }) => {
@@ -478,7 +486,7 @@ test('on a phone, full screen: a pinch zooms about the fingers, one or two finge
           for (let x = box.x + 30; x < box.x + box.width - 30; x += 10) {
             for (let y = box.y + 30; y < box.y + box.height - 80; y += 10) {
               const stack = document.elementsFromPoint(x, y);
-              if (stack.some((el) => (layer.contains(el) && el !== root) || el.closest('button, [data-diagram-control]'))) continue;
+              if (stack.some((el) => (layer.contains(el) && el !== root && el !== layer) || el.closest('button, [data-diagram-control]'))) continue;
               const distance = Math.hypot(x - near.x, y - near.y);
               if (distance < bestDistance) {
                 bestDistance = distance;

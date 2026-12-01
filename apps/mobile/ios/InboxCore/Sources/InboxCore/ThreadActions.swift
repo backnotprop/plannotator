@@ -279,10 +279,10 @@ public enum RowOffers {
     case archive, unarchive
   }
 
-  /// `inboxRowWaitsOnPerson`.
+  /// `inboxRowWaitsOnPerson` (`inboxSectionWaitsOnPerson`: Tagged you counts like Waiting on you).
   public static func waitsOnPerson(_ row: InboxListRow) -> Bool {
     switch row.section {
-    case .stopped, .holding, .waiting: return true
+    case .stopped, .holding, .waiting, .tagged: return true
     case .new: return row.unseen > 0 || row.answeredNotSent
     default: return false
     }
@@ -293,21 +293,26 @@ public enum RowOffers {
     drawn == .new && row.section == .quiet && row.resolvedAt == nil && row.readAt == nil
   }
 
-  /// `offersRowMarkRead` (`inboxRowOffersMarkRead` or a seen update held in New).
+  /// `guideHeldInNew`: a guided review the person has not answered keeps the thread in New, not bold; Mark read takes it.
+  public static func guideHeldInNew(_ row: InboxListRow) -> Bool {
+    row.guideUnanswered == true && row.section == .new && row.unseen == 0 && row.resolvedAt == nil && row.readAt == nil
+  }
+
+  /// `offersRowMarkRead` (`inboxRowOffersMarkRead`, a seen update held in New, or a guided review not answered).
   public static func offersMarkRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
-    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn)
+    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
   /// `canToggleRead`.
   public static func canToggleRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
     if row.resolvedAt != nil, row.agentAfterArchive != true { return false }
-    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn)
+    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
-  /// `canMarkUnread`: read, not archived, nothing waits on the person, and an agent wrote after the person's reply.
+  /// `canMarkUnread`: read (not bold, its latest agent message seen), not archived, and an agent wrote after the
+  /// person's reply. A row whose questions still wait takes it too once opened; its Mark read stays in the menu.
   public static func canMarkUnread(_ row: InboxListRow) -> Bool {
-    if row.resolvedAt != nil || row.unread { return false }
-    if waitsOnPerson(row) { return false }
+    if row.resolvedAt != nil || row.unread || row.unseen > 0 { return false }
     return row.sent == nil
   }
 

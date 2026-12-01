@@ -1,6 +1,6 @@
 import type { InboxAgent } from '@plannotator/core/inbox-types';
-import { InboxHeldError, inboxApi } from './api';
-import { keepAgentName } from './agents/agentFaces';
+import { inboxApi } from './api';
+import { saveAgentName } from './agents/saveAgentName';
 import { formatCount } from './format';
 import { pictureFromFile } from './projectPictures';
 import { errorToast } from './toastError';
@@ -29,16 +29,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
     return true;
   };
 
-  const renameAgent = async (agent: InboxAgent, name: string | null, own: string): Promise<boolean> => {
-    try {
-      await keepAgentName(agent, name);
-    } catch (cause) {
-      showToast(errorToast(cause, 'The name did not change.'));
-      return cause instanceof InboxHeldError;
-    }
-    say(name === null ? `Name reset${own ? ` to ${own}` : ''}.` : `Renamed to ${name}.`);
-    return true;
-  };
+  const renameAgent = (agent: InboxAgent, name: string | null, own: string): Promise<boolean> => saveAgentName(agent, name, own, { showToast, say });
 
   const setProjectPicture = async (projectId: string, file: File | null): Promise<boolean> => {
     try {
