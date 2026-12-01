@@ -428,7 +428,7 @@ test('⌘K: the Actions group opens compose for "Message <agent> in <project>"; 
     await expect(mobile.locator('[data-draft-id]')).toHaveCount(0);
     await mobile.locator('.ib-drafts [data-open-compose], .ib-drafts .ib-lhead-compose').first().click();
     await mobile.locator('dialog[data-compose] [data-compose-text] textarea').fill('A draft kept from a phone.');
-    // Kept for a live session (the Drafts page's "is live", later): To is picked, never filled by itself.
+    // Kept for a live session: To is picked, never filled by itself.
     await mobile.locator('dialog[data-compose] .ib-cp-foot [data-compose-to]').click();
     await mobile.locator('dialog[data-compose] [data-compose-session="ses-claude"]').click();
     // Cancel keeps it as a draft, with no question.

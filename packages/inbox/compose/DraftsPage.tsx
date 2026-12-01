@@ -17,10 +17,10 @@ import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
  * A row (the owner, 2026-12-01: lighter than before, sized as the rest of the
  * Inbox, but the bold title kept): the list's 20 px agent tile, then three
  * lines (whom it is for, the title in the list's unread weight, the grey start
- * of the words on a line of its own), and at the right the saved time over
- * the session's state. A draft addressed to a session says once whether that
- * session is live or has ended; one with no agent says nothing more. Delete
- * is always there, at the row's end.
+ * of the words on a line of its own), and at the right the saved time, over
+ * "That session ended" when the session it is addressed to has ended (a live
+ * one, or no agent, says nothing more). Delete is always there, at the row's
+ * end.
  */
 export function DraftsPage({
   drafts,
@@ -165,13 +165,14 @@ function DraftTo({ draft }: { draft: DraftView }) {
 }
 
 /**
- * The session a draft is addressed to: live or ended, a mark and its words in the line's quiet grey (the list's
- * "Session ended" look). A draft with no agent has none: line 1 says "No agent" already.
+ * The session a draft is addressed to, only once it has ended: the list's ring and "That session ended" in the quiet
+ * grey. A live session says nothing (the owner, 2026-12-01: only an ended session is worth showing); the row's
+ * name still says it for a screen reader. A draft with no agent has none: line 1 says "No agent" already.
  */
 function SessionState({ draft }: { draft: DraftView }) {
-  if (!draft.to || draft.status === 'none') return null;
+  if (!draft.to || draft.status !== 'ended') return null;
   return (
-    <span className={`ib-draft-st ${draft.status === 'live' ? 'ib-draft-live' : 'ib-gone'}`} data-draft-chip={draft.status}>
+    <span className="ib-draft-st ib-gone" data-draft-chip={draft.status}>
       {draftChip(draft)}
     </span>
   );

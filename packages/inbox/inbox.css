@@ -5303,31 +5303,31 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
    line 1; three lines: whom it is for in the list's quiet line-1 size (`.ib-nrow .ib-l1 .ib-p`, 13 px on a 17 px
    line), the title in a wide list row's unread title (`.ib-row.ib-u .ib-title`: 14.5 px, 600), and, only when there
    are words past the title, their grey start on a line of its own in the three-line row's preview size (13.5 px),
-   cut with "…". At the right the saved time (the list's 12.5 px time) over the session's state, then Delete, always
-   there. Each row has the list's hairline under it; hover is the list's pill (3 px in, radius 8) across the row.
-   Nothing written yet sits where the title goes, in the grey at weight 400. */
+   cut with "…". The lines keep 3 px apart and the row 10 px above and below them (the owner, again: the tight
+   version was "a bit too compact"). At the right the saved time (the list's 12.5 px time), over "That session ended"
+   when the session has ended, then Delete, always there. Each row has the list's hairline under it; hover is the
+   list's pill (3 px in, radius 8) across the row. Nothing written yet sits where the title goes, in the grey at
+   weight 400. */
 .ib-drafts-empty { margin: 8px 12px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
 .ib-draft { position: relative; isolation: isolate; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 .ib-draft::before { content: ""; position: absolute; inset: 3px 0; border-radius: 8px; z-index: -1; pointer-events: none; }
-.pn-inbox .ib-draft-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--ib-mark-20) minmax(0, 1fr) max-content; align-items: start; column-gap: 10px; padding: 6px 4px 5px 12px; border: 0; background: none; text-align: left; color: var(--foreground); }
+.pn-inbox .ib-draft-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--ib-mark-20) minmax(0, 1fr) max-content; align-items: start; column-gap: 10px; padding: 10px 4px 10px 12px; border: 0; background: none; text-align: left; color: var(--foreground); }
 .pn-inbox .ib-draft-open:focus-visible { outline: 2px solid transparent; }
 .ib-draft:has(> .ib-draft-open:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--ring); }
 .ib-draft-tile { margin-top: -1.5px; color: var(--muted-foreground); }
-.ib-draft-t { display: flex; flex-direction: column; min-width: 0; }
+.ib-draft-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ib-draft-to { font-size: var(--ib-fs-13, 13px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-draft-to b { font-weight: 500; color: var(--foreground); }
 .ib-draft-s { font-size: var(--ib-fs-14-5, 14.5px); font-weight: 600; letter-spacing: -0.006em; line-height: 1.3; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-draft-s[data-draft-empty] { font-weight: 400; letter-spacing: 0; color: var(--muted-foreground); }
 .ib-draft-sn { font-size: var(--ib-fs-13-5, 13.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The right side: the saved time on line 1's 17 px line, the session's state level with the title under it. */
-.ib-draft-meta { display: flex; flex-direction: column; align-items: flex-end; font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-draft-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; }
 .ib-draft-meta > * + * { line-height: calc(var(--ib-fs-14-5, 14.5px) * 1.3); }
 .ib-draft-when { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .ib-draft-files { display: inline-flex; align-items: center; gap: 3px; }
-/* The session a draft is for: the list's "Session ended" (`.ib-gone`, a ring before the words), or live, the same
-   dot filled in the success colour. Quiet words, no pill. */
+/* An ended session: the list's "Session ended" (`.ib-gone`, a ring before the words). Quiet words, no pill. */
 .ib-draft-st { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.ib-draft-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 /* Delete: always there at the row's end, as before. */
 .pn-inbox .ib-draft-del { flex: none; width: 32px; height: 32px; margin-right: 4px; border-radius: 7px; border: 0; background: none; color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
 .pn-inbox .ib-draft-del:hover { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 8%, transparent); }
@@ -5460,10 +5460,10 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   /* A phone keeps the three lines (the grey words up to two lines, as before) at the phone list's 16 px inset; the
      saved time and the state move under them as one quiet line, so whom it is for keeps the whole width. The title
      is the three-line row's unread title (`.ib-nrow.ib-u .ib-title`, 15 px 600). Delete is a finger's 44 px. */
-  .pn-inbox .ib-draft-open { grid-template-columns: var(--ib-mark-20) minmax(0, 1fr); padding: 10px 0 10px 16px; }
+  .pn-inbox .ib-draft-open { grid-template-columns: var(--ib-mark-20) minmax(0, 1fr); padding: 14px 0 14px 16px; }
   .ib-draft-s { font-size: var(--ib-fs-15, 15px); }
-  .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; margin-top: 1px; }
-  .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 8px; margin-top: 3px; }
+  .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+  .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 8px; margin-top: 6px; }
   .ib-draft-meta > * + * { line-height: inherit; }
   .pn-inbox .ib-draft-del { width: 44px; height: 44px; margin-right: 0; }
 }
