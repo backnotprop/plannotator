@@ -512,7 +512,12 @@ test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claud
   // Plain Send: the round arrow, Skills back in the row.
   const besideSend = inner - clip! - clip! - (savedMin! + savedMargin!) - clip! - 5 * gap! - spacer!;
   expect(besideSend).toBeGreaterThanOrEqual(needs);
-  // The touch areas stay 44 px tall (36 px controls, 4 px more each way).
+  // The touch areas stay 44 px tall (36 px controls, 4 px more each way), and side by side they meet without
+  // overlapping (clip and Skills, the mic and Send): each reaches at most half the gap toward its neighbour.
   expect(px(ruleIn(phone, `${P} .ib-cp-send`), 'height')[0]).toBe(36);
-  expect(ruleIn(phone, `${P} .ib-cp-send::after`)).toContain('inset: -4px');
+  for (const area of [`${P} .ib-cp-send::after`, `${P} :is(.ib-cp-clip, .ib-vmic, .ib-pchip)::after`]) {
+    const [vertical, horizontal = vertical] = px(ruleIn(phone, area), 'inset');
+    expect(36 - 2 * vertical!).toBeGreaterThanOrEqual(44);
+    expect(-2 * horizontal!).toBeLessThanOrEqual(gap!);
+  }
 });

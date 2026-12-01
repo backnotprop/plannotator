@@ -249,14 +249,14 @@
   :root.dark dialog.ib-cp[data-phone] .ib-cp-pcard, .dark dialog.ib-cp[data-phone] .ib-cp-pcard { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 18px 6px; border-radius: 27px 27px 0 0; }
   /* The row keeps the agent's whole name ("Claude Code") beside "Trust and start" on a 390 px phone: 6 px gaps (the
-     controls' 44 px touch areas still clear each other), the spacer takes back the gap it adds, the saved check sits
-     by the pill, and Send keeps its natural width. */
+     controls' touch areas, 44 px tall, reach 3 px to each side, so neighbours meet and never overlap), the spacer takes
+     back the gap it adds, the saved check sits by the pill, and Send keeps its natural width. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 6px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; margin-left: -6px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic, .ib-pchip)::after { content: ''; position: absolute; inset: -4px -3px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn, :root[data-ib-keyboard] .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn { margin-left: -4px; }
   /* "✓ Saved" gives way before the agent's name: the time, then the word wrap out of sight (its name stays for a screen
      reader) down to the check alone; only then does To's pill shorten. */
@@ -264,7 +264,7 @@
   /* A Send that says more than "Send" keeps its words, so Skills gives its room to them. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-cp-send[data-send-words]) > [data-compose-skills] { display: none; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 14px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send::after { content: ''; position: absolute; inset: -4px -3px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send:not([data-send-words]) { width: 36px; padding: 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send:not([data-send-words]) .ib-cp-sendl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-sendi { flex: none; stroke-width: 2.2; }
