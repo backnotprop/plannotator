@@ -21,6 +21,7 @@ import { inboxesCardOpened, useNewInboxOpener, useNewInboxTip } from './newInbox
 import { NewInboxTipCard } from './NewInboxTipCard';
 
 export { useInboxWindow } from './useInboxWindow';
+export { useInboxShownReads } from './useShownReads';
 export { InboxPhoneTitle } from './InboxPhone';
 export { useNewInboxTipHost } from './newInbox';
 export { inboxesOnIn } from './current';

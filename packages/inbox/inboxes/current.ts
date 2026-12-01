@@ -41,7 +41,10 @@ const emit = () => {
   for (const listener of listeners) listener();
 };
 
-/** What reads the Inbox shown (Reviews, the Board): told when the reads ask for another one (`onInboxShownChange`). */
+/**
+ * What reads the Inbox shown (Reviews, the Board, Archived, Decide, Activity, an open search): told when the reads ask
+ * for another one (`onInboxShownChange`).
+ */
 const shownReaders = new Set<() => void>();
 const shownChanged = () => {
   for (const read of shownReaders) read();
@@ -105,7 +108,7 @@ export function currentInbox(): string {
   return current;
 }
 
-/** The list read's query part: this window's Inbox (off: nothing). */
+/** The query part of a read of the Inbox shown (the list, Reviews, the Board, Archived, Decide, Activity, search): this window's Inbox (off: nothing). */
 export function inboxListQuery(): string {
   return on ? `&inbox=${encodeURIComponent(current)}` : '';
 }
@@ -133,7 +136,8 @@ export function learnInboxes(model: object): void {
 /**
  * The window's list read, kept to the Inbox in view: an answer asked for while another Inbox was shown (a slow read
  * out across a switch) is not learned, since its `inboxes.current` would switch the window back, and its rows are
- * the other Inbox's. The read goes again for the Inbox now shown, and its caller gets that list.
+ * the other Inbox's. The read goes again for the Inbox now shown, and its caller gets that list. Archived, Decide,
+ * Activity and search go through it too: an answer for the Inbox left never reaches them.
  */
 export function readsInView<T extends object>(read: () => Promise<T>): () => Promise<T> {
   const inView = (): Promise<T> => {

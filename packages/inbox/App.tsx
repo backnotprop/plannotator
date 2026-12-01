@@ -39,7 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
-import { InboxEmpty, InboxPhoneTitle, inboxesOnIn, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
+import { InboxEmpty, InboxPhoneTitle, inboxesOnIn, useInboxShownReads, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
 import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -1946,9 +1946,9 @@ function Inbox() {
     if (route.page === 'settings') void loadUpdateDetails();
   }, [route.page, updateKey, loadUpdateDetails]);
 
-  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves.
+  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves or the Inbox shown changes.
   const [archivedTotal, setArchivedTotal] = useState<number | null>(null);
-  const storeCursor = latest?.cursor ?? null;
+  const storeCursor = `${latest?.cursor ?? ''}:${useInboxShownReads()}`;
   useEffect(() => {
     if (route.page !== 'settings') return;
     let cancelled = false;

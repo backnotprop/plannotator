@@ -1164,7 +1164,7 @@ export async function searchInbox(request: SearchRequest, signal?: AbortSignal):
   if (request.limit) query.set('limit', String(request.limit));
   if (request.current) query.set('current', request.current);
   if (request.sort === 'newest') query.set('sort', 'newest');
-  return rememberSearchMachines(await readJson<SearchModel>(await fetch(inboxUrl(`/search?${query}`), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })));
+  return rememberSearchMachines(await readsInView(async () => readJson<SearchModel>(await fetch(inboxUrl(`/search?${query}${inboxListQuery()}`), { headers: { Accept: 'application/json' }, cache: 'no-store', signal })))());
 }
 
 /** Remember a search the person opened a result from (the last 6), or forget them all. */
@@ -1220,7 +1220,7 @@ export const inboxApi = {
   /** `machines`: the list's Archived group, every linked machine's too (each of its rows with `machine`). */
   archived: (input: { project?: string | null; offset?: number; limit?: number; machines?: boolean } = {}) => {
     const query = new URLSearchParams(Object.entries({ project: input.project ?? '', offset: input.offset ? String(input.offset) : '', limit: input.limit ? String(input.limit) : '', machines: input.machines ? '1' : '' }).filter(([, v]) => v));
-    return get<ArchivedModel>(inboxUrl('/threads/archived', query.toString())).then((model) => {
+    return readsInView(() => get<ArchivedModel>(inboxUrl('/threads/archived', [query.toString(), inboxListQuery().slice(1)].filter(Boolean).join('&'))))().then((model) => {
       // This Inbox's archived threads: local for good, so no linked machine can claim one. Another machine's are its own.
       if (!input.machines) rememberLocal(localIdsIn(model));
       else for (const row of model.threads) if (row.machine && row.machine !== selfMachineId()) rememberMachine(idsIn(row), row.machine); else rememberLocal(localIdsIn(row));
@@ -1240,14 +1240,14 @@ export const inboxApi = {
   storage: () => getWithin<InboxStorageModel>(inboxUrl('/settings/storage'), STORAGE_READ_MS),
   /** Settings -> Decision data's numbers, asked for only while that section is shown. Leaving aborts it, and the server stops counting. */
   decisionData: (days: number, signal: AbortSignal) => get<DecisionDataSummary>(inboxUrl('/decision-data', new URLSearchParams({ days: String(days), tz: String(-new Date().getTimezoneOffset()) }).toString()), signal),
-  /** Settings → Activity: each thread's messages by hour over `[from, to)` (this Inbox's store only), one project or all. */
+  /** Settings → Activity: each thread's messages by hour over `[from, to)` (the Inbox shown's, as the list), one project or all. */
   activity: (from: Date, to: Date, project: string | null) => {
     const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
     if (project) query.set('project', project);
-    return get<InboxActivityModel>(inboxUrl('/activity', query.toString()));
+    return readsInView(() => get<InboxActivityModel>(inboxUrl('/activity', `${query}${inboxListQuery()}`)))();
   },
   /** Decision mode (on unless Settings › Capabilities turns it off): every decision waiting on the person, in queue order. 404 while it is off. */
-  decisions: () => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1')).then(rememberDecisionMachines),
+  decisions: () => readsInView(() => get<InboxDecisionsModel>(inboxUrl('/decisions', `machines=1${inboxListQuery()}`)))().then(rememberDecisionMachines),
   /** Tidy: who it would ask in the list's (or the Board's) scope, or about picked `threads`, and the last run; `machine`: a linked machine's. */
   tidy: (project: string | null, surface: 'list' | 'board', machine?: string | null, threads?: readonly string[]) =>
     get<InboxTidyPlan>(inboxUrl('/tidy', new URLSearchParams({ ...(surface === 'board' ? { surface } : {}), ...(project ? { project } : {}), ...(threads ? { threads: threads.join(',') } : {}) }).toString(), machine)),

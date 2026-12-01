@@ -24,6 +24,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { INBOX_SEARCH_GROUPS, middleCutInboxName, type InboxSearchGroupId, type InboxSearchRow, type InboxSearchSort } from '@plannotator/core/inbox-search';
 import { saveRecentSearch, searchInbox, type MachineView, type SearchModel } from '../api';
+import { onInboxShownChange } from '../inboxes/current';
 
 import { HostMark, Icon } from '../icons';
 import { rowTintTitle, tintAttrs, type RowTint } from '../tagColours';
@@ -637,6 +638,10 @@ export default function SearchPalette(props: SearchPaletteProps) {
     // run at the open only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // Multiple Inboxes: open while the Inbox shown changes, the words are asked again in the Inbox now shown.
+  const askAgain = useRef(() => {});
+  askAgain.current = () => run(q, filters);
+  useEffect(() => (open ? onInboxShownChange(() => askAgain.current()) : undefined), [open]);
 
   const onInput = (value: string) => {
     setQ(value);

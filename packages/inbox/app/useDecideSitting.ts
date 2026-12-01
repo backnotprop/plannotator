@@ -10,6 +10,7 @@ import type { Route } from './route';
 import { decideEntryShown } from '../decisions/entry';
 import { batchTouches, threadDecisions, type DecisionWatch } from '../decisions/model';
 import { readWithRetries } from '../decisions/readRetry';
+import { onInboxShownChange } from '../inboxes/current';
 
 /** A sitting waiting on its thread's decisions: tries, and the wait before the next (longer each time), as the sitting's thread read. */
 export const SITTING_DECISIONS_TRIES = 3;
@@ -61,6 +62,8 @@ export function useDecideSitting({
       setDecide(null);
     }
   }, [decisionModeOn, refreshDecisions]);
+  // Multiple Inboxes: the decisions (and each thread's count) are the Inbox shown's: read again for another one.
+  useEffect(() => onInboxShownChange(() => void refreshDecisions()), [refreshDecisions]);
   // A file a card opened beside the thread: once it closes (the thread on screen, no file), the dialog is back on the
   // same card. Opened elsewhere since (another thread), the pill's Resume is the way back.
   const fileSeen = useRef(false);

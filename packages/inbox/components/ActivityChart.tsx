@@ -24,6 +24,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { InboxActivityModel } from '@plannotator/core/inbox-types';
 import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { inboxApi, type ProjectFolder } from '../api';
+import { useInboxShownReads } from '../inboxes/useShownReads';
 import { fitActivityInk, activityInkStyle, type ActivityInk } from '../activityInk';
 import { ProjectFilter } from '../board/ProjectFilter';
 import { Icon } from '../icons';
@@ -348,6 +349,8 @@ export function ActivityChart({ projects, names, project: startProject, phone, r
     return () => clearTimeout(timer);
   }, [refreshKey]);
 
+  // Multiple Inboxes: the Inbox shown's threads, read again for another one (a late answer for the last is dropped below).
+  const shownReads = useInboxShownReads();
   useEffect(() => {
     let live = true;
     const { from, to } = activitySpan(range, now());
@@ -367,7 +370,7 @@ export function ActivityChart({ projects, names, project: startProject, phone, r
     };
     // `now` is a clock, not an input.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, project, reads]);
+  }, [range, project, reads, shownReads]);
 
   const rows = useMemo(() => (model ? activityRows(model) : []), [model]);
   const days = useMemo(() => (model ? activityDays(new Date(model.from), new Date(model.to)) : []), [model]);
