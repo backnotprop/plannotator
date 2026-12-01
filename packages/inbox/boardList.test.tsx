@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
@@ -188,5 +189,5 @@ test.if(hasDom)('a card the menu moves into a folded group leaves focus on that 
   act(() => $('[data-card-menu-to="done"]')!.click());
   await wait(50);
   expect(row('crd_todo')!.closest('ul')!.hidden).toBe(true);
-  expect(document.activeElement).toBe($('[data-board-list-fold="done"]'));
+  expectFocusOn($('[data-board-list-fold="done"]'), 'the Done heading');
 });
