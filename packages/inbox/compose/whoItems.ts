@@ -55,7 +55,10 @@ export function whoItems(input: { machines: readonly ToMachine[]; chosen: string
     .sort((a, b) => startedAt(b.row) - startedAt(a.row));
 
   const launch = m.launch;
-  const project = launch && launch.agents.length > 0 ? (defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null) : null;
+  const hits = (hay: string) => typed.every((w) => hay.toLowerCase().includes(w));
+  // Words that name no agent but a project there offer new sessions in that project, as To's filter always did.
+  const typedProject = typed.length && launch && !launch.agents.some((a) => hits(`${a.name} new session`)) ? (launch.projects.find((p) => hits(`${p.name} ${p.root}`)) ?? null) : null;
+  const project = launch && launch.agents.length > 0 ? (typedProject ?? (defaultStartProject(launch as InboxComposeLaunch, m.self ? current : null) as MachineLaunchProject | null)) : null;
   let starts: WhoStart[] = project
     ? launch!.agents.map((a) => ({ type: 'start' as const, key: toStartKey(m.machine, a.agent, project.id), start: { agent: a.agent as ComposeStart['agent'], name: a.name, project }, machine: m, place: a.starts_in ?? null }))
     : [];

@@ -96,6 +96,15 @@ test('words: sessions across every computer that match; start rows keep the agen
   expect(ledger.none).toBe(false);
 });
 
+test("words naming a project there, and no agent, offer new sessions in that project (To's filter always did)", () => {
+  const two = studio({ launch: { agents: [CLAUDE, CODEX], projects: [project('prj_harbor', 'harbor', '/Users/ada/harbor'), project('prj_bill', 'billing-svc', '/Users/ada/code/billing-svc')] } });
+  const billing = whoItems({ machines: [two], chosen: HERE, query: 'billing', current: null });
+  expect(billing.project).toBe('billing-svc');
+  expect(billing.starts.map((s) => s.type === 'start' && `${s.start.agent} ${s.start.project.id}`)).toEqual(['claude-code prj_bill', 'codex prj_bill']);
+  // A word naming an agent keeps the default project.
+  expect(whoItems({ machines: [two], chosen: HERE, query: 'codex', current: null }).project).toBe('harbor');
+});
+
 test('nothing running there: one column of start rows; a computer where nothing starts says why', () => {
   const quiet = whoItems({ machines: [studio({ groups: [] })], chosen: HERE, query: '', current: null });
   expect(quiet.none).toBe(true);
