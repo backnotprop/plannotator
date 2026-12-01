@@ -2567,6 +2567,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { ...own, cards, threads, initiatives, dropped_unseen: droppedUnseen, self, machines: seen };
   };
 
+  /** The answers of the last 100 Select, then Move operations by `operation_id`, so a retry moves nothing twice. */
+  const bulkMoves = new Map<string, { fingerprint: string; answer: Record<string, unknown> }>();
+
   /**
    * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
    * (`column`, any; a move to dropped may carry `reason`), icebox (a window
@@ -8547,6 +8550,39 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "cards: the crd_ ids of the drops the person was shown (at most 1000).", { field: "cards" });
         }
         return json({ cards: store.markCardDropsSeen(projectIds, new Set(ids as string[])).map((card) => store.cardWire(card)) });
+      }
+      // The Board's Select, then Move: several of this Inbox's cards to one column, all or none (store.moveCards).
+      // `operation_id` makes a retry safe: the answer of an operation this Inbox already did is sent again (`replayed`).
+      if (path === "/api/inbox/cards/move") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const ids = body.cards;
+        if (!Array.isArray(ids) || ids.some((id) => !isInboxId("crd", id))) throw new InboxError("validation_error", "cards: the crd_ ids of the cards to move.", { field: "cards" });
+        if (body.column === undefined && body.lane === undefined) throw new InboxError("validation_error", "column or lane: where the cards go.", { field: "column" });
+        const operation = body.operation_id;
+        if (operation !== undefined && (typeof operation !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(operation))) throw new InboxError("validation_error", "operation_id: 8 to 64 letters, digits, - or _.", { field: "operation_id" });
+        // The same operation id asks for the same cards and column; another request under it is a mistake, not a replay.
+        const fingerprint = JSON.stringify([[...new Set(ids as string[])].sort(), body.column ?? null, body.lane ?? null]);
+        const known = typeof operation === "string" ? bulkMoves.get(operation) : undefined;
+        if (known && known.fingerprint !== fingerprint) throw new InboxError("validation_error", "operation_id: already used for a different move.", { field: "operation_id" });
+        if (known) return json({ ...known.answer, replayed: true });
+        const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
+        const done = store.moveCards(ids as string[], { by: { kind: "person" }, column: body.column, lane: body.lane, reason: body.column === "dropped" ? reason : undefined });
+        const answer = {
+          operation_id: typeof operation === "string" ? operation : null,
+          replayed: false,
+          results: [
+            ...done.moved.map(({ card, from }) => ({ id: card.id, status: "moved" as const, from })),
+            ...done.unchanged.map((id) => ({ id, status: "unchanged" as const })),
+          ],
+          cards: done.moved.map(({ card }) => store.cardWire(card)),
+        };
+        if (typeof operation === "string") {
+          bulkMoves.set(operation, { fingerprint, answer });
+          if (bulkMoves.size > 100) bulkMoves.delete(bulkMoves.keys().next().value as string);
+        }
+        return json(answer);
       }
       // The lane cards' marks (inbox-card-marks.ts): the state of each card's one marked link, for the
       // cards on screen. Only the owner's window, only while the Board is on; never on the device

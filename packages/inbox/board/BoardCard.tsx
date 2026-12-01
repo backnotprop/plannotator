@@ -7,6 +7,9 @@ import { AuthorMark, Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { DeliveryTick } from '../components/DeliveryTick';
 import { OnceButton } from './OnceButton';
+import { PickMark } from '../components/PickBar';
+import { useBoardSelection } from './select/useBoardSelect';
+import { dragGhost } from './select/dragGhost';
 import { RefMark, markLabel } from './RefMark';
 import { cardAge, cardLabel, cardLine, cardOwnerName, boardLookOf, cardShowsUnread, sentTo, youLinkLabel, youThread, waitingLinkLabel, waitingThread } from './model';
 
@@ -68,7 +71,12 @@ export function BoardCard({
   dragging = false,
   onDragStart,
   onDragEnd,
-}: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
+  columnIds = [],
+}: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void; columnIds?: readonly string[] }) {
+  // Select mode: a press toggles the card (the checkbox shows), nothing else on it acts, and a selected card drags with the others.
+  const select = useBoardSelection();
+  const selecting = select?.on === true;
+  const selected = selecting && select.isSelected(card.id);
   const unread = cardShowsUnread(card, boardLookOf(card, visitLook, machineLooks), handled);
   const line = cardLine(card);
   const sent = sentTo(card);
@@ -110,7 +118,15 @@ export function BoardCard({
       data-open={openId === card.id ? '' : undefined}
       data-menu={menuId === card.id ? '' : undefined}
       data-sent={sent ? '' : undefined}
+      data-selecting={selecting ? '' : undefined}
+      data-selected={selected ? '' : undefined}
       draggable={draggable && !phone ? true : undefined}
+      onClickCapture={(event) => {
+        if (!selecting) return;
+        event.preventDefault();
+        event.stopPropagation();
+        select.press(card, event.shiftKey, columnIds);
+      }}
       onClick={(event) => {
         // The card's buttons do their own thing; a click anywhere else on it opens the card, as its title does.
         if ((event.target as Element).closest('button, a')) return;
@@ -120,10 +136,12 @@ export function BoardCard({
         if (!draggable || phone) return;
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', card.title);
+        if (selected && select.count > 1) dragGhost(event, select.count);
         onDragStart?.();
       }}
       onDragEnd={onDragEnd}
     >
+      {selecting && <PickMark on={selected} />}
       {cardProject && (
         <span className="ib-bc-head">
           <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
@@ -135,7 +153,7 @@ export function BoardCard({
         </span>
       )}
       <span className="ib-bc-top">
-        <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
+        <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-pressed={selecting ? selected : undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
           {!cardProject && meta}
           {/* The clamp (three lines) is on the button, not on the inline title: measure the button. */}
           <Tip content={card.title} when={titleCut}>

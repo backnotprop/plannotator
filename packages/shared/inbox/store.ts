@@ -905,6 +905,9 @@ function guideCommentFields(fields: Record<string, unknown>, scope: "line" | "ge
   return kept;
 }
 
+/** The most cards one Select, then Move changes at once. */
+export const INBOX_CARD_BULK_MAX = 200;
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -10147,6 +10150,8 @@ export class InboxStore {
       /** The card tool's `initiative` (anyone): a name, matched or made (initiativePick); `""` takes the card out. */
       initiative_name?: unknown;
     },
+    /** Check the change and return the card as it would be, writing nothing (a batch checks every card before it writes any). */
+    dry = false,
   ): InboxCard {
     const card = this.cards.get(id);
     if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
@@ -10262,12 +10267,48 @@ export class InboxStore {
       // Into Done by hand (anyone's ship, a restore to Done): its PRs then never move it there again by themselves.
       ...(moves && column === "done" ? { done_prs: inboxCardDonePrs({ refs, prs }, card.done_prs) } : {}),
     };
+    if (dry) return next;
     this.appendCard(next, at);
     // A thread the person tagged, linked now to a card in none: the card goes in that initiative.
     const added = threads.filter((thread) => !card.threads.includes(thread));
     const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
     return next;
+  }
+
+  /**
+   * Several cards to one column (the Board's Select, then Move): the same rules as `updateCard` for each card, checked
+   * for every card before any is written, so one refusal moves none. A card already in the column (and lane) is left
+   * as it is and reported `unchanged`, so a retry after a lost answer writes nothing twice. The cards written are one
+   * `updateCard` each (one history line per card, as when moved one by one). At most INBOX_CARD_BULK_MAX cards.
+   */
+  moveCards(
+    ids: readonly string[],
+    input: { by: InboxAuthor; column?: unknown; lane?: unknown; reason?: unknown },
+  ): { moved: { card: InboxCard; from: { column: InboxCardColumn; lane: string | null } }[]; unchanged: string[] } {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) throw new InboxError("validation_error", "cards: at least one card id.", { field: "cards" });
+    if (unique.length > INBOX_CARD_BULK_MAX) throw new InboxError("validation_error", `cards: at most ${INBOX_CARD_BULK_MAX} cards in one move.`, { field: "cards" });
+    const board = this.board();
+    const target = this.cardTarget(input.column, input.lane);
+    const sameSpot = (card: InboxCard) => card.column === target.column && (target.lane === undefined || inboxLaneOf(card, board).id === target.lane);
+    const todo: string[] = [];
+    const unchanged: string[] = [];
+    for (const id of unique) {
+      const card = this.cards.get(id);
+      if (!card) throw new InboxError("card_not_found", `No card ${id}.`, { field: "cards" });
+      if (sameSpot(card)) unchanged.push(id);
+      else todo.push(id);
+    }
+    // Every card is checked first; the first refusal stops the whole move with its own message.
+    for (const id of todo) this.updateCard(id, { by: input.by, column: input.column, lane: input.lane, reason: target.column === "dropped" ? input.reason : undefined }, true);
+    const moved = todo.map((id) => {
+      const before = this.cards.get(id)!;
+      const from = { column: before.column, lane: inboxLaneOf(before, board).id as string | null };
+      const card = this.updateCard(id, { by: input.by, column: input.column, lane: input.lane, reason: target.column === "dropped" ? input.reason : undefined });
+      return { card, from };
+    });
+    return { moved, unchanged };
   }
 
   /**

@@ -41,6 +41,7 @@ import { noteOneTimeDialogShown } from '../snoozeIntro';
 import { BoardCard, DroppedList, type CardCommon } from './BoardCard';
 import { Lanes } from './Lanes';
 import { PhoneBoard } from './PhoneBoard';
+import { useSelectLayer } from './select/useSelectLayer';
 export type { BoardMove } from './model';
 
 export interface BoardPageProps {
@@ -214,7 +215,6 @@ export function BoardPage(props: BoardPageProps) {
     return farSessions?.machine === machine ? farSessions.model : null;
   };
   const projectOf = (card: InboxCardWire) => props.projects.find((p) => p.id === card.project_id) ?? null;
-
   // When the opened card closes, focus that the panel took with it goes back to the card, in whatever
   // lane it now sits (a move from its menu included), else to the Board's heading; never the page.
   const lastOpen = useRef<string | null>(null);
@@ -231,7 +231,6 @@ export function BoardPage(props: BoardPageProps) {
     const button = root.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(was)}"] [data-card-open]`);
     (button ?? heading)?.focus();
   }, [props.openCard]);
-
   /**
    * Move a card. `fromMenu`: the right-click menu asked (or a Drop… it started): a card that leaves the
    * lanes says so in the window's toast, with Undo (`cardMenuToast`); any other move only in the live region.
@@ -302,7 +301,6 @@ export function BoardPage(props: BoardPageProps) {
   /** Drop… from a card's right-click menu: the opened card's reason field opens, focused (a new number each time). */
   const [dropAsk, setDropAsk] = useState<{ id: string; n: number } | null>(null);
   const menuKeys = shortcutAria({ scope: inboxListShortcuts, action: 'rowMenu' });
-
   // A New card dialog makes one card, whatever its retries. Each try that makes it has its own key and
   // its own content; when a try's answer is lost, the next try first replays that try exactly (its key,
   // its words), which answers the card it made (or makes it now), and then brings the card to what the
@@ -332,7 +330,6 @@ export function BoardPage(props: BoardPageProps) {
     resetDialog();
     setSendingCard(card);
   };
-
   /** Give a card to an agent: a new thread to it (the notes the message, naming the card), then the card is sent. */
   const sendCardTo = async (card: InboxCardWire, to: NonNullable<NewCardInput["to"]>, key: string): Promise<InboxCardWire> => {
     if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: cardMessageBody(card.title, card.notes, card.id) };
@@ -341,7 +338,6 @@ export function BoardPage(props: BoardPageProps) {
     const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) }, farMachine(card));
     return (await inboxApi.editCard(card.id, { op: 'send', thread_id: started.thread_id })).card;
   };
-
   /** Where a dialog's card lives: its project, or (a folder with no project yet) the session the thread makes it in. */
   const targetOf = (input: NewCardInput): string =>
     input.mode === 'send' && input.to ? (input.to.project.id ? `project:${input.to.project.id}` : `session:${input.to.session}`) : `project:${input.project ?? ''}`;
@@ -546,6 +542,7 @@ export function BoardPage(props: BoardPageProps) {
     onOpenThread: props.onOpenThread,
   };
 
+  const sel = useSelectLayer({ drawn: cards.filter(onLanes), board, now, phone, enabled: model !== null && (view === 'lanes' || phone), moveOne: props.onMove, onChanged: props.onChanged, say: setSaid });
   // The one filter (approval "board-initiatives"): an icon at the header's right, its picks as tokens left
   // of it (on their own row on a phone or a narrow page), and the way back to every card when it hides them all.
   const showFilter = model !== null && props.onProject !== undefined;
@@ -681,7 +678,7 @@ export function BoardPage(props: BoardPageProps) {
     );
   }
 
-  return (
+  return sel.wrap(
     <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-card-open={open ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined}>
         <SidebarTrigger />
@@ -724,6 +721,7 @@ export function BoardPage(props: BoardPageProps) {
             </a>
           </nav>
         )}
+        {sel.button}
         {(view === 'lanes' || phone) && model && (
           <Tip content="Edit columns">
             <button type="button" className="ib-iconbtn ib-bcols" aria-label="Edit columns" aria-haspopup="dialog" onClick={() => setEditingColumns(true)} data-board-edit-columns="">
@@ -736,6 +734,7 @@ export function BoardPage(props: BoardPageProps) {
           <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
         )}
       </div>
+      {sel.bar}
       {tokenRow && <div className="ib-bfbar">{tokenRow}</div>}
       {model && drops.length > 0 && view !== 'cancelled' && (
         <DroppedNotice drops={drops} onRestore={(card) => move(card, { op: 'restore' })} onSeen={() => props.onSeeDrops(drops.map((card) => card.id))} onOpenCancelled={phone ? null : () => props.onView('cancelled')} />
@@ -779,6 +778,7 @@ export function BoardPage(props: BoardPageProps) {
           </div>
         )}
       </CardMenu>
+      {sel.sheet}
       <div className="ib-sr" aria-live="polite" data-board-live="">
         {said}
       </div>

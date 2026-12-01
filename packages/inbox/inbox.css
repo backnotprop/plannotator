@@ -13395,3 +13395,35 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
     .ib-mail-pv { -webkit-line-clamp: 1; line-clamp: 1; font-size: var(--ib-fs-13, 13px); }
   .ib-mail-facts { gap: 4px 8px; margin-top: 2px; }
 }
+
+/* Board: Select mode (select/): the toolbar button, the contextual bar, the card's checkbox, a column's select all, the Move sheet. */
+.ib-bselect[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); }
+.ib-bselbar { display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; padding: 8px 22px; background: color-mix(in oklch, var(--primary) 7%, var(--background)); border-block: 1px solid var(--ib-hair); }
+.ib-bselbar-n { font-size: var(--ib-fs-14, 14px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ib-bselbar-b { gap: 6px; }
+.ib-bselbar[data-phone] { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-block-end: 0; background: var(--card); box-shadow: 0 -6px 18px oklch(0 0 0 / 0.14); }
+.ib-bselbar[data-phone] .ib-bselbar-b { min-height: 44px; padding-inline: 14px; }
+.ib-bpage:has(.ib-bselbar[data-phone]) .ib-blanes[data-phone], .ib-bpage:has(.ib-bselbar[data-phone]) .ib-bstack { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+.ib-bcard[data-selecting] { padding-inline-start: 38px; cursor: pointer; }
+.ib-bcard[data-selecting] > .ib-pick-box { position: absolute; inset-inline-start: 12px; top: 12px; width: 18px; height: 18px; border-radius: 5px; }
+.ib-bcard[data-selected] { background: color-mix(in oklch, var(--primary) 9%, var(--ib-bcard-bg)); box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--primary) 70%, transparent); }
+.ib-blanes[data-phone] .ib-bcard[data-selecting] { padding-block: 14px; }
+.ib-blanes[data-phone] .ib-bcard[data-selecting] > .ib-pick-box { width: 22px; height: 22px; top: 14px; inset-inline-start: 11px; border-radius: 6px; }
+.ib-blanes[data-phone] .ib-bcard[data-selecting] { padding-inline-start: 44px; }
+.ib-lane-all { flex: none; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: var(--primary); cursor: pointer; }
+.ib-blanes[data-phone] .ib-lane-all { width: 22px; height: 22px; }
+.ib-bmovesel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ib-bmovesel-wrap { padding: 4px 16px calc(14px + env(safe-area-inset-bottom)); }
+.ib-bmovesel-h { margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-bmovesel-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.ib-bmovesel-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: var(--ib-fs-15, 15px); }
+.ib-bmovesel-row:hover:not([disabled]) { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.ib-bmovesel-row[aria-checked="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
+.ib-bmovesel-row[disabled] { opacity: 0.5; cursor: default; }
+.ib-bmovesel-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-bmovesel-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bmovesel-s { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-bmovesel-q { width: 100%; box-sizing: border-box; }
+.ib-bdragghost { position: fixed; top: -200px; left: -200px; padding: 6px 12px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 13px/1 system-ui, sans-serif; }
+@media (max-width: 767px) { .ib-bselbar:not([data-phone]) { padding-inline: 12px; } }
+.ib-bselbar-err { font-size: var(--ib-fs-13, 13px); color: var(--destructive, oklch(0.6 0.2 25)); margin-inline-start: 12px; }
