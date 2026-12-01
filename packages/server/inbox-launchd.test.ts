@@ -36,7 +36,8 @@ function box() {
   return { root, home, dataDir, plist };
 }
 
-type Answer = { code: number; out?: string };
+/** `out` is what launchctl printed; `stdout` its stdout alone, the same as `out` unless given. */
+type Answer = { code: number; out?: string; stdout?: string };
 /** A launchctl that answers by its first argument and records every call. */
 function recorder(answers: Record<string, Answer | ((args: readonly string[]) => Answer)> = {}) {
   const calls: string[][] = [];
@@ -44,7 +45,7 @@ function recorder(answers: Record<string, Answer | ((args: readonly string[]) =>
     calls.push([...args]);
     const answer = answers[args[0]!];
     const value = typeof answer === "function" ? answer(args) : answer;
-    return { code: value?.code ?? 0, out: value?.out ?? "" };
+    return { code: value?.code ?? 0, out: value?.out ?? "", stdout: value?.stdout ?? value?.out ?? "" };
   };
   return { calls, run, verbs: () => calls.map((c) => c[0]) };
 }
@@ -171,15 +172,35 @@ describe("launchd's job for the login item", () => {
     expect(!answer.ok && answer.detail).toContain("125");
   });
 
-  test("the session is launchd's word for it: Aqua inside, anything else outside, no answer unknown", async () => {
+  test("the session is launchd's word for it: Aqua inside, a known other session outside, anything unexpected no answer", async () => {
     const b = box();
-    expect(await launchdIn(b, { run: recorder({ managername: inside }).run }).inLoginSession()).toBe(true);
-    expect(await launchdIn(b, { run: recorder({ managername: outside }).run }).inLoginSession()).toBe(false);
-    expect(await launchdIn(b, { run: recorder({ managername: { code: 1 } }).run }).inLoginSession()).toBe(null);
+    const session = (answer: Answer) => launchdIn(b, { run: recorder({ managername: answer }).run }).inLoginSession();
+    expect(await session(inside)).toBe(true);
+    for (const name of ["Background", "LoginWindow", "StandardIO", "System"]) expect(await session({ code: 0, out: `${name}\n` })).toBe(false);
+    // A warning on stderr does not make an Aqua starter look outside (and lose its environment to launchd).
+    expect(await session({ code: 0, out: "Aqua\nlaunchctl: a warning\n", stdout: "Aqua\n" })).toBe(true);
+    expect(await session({ code: 0, out: "Background\nlaunchctl: a warning\n", stdout: "Background\n" })).toBe(false);
+    // No answer, so the plain detached start: a failure, nothing, extra lines on stdout, a word launchd may add later.
+    expect(await session({ code: 1 })).toBe(null);
+    expect(await session({ code: 1, out: "Background\n" })).toBe(null);
+    expect(await session({ code: 0, out: "" })).toBe(null);
+    expect(await session({ code: 0, out: "Background\nsomething else\n" })).toBe(null);
+    expect(await session({ code: 0, out: "Aqua\nsomething else\n" })).toBe(null);
+    expect(await session({ code: 0, out: "Unknown\n" })).toBe(null);
+    expect(await session({ code: 0, out: "background\n" })).toBe(null);
+    expect(await session({ code: LAUNCHCTL_TIMED_OUT, out: "timed out", stdout: "" })).toBe(null);
+    expect(await session({ code: 127, out: "spawn /bin/launchctl ENOENT", stdout: "" })).toBe(null);
     const throwing: LaunchctlRun = async () => {
       throw new Error("spawn failed");
     };
     expect(await launchdIn(b, { run: throwing }).inLoginSession()).toBe(null);
+  });
+
+  test("an unexpected session answer starts the plain detached child: launchd is never asked to take it", async () => {
+    const b = box();
+    const rec = recorder({ managername: { code: 0, out: "Background\nlaunchctl: something new\n" }, print: notLoaded, bootstrap: takes(b) });
+    expect(await shouldHandToLaunchd({ launchd: launchdIn(b, { run: rec.run }), fromLoginItem: false, placed: false })).toBe(false);
+    expect(rec.verbs()).toEqual(["managername"]);
   });
 });
 

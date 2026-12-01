@@ -7,7 +7,8 @@
  * restart the Inbox starts itself is its child, so one SSH start kept every later Inbox (the window's Restart, Update
  * from a linked computer) outside the session for good.
  *
- * The rule: a start made OUTSIDE the session (`launchctl managername` is not `Aqua`), where the login item is installed
+ * The rule: a start made OUTSIDE the session (`launchctl managername` prints exactly one of launchd's other session
+ * names, such as `Background` over SSH; anything unexpected counts as no answer), where the login item is installed
  * for this data dir (`~/Library/LaunchAgents/ai.plannotator.inbox.plist`, inbox-scheduled-login.ts), goes through
  * launchd in `gui/<uid>`. A start made inside the session (a GUI terminal, an agent's MCP shim, a hook, the login
  * item's own Restart) is what it always was: a detached child, which is in the session because its starter is, with the
@@ -38,8 +39,14 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "./inbox-rex-where";
 import { INBOX_LOGIN_LABEL, inboxLoginItemEnv, type LoginRunner } from "./inbox-scheduled-login";
 
-/** One `launchctl` run: its exit code and what it printed (stdout, then stderr). */
-export type LaunchctlRun = (args: readonly string[]) => Promise<{ code: number; out: string }>;
+/** One `launchctl` run: its exit code, what it printed (stdout, then stderr) and its stdout alone. */
+export type LaunchctlRun = (args: readonly string[]) => Promise<{ code: number; out: string; stdout: string }>;
+
+/**
+ * launchd's session names other than `Aqua` (the person's GUI login session): `Background` (an SSH login, cron, a
+ * user-domain agent), `LoginWindow` (the login screen), `StandardIO` and `System`. Only these, exactly, count as outside.
+ */
+const OUTSIDE_SESSIONS = /^(?:Background|LoginWindow|StandardIO|System)\n?$/;
 
 /** The code `execLaunchctl` answers when it ended a launchctl that did not finish in time. */
 export const LAUNCHCTL_TIMED_OUT = 124;
@@ -51,12 +58,13 @@ export const LAUNCHCTL_TIMED_OUT = 124;
 export const execLaunchctl: LaunchctlRun = (args) =>
   new Promise((done) => {
     let out = "";
+    let stdout = "";
     let settled = false;
     const finish = (code: number) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      done({ code, out });
+      done({ code, out, stdout });
     };
     let child: ReturnType<typeof spawn>;
     try {
@@ -70,7 +78,10 @@ export const execLaunchctl: LaunchctlRun = (args) =>
       child.kill("SIGKILL");
       finish(LAUNCHCTL_TIMED_OUT);
     }, LAUNCHCTL_TIMEOUT_MS);
-    child.stdout?.on("data", (chunk) => (out += String(chunk)));
+    child.stdout?.on("data", (chunk) => {
+      out += String(chunk);
+      stdout += String(chunk);
+    });
     child.stderr?.on("data", (chunk) => (out += String(chunk)));
     child.on("error", (error) => {
       out += error.message;
@@ -123,7 +134,7 @@ export interface InboxLaunchd {
 }
 
 const short = (r: { code: number; out: string }) => `${r.code}${r.out.trim() ? ` ${r.out.trim().split(/\r?\n/).pop()!.slice(0, 160)}` : ""}`;
-const failed = (error: unknown) => ({ code: 127, out: error instanceof Error ? error.message : String(error) });
+const failed = (error: unknown) => ({ code: 127, out: error instanceof Error ? error.message : String(error), stdout: "" });
 
 /** Every `PLANNOTATOR_DATA_DIR => …` value `launchctl print` shows for the loaded job. */
 export function loadedJobDataDirs(printed: string): string[] {
@@ -170,10 +181,14 @@ export function inboxLaunchd(d: {
       const own = (await inboxLoginItemEnv(plist, d.plutil)).PLANNOTATOR_DATA_DIR;
       return !!own && resolve(own) === resolve(d.dataDir);
     },
+    // Inside only for exactly `Aqua`, outside only for exactly one of OUTSIDE_SESSIONS (stdout alone: a warning on
+    // stderr changes nothing). Anything else (a failure, nothing, extra lines, a word launchd may add) is no answer, and
+    // the start is the plain detached child it always was.
     async inLoginSession() {
       const r = await run(["managername"]);
-      const name = r.code === 0 ? r.out.trim() : "";
-      return name ? name === "Aqua" : null;
+      if (r.code !== 0) return null;
+      if (/^Aqua\n?$/.test(r.stdout)) return true;
+      return OUTSIDE_SESSIONS.test(r.stdout) ? false : null;
     },
     async start(offer) {
       const printed = await run(["print", service]);
