@@ -113,6 +113,8 @@ interface Pop {
 
 const HOVER_OPEN_MS = 280;
 const HOVER_CLOSE_MS = 180;
+/** The table's sort in Reviews' pane: the window's while it is open, so a PR opened over the board and closed keeps it. */
+let paneSort: TableSort | null = null;
 /** How long "✓ Merged" stays in the popover before it closes and the PR leaves Open. */
 export const MERGED_SHOWN_MS = 1500;
 
@@ -178,7 +180,15 @@ export function SheetPage(props: SheetPageProps) {
     [props.risk, judgments],
   );
   const layout: SheetLayout = phone || !props.onLayout ? 'grid' : (props.layout ?? 'grid');
-  const [sort, setSort] = useState<TableSort | null>(null);
+  // Beside Reviews' list the board is drawn again each time a PR's pane closes: its table keeps the sort it had.
+  const inPane = props.mode === 'pane';
+  const [sort, setSortHere] = useState<TableSort | null>(() => (inPane ? paneSort : null));
+  const setSort = (next: (was: TableSort | null) => TableSort | null) =>
+    setSortHere((was) => {
+      const now = next(was);
+      if (inPane) paneSort = now;
+      return now;
+    });
   // The table's header sticks under the bar, whose height changes as it wraps.
   const barRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState(0);
@@ -1072,7 +1082,8 @@ export function SheetPage(props: SheetPageProps) {
           </div>
         )}
         <ClosedLines onUndo={(batch) => undoClose(batch.id)} />
-        {model && notices.length > 0 && !empty && (
+        {/* Beside Reviews' list (`pane`) the list says these: one place per page, never the same line twice. */}
+        {model && notices.length > 0 && !empty && mode !== 'pane' && (
           <div className="ib-prs-notices">
             {notices.map((n) => (
               <p key={n.key}>

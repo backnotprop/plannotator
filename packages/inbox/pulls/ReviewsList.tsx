@@ -4,10 +4,10 @@
  * land, then the folded Waiting on others and Open, not reviewed. A row is a review thread (the same thread the Inbox
  * lists, never a copy) or a listed PR nobody has reviewed. The fold state is remembered. No new keyboard shortcuts.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
-import { inboxPullIsOpen, inboxPullRepoKey, inboxReviewGroups, type InboxPull, type InboxPullHidden, type InboxRepoHidden, type InboxPullsAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullRepoKey, inboxPullRepoOfKey, inboxReviewGroups, type InboxPull, type InboxPullHidden, type InboxRepoHidden, type InboxPullsAnswer, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { useRelativeClock } from '../relativeTime';
@@ -24,8 +24,15 @@ import { focusWhenGone, hiddenInProject, hiddenLabel, hiddenRepo, itemsBy, repoC
 import { shipActive, shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-handoff';
 import { shipTarget, useShipAgents, type ShipOption, type ShipTarget } from './shipStart';
 import { ShipAgentSheet, ShipMenuItems } from './ShipMenu';
+import { useHeldReviews } from './heldReviews';
+import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/HeldNoticeLine';
+import { countLine } from '../newsWords';
+
+/** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and focus. */
+const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
 
 const NO_ROWS: readonly InboxReviewRow[] = [];
+const NO_BODY: RefObject<HTMLElement | null> = { current: null };
 const NO_JUDGMENTS: RiskJudgments = {};
 const NO_FAILURES: RiskFailures = {};
 
@@ -232,7 +239,7 @@ export function ReviewsMenu({
   return (
     <ContextMenu.Root {...menu.root}>
       <ContextMenu.Trigger ref={body} className={className} aria-busy={busy ? true : undefined} {...menu.trigger}>
-        {children}
+        <ListBody.Provider value={body}>{children}</ListBody.Provider>
       </ContextMenu.Trigger>
       <ContextMenu.Portal container={portal ?? undefined}>
         {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
@@ -340,7 +347,13 @@ export function ReviewsList({
   onShowRepo,
   onOpenThread,
   ships,
+  held = selected !== null,
 }: {
+  /**
+   * Something is open beside the list (a PR's page, a review thread): the list holds still (heldReviews.ts). Absent:
+   * while a row is selected.
+   */
+  held?: boolean;
   /** The ships by pull request key (data/ships.ts): their rows in ship mode. */
   ships?: ReadonlyMap<string, InboxShipView>;
   answer: InboxReviewsAnswer;
@@ -384,7 +397,21 @@ export function ReviewsList({
   onOpenThread?: (threadId: string) => void;
 }) {
   const now = useRelativeClock(true);
-  const groups = useMemo(() => (risk === 'all' ? inboxReviewGroups(rows) : riskOrder(inboxReviewGroups(rows), judgments)), [rows, risk, judgments]);
+  const freshPlaces = useMemo(() => ({ ...(risk === 'all' ? inboxReviewGroups(rows) : riskOrder(inboxReviewGroups(rows), judgments)), not_ranked: notRanked }), [rows, risk, judgments, notRanked]);
+  const freshNotices = useMemo(() => pullsNotices(model, filter), [model, filter]);
+  // A row the person hid leaves at once, held or not.
+  const gone = useMemo(() => {
+    const keys = new Set((answer.hidden ?? []).map((h) => h.key));
+    const repos = new Set((answer.hidden_repos ?? []).map((r) => r.key));
+    return (row: InboxReviewRow) => row.pull_keys.length > 0 && row.pull_keys.every((key) => keys.has(key) || repos.has(inboxPullRepoOfKey(key)));
+  }, [answer.hidden, answer.hidden_repos]);
+  const body = useContext(ListBody);
+  const view = useHeldReviews(`${filter}\n${project ?? ''}\n${risk}`, freshPlaces, freshNotices, held, gone, body);
+  const { not_ranked: heldNotRanked = NO_ROWS, ...placed } = view.places;
+  // The held places are the groups' own names (heldPlaces keeps the fresh ones'), each a list of rows.
+  const groups = placed as unknown as ReturnType<typeof inboxReviewGroups>;
+  notRanked = heldNotRanked;
+  const listedCount = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
   const [folds, setFolds] = useState<ReviewFolds>(readReviewFolds);
   // Under a risk filter nothing it kept starts folded away, and a click folds a group for that filter only, kept for
   // it while the page is open: the saved folds stay the person's choice for All.
@@ -421,10 +448,21 @@ export function ReviewsList({
   // Those High could not place, behind one quiet line; one opened from there keeps them shown.
   const [notRankedFolded, setNotRankedOpen] = useState(false);
   const notRankedOpen = notRankedFolded || notRanked.some(isOpenRow);
-  const notices = pullsNotices(model, filter);
+  // Held with the rows (a line coming or going would move them), and said by no live region: a read is no news.
+  const notices = view.notices;
+  // New rows the held list keeps back: the Inbox list's own line, "N new · Show".
+  const news = view.added > 0 ? countLine(view.added, null) : null;
+  const newsBar = (
+    <>
+      <HoldViewOnBar body={body ?? NO_BODY} lines={news ? 1 : 0}>
+        <HeldNoticeLine here={news} elsewhere={null} onShow={view.show} />
+      </HoldViewOnBar>
+      <HeldNoticeSaid words={news?.full ?? ''} place="reviews" />
+    </>
+  );
   const notice =
     notices.length > 0 ? (
-      <div className="ib-pr-notices" role="status" data-pulls-notices="">
+      <div className="ib-pr-notices" data-pulls-notices="">
         {notices.map((n) => (
           <p key={n.key} className="ib-pr-notice" data-pulls-notice={n.key}>
             <Icon name="info" size={14} />
@@ -449,7 +487,7 @@ export function ReviewsList({
         {plural(notJudged, 'pull request')} not ranked yet.
       </p>
     ) : null;
-  const labels = repoLabels([...rows, ...notRanked].flatMap((row) => row.stacks));
+  const labels = repoLabels([...Object.values(groups).flat(), ...notRanked].flatMap((row) => row.stacks));
   const placeOf = (row: InboxReviewRow) => {
     const stack = row.stacks[0];
     if (stack) return labels.get(inboxPullRepoKey(stack.host, stack.repo)) ?? repoName(stack.repo);
@@ -501,10 +539,11 @@ export function ReviewsList({
         {notRankedOpen && notRanked.map(draw)}
       </div>
     ) : null;
-  if (rows.length === 0 && risk !== 'all') {
+  if (listedCount === 0 && risk !== 'all') {
     // What could not be read (signed out, rate limited) is said here too: an empty filter is no "nothing".
     return (
       <>
+        {newsBar}
         {notice}
         <div className="ib-pr-empty" data-pulls-empty="risk">
           <p className="ib-pr-empty-h">{risk === 'high' ? 'Nothing high risk.' : 'Nothing at medium risk or above.'}</p>
@@ -515,7 +554,7 @@ export function ReviewsList({
       </>
     );
   }
-  if (rows.length === 0) {
+  if (listedCount === 0 && rows.length === 0) {
     // Never "nothing" before Others answers, and the wait never hides a host's own failure.
     const othersOnItsWay = (filter === 'all' || filter === 'others') && model.hosts.some((h) => h.others_pending) && !model.hosts.some((h) => h.error);
     if (othersOnItsWay) return <p className="ib-pr-empty" data-pulls-empty="reading">Reading your pull requests…</p>;
@@ -551,6 +590,7 @@ export function ReviewsList({
   }
   return (
     <>
+      {newsBar}
       {notice}
       <ReviewGroup label="On you" name="on_you" count={groups.on_you.length}>{groups.on_you.map(draw)}</ReviewGroup>
       <ReviewGroup label="With your agents" name="agents" count={groups.agents.length}>{groups.agents.map(draw)}</ReviewGroup>
