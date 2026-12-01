@@ -146,7 +146,7 @@ export function GhostPane({
         <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} />
       ) : (
         <p className="ib-ghost-offline" data-ghost-off="">
-          The swarm is off: nothing is sent from here.
+          The squad is off: nothing is sent from here.
         </p>
       )}
     </section>

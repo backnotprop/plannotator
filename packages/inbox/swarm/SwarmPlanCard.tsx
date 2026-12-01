@@ -48,12 +48,12 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
     return [project, computer].filter(Boolean).join(' · ') || null;
   };
   return (
-    <section className="ib-swarm-plan" aria-label="Swarm plan" data-swarm-plan="" data-off={swarm.on ? undefined : ''}>
+    <section className="ib-swarm-plan" aria-label="Squad plan" data-swarm-plan="" data-off={swarm.on ? undefined : ''}>
       <div className="ib-sp-band">
         <span className="ib-sp-mark" aria-hidden="true">
           <SwarmGlyph size={16} />
         </span>
-        <span className="ib-sp-title">Swarm plan</span>
+        <span className="ib-sp-title">Squad plan</span>
         <span className="ib-sp-status" data-swarm-plan-status="">
           {swarmPlanStatusWords(plan, rows, swarm, whenTime)}
         </span>

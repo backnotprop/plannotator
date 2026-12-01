@@ -343,5 +343,5 @@ test.skipIf(!hasDom)('a swarm turned off: the row says off, the foot offers Turn
   expect(q('[data-swarm-turn]')?.textContent).toBe('Turn on');
   await press(q('[data-swarm-ghost]'));
   expect(q('[data-ghost-input]')).toBeNull();
-  expect(q('[data-ghost-off]')?.textContent).toBe('The swarm is off: nothing is sent from here.');
+  expect(q('[data-ghost-off]')?.textContent).toBe('The squad is off: nothing is sent from here.');
 });

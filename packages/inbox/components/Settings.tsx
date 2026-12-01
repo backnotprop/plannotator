@@ -1195,7 +1195,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Squad' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }

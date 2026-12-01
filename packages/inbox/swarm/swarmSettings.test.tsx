@@ -78,7 +78,7 @@ test.skipIf(!hasDom)('Capabilities → Experimental has Swarm: its words, its sw
   const turns: [boolean, string | undefined][] = [];
   const el = await renderSettings({ ...MODEL, experimental: experimental({ on: false, env: null }) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-swarm]')!;
-  expect(row.querySelector('.ib-l')!.textContent).toBe('Swarm');
+  expect(row.querySelector('.ib-l')!.textContent).toBe('Squad');
   expect(row.querySelector('.ib-desc')!.textContent).toBe('Several agents work one thread as a team, and talk to each other in its ghost thread.');
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
   expect(sw.getAttribute('aria-checked')).toBe('false');
@@ -91,7 +91,7 @@ test.skipIf(!hasDom)('Swarm comes after Grid in Experimental, and Decision mode 
   const settings = { ...MODEL, decision_mode: { on: true, env: null }, experimental: experimental({ on: false, env: null }) };
   const el = await renderSettings(settings, 'capabilities', () => {}, () => {});
   const rows = [...el.querySelectorAll<HTMLElement>('[data-settings-experimental] .ib-prow')].map((row) => row.querySelector('.ib-l')!.textContent);
-  expect(rows.slice(0, 2)).toEqual(['Grid', 'Swarm']);
+  expect(rows.slice(0, 2)).toEqual(['Grid', 'Squad']);
   expect(el.querySelector('[data-settings-capabilities] [data-settings-decision-mode]')).not.toBeNull();
   expect(el.querySelector('[data-settings-experimental] [data-settings-decision-mode]')).toBeNull();
 });
@@ -102,5 +102,5 @@ test.skipIf(!hasDom)('PLANNOTATOR_EXPERIMENTAL deciding it: the row says so and 
   expect(row.querySelector('.ib-desc')!.textContent).toBe('PLANNOTATOR_EXPERIMENTAL turns it on.');
   expect(row.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
   await renderSettings({ ...MODEL, experimental: experimental({ on: true, env: null }) }, null, () => {});
-  expect(el.querySelector('[data-settings-list] [data-settings-link="capabilities"] .ib-v')?.textContent).toBe('Swarm');
+  expect(el.querySelector('[data-settings-list] [data-settings-link="capabilities"] .ib-v')?.textContent).toBe('Squad');
 });

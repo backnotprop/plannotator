@@ -53,7 +53,7 @@ export function SwarmBadgeLook() {
   return (
     <span className="ib-sw-look" aria-hidden="true">
       <SwarmGlyph />
-      <span className="ib-sw-word">Swarm</span>
+      <span className="ib-sw-word">Squad</span>
     </span>
   );
 }
@@ -143,11 +143,11 @@ export function SwarmBadge({
         <span className="ib-sw-face">
           <span className="ib-sw-lab ib-sw-lab-on">
             <SwarmGlyph />
-            <span className="ib-sw-word">Swarm</span>
+            <span className="ib-sw-word">Squad</span>
           </span>
           <span className="ib-sw-lab ib-sw-lab-off" aria-hidden="true">
             <SwarmGlyph />
-            <span className="ib-sw-word">Swarm</span>
+            <span className="ib-sw-word">Squad</span>
           </span>
         </span>
       </button>

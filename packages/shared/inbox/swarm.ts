@@ -33,8 +33,8 @@ const JOIN_GHOST_CHARS = 400;
 /** Every line an agent reads from `plannotator inbox swarm` (DRAFT, awaiting the owner). */
 export const SWARM_WORDS = {
   off: "Swarm is off in this Inbox (experimental: PLANNOTATOR_EXPERIMENTAL=swarm).",
-  notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New message.`,
-  turnedOff: (thread: string) => `The person turned off the swarm of thread ${thread}.`,
+  notSwarm: (thread: string) => `Thread ${thread} has no squad. The person starts a squad from New message.`,
+  turnedOff: (thread: string) => `The person turned off the squad of thread ${thread}.`,
   notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
   several: (threads: string[]) => `You are in ${threads.length} swarms: add --thread <id> (one of ${threads.join(", ")}).`,
   nameTaken: (name: string) => `${name} is taken in this swarm: pick another with --as.`,
@@ -225,7 +225,7 @@ export function swarmPlanText(plan: Pick<InboxSwarmPlan, "summary" | "parts">): 
     lines.push(`- ${part.who}: ${part.does}`);
     for (const sub of plan.parts.filter((p) => p !== part && p.for && sameName(p.for, part.who))) lines.push(`  - ${sub.who}: ${sub.does}`);
   }
-  return [plan.summary ? `Swarm plan: ${plan.summary}` : "Swarm plan", lines.join("\n")].filter(Boolean).join("\n\n");
+  return [plan.summary ? `Squad plan: ${plan.summary}` : "Squad plan", lines.join("\n")].filter(Boolean).join("\n\n");
 }
 
 /**

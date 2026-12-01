@@ -229,9 +229,9 @@ test('off by default; Settings → Capabilities → Experimental has the Swarm r
   await openWindow(page, 1440, 900, '#settings/capabilities');
   const row = page.locator('[data-settings-experimental] [data-settings-swarm]');
   await expect(row).toBeVisible({ timeout: 20_000 });
-  await expect(row.locator('.ib-l')).toHaveText('Swarm');
+  await expect(row.locator('.ib-l')).toHaveText('Squad');
   await expect(row.locator('.ib-desc')).toHaveText('Several agents work one thread as a team, and talk to each other in its ghost thread.');
-  const sw = row.getByRole('switch', { name: 'Swarm' });
+  const sw = row.getByRole('switch', { name: 'Squad' });
   await expect(sw).toHaveAttribute('aria-checked', 'false');
   await sw.click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
@@ -429,7 +429,7 @@ test("the plan: Claude Code's proposal is its first reply in the thread, drawn a
   const drawn = page.locator(`[data-message-article="${card[0]!.id}"] [data-swarm-plan]`);
   await expect(drawn).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('[data-swarm-plan]')).toHaveCount(1);
-  await expect(drawn.locator('.ib-sp-title')).toHaveText('Swarm plan');
+  await expect(drawn.locator('.ib-sp-title')).toHaveText('Squad plan');
   await expect(drawn.locator('[data-swarm-plan-status]')).toHaveText(/^Started .+ · Codex is joining$/);
   await expect(drawn.locator('[data-swarm-plan-count]')).toHaveText('3 parts');
   await expect(drawn.locator('[data-swarm-plan-summary]')).toContainText('Work has started.');

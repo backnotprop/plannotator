@@ -71,7 +71,7 @@ export function SwarmSummary({
   return (
     <div ref={box} className="ib-swarm-line" data-swarm-summary="" data-open={open ? '' : undefined} data-phone={phone ? '' : undefined} data-off={words.off ? '' : undefined}>
       <SwarmBadgeLook />
-      <button type="button" className="ib-swarm-tog" aria-expanded={open} aria-label={`Swarm: ${label}. ${open ? 'Close' : 'Show'} who does what`} onClick={() => setOpen((was) => !was)} data-swarm-toggle="">
+      <button type="button" className="ib-swarm-tog" aria-expanded={open} aria-label={`Squad: ${label}. ${open ? 'Close' : 'Show'} who does what`} onClick={() => setOpen((was) => !was)} data-swarm-toggle="">
         <span className="ib-ss-pile" aria-hidden="true">
           {marks.map((m) => (
             <HostMark key={m.session} host={m.host} agent={m.session} />

@@ -116,7 +116,7 @@ export function useSwarmTip(badgeShown: boolean, swarmOn: boolean): { node: Reac
   }, [open]);
 
   const node = open ? (
-    <div ref={card} className="ib-sw-tip" role="note" aria-label="What Swarm turns on" data-swarm-tip="" data-side={side}>
+    <div ref={card} className="ib-sw-tip" role="note" aria-label="What Squad turns on" data-swarm-tip="" data-side={side}>
       <div className="ib-sw-tip-h">{SWARM_TIP_HEAD}</div>
       {SWARM_TIP_SHOWN.map((key) => (
         <div key={key} className="ib-sw-tip-r" data-swarm-tip-line={key}>

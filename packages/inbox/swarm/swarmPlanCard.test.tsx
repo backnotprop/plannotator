@@ -61,7 +61,7 @@ const ROOT: InboxMessageWire = {
 };
 const agentReply = (id: string, body: string, extra: Partial<InboxMessageWire> = {}): InboxMessageWire =>
   ({ id, project_id: PROJECT.id, thread_id: ROOT_ID, reply_to: ROOT_ID, author: { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' }, subject: null, subject_question: null, body, created_at: AT, resolved_at: null, idempotency_key: id, ...extra }) as InboxMessageWire;
-const CARD = agentReply(CARD_ID, 'Swarm plan: Three parts, one per agent.\n\n- Claude Code: Rounding in refunds.ts', { swarm_plan: true });
+const CARD = agentReply(CARD_ID, 'Squad plan: Three parts, one per agent.\n\n- Claude Code: Rounding in refunds.ts', { swarm_plan: true });
 
 const threadOf = (messages: InboxMessageWire[], swarm: InboxThreadSwarm | undefined): InboxThread =>
   ({ thread_id: ROOT_ID, project: PROJECT, subject: ROOT.subject, thread_name: null, resolved_at: null, messages, ...(swarm ? { swarm } : {}) }) as InboxThread;
@@ -135,7 +135,7 @@ test.skipIf(!hasDom)("the plan card is the proposing agent's reply: the band, th
   expect(article(CARD_ID)!.contains(cards[0]!)).toBe(true);
   expect(article(CARD_ID)!.textContent).not.toContain('- Claude Code: Rounding');
   const card = cards[0] as HTMLElement;
-  expect(card.querySelector('.ib-sp-title')!.textContent).toBe('Swarm plan');
+  expect(card.querySelector('.ib-sp-title')!.textContent).toBe('Squad plan');
   expect(card.querySelector('[data-swarm-plan-status]')!.textContent).toMatch(/^Started .+ · Pi is joining on Laptop$/);
   expect(card.querySelector('[data-swarm-plan-count]')!.textContent).toBe('4 parts');
   expect(card.querySelector('[data-swarm-plan-summary]')!.textContent).toBe('Three parts, one per agent. The refunds go last.');
