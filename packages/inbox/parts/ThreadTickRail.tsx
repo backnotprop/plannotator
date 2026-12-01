@@ -24,17 +24,17 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { atEnd } from '../seenOnSight';
 import { drawnMessages } from '../thread/drawnMessages';
-import { carriedWords, mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, TICK_REST, type Tick } from '../thread/tickEntries';
+import { TICK_BAND, TICK_REST, TICK_TEXT_GAP, tickEndIn } from '../thread/tickBand';
+import { carriedWords, mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, type Tick } from '../thread/tickEntries';
 import { CarriedLine, MarkIcon } from './TickCardMarks';
 import { useTickRailLayer } from './TickRailLayer';
 
 /** The reading line, under the thread's top: an entry whose top passed it is where the person is. */
 const READ_LINE = 80;
-/** Kept clear above and below the ticks, and between a grown tick and the text. */
+/** Kept clear above and below the ticks (and, TICK_TEXT_GAP, between a grown tick and the text). */
 const RAIL_EDGE = 16;
-const TEXT_GAP = 2;
 /** The strip of the right band the ticks are centred in: the window's usual 30 px band, never more. */
-const STRIP = 30;
+const STRIP = TICK_BAND;
 /** How far a tick's hit area reaches past the tick's outer end. */
 const HIT_PAST = 3;
 /** The card's gap to the ticks, and to the top and bottom of the thread. */
@@ -159,9 +159,9 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   const tabStop = Math.min(stop ?? Math.max(0, current), ticks.length - 1);
   const railHeight = ticks.length * pitch;
   // In the strip (its left edge `shift` past the text): the tick's outer end at the strip's middle plus half a resting
-  // tick, and grown inward up to TEXT_GAP from the strip's left edge.
-  const tickEnd = box ? box.strip / 2 + TICK_REST / 2 : TICK_REST;
-  const longest = Math.max(TICK_REST, tickEnd - TEXT_GAP);
+  // tick, and grown inward up to TICK_TEXT_GAP from the strip's left edge.
+  const tickEnd = box ? tickEndIn(box.strip) : TICK_REST;
+  const longest = Math.max(TICK_REST, tickEnd - TICK_TEXT_GAP);
 
   // The card beside its tick, shifted to stay inside the thread's view (measured once per tick shown).
   useLayoutEffect(() => {
@@ -256,7 +256,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
         className="ib-ticks"
         data-thread-ticks=""
         data-hot={active !== null ? '' : undefined}
-        style={{ top: box.height / 2, left: `calc(100% + ${box.shift + TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TEXT_GAP }}
+        style={{ top: box.height / 2, left: `calc(100% + ${box.shift + TICK_TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TICK_TEXT_GAP }}
         onPointerLeave={() => setPointer(null)}
         onKeyDown={onKeyDown}
         {...extras.trigger}
@@ -287,7 +287,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
         ))}
       </div>
       {shownTick && first && (
-        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TEXT_GAP - box.shift }}>
+        <div ref={cardRef} className="ib-tickcard" aria-hidden="true" data-thread-tick-card="" style={{ right: CARD_GAP - TICK_TEXT_GAP - box.shift }}>
           <div className="ib-tickcard-t" dir="auto">{first.mark && <MarkIcon mark={first.mark} size={13} />}{first.title}</div>
           {first.sub && <div className="ib-tickcard-s" dir="auto">{first.sub}</div>}
           {(first.carried || shownTick.entries.length > 1) && <CarriedLine carried={first.carried} merged={shownTick.entries.length} />}
