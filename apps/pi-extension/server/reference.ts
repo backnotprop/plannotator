@@ -69,6 +69,7 @@ import {
 } from "../generated/source-save-node.ts";
 import type { AnnotateHistoryResult } from "../generated/annotate-history.ts";
 import { preloadFile } from "@pierre/diffs/ssr";
+import { FILE_LONG_LINE_OPTIONS } from "../generated/pierre-long-lines.ts";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -316,7 +317,8 @@ async function readCodeFile(res: Res, path: string, input: string, parsed: Parse
 		try {
 			const result = await preloadFile({
 				file: { name: displayName, contents },
-				options: { disableFileHeader: true },
+				// Long lines drawn whole, as before Pierre 1.7.2, the same as the page's File.
+				options: { disableFileHeader: true, ...FILE_LONG_LINE_OPTIONS },
 			});
 			prerenderedHTML = result.prerenderedHTML;
 		} catch {

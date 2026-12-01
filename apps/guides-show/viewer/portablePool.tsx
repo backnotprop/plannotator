@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { WorkerPoolContextProvider, useWorkerPool } from '@pierre/diffs/react';
 import type { WorkerInitializationRenderOptions, WorkerPoolOptions } from '@pierre/diffs/react';
+import { FILE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 // The URL of the emitted worker chunk (relative to this module under the
 // relative-base CDN build). NOT `?worker&inline`: inlining would put ~200 KB
 // of base64 back into the entry, and NOT a bare `?worker`: Vite would emit
@@ -111,6 +112,9 @@ export async function preparePortableWorkerFactory(): Promise<(() => Worker) | n
 const highlighterOptions: WorkerInitializationRenderOptions = {
   preferredHighlighter: 'shiki-js',
   useTokenTransformer: true,
+  // Long lines drawn whole, as before Pierre 1.7.2 (the pool's value wins over
+  // the viewers'). The pool keeps Pierre's own change-mark limit.
+  ...FILE_LONG_LINE_OPTIONS,
   langs: ['typescript', 'tsx', 'javascript', 'json', 'css', 'html', 'python', 'go', 'rust', 'sh', 'yaml', 'markdown'],
 };
 

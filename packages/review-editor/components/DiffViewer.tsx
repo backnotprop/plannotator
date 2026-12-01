@@ -1,6 +1,7 @@
 import { revealFirstChange } from '../utils/revealFirstChange';
 import { MarkdownPreviewFailed } from './MarkdownPreviewFailed';
-import { EXPAND_COLOUR_WAIT_MS, REVIEW_LONG_LINE_OPTIONS } from '../utils/diffChromeMetrics';
+import { EXPAND_COLOUR_WAIT_MS } from '../utils/diffChromeMetrics';
+import { DIFF_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import React, { useMemo, useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react';
 import { FileDiff, type DiffLineAnnotation } from '@pierre/diffs/react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
@@ -141,7 +142,7 @@ const PierreDiffContent = React.memo(({
         overflow: diffOverflow,
         diffIndicators,
         lineDiffType,
-        ...REVIEW_LONG_LINE_OPTIONS,
+        ...DIFF_LONG_LINE_OPTIONS,
       expandColourWaitMs: EXPAND_COLOUR_WAIT_MS,
         disableLineNumbers,
         disableBackground,

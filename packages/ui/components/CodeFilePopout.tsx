@@ -2,6 +2,7 @@ import React, { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, us
 import { File, type LineAnnotation } from '@pierre/diffs/react';
 import type { SelectedLineRange as PierreSelectedLineRange, LineEventBaseProps } from '@pierre/diffs';
 import { normalizeBrowserPath } from '@plannotator/core/browser-paths';
+import { FILE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import { basenameFromPath } from '@plannotator/core/source-save';
 import { PopoutDialog } from './PopoutDialog';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
@@ -1101,6 +1102,8 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
             themeType: pierreTheme.type,
             unsafeCSS: extraCss ? `${themeCss}\n${extraCss}` : themeCss,
             overflow,
+            // Long lines drawn whole, as before Pierre 1.7.2 (the servers' prerender takes the same).
+            ...FILE_LONG_LINE_OPTIONS,
             disableFileHeader: true,
             enableLineSelection: true,
             enableGutterUtility: !!onAddAnnotation,
