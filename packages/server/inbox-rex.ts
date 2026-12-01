@@ -301,6 +301,8 @@ export function createInboxRex(options: InboxRexOptions) {
   /** One start at a time per project: two Sends never make two sessions for it (the second waits for the first's). */
   const opening = new Map<string, Promise<unknown>>();
   let lastRead = 0;
+  /** A read has come back since the Inbox started (`attachedKnown`: before it, whether Rex is here is not known). */
+  let everRead = false;
   let lastKey = "";
   let lastHints: ReadonlyMap<string, InboxPlace> = new Map();
   let reading: Promise<void> | null = null;
@@ -533,6 +535,8 @@ export function createInboxRex(options: InboxRexOptions) {
     });
     const at = now();
     lastRead = at;
+    // A slow read (over its deadline) says nothing either way: not known yet if it is the first.
+    if (found || !lastLate) everRead = true;
     let moved = false;
     if (!found && lastLate) {
       // A slow Rex (one read over its deadline): what it said last stands until it is stale, so one slow answer
@@ -732,10 +736,11 @@ export function createInboxRex(options: InboxRexOptions) {
 
     /**
      * Rex is here as the last read said, starting no read: New message's "Starts in" (the launch block), so opening
-     * New message never contacts Rex; Settings → Agents' read and the watches keep it current.
+     * New message never contacts Rex; Settings → Agents' read and the watches keep it current. null: no read has come
+     * back since the Inbox started, so it is not known (a Send in Rex then tries Rex, as the setting does).
      */
-    attachedKnown(): boolean {
-      return rexHere();
+    attachedKnown(): boolean | null {
+      return everRead ? rexHere() : null;
     },
 
     /**

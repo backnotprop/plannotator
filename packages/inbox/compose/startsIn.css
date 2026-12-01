@@ -22,7 +22,8 @@
 .ib-cp-sin .ib-cp-lchcols { grid-template-columns: minmax(0, 1fr); grid-auto-columns: minmax(0, 1fr); }
 .ib-cp-list.ib-cp-lchcol[data-compose-starts-in-runs] { grid-template-columns: 18px minmax(0, 1fr) 16px; }
 .ib-cp-sinmark { display: inline-flex; align-items: center; color: var(--foreground); }
-.ib-cp-sinmark > svg { width: 15px; height: 15px; }
+.ib-cp-sinmark > :is(svg, img) { width: 15px; height: 15px; }
+.ib-cp-sinbtn > img.ib-cp-sinlogo { flex: none; border-radius: 3px; }
 .pn-inbox .ib-cp-opt.ib-cp-sinopt[aria-disabled="true"] { cursor: default; }
 .ib-cp-sin .ib-cp-opt.ib-cp-fnotice { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
 .ib-cp-sin .ib-cp-fnotice > svg.ib-ic { margin-top: 2px; }
@@ -31,4 +32,6 @@
 .ib-cp-startline:has(> .ib-cp-sinbtn) { flex-wrap: wrap; row-gap: 0; }
 .ib-cp-startlineb.ib-cp-sinbtn { flex: none; max-width: 100%; background: transparent; color: var(--muted-foreground); font-weight: 400; }
 .ib-cp-picker[data-phone] .ib-cp-opt.ib-cp-sinopt { justify-content: flex-start; gap: 8px; }
+/* The logo slot keeps its width when empty (the background), so every name starts at the same place. */
+.ib-cp-picker[data-phone] .ib-cp-sinmark { flex: none; width: 18px; }
 .ib-cp-picker[data-phone] .ib-cp-sinopt > .ib-cp-check { margin-left: auto; }

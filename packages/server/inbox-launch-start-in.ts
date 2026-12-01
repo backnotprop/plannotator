@@ -39,8 +39,8 @@ export function checkStartInPair(startIn: InboxStartIn | undefined, host: StartI
   throw new InboxError("agent_unavailable", `${host.name} can't be started in ${INBOX_START_IN_NAMES[startIn]}. Nothing was sent.`, { field: "to.launch.start_in" });
 }
 
-/** The launch block's `start_in`: the machine's own setting, and each place with the agents it takes and whether it is here. */
-export function composeStartIn(setting: InboxStartIn, hosts: readonly Pick<StartInHost, "agent" | "rexCommand">[], here: Readonly<Record<InboxStartInPlace, boolean>>): InboxComposeStartIn {
+/** The launch block's `start_in`: the machine's own setting, and each place with the agents it takes and whether it is here (null: not known yet). */
+export function composeStartIn(setting: InboxStartIn, hosts: readonly Pick<StartInHost, "agent" | "rexCommand">[], here: Readonly<Record<InboxStartInPlace, boolean | null>>): InboxComposeStartIn {
   return {
     default: setting,
     places: INBOX_START_IN_PLACES.map((id) => ({ id, agents: hosts.filter((host) => startInTakes(id, host)).map((host) => host.agent as InboxComposeStartIn["places"][number]["agents"][number]), here: here[id] })),

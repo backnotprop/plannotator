@@ -2828,8 +2828,9 @@ ${result.text}`);
         drives: mounted.map((d) => ({ path: d.path, name: d.name, ...(d.network ? { network: true as const } : {}), ...(d.shortcut === false ? { shortcut: false as const } : {}) })),
         ...(options.platform === "darwin" ? { finder: true as const } : {}),
         // New message's "Starts in": the setting, and where each agent can start. Nothing is run or opened to know it:
-        // Rex's last read (a new one when stale, never waited on), T3 Code's and Orca's commands found.
-        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.attachedKnown?.() === true, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
+        // Rex's last read as it stands (no read is started; null when none has come back since the Inbox started),
+        // T3 Code's and Orca's commands found.
+        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.attachedKnown ? options.rex.attachedKnown() : false, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
       };
     },
 

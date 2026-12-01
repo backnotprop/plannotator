@@ -256,6 +256,21 @@ describe("the app attached here", () => {
     expect(fake.connections().opened).toBe(1);
   });
 
+  test("New message's ask starts no read: not known (null) until a read comes back, then what that read said", async () => {
+    const { fake, rex } = setup();
+    expect(rex.attachedKnown()).toBeNull();
+    await rex.settled();
+    expect(fake.connections().opened).toBe(0);
+    rex.appAttached();
+    await rex.settled();
+    expect(rex.attachedKnown()).toBe(true);
+    const gone = setup();
+    gone.fake.setApp(false);
+    expect(gone.rex.attachedKnown()).toBeNull();
+    await gone.rex.appAttachedNow();
+    expect(gone.rex.attachedKnown()).toBe(false);
+  });
+
   test("an app attached over the tailnet (another computer's) is never one", async () => {
     const { fake, rex } = setup({ appTransport: "tailscale", remote: true });
     rex.appAttached();

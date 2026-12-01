@@ -5,21 +5,28 @@
  *
  * The lists, from the computer's launch block (`InboxComposeLaunch.start_in`): "Runs in" offers the background and each
  * place that can start the agent, as Settings → Agents offers them (on that computer, or its setting; a place that is
- * its setting but not there now is listed and can't be picked); a place that can't start the agent is not listed.
+ * its setting but not there now is listed and can't be picked; its setting not known yet is listed as there); a place
+ * that can't start the agent is not listed.
  */
 import { INBOX_START_IN_PLACES, type InboxComposeStartIn, type InboxStartIn } from '@plannotator/core/inbox-types';
 import { tildePath } from '../format';
 
 export const START_IN_NAMES: Readonly<Record<InboxStartIn, string>> = { inbox: 'In the background', orca: 'Orca', rex: 'Rex', t3: 'T3 Code' };
 
-/** Whether `id` can start `agent` now on the computer whose block this is (the background always can). */
+/**
+ * Whether `id` can start `agent` now on the computer whose block this is (the background always can). A place not
+ * known yet (`here: null`: Rex not read since that Inbox started) counts as there when it is the setting, since a Send
+ * to the setting tries it; otherwise it is not offered.
+ */
 export function startInUsable(block: InboxComposeStartIn | undefined, agent: string, id: InboxStartIn): boolean {
   if (id === 'inbox') return true;
   const place = block?.places.find((p) => p.id === id);
-  return !!place && place.here && takes(place, agent);
+  return !!place && there(place, block!) && takes(place, agent);
 }
 
-const takes = (place: InboxComposeStartIn['places'][number], agent: string) => (place.agents as readonly string[]).includes(agent);
+type Place = InboxComposeStartIn['places'][number];
+const takes = (place: Place, agent: string) => (place.agents as readonly string[]).includes(agent);
+const there = (place: Place, block: InboxComposeStartIn) => place.here === true || (place.here === null && block.default === place.id);
 
 /** Where it starts with nothing picked: the computer's setting when it can start this agent there now, else the background (where it starts then). */
 export function startInDefault(block: InboxComposeStartIn | undefined, agent: string): InboxStartIn {
@@ -39,8 +46,9 @@ export function startInRows(block: InboxComposeStartIn, agent: string, machineNa
   const rows: StartInRow[] = [{ id: 'inbox', name: START_IN_NAMES.inbox, note: block.default === 'inbox' ? 'default' : null, off: false }];
   for (const id of INBOX_START_IN_PLACES) {
     const place = block.places.find((p) => p.id === id);
-    if (!place || !takes(place, agent) || (!place.here && block.default !== id)) continue;
-    rows.push({ id, name: START_IN_NAMES[id], note: !place.here ? `Not on ${machineName ?? 'this computer'}` : block.default === id ? 'default' : null, off: !place.here });
+    if (!place || !takes(place, agent) || (!there(place, block) && block.default !== id)) continue;
+    const off = !there(place, block);
+    rows.push({ id, name: START_IN_NAMES[id], note: off ? `Not on ${machineName ?? 'this computer'}` : block.default === id ? 'default' : null, off });
   }
   return rows;
 }

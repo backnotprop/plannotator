@@ -137,8 +137,8 @@ export interface T3LaunchOptions {
   rex?: boolean;
   /** Claude Code, OpenCode and Pi stand-ins have a Rex tab command, as their real hosts do (Codex has none). */
   rexCommands?: true;
-  /** What the Rex stand-in's last read said (`attachedKnown`, read with no read of its own); absent: it has no such answer. */
-  rexKnown?: boolean;
+  /** What the Rex stand-in's last read said (`attachedKnown`, read with no read of its own; null: no read since it started); absent: it has no such answer. */
+  rexKnown?: boolean | null;
   /** T3's projects (default: the Inbox project's folder, unless `known` is false); `parent` names the folder holding it. */
   t3Projects?: (at: { shop: string; parent: string }) => string[];
   /** Linked git checkouts T3 sees (see fake-t3.ts `checkouts`), by the same names. */
@@ -224,7 +224,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
               appAttachedNow: async () => true,
               paneGone: async () => false,
               closePane: async () => "closed" as const,
-              ...(options.rexKnown !== undefined ? { attachedKnown: () => options.rexKnown! } : {}),
+              ...(options.rexKnown !== undefined ? { attachedKnown: () => options.rexKnown ?? null } : {}),
             },
           }
         : {}),

@@ -4465,11 +4465,12 @@ export const isInboxStartIn = (value: unknown): value is InboxStartIn => value =
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
  * agents that can start there and whether it is on the machine now (`here`: Rex's app attached as its last read
- * said, T3 Code's `t3` or Orca's command found; nothing is run or opened to know it).
+ * said, T3 Code's `t3` or Orca's command found; nothing is run or opened to know it). `here: null`: not known yet
+ * (Rex not read since the Inbox started); New message treats it as there, as a Send to the setting would try it.
  */
 export interface InboxComposeStartIn {
   default: InboxStartIn;
-  places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean }[];
+  places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean | null }[];
 }
 
 /**

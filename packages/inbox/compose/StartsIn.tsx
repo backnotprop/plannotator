@@ -1,13 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxStartIn } from '@plannotator/core/inbox-types';
-import { T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
+import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
+import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
 import { START_IN_NAMES, START_IN_NOTHING, startInButtonName, type StartInRow } from './startIn';
 
-/** A runtime's own logo where the repo has one (T3 Code's); none: its name alone. */
+/** A runtime's own logo (Orca's, Rex's, T3 Code's); the background has none: its name alone, its slot empty. */
 function StartInLogo({ id }: { id: InboxStartIn }) {
-  return id === 't3' ? <T3Icon className="ib-cp-sinlogo" /> : null;
+  if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
+  if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;
+  if (id === 'rex') return <AppIcon id="rex" className="ib-cp-sinlogo" />;
+  return null;
 }
 
 /** Beside Send: "Starts in <runtime>" ("Starts in the background", quiet), opening the menu. */
@@ -94,7 +98,7 @@ export function StartsInMenu({
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not([aria-disabled="true"])') ?? [])];
+    const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not([aria-disabled="true"])') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
   };
@@ -139,8 +143,8 @@ export function StartsInMenu({
         <div className="ib-cp-list ib-cp-lchcol ib-cp-sincol" role="group" aria-label={place?.cap ?? 'Place'} data-compose-starts-in-place="">
           <div className="ib-cp-cap">{place?.cap ?? 'Place'}</div>
           {place ? (
-            // The one place it starts in today: shown as chosen; pressing it closes the menu.
-            <button type="button" role="menuitemradio" aria-checked="true" className="ib-cp-opt ib-cp-lchopt ib-cp-sinopt" onClick={back}>
+            // The one place it starts in today: shown as chosen (nothing else to pick); pressing it closes the menu.
+            <button type="button" role="menuitem" className="ib-cp-opt ib-cp-lchopt ib-cp-sinopt" onClick={back}>
               <span className="ib-cp-op ib-cp-lchname">
                 <span>{place.name}</span> <span className="ib-cp-lchprov">{place.sub}</span>
               </span>

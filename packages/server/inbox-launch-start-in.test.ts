@@ -8,7 +8,7 @@
  * tests/helpers/fake-orca.ts), in a scratch home and data folder. No Inbox server, no runtime and no agent run.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 /** The engine with "Start new agents in" `startIn`, Orca and T3 Code on this computer, and Rex standing in. */
-function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean } = {}) {
+function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean | null } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
@@ -127,5 +127,28 @@ describe("New message's Starts in", () => {
     expect(block.start_in?.default).toBe("rex");
     expect(block.start_in?.places.find((p) => p.id === "rex")?.here).toBe(false);
     expect(gone.rexOpens).toHaveLength(0);
+  });
+
+  test("Rex as the setting with no read since the Inbox started: the block says not known (not 'not here'), and a Send with no choice opens it in Rex", async () => {
+    const t = setup("rex", { rexKnown: null });
+    const block = (await t.launch.composeBlock())!;
+    expect(block.start_in?.default).toBe("rex");
+    // null, never false: New message must not say "the background" or "Not on this computer" for a Send that goes to Rex.
+    expect(block.start_in?.places.find((p) => p.id === "rex")?.here).toBeNull();
+    expect(t.rexOpens).toHaveLength(0);
+    const sent = await t.send("claude-code", undefined, "Tidy the harbor deploy notes.");
+    expect(t.store.message(sent.id)!.launch!.rex).toBeDefined();
+    await until("the Rex tab", () => t.rexOpens.length > 0);
+    expect(t.rexOpens).toHaveLength(1);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("a refused pick for a folder to create makes no folder: the check runs before anything is made", async () => {
+    const t = setup("inbox");
+    const target = t.launch.target({ launch: { agent: "codex", folder: "~/code/harbor-next", create: true, start_in: "orca" } })!;
+    await expect(t.launch.prepare(target, { name: "Harbor next", body: "Start it.", resolveProject: async () => t.project })).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Orca. Nothing was sent." });
+    expect(existsSync(join(t.home, "code", "harbor-next"))).toBe(false);
+    expect(t.store.listRows()).toHaveLength(0);
+    expect(t.orcaLaunches()).toHaveLength(0);
   });
 });
