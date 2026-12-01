@@ -460,6 +460,10 @@
     "InboxDraftStartClone": [
       "url"
     ],
+    "InboxDraftStartPlace": [
+      "name",
+      "place"
+    ],
     "InboxDraftTo": [
       "host",
       "project_name",
@@ -917,6 +921,9 @@
     "InboxSkillReaction": [
       "emoji",
       "skill"
+    ],
+    "InboxStartPlaceT3Worktree": [
+      "base"
     ],
     "InboxSupersededBy": [
       "key",

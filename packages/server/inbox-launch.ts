@@ -118,11 +118,20 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
-import { checkStartInPair, composeStartIn, startInOfTarget } from "./inbox-launch-start-in";
-import type { InboxStartIn } from "@plannotator/core/inbox-types";
+import { checkStartInPair, composeStartIn } from "./inbox-launch-start-in";
+import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
+import { runtime as gitRuntime } from "./git";
+import type { InboxStartIn, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
+
+/** Why a start in Rex couldn't ask Rex for its tab (`startInRex`). */
+type RexAway = "absent" | "server" | "shared" | "refused";
+/** A failed line's cause for a start in Rex that can't go to the background (a reply's restart, a place picked in Rex). */
+function rexAwayText(away: RexAway): string {
+  return away === "refused" ? INBOX_REX_REFUSED_AGAIN : away === "server" ? INBOX_REX_SERVER_AWAY_AGAIN : away === "shared" ? INBOX_REX_SHARED_AGAIN : INBOX_REX_NOT_HERE_AGAIN;
+}
 /** The longest a thread read waits for a host read when it has no last answer to draw from (`runOf`); otherwise it never waits. */
 export const RUN_FIRST_READ_WAIT_MS = 250;
 
@@ -140,6 +149,8 @@ export type InboxLaunchTarget = (
   choice?: InboxLaunchChoice;
   /** New message's "Starts in" for this message only (inbox-launch-start-in.ts); absent: Settings → Agents' "Start new agents in". */
   start_in?: InboxStartIn;
+  /** With a runtime `start_in`: the place in it for this message only (inbox-launch-places.ts); absent: its default place. */
+  place?: InboxStartPlace;
 };
 
 function choiceOfTarget(value: Record<string, unknown>): { choice?: InboxLaunchChoice } {
@@ -307,6 +318,8 @@ export function createInboxLaunch(options: {
   t3StartTimeoutMs?: number;
   /** How long a start in Orca (`orca agent launch`) may take before its line says it didn't answer (a test makes it short). */
   orcaStartTimeoutMs?: number;
+  /** How long "Starts in"'s list of a runtime's places waits for it (START_PLACES_WAIT_MS; a test makes it short). */
+  placesWaitMs?: number;
   /**
    * The Claude Code sessions whose polls already named this Orca chat (the Orca wake's `sessionsOf`): a start that
    * settles on the chat links them at once, as their next poll would (their Claude may already sleep).
@@ -328,7 +341,7 @@ export function createInboxLaunch(options: {
    * `attachedKnown` for New message's "Starts in" (no read of its own); Stop closes its pane, and a reply finds out at
    * once when that pane is gone. Absent: no Rex.
    */
-  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared" | "attachedKnown">> & { headless?: boolean };
+  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared" | "attachedKnown" | "sessions">> & { headless?: boolean };
   /** Where a live session says it runs (its polls' place hint): Stop of a launch in Rex finds out whether it is still in its own pane. */
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
@@ -588,6 +601,7 @@ export function createInboxLaunch(options: {
     bridge: options.live,
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
+    branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
     t3StartingBeside: (launchId, folder, title) =>
       roots().some((m) => {
         const other = m.launch!;
@@ -610,6 +624,15 @@ export function createInboxLaunch(options: {
   const t3 = createT3LaunchHost(context, options.t3StartTimeoutMs ? { startTimeoutMs: options.t3StartTimeoutMs } : {});
   /** Start in Orca (Settings → Agents' "Start new agents in" Orca), as T3 Code: an Orca chat on the launch's own agent. */
   const orca = createOrcaLaunchHost(context, options.orcaStartTimeoutMs ? { startTimeoutMs: options.orcaStartTimeoutMs } : {});
+  /** New message's "Starts in" places (inbox-launch-places.ts): each runtime's list, read only when the person opens it. */
+  const startPlaces = createStartPlaces({
+    orca,
+    rex: options.rex?.sessions ? { sessions: (key, ms) => options.rex!.sessions!(key, ms) } : null,
+    branches: (folder, ms) => gitBranches(gitRuntime, folder, ms),
+    branchThere: (folder, branch, ms) => gitBranchThere(gitRuntime, folder, branch, ms),
+    outsideHome: (path) => outsideHome(options.homeDir, path),
+    ...(options.placesWaitMs ? { waitMs: options.placesWaitMs } : {}),
+  });
   /** The apps that run a launch's agent in their own window (T3 Code, Orca): no agent of their own. */
   const isAppHost = (host: LaunchHost): boolean => host === t3 || host === orca;
   /** By each host's own `agent`, so the key a record is looked up by is the agent the host writes. */
@@ -1134,29 +1157,47 @@ export function createInboxLaunch(options: {
    * headless Rex, no server answering; or it went
    * before the tab was asked for), or Rex said no to the ask (`refused`: an error answer, so it made nothing): the
    * caller starts it in the background. A tab asked for whose answer never came may be running: counted as started,
-   * with no line (it connects, or the line says to look in Rex).
+   * with no line (it connects, or the line says to look in Rex). A place picked in Rex for that message ("Starts in")
+   * is never `away`: the start fails instead, and nothing starts in the background. `restart`: a reply's or a wake's
+   * start again of an agent that started once (`resumeInRex`), never a first start or its Try again.
    */
-  const startInRex = async (
-    root: InboxMessage,
-    host: LaunchHost,
-    launch: InboxLaunchRecord,
-    input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean },
-  ): Promise<{ ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: "absent" | "server" | "shared" | "refused" }> => {
+  type RexStart = { ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: RexAway };
+  const startInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart = false): Promise<RexStart> => {
+    const asked = await askRex(root, host, launch, input, restart);
+    // A place the person picked in Rex for this message ("Starts in"): there or not at all, never the background. The
+    // line says why in a reply's restart's words (nothing claims it started elsewhere); a restart's failure is main's.
+    return launch.rex?.place && "away" in asked ? { ok: false, code: "failed", text: rexAwayText(asked.away) } : asked;
+  };
+  const askRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart: boolean): Promise<RexStart> => {
     // Why Rex is not here: a Mac's app is not open; a headless Rex's server is not running.
     const absent = options.rex?.headless ? ("server" as const) : ("absent" as const);
     if (!options.rex || !host.rexCommand) return { away: absent };
     const made = await host.rexCommand(launch, input);
     if (!made.ok) return made;
-    const opened = await options.rex.open({
+    const request = {
       project: store.project(root.project_id)?.name ?? basename(launch.folder),
       projectKey: root.project_id ?? launch.folder,
       tab: host.name,
       command: made.command,
       pathPrepend: [...loginPath, ...options.installDirs],
-    });
+    };
+    // The session the person picked for this message, or a new one ("Starts in"); none: the Inbox's own. A restart goes
+    // to the session it last ran in (Rex's answer to its last start, `rex.session`); with none recorded (Rex sent no
+    // pane, or never answered), to the pick: for a "new" pick, another new session.
+    const place = launch.rex?.place ? (restart && launch.rex.session ? launch.rex.session : launch.rex.place) : null;
+    let opened = await options.rex.open({ ...request, ...(place ? { place } : {}) });
+    // A restart whose session closed since (the person closed it after the agent ended): as the Inbox's own session
+    // gone, a new session runs it, and its record (`resumeInRex`) is where later restarts go. A first start never.
+    if (restart && place && !opened.opened && opened.gone) {
+      log(`Inbox launch ${launch.id}: the Rex session it ran in is gone: a new session`);
+      opened = await options.rex.open({ ...request, place: "new" });
+    }
     log(`Inbox launch ${launch.id}: Rex ${opened.opened ? "made the tab" : opened.sent ? "was asked, no answer" : !opened.opened && opened.refused ? "said no" : "is not here"}`);
     if (opened.opened) return { ok: true, session: made.session, ref: made.ref, line: opened.line, pane: opened.block ? { kind: "rex", session: opened.session, block: opened.block } : null };
     if (opened.sent) return { ok: true, session: made.session, ref: made.ref, line: null, pane: null };
+    // The session picked for this message closed since the Send's check: it starts nowhere else. The message is in its
+    // thread already, so the line says only what is true: Rex didn't open a tab for it.
+    if (opened.gone) return { ok: false, code: "failed", text: INBOX_REX_REFUSED_AGAIN };
     return { away: opened.refused ? "refused" : opened.shared ? "shared" : absent };
   };
 
@@ -1269,22 +1310,25 @@ export function createInboxLaunch(options: {
       // What T3 refused rides along (the line says it): why, and the person's model or effort it didn't take.
       const said = result as { why?: LaunchStartWhy; declined?: string; declined_effort?: string };
       const declinedOf = { ...(said.declined ? { declined: said.declined } : {}), ...(said.declined_effort ? { declined_effort: said.declined_effort } : {}) };
-      const own = appAway && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
-      if (appAway) {
+      // A place the person picked in that app for this message ("Starts in"): it starts there or not at all.
+      const pickedThere = (host === orca && !!launch.orca?.workspace) || (host === t3 && !!launch.t3?.worktree);
+      const own = appAway && !pickedThere && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
+      if (appAway && !pickedThere) {
         startLog(launch.id, `${host.name} ${appAway === "absent" ? "isn't open" : appAway === "missing" ? "isn't on this computer" : "said no"} (${result.ok ? "" : result.text}): starting in the background`);
         if (own) {
           used = own;
           result = await own.start(launch, { name, login });
         }
       }
-      const t3Record: InboxLaunchRecord["t3"] = t3Away
+      // A pick that couldn't start records no fallback (nothing started elsewhere): the record keeps the pick as it is.
+      const t3Record: InboxLaunchRecord["t3"] = t3Away && !pickedThere
         ? t3Away === "absent"
           ? { unavailable: true }
           : { refused: true, ...(said.why ? { why: said.why } : {}), ...declinedOf }
         : host === t3 && result.ok && Object.keys(declinedOf).length > 0
           ? declinedOf
           : undefined;
-      const orcaRecord: InboxLaunchRecord["orca"] = host === orca && appAway ? (appAway === "absent" ? { unavailable: true } : { refused: true, ...(appAway === "missing" ? { missing: true as const } : {}) }) : undefined;
+      const orcaRecord: InboxLaunchRecord["orca"] = host === orca && appAway && !pickedThere ? (appAway === "absent" ? { unavailable: true } : { refused: true, ...(appAway === "missing" ? { missing: true as const } : {}) }) : undefined;
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
@@ -1556,10 +1600,11 @@ ${result.text}`);
   const resumeInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null }> => {
     const login = await readLogin();
     const head = root.id === root.thread_id ? root : (store.message(root.thread_id) ?? root);
-    const made = await startInRex(root, host, launch, { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) });
-    if ("away" in made) return { exitCode: 1, text: `rex: ${made.away}`, failure: { code: "failed", text: made.away === "refused" ? INBOX_REX_REFUSED_AGAIN : made.away === "server" ? INBOX_REX_SERVER_AWAY_AGAIN : made.away === "shared" ? INBOX_REX_SHARED_AGAIN : INBOX_REX_NOT_HERE_AGAIN } };
+    const made = await startInRex(root, host, launch, { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) }, true);
+    if ("away" in made) return { exitCode: 1, text: `rex: ${made.away}`, failure: { code: "failed", text: rexAwayText(made.away) } };
     if (made.ok) {
-      // Its new tab is where it runs now (Stop closes that pane). No answer: the old pane is not it any more.
+      // Its new tab is where it runs now (Stop closes that pane), in a new session if the one it ran in closed: later
+      // restarts go to that one (`askRex`). No answer: the old pane is not it any more.
       const now = store.message(root.id);
       if (now?.launch && now.to && now.launch.session_ref && !now.launch.deleted_at) {
         store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, rex: made.line ? rexRecord(made.line, made.pane) : {} });
@@ -1948,6 +1993,25 @@ ${result.text}`);
     return null;
   };
 
+  /**
+   * New message's "Starts in" list (`GET /api/inbox/launch/places?start_in=orca|rex|t3&project=<id>`): that runtime's
+   * places for the project, read now and only now (inbox-launch-places.ts), waited on at most START_PLACES_WAIT_MS.
+   * The person's window only, as the folder listing (a linked machine's window through its forward, with the mark).
+   */
+  const placesRoute = async (req: Request, via: string, door: { platform: string; window: boolean } | null): Promise<Response> => {
+    if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+    const window = door ? door.window : req.headers.get("sec-fetch-site") === "same-origin";
+    if (!window) return json({ error: "Places are listed in the Inbox window only.", code: "window_only" }, 403);
+    const query = new URL(req.url).searchParams;
+    const runtime = query.get("start_in");
+    if (runtime !== "orca" && runtime !== "rex" && runtime !== "t3") return json({ error: 'start_in: "orca", "rex" or "t3".', code: "validation_error" }, 422);
+    const project = store.project(query.get("project") ?? "");
+    if (!project) return json({ error: `No project ${query.get("project") ?? ""}.`, code: "project_not_found" }, 404);
+    // A project on another drive: that drive answers first (off this process), or the list is quietly unread.
+    if (outsideHome(options.homeDir, project.root) && !(await reader.resolve(project.root)).ok) return json({ start_in: runtime, places: [], unavailable: true });
+    return json(await startPlaces.list(runtime, { key: project.id, folder: project.root, name: project.name }));
+  };
+
   /** Where a clone goes on this machine with no setting (C1, C1b, C1c). */
   const defaultCloneInto = (): string =>
     defaultCloneFolder({
@@ -2028,6 +2092,10 @@ ${result.text}`);
     if (path === "/api/inbox/launch/folders") {
       if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
       return await homeFolders(req, via, door);
+    }
+    if (path === "/api/inbox/launch/places") {
+      if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
+      return await placesRoute(req, via, door);
     }
     if (path === "/api/inbox/launch/choose-folder") {
       if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
@@ -2452,7 +2520,7 @@ ${result.text}`);
       if (!enabled()) return null;
       const value = (to as { launch: unknown }).launch as Record<string, unknown> | null;
       const host = value && typeof value === "object" && typeof value.agent === "string" && Object.hasOwn(hosts, value.agent) ? hosts[value.agent]! : null;
-      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
+      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
       // "Another folder on <machine>…": a folder under home that is not a project yet (`~/…`).
       // `create: true` (Create a folder): its last folder may not be there yet; the Send makes it.
       if (host && typeof value!.folder === "string" && value!.project_id === undefined && value!.scratch === undefined) {
@@ -2463,15 +2531,15 @@ ${result.text}`);
           if (!repo || repo.kind !== "repo" || (clone.branch !== undefined && (typeof clone.branch !== "string" || clone.branch.startsWith("-") || !/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(clone.branch)))) {
             throw new InboxError("validation_error", "to.launch.clone: { url: an https or ssh git URL, branch? }.", { field: "to.launch.clone" });
           }
-          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
+          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
         }
-        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
+        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
       }
       if (!host || typeof value!.project_id !== "string") {
         const agent = hostList.map((h) => `"${h.agent}"`).join(" | ");
         throw new InboxError("validation_error", `to.launch: { agent: ${agent}, project_id }, { agent: ${agent}, folder } or { agent: ${agent}, scratch: true }.`, { field: "to.launch" });
       }
-      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
+      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
     },
 
     /**
@@ -2506,6 +2574,11 @@ ${result.text}`);
       // New message's "Starts in" for this message, else the setting. A pair that can't work is refused, never moved.
       checkStartInPair(target.start_in, host);
       const startIn = target.start_in ?? config().startIn;
+      // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
+      // below, once the project's drive answered, before anything is written.
+      const placed = target.place ? ("project_id" in target && !target.resume ? store.project(target.project_id) : null) : null;
+      if (target.place && !placed) throw new InboxError("validation_error", "to.launch.place: only for a project's folder.", { field: "to.launch.place" });
+      const placeRecord = startPlaceRecord(target.place);
       // A folder (not a project yet): by the folder listing's rules; it becomes a project below. Outside home it is
       // read off this process first: a drive that doesn't answer is said, and nothing more of it is touched.
       const read = "folder" in target ? await resolveFolderAnywhere(target.folder) : null;
@@ -2556,6 +2629,8 @@ ${result.text}`);
       if (chosen && !isFolder(chosen.root)) {
         throw new InboxError("folder_missing", `${options.displayFolder(chosen.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
       }
+      // The pick, asked of its runtime now (never a list the window showed earlier): refused if it's gone.
+      if (target.place && placed) await startPlaces.check(target.place, { key: placed.id, folder: placed.root, name: placed.name });
       // In the folder it will start in, with that folder's own settings (a project can turn Claude Code's plugin on or
       // off for itself). A scratch folder or one still to be made has none: the machine's own setup.
       const startsIn = chosen ? chosen.root : toMake ? null : folderTarget;
@@ -2666,13 +2741,13 @@ ${result.text}`);
         // Start new agents in Rex (or this message's "Starts in"): asked for now, decided at the start (Rex may not be here then), wherever the Send
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.
-        ...(startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: {} } : {}),
+        ...(startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: placeRecord.rex } : {}),
         // Start new agents in T3 Code: the same, for an agent T3 Code runs (Claude Code, Codex, OpenCode, Pi). Never the
         // saved line's Resume: T3 Code takes no session it did not make, so the agent's own host resumes it.
-        ...(startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: {} } : {}),
+        ...(startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: placeRecord.t3 } : {}),
         // Start new agents in Orca: the same, for an agent Orca runs as a chat for the Inbox (Claude Code). Also a
         // reply in place of an Orca chat whose chat is gone (`inOrca`): it starts as a new chat in Orca, never outside.
-        ...((startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: {} } : {}),
+        ...((startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: inOrca ? {} : placeRecord.orca } : {}),
       };
       // Default sent while the lists were being read or could not be read (no menu to pick from): the saved pick stays.
       const picked = !!(target.choice?.model || target.choice?.effort || target.choice?.primary_agent);

@@ -234,6 +234,8 @@ export interface LaunchHostContext {
    * still takes its own launch's, whose agent may have written in that launch's thread already.
    */
   sessionElsewhere?: (session: string, launchId: string) => boolean;
+  /** Whether the folder has the local branch `branch` now (git, nothing reached); null when git can't say. */
+  branchThere?: (folder: string, branch: string) => Promise<boolean | null>;
   /** Whether another launch than `launchId` (deleted or not) holds `session` as its own: no two launches on one session. */
   sessionHeld?: (session: string, launchId: string) => boolean;
   /**
