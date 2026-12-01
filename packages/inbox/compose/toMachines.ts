@@ -30,6 +30,8 @@ export interface ToMachine {
   launch: { agents: InboxComposeLaunch['agents']; projects: readonly MachineLaunchProject[] } | null;
   /** Why nothing starts there, in the folder menu's words ("Starting agents is off on Atlas"). */
   notice: string | null;
+  /** A linked machine's agents that can't start there, as its launch block says (the who panel says why, in core's words). */
+  notReady?: NonNullable<InboxComposeLaunch['not_ready']>;
 }
 
 export type ToItem =

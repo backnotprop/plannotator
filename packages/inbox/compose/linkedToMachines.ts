@@ -34,6 +34,7 @@ export function linkedToMachines(
         groups: composeGroups(linkedSessions.get(m.id) ?? [], null, lastSent),
         launch: notice ? null : withScratch(read?.launch, m),
         notice,
+        notReady: notice ? undefined : read?.launch?.not_ready,
       };
     });
   return [{ ...here, launch: withScratch(launch, null) }, ...linked];
