@@ -7,6 +7,12 @@ export const INBOX_AGENT_UPLOAD_PIECE = "upload_piece";
 export const INBOX_AGENT_UPLOAD_FINISH = "upload_finish";
 /** One of the window routes `plannotator inbox rows`, `projects`, `icon` and `export-decisions` use (inbox-agent-routes.ts). */
 export const INBOX_AGENT_ROUTE = "route";
+/**
+ * The header those commands' requests carry, on this computer and through the agent door: an agent asks. An agent's
+ * decision export reads an answer it could still take back as taken back (take-back.ts `inboxAnswerStillHeld`).
+ */
+export const INBOX_AGENT_READER_HEADER = "x-plannotator-reader";
+export const INBOX_AGENT_READER = "agent";
 
 export const INBOX_AGENT_PAIRING_PREFIX = "plannotator-pairing-1.";
 export const INBOX_AGENT_PAIRING_RELAY_PREFIX = "plannotator-pairing-2.";

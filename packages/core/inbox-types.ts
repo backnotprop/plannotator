@@ -410,6 +410,16 @@ export function isInboxActionReport(message: { author: { kind: string }; action_
   return message.author.kind === "person" && (message.action_report?.length ?? 0) > 0;
 }
 
+/**
+ * A routine's run divider: the routine's prompt, written as the person's message when a run starts (`scheduled_run`
+ * with its `run`; one with no `run` is the skip line, an `isInboxNote`). It is the person's message for delivery (Sent,
+ * the wake, who started the thread), but not a look: the Inbox writes it on the routine's clock, so the result of an
+ * earlier run the person has not opened stays new ("New when the run left agent words not looked at").
+ */
+export function isInboxRunDivider(message: { author: { kind: string }; scheduled_run?: { run?: number } | null }): boolean {
+  return message.author.kind === "person" && !!message.scheduled_run && message.scheduled_run.run !== undefined;
+}
+
 /** A group in Settings -> Decision data's Who asks tables: an agent or a project. */
 export interface DecisionGroup {
   id: string;
