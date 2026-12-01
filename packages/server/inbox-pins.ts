@@ -34,6 +34,7 @@ import type { InboxPin } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { pinChanged, pinRestored, pinsInOrder, pinsOrdered } from "./inbox-pins-stores";
 
 export const INBOX_PIN_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/pin$/;
 export const INBOX_PINS_PATH = "/api/inbox/pins";
@@ -52,10 +53,10 @@ export function createInboxPins(options: {
   const { serverSession, json } = options;
   const stores = options.stores ?? oneInbox(options.store);
   const wire = (pins: readonly InboxPin[]) => pins.map((pin) => ({ thread_id: pin.thread_id, pinned_at: pin.pinned_at }));
-  /** One store's answer as it is; with several, every store's pins. */
+  /** One store's answer as it is; with several, every store's pins in the order the list shows (inbox-pins-stores.ts). */
   const everyPin = (answer: readonly InboxPin[]): readonly InboxPin[] => {
     const every = stores.everywhere("feed");
-    return every.length === 1 ? answer : every.flatMap((one) => one.pins());
+    return every.length === 1 ? answer : pinsInOrder(stores);
   };
   const threadIdOf = (value: unknown): string | null => (value && typeof value === "object" && typeof (value as { thread_id?: unknown }).thread_id === "string" ? (value as { thread_id: string }).thread_id : null);
 
@@ -67,19 +68,27 @@ export function createInboxPins(options: {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (match) {
       if (typeof body.pinned !== "boolean") throw new InboxError("validation_error", "pinned: a boolean.", { field: "pinned" });
-      return json({ pins: wire(everyPin(stores.forThread(match[1]!).setPinned(match[1]!, body.pinned))) });
+      const answer = stores.forThread(match[1]!).setPinned(match[1]!, body.pinned);
+      pinChanged(stores, match[1]!);
+      return json({ pins: wire(everyPin(answer)) });
     }
     const hasOrder = body.order !== undefined;
     const hasRestore = body.restore !== undefined;
     if (hasOrder === hasRestore) throw new InboxError("validation_error", "Send one of order or restore.", { field: hasOrder ? "restore" : "order" });
     if (hasRestore) {
       const threadId = threadIdOf(body.restore);
-      return json({ pins: wire(everyPin((threadId ? stores.forThread(threadId) : stores.first).restorePin(body.restore))) });
+      const answer = (threadId ? stores.forThread(threadId) : stores.first).restorePin(body.restore);
+      // Checked by the restore above: a thread id and a whole index.
+      if (threadId) pinRestored(stores, threadId, (body.restore as { index: number }).index);
+      return json({ pins: wire(everyPin(answer)) });
     }
-    // Each Inbox orders its own pins by the names it holds (a name it does not pin is skipped there).
+    // Each Inbox orders its own pins by the names it holds (a name it does not pin is skipped there), and the order across
+    // them is kept (inbox-pins-stores.ts).
     const [first, ...more] = stores.everywhere("feed");
     const answer = first!.orderPins(body.order);
     for (const other of more) other.orderPins(body.order);
+    // Checked by `orderPins` above: distinct thread ids.
+    pinsOrdered(stores, body.order as string[]);
     return json({ pins: wire(everyPin(answer)) });
   };
 

@@ -12,6 +12,7 @@ import type { InboxInitiative, InboxListRow, InboxPin, InboxProject, InboxSteps,
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { tagsByName } from "./inbox-board-stores";
+import { pinsInOrder } from "./inbox-pins-stores";
 import { everyInboxRows } from "./inbox-window-route";
 
 /** Every store the list reads (the switcher's counts need every Inbox), the first first. */
@@ -32,11 +33,9 @@ export function listRowsEverywhere(router: InboxRouter): InboxListRow[] {
   return everyInboxRows(router, "switcher");
 }
 
-/** Every Inbox's stars, in the order they were starred (each store keeps its own in pin order); one Inbox: `first.pins()`. */
+/** Every Inbox's stars, in the person's order across Inboxes (inbox-pins-stores.ts); one Inbox: `first.pins()`. */
 export function pinsEverywhere(router: InboxRouter): readonly InboxPin[] {
-  const all = listStores(router);
-  if (all.length === 1) return all[0]!.pins();
-  return [...acrossStores(router, (store) => store.pins(), (pin) => pin.thread_id)].sort((a, b) => a.pinned_at.localeCompare(b.pinned_at));
+  return pinsInOrder(router);
 }
 
 /** Every Inbox's Priority adds; one Inbox: `first.priorities().threads`. */
