@@ -148,7 +148,8 @@ test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings 
 
   // The sidebar's link opens the notes; looked at, it goes.
   act(() => (el.querySelector('[data-whats-new-link="0.28.19"]') as HTMLButtonElement).click());
-  await until(() => !!el.querySelector('[data-whats-new-page="0.28.19"]'), 'the notes from the sidebar link');
+  // Looked at means shown: the page marks the release once its notes are on it, never while they load.
+  await until(() => el.querySelector('[data-whats-new-page="0.28.19"]')?.textContent?.includes('What 0.28.19 brings to the Inbox.') ?? false, 'the notes from the sidebar link');
   act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
   // Gone once the Inbox has the mark (this page's cookies do not stick under happy-dom: the Inbox's answer clears it).
