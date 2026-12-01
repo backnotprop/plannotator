@@ -35,7 +35,8 @@
         "msg_R0000000000000000000000004",
         "msg_R0000000000000000000000005",
         "msg_R0000000000000000000000009",
-        "msg_R0000000000000000000000012"
+        "msg_R0000000000000000000000012",
+        "msg_R0000000000000000000000021"
       ]
     },
     {
@@ -98,7 +99,8 @@
         "msg_R0000000000000000000000011",
         "msg_R0000000000000000000000004",
         "msg_R0000000000000000000000005",
-        "msg_R0000000000000000000000009"
+        "msg_R0000000000000000000000009",
+        "msg_R0000000000000000000000021"
       ]
     },
     {
@@ -626,6 +628,42 @@
       },
       "priority_back_in": "Back in Quiet",
       "unpinned_where": "Still in Quiet",
+      "read_patch": {
+        "read_at": "2026-11-18T15:30:00.000Z",
+        "unread": false,
+        "unseen": 0
+      },
+      "archived_patch": {
+        "resolved_at": "2026-11-18T15:30:00.000Z",
+        "section": "quiet",
+        "unread": false
+      }
+    },
+    {
+      "thread_id": "msg_R0000000000000000000000021",
+      "drawn": "new",
+      "menu": [
+        "pin",
+        "priority-add",
+        "copy-thread",
+        "copy-link",
+        "copy-id",
+        "snooze",
+        "read",
+        "mark-unread",
+        "archive"
+      ],
+      "swipe": {
+        "lead": "mark-unread",
+        "trail": "archive"
+      },
+      "set_aside": {
+        "questions": 0,
+        "actions": 0,
+        "threads": 0
+      },
+      "priority_back_in": "Back in New since you looked",
+      "unpinned_where": "Still in New since you looked",
       "read_patch": {
         "read_at": "2026-11-18T15:30:00.000Z",
         "unread": false,
