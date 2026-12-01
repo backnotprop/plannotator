@@ -14,7 +14,8 @@
  *  - the fast tier rerunning (and cancelling itself) on every label change;
  *  - the full browser suite (inbox-e2e.yml) running on a PR without its label,
  *    losing its two-hourly run on main, its head check or its blame job, or a
- *    PR's `ci:e2e` run not being held to its gate;
+ *    PR's `ci:e2e` run not being held to its gate, or a run going on after
+ *    the label is removed (or starting when any label is removed);
  *  - the browser smoke no longer starting on a PR (its gate job decides).
  */
 import { describe, expect, test } from 'bun:test';
@@ -39,6 +40,7 @@ type Workflow = {
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
   };
+  concurrency?: { group: string };
   jobs: Record<string, Job>;
 };
 
@@ -104,6 +106,17 @@ describe('CI tiers', () => {
         const cond = wf.jobs[id]!.if ?? '';
         for (const check of labelChecks) expect(cond, id).toContain(check);
         expect(cond, id).not.toContain('ci:full');
+      }
+    });
+
+    test('removing the label cancels the PR run; removing any label never starts one', () => {
+      // An `unlabeled` run of an e2e label lands in the PR's group, so it cancels the run in progress.
+      expect(wf.on.pull_request?.types).toContain('unlabeled');
+      expect(wf.concurrency?.group).toContain("github.event.action == 'unlabeled'");
+      for (const id of ['build', 'plan', 'full-ci']) {
+        const cond = wf.jobs[id]!.if ?? '';
+        expect(cond, id).toContain("github.event.action != 'labeled' && github.event.action != 'unlabeled'");
+        expect(cond, id).not.toContain("github.event.action != 'labeled' ||");
       }
     });
 
