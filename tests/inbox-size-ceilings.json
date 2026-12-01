@@ -1,5 +1,5 @@
 {
-  "packages/inbox/App.tsx": 6206,
+  "packages/inbox/App.tsx": 6179,
   "packages/inbox/components/Thread.tsx": 5559,
   "packages/inbox/components/AttachmentPane.tsx": 3108,
   "packages/inbox/api.ts": 2093,

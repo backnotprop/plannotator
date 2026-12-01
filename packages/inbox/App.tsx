@@ -34,7 +34,8 @@ import { applyStreamRecord } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
-import { leaveRecentViewOnEscape, useListShown } from './app/useListView';
+import { useListShown } from './app/useListView';
+import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
@@ -285,7 +286,7 @@ import { reactionSpeech } from './components/ReactionTray';
 import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
-import { backFocusTargets, focusKept, focusLost } from './backFocus';
+import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listOrder as drawnOrder, threadStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
@@ -302,7 +303,7 @@ import { hashOf, writeRoute } from './app/writeRoute';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
-import { closeByPerson, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
+import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
@@ -783,38 +784,11 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): once the page they landed on has drawn, focus goes where its key would put
-    // it, if the traversal took focus away. Not after a pointer (a mouse's Back button, a swipe): a row given
-    // focus the person never chose is a row `E` would mark read.
+    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      if (lastInput() === 'pointer') return;
-      // A traversal that lands on the screen already shown (the same address) replaced nothing, so it took no focus
-      // away: focus that is on the page stays there, as the person left it (opening a thread puts none in it). Moving
-      // it here put keyboard focus on the thread's row, whose card then opened over a list the thread was covering.
-      if (hashOf(from) === hashOf(readRoute())) return;
-      const mark = inputMark();
-      // Focus left in what the traversal replaced moves too (focusKept says what stays). Checked again a beat later: a thread drawn again may drop it then.
-      // On a slow machine the page may not have drawn its targets by the first check: until one has taken focus,
-      // each later check places it as the first would have.
-      let placed = false;
-      const place = (always: boolean) => {
-        // A click or a key since this traversal (a timer left from an earlier Back can fire after one): focus stays
-        // where that put it (a key's own move, an Escape's close, may not have landed yet).
-        if (lastInput() === 'pointer' || actedSince(mark)) return;
-        const active = document.activeElement;
-        const to = readRoute();
-        if (modalOpen()) return;
-        if (!focusLost(active) && (!(always || !placed) || focusKept(active, to, from))) {
-          placed = true;
-          return;
-        }
-        if (focusFirst(backFocusTargets(to, from))) placed = true;
-      };
-      requestAnimationFrame(() => requestAnimationFrame(() => place(true)));
-      setTimeout(() => place(false), 300);
-      setTimeout(() => place(false), 1000);
+      placeFocusAfterTraverse(from);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -2027,8 +2001,7 @@ function Inbox() {
       }
       // System's drawing in Reviews (approval "system-inbox", 4b: "Reviews, top left, or Esc goes back"): one layer per
       // press, the full window, then the drawing. The drawing's own Escape (a card, a sheet inside) runs first and marks
-      // the key used. A PR's pane open over it owns the screen.
-      // While System does not show, a leftover `&system=` is not on the ladder: Escape is today's.
+      // the key used. A PR's pane open over it owns the screen. While System does not show, `&system=` is not on it.
       const systemBack = event.key === 'Escape' ? systemEscapeTo(routeRef.current, systemShown(settingsRef.current)) : null;
       if (systemBack) {
         const from = keyTarget(event);
@@ -2036,8 +2009,8 @@ function Inbox() {
         closeTo(systemBack);
         return;
       }
-      // An open file owns Escape (the HTML viewer's ladder, the composers). With no thread open, the list's last rung: Recent activity's view goes.
-      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return leaveRecentViewOnEscape(event, routeRef.current);
+      // An open file owns Escape (the HTML viewer's ladder, the composers). No thread open: Reviews' diff or PR pane closes (reviewsEscape.ts), else Recent activity's view goes.
+      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return escapeOnPage(event, routeRef.current);
       // Something inside the thread already used this Escape (the reply's choice at Send goes back to the reply).
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
@@ -4876,7 +4849,7 @@ function Inbox() {
       // A window too narrow for the list and the PR's pane: the pane covers the list, as a thread does (stack.ts).
       stacked={stack.thread}
       onNew={() => openCompose({ review: {} })}
-      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : close({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
+      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : closeInPlace({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
       onScope={({ filter, project: next }) => go(threadId ? { ...route, reviews: { project: next, view: filter } } : { page: 'reviews', project: next, view: filter, thread: null, stack: null, ...drawingKept })}
       onReview={(stack, layer, scope) => go({ page: 'reviews', project, view, thread: null, stack, layer, scope, ...drawingKept })}
       system={
@@ -5228,10 +5201,10 @@ function Inbox() {
         layerKey={route.layer}
         scope={route.scope ?? 'layer'}
         onLayer={(layer, scope) => writeRoute({ ...route, layer, scope }, { replace: true })}
-        onBack={() => close(layerClosed(route))}
+        onBack={() => closeInPlace(layerClosed(route))}
         onPosted={pullsReloadRows}
         onSent={() => {
-          close(layerClosed(route));
+          closeInPlace(layerClosed(route));
           showToast({ icon: 'check', lead: 'Verdict sent', detail: 'in the agent’s thread', speech: 'Your verdict was sent into the agent’s thread.' }, 5000);
         }}
       />
