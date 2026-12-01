@@ -1424,7 +1424,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         if (branchField) {
           // The thread the agent's own reply_to or thread name points at: a first report never lands in another report's.
           const agentThread = input.reply_to ? (context.store.message(ownMessageId(context.store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? context.store.threadRoutedBy(project.id, input.thread) : null;
-          branchPlan = await planBranchSend(context, project, branchField, callerWorkingFolder(ctx), agentThread);
+          // Branch reports are kept under the first Inbox's project ids (multiple Inboxes): a reply_to in another
+          // Inbox plans on the first's instance of its project when the first has one. With one Inbox: unchanged.
+          const keyed = context === outer ? null : outer.store.projectByRoot(project.root);
+          branchPlan = await planBranchSend(keyed ? outer : context, keyed ?? project, branchField, callerWorkingFolder(ctx), agentThread);
           if (branchPlan.step === "same") {
             const kept = branchPlan.existing!;
             return ok(inboxBranchSameLine(kept.branch, kept.head, kept.thread_id), { thread_id: kept.thread_id, message_id: kept.message_id, branch: kept.branch, head: kept.head, reported: false });
@@ -1434,6 +1437,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           if (branchPlan.replyTo) {
             context = onStore(outer, storeOfId(outer, branchPlan.replyTo));
             store = context.store;
+          } else if (branchPlan.detach && context !== outer && !store.project(project.id) && outer.store.project(project.id)) {
+            // A report starting its own thread under the first Inbox's project starts it in the first Inbox.
+            context = outer;
+            store = outer.store;
           }
         }
         if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);

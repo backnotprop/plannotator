@@ -179,6 +179,36 @@ test("a new head goes into its branch's thread when that thread is in another In
   expect(w.service.mcp.get(w.project.id, "retry-jitter")).toMatchObject({ thread_id: asked.thread_id, head: next, reports: 2 });
 });
 
+test("a branch reported from the first Inbox, reported again from a reply in another Inbox, keeps its one thread (multiple Inboxes)", async () => {
+  const w = world({ stores: true });
+  const work = w.stores!.of(`box_01KWRK${"0".repeat(20)}`);
+  const workProject = work.ensureProject({ name: "billing", root: w.repo });
+  const agent = { host: "claude-code", session: "ses_1", name: "Claude Code" };
+  const first = await w.send({ body: "retry-jitter is ready for review.", subject: "retry-jitter", branch: { name: "retry-jitter" } });
+  expect(first.error).toBe(false);
+  // The agent's own conversation, in the second Inbox; its next head is reported from a reply there.
+  const talk = work.sendMessage({ project_id: workProject.id, author: { kind: "agent", ...agent }, subject: "Retries", body: "Working on retries." }).message;
+  const next = commit(w.repo, "more.txt");
+  const update = await w.send({ body: "Fixed the review's points.", reply_to: talk.id, branch: { name: "retry-jitter" } });
+  expect(update.error).toBe(false);
+  expect(update.structured.thread_id).toBe(first.structured.thread_id);
+  expect(work.threadMessageIds(talk.thread_id)).toHaveLength(1);
+  expect(w.service.mcp.get(w.project.id, "retry-jitter")).toMatchObject({ thread_id: first.structured.thread_id, head: next, reports: 2 });
+});
+
+test("a cloud agent's pushed branch reported from its home thread in another Inbox files under the first Inbox's project (multiple Inboxes)", async () => {
+  const w = world({ stores: true, cloud: true });
+  const work = w.stores!.of(`box_01KWRK${"0".repeat(20)}`);
+  const workHome = work.ensureProject({ name: "cloud home", root: w.home.root });
+  const agent = { host: "cloud-grok", session: "cloud.0123456789ab", name: "Nightly fixer" };
+  const talk = work.sendMessage({ project_id: workHome.id, author: { kind: "agent", ...agent }, subject: "Nightly", body: "Starting." }).message;
+  const sent = await w.send({ body: "Pushed.", reply_to: talk.id, branch: { name: "retry-jitter", head: w.head, remote_url: "https://github.com/northwind/billing-svc.git" } });
+  expect([sent.error, sent.text.includes("project_not_found")]).toEqual([false, false]);
+  const report = w.service.mcp.get(w.project.id, "retry-jitter");
+  expect(report?.thread_id).toBe(String(sent.structured.thread_id));
+  expect(w.store.message(String(sent.structured.message_id))?.project_id).toBe(w.project.id);
+});
+
 describe("send_message's branch", () => {
   test("off: not in the tool's fields, and a call with it is refused with nothing sent", async () => {
     const w = world({ on: false });
