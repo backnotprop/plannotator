@@ -4,7 +4,7 @@
  * and shared by every window, the phone's included.
  *
  * The registry below is the one list of items. A new sidebar row (a future Artifacts row, say) is one more entry:
- * its place in the default layout, whether it hides, and its words. Starred, Tags, Agents and Projects sit between
+ * its place in the default layout, whether it hides, and its words. Starred, Agents, Tags and Projects sit between
  * the two stacks and scroll: they hide, they do not move (the owner, 2026-11-09 and 2026-11-12: "A customized sidebar
  * should allow me to hide anything, including stars"). A saved layout that does not name one shows it. The notices
  * (Update, What's new, Can't check, Reload agents) are not items.
@@ -17,7 +17,7 @@
  * - `brand`: the logo row, always first at the top. It hides; it does not move.
  * - `stack`: a row in the top or bottom stack. It moves, and hides unless it is locked.
  * - `settings-row`: an icon button on the Settings row. It hides; it rides with Settings.
- * - `middle`: a section that scrolls between the two stacks (Starred, Tags, Agents, Projects). It hides; it does not move.
+ * - `middle`: a section that scrolls between the two stacks (Starred, Agents, Tags, Projects). It hides; it does not move.
  */
 export type InboxSidebarPlace = 'brand' | 'stack' | 'settings-row' | 'middle';
 export type InboxSidebarStack = 'top' | 'bottom';
@@ -58,8 +58,9 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
   { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
-  { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
+  // Agents above Tags (the owner, 2026-12-01). A layout never holds the middle's order, so this moves them for everyone.
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
+  { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },

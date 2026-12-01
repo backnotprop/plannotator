@@ -47,6 +47,7 @@ import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twi
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
 import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import {
   checkInboxActionResult,
   composeInboxActionsReply,
@@ -1109,6 +1110,11 @@ export class InboxStore {
    * action item's mark, a comment, a 👍, a review's ticks), kept as each line is applied: the list row's `acted_at` reads it. A re-read builds it again.
    */
   private readonly personActs = new Map<string, string>();
+  /**
+   * Per thread, the person's latest send (`personLastSent`) with the `threadVersion` it was read at: a list read with
+   * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
+   */
+  private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
   private readonly threadLines = new Map<string, number>();
   /**
@@ -3926,8 +3932,9 @@ export class InboxStore {
 
   /**
    * A note written as the person, at once, about what they did on an agent's message: a `:::run` they ran, a
-   * `:::secret` they saved (packages/server/inbox-run-routes.ts). Delivered like any reply (the wake). The caller
-   * makes sure it never carries a secret's value.
+   * `:::secret` they saved (packages/server/inbox-run-routes.ts). Delivered like any reply (the wake), marked
+   * `run_note` (the Inbox's words, not the person's: never their "last sent"). The caller makes sure it never carries
+   * a secret's value.
    */
   appendPersonNote(messageId: string, body: string): InboxMessage {
     const message = this.messages.get(messageId);
@@ -3944,6 +3951,7 @@ export class InboxStore {
       created_at: at,
       resolved_at: null,
       idempotency_key: null,
+      run_note: true,
     };
     this.appendMessage(note, at);
     return note;
@@ -7441,6 +7449,7 @@ export class InboxStore {
     this.latestAgentIds.clear();
     this.firstSessionIds.clear();
     this.personActs.clear();
+    this.lastSends.clear();
     this.threadLines.clear();
     this.latest.clear();
     this.projectsById.clear();
@@ -8791,6 +8800,26 @@ export class InboxStore {
    */
   personActedAt(threadId: string): string | null {
     return this.personActs.get(threadId) ?? null;
+  }
+
+  /**
+   * The person's latest send in the thread (core inbox-last-sent.ts), or null; a message they took back is none. Kept
+   * per thread until one of its messages changes (`lastSends`, by `threadVersion`), so a list read costs a lookup per
+   * row; worked out again, it reads from the newest message back. Only the list the window and the phone read carries
+   * it (`last_sent`): never anything an agent reads.
+   */
+  personLastSent(threadId: string): InboxRowLastSent | null {
+    const version = this.threadVersion(threadId);
+    const kept = this.lastSends.get(threadId);
+    if (kept?.version === version) return kept.sent;
+    const ids = this.threadMembers.get(threadId) ?? [];
+    let sent: InboxRowLastSent | null = null;
+    for (let i = ids.length - 1; i >= 0 && !sent; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message]);
+    }
+    this.lastSends.set(threadId, { version, sent });
+    return sent;
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */

@@ -841,6 +841,10 @@
       "host",
       "name"
     ],
+    "InboxRowLastSent": [
+      "at",
+      "text"
+    ],
     "InboxRowPriority": [
       "ask",
       "at",

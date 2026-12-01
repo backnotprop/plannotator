@@ -900,7 +900,7 @@
     },
     {
       "id": "window-067",
-      "title": "\"Tags\" section (under Starred, above Agents): each tag a row with its name and the number of its threads waiting; appears once a tag holds a thread or the person made one; folds like the others",
+      "title": "\"Tags\" section (under Agents, above Projects): each tag a row with its name and the number of its threads waiting; appears once a tag holds a thread or the person made one; folds like the others",
       "surface": [],
       "flows": [],
       "mobile": "rethink",
@@ -950,7 +950,7 @@
     },
     {
       "id": "window-071",
-      "title": "Customize the sidebar: choose which items show, their order, and top or bottom stack. Items: logo, Search, New message, Inbox, Board, Shape, Reviews, Drafts, Copy prompt, Feedback, Usage, Settings, keyboard button, light/dark button; sections Starred, Tags, Agents, Projects can hide. Inbox and Settings never hide",
+      "title": "Customize the sidebar: choose which items show, their order, and top or bottom stack. Items: logo, Search, New message, Inbox, Board, Shape, Reviews, Drafts, Copy prompt, Feedback, Usage, Settings, keyboard button, light/dark button; sections Starred, Agents, Tags, Projects can hide. Inbox and Settings never hide",
       "surface": [
         "frame:sidebar"
       ],
@@ -24923,6 +24923,62 @@
       "title": "field:InboxLaunchT3.worktree",
       "surface": [
         "field:InboxLaunchT3.worktree"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-last-sent",
+      "title": "field:InboxListRow.last_sent",
+      "surface": [
+        "field:InboxListRow.last_sent"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrowlastsent-at",
+      "title": "field:InboxRowLastSent.at",
+      "surface": [
+        "field:InboxRowLastSent.at"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrowlastsent-text",
+      "title": "field:InboxRowLastSent.text",
+      "surface": [
+        "field:InboxRowLastSent.text"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-run-note",
+      "title": "field:InboxMessageWire.run_note",
+      "surface": [
+        "field:InboxMessageWire.run_note"
       ],
       "flows": [],
       "mobile": "undecided",
