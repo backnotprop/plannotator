@@ -6124,6 +6124,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
   const openInRoute = createInboxOpenInRoute({
     store,
+    stores,
     serverSession,
     readBody,
     json,
