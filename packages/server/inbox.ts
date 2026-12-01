@@ -5658,7 +5658,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: scheduledCap.on,
     launchOn: () => launch.enabled(),
     resolveProject,
-    recordAttachments: (paths, project, base, dir) => recordInboxAttachments(dir, paths, { base, at: new Date().toISOString() }),
+    recordAttachments: (paths, project, base, dir, held) => recordInboxAttachments(dir, paths, { base, at: new Date().toISOString(), held }),
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });

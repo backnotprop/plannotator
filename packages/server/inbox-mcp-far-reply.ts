@@ -30,6 +30,7 @@ import { farReplyRefusal } from "./inbox-mcp-far-read";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { inboxMessageShownFileRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
+import { holdInboxSentFiles, type InboxSentFilesHold } from "@plannotator/shared/inbox/sent-files-held";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { notSentFileRefusal } from "./inbox-no-local-reads";
 import { contentOnlyPrototypeApps } from "./inbox-prototypes";
@@ -56,9 +57,9 @@ export interface FarReplyDeps {
   /** Its notice dismissed: the agent was told already. */
   dismissHeld: (key: string) => void;
   /** Files on this disk, read by this Inbox's attachment rules (no folder, no dotenv file, it must exist). */
-  readFiles: (paths: string[], base: string | undefined) => Promise<InboxAttachment[]>;
+  readFiles: (paths: string[], base: string | undefined, held?: InboxSentFilesHold) => Promise<InboxAttachment[]>;
   /** Files a cloud agent sent as bytes, by their upload ids here: nothing is read from this disk. Absent: it sends none. */
-  sentFiles?: (ids: string[]) => Promise<InboxAttachment[]>;
+  sentFiles?: (ids: string[], held?: InboxSentFilesHold) => Promise<InboxAttachment[]>;
   /** Those files kept here with the answer (pending uploads), by the other computer's upload rules. */
   holdFiles: (files: readonly { attachment: InboxAttachment; name: string }[]) => Promise<OutboxFile[]>;
 }
@@ -89,8 +90,8 @@ interface FarReplyMachines {
 }
 
 /** An answer's files read by this Inbox's attachment rules, each cut off at the size that computer takes (one that grew since it was checked). */
-export const readFarFiles = (storeDir: string, paths: string[], base: string | undefined) =>
-  recordInboxAttachments(storeDir, paths, { base: base ?? "/", at: new Date().toISOString(), maxBytes: { bytes: INBOX_UPLOAD_MAX_BYTES, refusal: outboxFileTooLarge } });
+export const readFarFiles = (storeDir: string, paths: string[], base: string | undefined, held?: InboxSentFilesHold) =>
+  recordInboxAttachments(storeDir, paths, { base: base ?? "/", at: new Date().toISOString(), maxBytes: { bytes: INBOX_UPLOAD_MAX_BYTES, refusal: outboxFileTooLarge }, ...(held ? { held } : {}) });
 
 /** The deps over this Inbox's linked machines: where a far id is (a wake's, a listed thread's, else asked), and its files kept here. */
 export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: string) => { machine: string; thread_id: string } | null }, storeDir: string): FarReplyDeps {
@@ -115,8 +116,8 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
     holdWrite: machines.holdWrite,
     heldWrite: machines.heldWrite,
     dismissHeld: machines.dismissHeld,
-    readFiles: (paths, base) => readFarFiles(storeDir, paths, base),
-    sentFiles: (ids) => inboxUploadAttachments(storeDir, ids, new Date().toISOString()),
+    readFiles: (paths, base, held) => readFarFiles(storeDir, paths, base, held),
+    sentFiles: (ids, held) => inboxUploadAttachments(storeDir, ids, new Date().toISOString(), storeDir, held),
     holdFiles: (files) => holdOutboxFiles(storeDir, files, new Date().toISOString()),
   };
 }
@@ -209,8 +210,14 @@ export async function farAgentReply(
     // Size and name first, so a file that computer would refuse is never copied here.
     checkOutboxFiles(files, here ?? "/");
     if (ownFiles && !deps.sentFiles) throw notSentFileRefusal(0);
-    const read = ownFiles ? await deps.sentFiles!(given) : await deps.readFiles(files.map((file) => file.path), here);
-    keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
+    // What is read into this Inbox's folder is kept from its sweeps until it is kept as pending uploads (sent-files-held.ts).
+    const held = holdInboxSentFiles();
+    try {
+      const read = ownFiles ? await deps.sentFiles!(given, held) : await deps.readFiles(files.map((file) => file.path), here, held);
+      keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
+    } finally {
+      held.release();
+    }
   }
   const { agent_session: _session, agent_name: _name, agent_host: _host, project_path: _path, attachments: _attachments, ...rest } = input;
   const args: Record<string, unknown> = { ...rest, body: pictures.body, reply_to: replyTo, idempotency_key: `far:${scoped(session, key)}` };

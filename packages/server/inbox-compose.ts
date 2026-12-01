@@ -45,6 +45,7 @@ import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft 
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import {
   assertInboxUploadsPending,
   inboxUploadAttachments,
@@ -225,8 +226,11 @@ export function createInboxCompose(options: {
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
+    // The files copied for this thread are kept from the folder's sweeps (a delete's re-read meanwhile) until the thread
+    // is written or the Send fails (sent-files-held.ts).
+    const held = holdInboxSentFiles();
     try {
-      attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at) : [];
+      attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at, store.dir, held) : [];
       // The same Send while this one copied is a replay, below; another Send of these files already has them.
       if (uploads.length > 0 && !store.personThreadByKey(key)) assertInboxUploadsPending(store.dir, uploads, attachments);
       // Trust and start: every check first, the trust next, and only then the thread. A name the thread would be
@@ -270,6 +274,8 @@ export function createInboxCompose(options: {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
       throw error;
+    } finally {
+      held.release();
     }
     // Another Send with this key landed while this one waited on the project:
     // its message stands, and the files (and a scratch folder) made for this one are not used.

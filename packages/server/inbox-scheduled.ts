@@ -38,6 +38,7 @@ import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { holdInboxSentFiles, type InboxSentFilesHold } from "@plannotator/shared/inbox/sent-files-held";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 import { inboxScheduledBackToPerson, inboxScheduledCloudName, inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
@@ -80,8 +81,8 @@ export function createInboxScheduled(deps: {
   /** "Start agents from New message": a run is a launch. */
   launchOn: () => boolean;
   resolveProject: (path: string) => Promise<InboxProject>;
-  /** `dir`: the folder of the Inbox the run's line is written in (its files are kept there). */
-  recordAttachments: (paths: readonly string[], project: InboxProject, base: string, dir: string) => Promise<InboxAttachment[]>;
+  /** `dir`: the folder of the Inbox the run's line is written in (its files are kept there); `held`: kept from its sweeps until the line lands. */
+  recordAttachments: (paths: readonly string[], project: InboxProject, base: string, dir: string, held: InboxSentFilesHold) => Promise<InboxAttachment[]>;
   displayFolder: (path: string) => string;
   now?: () => number;
   log?: (line: string) => void;
@@ -397,6 +398,9 @@ export function createInboxScheduled(deps: {
   const startRun = async (id: string, due: { due_at: string; late: boolean; missed_before: number; by: InboxScheduledRun["by"] }): Promise<InboxMessage> => {
     if (starting.has(id)) throw new InboxError("routine_running", `${found(id).name} is running now.`);
     starting.add(id);
+    // The run's files copied into its Inbox's folder are kept from that folder's sweeps until its line is written or the
+    // run fails (sent-files-held.ts).
+    const held = holdInboxSentFiles();
     try {
       // The routine's Inbox: its run's line, thread and files are written there. Read again after every await: the person
       // may move its thread (and the routine with it) while the launch is prepared. One Inbox: always the first.
@@ -460,7 +464,7 @@ export function createInboxScheduled(deps: {
       for (let tries = 0; tries < 2; tries++) {
         store = homeOf(id);
         try {
-          attachments = record.attachments.length > 0 && filesRead ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root, store.dir) : [];
+          attachments = record.attachments.length > 0 && filesRead ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root, store.dir, held) : [];
         } catch (error) {
           log(`Inbox scheduled ${id}: an attachment was left out (${error instanceof InboxError ? error.code : "error"})`);
         }
@@ -501,6 +505,7 @@ export function createInboxScheduled(deps: {
       }
       return message;
     } finally {
+      held.release();
       starting.delete(id);
     }
   };
