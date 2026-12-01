@@ -175,6 +175,7 @@
     "./inbox/decision-post": "./inbox/decision-post.ts",
     "./inbox/store": "./inbox/store.ts",
     "./inbox/squad": "./inbox/squad.ts",
+    "./inbox/squad-legacy": "./inbox/squad-legacy.ts",
     "./inbox/squad-start": "./inbox/squad-start.ts",
     "./inbox/squad-tip": "./inbox/squad-tip.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",

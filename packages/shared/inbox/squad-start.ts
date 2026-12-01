@@ -8,11 +8,13 @@
 
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { SQUAD_SKILL } from "@plannotator/core/squad-skill";
+import { LEGACY_SWARM_NAME } from "./squad-legacy";
 
 /** send_message into a squad's ghost thread (DRAFT, with SQUAD_WORDS): refused, nothing written; `squad say` writes there. */
 export const SQUAD_GHOST_SEND_REFUSED = "That is a squad's ghost thread: nothing was sent. Write there with plannotator inbox squad say.";
 
 export function inboxMessageStartsSquad(message: { author: { kind: string }; body: string; thread_id?: string; ghost_of?: string }): boolean {
   if (message.author.kind !== "person" || !message.thread_id || message.ghost_of) return false;
-  return splitInboxSkillsBlock(message.body)?.skills.some((skill) => skill.name === SQUAD_SKILL.name) ?? false;
+  // LEGACY SWARM COMPAT (squad-legacy.ts): a trial build's root names the skill `swarm`; it still starts its squad.
+  return splitInboxSkillsBlock(message.body)?.skills.some((skill) => skill.name === SQUAD_SKILL.name || skill.name === LEGACY_SWARM_NAME) ?? false;
 }

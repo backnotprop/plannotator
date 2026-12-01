@@ -4917,7 +4917,7 @@
           "type": "boolean",
           "const": true
         },
-        "swarm_plan": {
+        "squad_plan": {
           "type": "boolean",
           "const": true
         },
@@ -6122,8 +6122,8 @@
         "project",
         "question",
         "scheduled",
+        "squad",
         "steps",
-        "swarm",
         "thread_pull"
       ],
       "x-open": true,
@@ -7422,31 +7422,7 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
-    "InboxSupersededBy": {
-      "type": "object",
-      "properties": {
-        "message_id": {
-          "type": "string"
-        },
-        "key": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "message_id",
-        "key"
-      ],
-      "additionalProperties": true,
-      "x-source": "packages/core/inbox-types.ts"
-    },
-    "InboxSwarmMemberWire": {
+    "InboxSquadMemberWire": {
       "type": "object",
       "properties": {
         "session": {
@@ -7535,9 +7511,9 @@
         "joined"
       ],
       "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
+      "x-source": "packages/core/inbox-squad-types.ts"
     },
-    "InboxSwarmPlan": {
+    "InboxSquadPlan": {
       "type": "object",
       "properties": {
         "summary": {
@@ -7553,7 +7529,7 @@
         "parts": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/InboxSwarmPlanPart"
+            "$ref": "#/$defs/InboxSquadPlanPart"
           }
         },
         "message_id": {
@@ -7569,9 +7545,9 @@
         "at"
       ],
       "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
+      "x-source": "packages/core/inbox-squad-types.ts"
     },
-    "InboxSwarmPlanPart": {
+    "InboxSquadPlanPart": {
       "type": "object",
       "properties": {
         "who": {
@@ -7604,7 +7580,31 @@
         "at"
       ],
       "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
+      "x-source": "packages/core/inbox-squad-types.ts"
+    },
+    "InboxSupersededBy": {
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "message_id",
+        "key"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxTag": {
       "type": "object",
@@ -7895,8 +7895,8 @@
             }
           ]
         },
-        "swarm": {
-          "$ref": "#/$defs/InboxThreadSwarm"
+        "squad": {
+          "$ref": "#/$defs/InboxThreadSquad"
         },
         "archive_seq": {
           "anyOf": [
@@ -8054,7 +8054,7 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-thread-pulls.ts"
     },
-    "InboxThreadSwarm": {
+    "InboxThreadSquad": {
       "type": "object",
       "properties": {
         "on": {
@@ -8073,7 +8073,7 @@
         "members": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/InboxSwarmMemberWire"
+            "$ref": "#/$defs/InboxSquadMemberWire"
           }
         },
         "ghost_unread": {
@@ -8082,7 +8082,7 @@
         "plan": {
           "anyOf": [
             {
-              "$ref": "#/$defs/InboxSwarmPlan"
+              "$ref": "#/$defs/InboxSquadPlan"
             },
             {
               "type": "null"
@@ -8096,7 +8096,7 @@
         "members"
       ],
       "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
+      "x-source": "packages/core/inbox-squad-types.ts"
     },
     "InboxTidyMark": {
       "type": "object",

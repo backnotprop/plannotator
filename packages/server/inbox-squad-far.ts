@@ -10,8 +10,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { LEGACY_SWARM_FAR_JOINS_FILE } from "@plannotator/shared/inbox/squad-legacy";
 import type { OutboxEntry } from "./inbox-outbox";
 
 export interface SquadFarPlace {
@@ -33,7 +34,8 @@ export function createSquadFarJoins(storeDir: string): SquadFarJoins {
   const file = join(storeDir, "squad-far-joins.json");
   const joins = new Map<string, SquadFarPlace>();
   try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as { joins?: Record<string, unknown> };
+    // LEGACY SWARM COMPAT (squad-legacy.ts): until this file is first written, a trial build's old file is read (never written).
+    const raw = JSON.parse(existsSync(file) ? readFileSync(file, "utf8") : readFileSync(join(storeDir, LEGACY_SWARM_FAR_JOINS_FILE), "utf8")) as { joins?: Record<string, unknown> };
     for (const [session, place] of Object.entries(raw.joins ?? {})) {
       const p = place as Partial<SquadFarPlace> | null;
       if (p && typeof p.machine === "string" && MACHINE_ID.test(p.machine) && typeof p.thread === "string" && MESSAGE_ID.test(p.thread)) joins.set(session, { machine: p.machine, thread: p.thread });

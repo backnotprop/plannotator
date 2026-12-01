@@ -26,6 +26,7 @@ import {
   STEPS_FILE,
   SQUAD_FILE,
 } from "../schema";
+import { LEGACY_SWARM_FILE } from "../squad-legacy";
 import type { InboxLog, InboxLogContents, InboxLogUsage } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
@@ -44,8 +45,12 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
 const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "squad"]);
 
-/** Every project file the store reads, in the order it always read them (squad last: a thread's squad follows its messages). */
-const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SQUAD_FILE];
+/**
+ * Every project file the store reads, in the order it always read them (squad last: a thread's squad follows its
+ * messages). LEGACY SWARM COMPAT (squad-legacy.ts): a trial build's `swarm.jsonl` is read too, never written or
+ * rewritten (not in FILE_OF, not in deleteThread's list); the store applies lines in seq order, so a newer squad line wins.
+ */
+const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, LEGACY_SWARM_FILE, SQUAD_FILE];
 
 export function jsonlInboxLog(dir: string): InboxLog {
   return new JsonlInboxLog(dir);

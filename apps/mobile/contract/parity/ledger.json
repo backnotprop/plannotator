@@ -24821,10 +24821,10 @@
       }
     },
     {
-      "id": "undecided-door-get-threads-id-swarm",
-      "title": "door:GET threads/:id/swarm",
+      "id": "undecided-door-get-threads-id-squad",
+      "title": "door:GET threads/:id/squad",
       "surface": [
-        "door:GET threads/:id/swarm"
+        "door:GET threads/:id/squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24835,10 +24835,10 @@
       }
     },
     {
-      "id": "undecided-door-post-swarm",
-      "title": "door:POST swarm",
+      "id": "undecided-door-post-squad",
+      "title": "door:POST squad",
       "surface": [
-        "door:POST swarm"
+        "door:POST squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24849,10 +24849,10 @@
       }
     },
     {
-      "id": "undecided-door-post-threads-id-swarm",
-      "title": "door:POST threads/:id/swarm",
+      "id": "undecided-door-post-threads-id-squad",
+      "title": "door:POST threads/:id/squad",
       "surface": [
-        "door:POST threads/:id/swarm"
+        "door:POST threads/:id/squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24863,10 +24863,10 @@
       }
     },
     {
-      "id": "undecided-door-post-threads-id-swarm-add",
-      "title": "door:POST threads/:id/swarm/add",
+      "id": "undecided-door-post-threads-id-squad-add",
+      "title": "door:POST threads/:id/squad/add",
       "surface": [
-        "door:POST threads/:id/swarm/add"
+        "door:POST threads/:id/squad/add"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24877,10 +24877,10 @@
       }
     },
     {
-      "id": "undecided-window-api-inbox-swarm",
-      "title": "window:/api/inbox/swarm",
+      "id": "undecided-window-api-inbox-squad",
+      "title": "window:/api/inbox/squad",
       "surface": [
-        "window:/api/inbox/swarm"
+        "window:/api/inbox/squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24891,10 +24891,10 @@
       }
     },
     {
-      "id": "undecided-window-api-inbox-threads-id-swarm",
-      "title": "window:/api/inbox/threads/:id/swarm",
+      "id": "undecided-window-api-inbox-threads-id-squad",
+      "title": "window:/api/inbox/threads/:id/squad",
       "surface": [
-        "window:/api/inbox/threads/:id/swarm"
+        "window:/api/inbox/threads/:id/squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24905,10 +24905,10 @@
       }
     },
     {
-      "id": "undecided-window-api-inbox-threads-id-swarm-add",
-      "title": "window:/api/inbox/threads/:id/swarm/add",
+      "id": "undecided-window-api-inbox-threads-id-squad-add",
+      "title": "window:/api/inbox/threads/:id/squad/add",
       "surface": [
-        "window:/api/inbox/threads/:id/swarm/add"
+        "window:/api/inbox/threads/:id/squad/add"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24919,10 +24919,10 @@
       }
     },
     {
-      "id": "undecided-record-swarm",
-      "title": "record:swarm",
+      "id": "undecided-record-squad",
+      "title": "record:squad",
       "surface": [
-        "record:swarm"
+        "record:squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24933,10 +24933,10 @@
       }
     },
     {
-      "id": "undecided-enum-inboxswarmmemberwire-state-idle",
-      "title": "enum:InboxSwarmMemberWire.state.idle",
+      "id": "undecided-enum-inboxsquadmemberwire-state-idle",
+      "title": "enum:InboxSquadMemberWire.state.idle",
       "surface": [
-        "enum:InboxSwarmMemberWire.state.idle"
+        "enum:InboxSquadMemberWire.state.idle"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24947,10 +24947,10 @@
       }
     },
     {
-      "id": "undecided-enum-inboxswarmmemberwire-state-waiting",
-      "title": "enum:InboxSwarmMemberWire.state.waiting",
+      "id": "undecided-enum-inboxsquadmemberwire-state-waiting",
+      "title": "enum:InboxSquadMemberWire.state.waiting",
       "surface": [
-        "enum:InboxSwarmMemberWire.state.waiting"
+        "enum:InboxSquadMemberWire.state.waiting"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24961,10 +24961,10 @@
       }
     },
     {
-      "id": "undecided-enum-inboxswarmmemberwire-state-working",
-      "title": "enum:InboxSwarmMemberWire.state.working",
+      "id": "undecided-enum-inboxsquadmemberwire-state-working",
+      "title": "enum:InboxSquadMemberWire.state.working",
       "surface": [
-        "enum:InboxSwarmMemberWire.state.working"
+        "enum:InboxSquadMemberWire.state.working"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -24989,10 +24989,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxmessagewire-swarm-plan",
-      "title": "field:InboxMessageWire.swarm_plan",
+      "id": "undecided-field-inboxmessagewire-squad-plan",
+      "title": "field:InboxMessageWire.squad_plan",
       "surface": [
-        "field:InboxMessageWire.swarm_plan"
+        "field:InboxMessageWire.squad_plan"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25003,10 +25003,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-doing",
-      "title": "field:InboxSwarmMemberWire.doing",
+      "id": "undecided-field-inboxsquadmemberwire-doing",
+      "title": "field:InboxSquadMemberWire.doing",
       "surface": [
-        "field:InboxSwarmMemberWire.doing"
+        "field:InboxSquadMemberWire.doing"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25017,10 +25017,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-for",
-      "title": "field:InboxSwarmMemberWire.for",
+      "id": "undecided-field-inboxsquadmemberwire-for",
+      "title": "field:InboxSquadMemberWire.for",
       "surface": [
-        "field:InboxSwarmMemberWire.for"
+        "field:InboxSquadMemberWire.for"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25031,10 +25031,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-host",
-      "title": "field:InboxSwarmMemberWire.host",
+      "id": "undecided-field-inboxsquadmemberwire-host",
+      "title": "field:InboxSquadMemberWire.host",
       "surface": [
-        "field:InboxSwarmMemberWire.host"
+        "field:InboxSquadMemberWire.host"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25045,10 +25045,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-joined",
-      "title": "field:InboxSwarmMemberWire.joined",
+      "id": "undecided-field-inboxsquadmemberwire-joined",
+      "title": "field:InboxSquadMemberWire.joined",
       "surface": [
-        "field:InboxSwarmMemberWire.joined"
+        "field:InboxSquadMemberWire.joined"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25059,10 +25059,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-machine-name",
-      "title": "field:InboxSwarmMemberWire.machine_name",
+      "id": "undecided-field-inboxsquadmemberwire-machine-name",
+      "title": "field:InboxSquadMemberWire.machine_name",
       "surface": [
-        "field:InboxSwarmMemberWire.machine_name"
+        "field:InboxSquadMemberWire.machine_name"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25073,10 +25073,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-name",
-      "title": "field:InboxSwarmMemberWire.name",
+      "id": "undecided-field-inboxsquadmemberwire-name",
+      "title": "field:InboxSquadMemberWire.name",
       "surface": [
-        "field:InboxSwarmMemberWire.name"
+        "field:InboxSquadMemberWire.name"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25087,10 +25087,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-session",
-      "title": "field:InboxSwarmMemberWire.session",
+      "id": "undecided-field-inboxsquadmemberwire-session",
+      "title": "field:InboxSquadMemberWire.session",
       "surface": [
-        "field:InboxSwarmMemberWire.session"
+        "field:InboxSquadMemberWire.session"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25101,10 +25101,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmmemberwire-state",
-      "title": "field:InboxSwarmMemberWire.state",
+      "id": "undecided-field-inboxsquadmemberwire-state",
+      "title": "field:InboxSquadMemberWire.state",
       "surface": [
-        "field:InboxSwarmMemberWire.state"
+        "field:InboxSquadMemberWire.state"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25115,10 +25115,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplan-at",
-      "title": "field:InboxSwarmPlan.at",
+      "id": "undecided-field-inboxsquadplan-at",
+      "title": "field:InboxSquadPlan.at",
       "surface": [
-        "field:InboxSwarmPlan.at"
+        "field:InboxSquadPlan.at"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25129,10 +25129,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplan-message-id",
-      "title": "field:InboxSwarmPlan.message_id",
+      "id": "undecided-field-inboxsquadplan-message-id",
+      "title": "field:InboxSquadPlan.message_id",
       "surface": [
-        "field:InboxSwarmPlan.message_id"
+        "field:InboxSquadPlan.message_id"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25143,10 +25143,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplan-parts",
-      "title": "field:InboxSwarmPlan.parts",
+      "id": "undecided-field-inboxsquadplan-parts",
+      "title": "field:InboxSquadPlan.parts",
       "surface": [
-        "field:InboxSwarmPlan.parts"
+        "field:InboxSquadPlan.parts"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25157,10 +25157,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplan-summary",
-      "title": "field:InboxSwarmPlan.summary",
+      "id": "undecided-field-inboxsquadplan-summary",
+      "title": "field:InboxSquadPlan.summary",
       "surface": [
-        "field:InboxSwarmPlan.summary"
+        "field:InboxSquadPlan.summary"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25171,10 +25171,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplanpart-at",
-      "title": "field:InboxSwarmPlanPart.at",
+      "id": "undecided-field-inboxsquadplanpart-at",
+      "title": "field:InboxSquadPlanPart.at",
       "surface": [
-        "field:InboxSwarmPlanPart.at"
+        "field:InboxSquadPlanPart.at"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25185,10 +25185,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplanpart-by",
-      "title": "field:InboxSwarmPlanPart.by",
+      "id": "undecided-field-inboxsquadplanpart-by",
+      "title": "field:InboxSquadPlanPart.by",
       "surface": [
-        "field:InboxSwarmPlanPart.by"
+        "field:InboxSquadPlanPart.by"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25199,10 +25199,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplanpart-does",
-      "title": "field:InboxSwarmPlanPart.does",
+      "id": "undecided-field-inboxsquadplanpart-does",
+      "title": "field:InboxSquadPlanPart.does",
       "surface": [
-        "field:InboxSwarmPlanPart.does"
+        "field:InboxSquadPlanPart.does"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25213,10 +25213,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplanpart-for",
-      "title": "field:InboxSwarmPlanPart.for",
+      "id": "undecided-field-inboxsquadplanpart-for",
+      "title": "field:InboxSquadPlanPart.for",
       "surface": [
-        "field:InboxSwarmPlanPart.for"
+        "field:InboxSquadPlanPart.for"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25227,10 +25227,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxswarmplanpart-who",
-      "title": "field:InboxSwarmPlanPart.who",
+      "id": "undecided-field-inboxsquadplanpart-who",
+      "title": "field:InboxSquadPlanPart.who",
       "surface": [
-        "field:InboxSwarmPlanPart.who"
+        "field:InboxSquadPlanPart.who"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25255,10 +25255,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthread-swarm",
-      "title": "field:InboxThread.swarm",
+      "id": "undecided-field-inboxthread-squad",
+      "title": "field:InboxThread.squad",
       "surface": [
-        "field:InboxThread.swarm"
+        "field:InboxThread.squad"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25269,10 +25269,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthreadswarm-ghost-id",
-      "title": "field:InboxThreadSwarm.ghost_id",
+      "id": "undecided-field-inboxthreadsquad-ghost-id",
+      "title": "field:InboxThreadSquad.ghost_id",
       "surface": [
-        "field:InboxThreadSwarm.ghost_id"
+        "field:InboxThreadSquad.ghost_id"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25283,10 +25283,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthreadswarm-ghost-unread",
-      "title": "field:InboxThreadSwarm.ghost_unread",
+      "id": "undecided-field-inboxthreadsquad-ghost-unread",
+      "title": "field:InboxThreadSquad.ghost_unread",
       "surface": [
-        "field:InboxThreadSwarm.ghost_unread"
+        "field:InboxThreadSquad.ghost_unread"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25297,10 +25297,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthreadswarm-members",
-      "title": "field:InboxThreadSwarm.members",
+      "id": "undecided-field-inboxthreadsquad-members",
+      "title": "field:InboxThreadSquad.members",
       "surface": [
-        "field:InboxThreadSwarm.members"
+        "field:InboxThreadSquad.members"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25311,10 +25311,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthreadswarm-on",
-      "title": "field:InboxThreadSwarm.on",
+      "id": "undecided-field-inboxthreadsquad-on",
+      "title": "field:InboxThreadSquad.on",
       "surface": [
-        "field:InboxThreadSwarm.on"
+        "field:InboxThreadSquad.on"
       ],
       "flows": [],
       "mobile": "undecided",
@@ -25325,10 +25325,10 @@
       }
     },
     {
-      "id": "undecided-field-inboxthreadswarm-plan",
-      "title": "field:InboxThreadSwarm.plan",
+      "id": "undecided-field-inboxthreadsquad-plan",
+      "title": "field:InboxThreadSquad.plan",
       "surface": [
-        "field:InboxThreadSwarm.plan"
+        "field:InboxThreadSquad.plan"
       ],
       "flows": [],
       "mobile": "undecided",

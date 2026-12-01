@@ -39,6 +39,7 @@
 
 import { join } from "node:path";
 import type { InboxLine, InboxRecordKind } from "@plannotator/core/inbox-types";
+import { legacySwarmLineAsSquad } from "./squad-legacy";
 
 export const INBOX_DIR_NAME = "inbox";
 export const INBOX_PROJECTS_DIR = "projects";
@@ -88,6 +89,7 @@ export function parseInboxLine(text: string): InboxLine | null {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const line = value as Record<string, unknown>;
+  legacySwarmLineAsSquad(line); // LEGACY SWARM COMPAT (squad-legacy.ts): a trial build's swarm lines read as squad.
   if (typeof line.v !== "number") return null;
   if (typeof line.seq !== "number" || !Number.isSafeInteger(line.seq) || line.seq < 1) return null;
   if (typeof line.at !== "string") return null;

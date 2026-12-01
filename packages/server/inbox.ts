@@ -363,7 +363,8 @@ import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } 
 import { seenTipWritten, type SeenTipStep } from "@plannotator/shared/inbox/seen-tip";
 import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { bandTipClaim, bandTipDue, bandTipUsed, type BandTipState } from "@plannotator/shared/inbox/band-tip";
-import { squadTipClaim } from "@plannotator/shared/inbox/squad-tip";
+import { squadTipClaim, type SquadTipSaved } from "@plannotator/shared/inbox/squad-tip";
+import { legacySwarmTip } from "@plannotator/shared/inbox/squad-legacy";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
 import { ticksTipClaim, ticksTipDue, ticksTipOnHide, ticksTipSeen, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
 import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
@@ -4298,7 +4299,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The Squad tip (packages/shared/inbox/squad-tip.ts): once, the first time New message's Squad badge appears; no tenure, no gap. */
   const claimSquadTip = (key: string | null): boolean => {
     const at = new Date().toISOString();
-    const claim = squadTipClaim(loadConfig().inboxReveals?.squad_tip, key, at);
+    const claim = squadTipClaim(legacySwarmTip(loadConfig().inboxReveals as { squad_tip?: SquadTipSaved; swarm_tip?: SquadTipSaved } | undefined), key, at); // LEGACY SWARM COMPAT
     if (!claim.save) return claim.show;
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, squad_tip: claim.save } });
     // Not written (a read-only data dir): showing it anyway would show it on every load.

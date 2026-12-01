@@ -8,6 +8,7 @@
 import { childEnv } from "./child-env";
 import { isAbsolute, join, resolve } from "path";
 import { getPlannotatorDataDir } from "./data-dir";
+import { LEGACY_SWARM_NAME } from "./inbox/squad-legacy";
 import {
   readFileSync,
   writeFileSync,
@@ -2794,10 +2795,12 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
   const raw = env.PLANNOTATOR_EXPERIMENTAL;
   if (!raw) return undefined;
   let decided: boolean | undefined;
+  // LEGACY SWARM COMPAT (inbox/squad-legacy.ts): `swarm`, Squad's name before the rename, still names it.
+  const names = name === "squad" ? [name, LEGACY_SWARM_NAME] : [name];
   for (const part of raw.split(",")) {
     const token = part.trim().toLowerCase();
-    if (token === name) decided = true;
-    else if (token === `-${name}`) decided = false;
+    if (names.includes(token)) decided = true;
+    else if (names.some((one) => token === `-${one}`)) decided = false;
   }
   return decided;
 }
@@ -2822,7 +2825,10 @@ export function resolveExperimental(
 export function savedExperimental(config: PlannotatorConfig, name: ExperimentalFeature): boolean | undefined {
   const saved = config.experimental;
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return undefined;
-  return parseConfigBoolean((saved as Record<string, unknown>)[EXPERIMENTAL_FEATURES[name]]);
+  const value = parseConfigBoolean((saved as Record<string, unknown>)[EXPERIMENTAL_FEATURES[name]]);
+  // LEGACY SWARM COMPAT (inbox/squad-legacy.ts): a trial build saved Squad as `experimental.swarm`; read, never written.
+  if (value === undefined && name === "squad") return parseConfigBoolean((saved as Record<string, unknown>)[LEGACY_SWARM_NAME]);
+  return value;
 }
 
 /**
