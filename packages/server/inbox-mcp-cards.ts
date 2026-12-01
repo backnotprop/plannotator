@@ -39,6 +39,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete, PROJECT_PATH_DESCRIPTION } from "./inbox-mcp-result";
+import { agentStores, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import type { InboxMcpContext } from "./inbox-mcp";
 
 export const INBOX_CARD_OPS = ["create", "move", "say", "link", "ship", "drop", "list", "initiative_delete"] as const;
@@ -111,6 +112,26 @@ export function cardInitiativesSummary(store: InboxStore): { line: string; initi
   return { line, initiatives };
 }
 
+/**
+ * `cardInitiativesSummary` over every Inbox (multiple Inboxes): initiatives of one name are one, as the person's
+ * tags are, with their cards added up; the first Inbox's id and spelling, in first-seen order. One Inbox: its own.
+ */
+export function cardInitiativesSummaryOf(stores: readonly InboxStore[]): ReturnType<typeof cardInitiativesSummary> {
+  if (stores.length === 1) return cardInitiativesSummary(stores[0]!);
+  const byName = new Map<string, { id: string; name: string; cards: number }>();
+  for (const one of stores) {
+    for (const initiative of cardInitiativesSummary(one).initiatives) {
+      const key = initiative.name.trim().toLowerCase();
+      const seen = byName.get(key);
+      if (seen) seen.cards += initiative.cards;
+      else byName.set(key, { ...initiative });
+    }
+  }
+  const initiatives = [...byName.values()];
+  if (initiatives.length === 0) return { line: "", initiatives: [] };
+  return { line: `Initiatives: ${initiatives.map((i) => `${i.name} (${i.cards} card${i.cards === 1 ? "" : "s"})`).join(", ")}.`, initiatives };
+}
+
 /** The fields a tool call carries for one card call. */
 export interface CardCallInput {
   op: InboxCardOp;
@@ -179,8 +200,20 @@ async function cardScope(context: InboxMcpContext, path: string): Promise<{ proj
   return { project: found.projects[0] ?? null, projectIds: new Set(found.projects.flatMap((p) => context.store.projectGroup(p.id))), unresolved: found.unresolved, every: found.every === true };
 }
 
+/**
+ * The Inbox a card call is about (multiple Inboxes): the one holding its card, or for a create with a thread, the
+ * thread's (a card links only threads of its own Inbox); otherwise the first. With one Inbox: the first.
+ */
+function cardCallStore(context: InboxMcpContext, input: CardCallInput): InboxStore {
+  const cardId = input.card_id?.trim();
+  if (cardId) return agentStores(context).find((one) => one.card(cardId)) ?? context.store;
+  if (input.op === "create" && input.thread_id?.trim()) return storeOfId(context, input.thread_id);
+  return context.store;
+}
+
 /** Run one card call; throws InboxError on a refusal. */
-export async function runCardCall(context: InboxMcpContext, input: CardCallInput): Promise<{ text: string; structured: Record<string, unknown> }> {
+export async function runCardCall(outer: InboxMcpContext, input: CardCallInput): Promise<{ text: string; structured: Record<string, unknown> }> {
+  const context = onStore(outer, cardCallStore(outer, input));
   const { store } = context;
   for (const [field, value] of Object.entries(input) as [keyof CardCallInput, unknown][]) {
     // `false` is a default (include_resolved: false), not a field the agent meant to set: tolerated, as the plannotator tool contract does.
@@ -197,7 +230,10 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   // The Board turned off after this session listed the tool: refused, nothing written (checked before anything else is read).
   if (context.boardOn && !context.boardOn()) throw new InboxError("board_off", INBOX_BOARD_OFF_TEXT.replace(/^board_off: /, ""));
   if (!input.project_path) throw new InboxError("validation_error", "project_path: required (the connection fills it).", { field: "project_path" });
-  const { project, projectIds, unresolved, every } = await cardScope(context, input.project_path);
+  // The scope's projects are looked up in the first Inbox; the call's own Inbox names them by its own instances.
+  const scope = await cardScope(outer, input.project_path);
+  const { project, unresolved, every } = scope;
+  const projectIds = projectIdsIn(store, outer.store, scope.projectIds)!;
   if (unresolved) {
     throw new InboxError("project_unresolved", "git did not answer in time, so this folder's project is not known yet. Nothing was changed; try the same call again.");
   }
@@ -224,7 +260,8 @@ export async function runCardCall(context: InboxMcpContext, input: CardCallInput
   const session = input.agent_session?.trim() || null;
   const by: InboxAuthor = { kind: "agent", host: input.agent_host?.trim() || null, session, name: inboxStoredAgentName(input.agent_name) };
   // A title that reads like a sentence gets a hint after the card line (approved 2026-10-27; never refused).
-  const initiativeName = (id: string) => store.initiative(id)?.name ?? null;
+  // A listed card may be another Inbox's, with that Inbox's initiative.
+  const initiativeName = (id: string) => store.initiative(id)?.name ?? agentStores(outer).map((one) => one.initiative(id)?.name).find((name) => name !== undefined) ?? null;
   // Every initiative before this call, deleted ones too: one the answered card is in that is not among them, this call made.
   const knownInitiatives = new Set(store.initiatives().map((initiative) => initiative.id));
   const answer = (verb: string, wire: InboxCardWire, extra: Record<string, unknown> = {}, titled: string | null = null, tagDecided = false) => {
@@ -315,15 +352,23 @@ function listCards(
   const askedBy = input.asked_by ?? (session ? "me" : "anyone");
   if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.", { field: "asked_by" });
   const columns = new Set<InboxCardColumn>(input.include_resolved ? INBOX_CARD_COLUMNS : INBOX_CARD_LIVE_COLUMNS);
-  const cards = store.listCards({ projectIds: scope?.projectIds ?? null, columns, agentSession: askedBy === "me" ? session : null }).map((card) => store.cardWire(card));
+  // Every Inbox's cards (multiple Inboxes), the first's first; each Inbox names the scope by its own instances.
+  const holder = new Map<InboxCardWire, InboxStore>();
+  const cards = agentStores(context).flatMap((one) =>
+    one.listCards({ projectIds: projectIdsIn(one, store, scope?.projectIds ?? null), columns, agentSession: askedBy === "me" ? session : null }).map((card) => {
+      const wire = one.cardWire(card);
+      holder.set(wire, one);
+      return wire;
+    }),
+  );
   const whose = askedBy === "me" ? "Your" : "All";
   const head = `${whose} ${cards.length} card${cards.length === 1 ? "" : "s"}${scope ? ` in ${scope.project.name}` : ""}${input.include_resolved ? "" : " (done and dropped left out)"}.`;
   const parked = cards.some((card) => card.column === "backlog" && card.moved_by?.kind === "person")
     ? "\nA card the person put in Backlog is not asked for yet: leave its work alone until they send it to you."
     : "";
-  const summary = cardInitiativesSummary(store);
+  const summary = cardInitiativesSummaryOf(agentStores(context));
   const projectOf = (card: InboxCardWire) => {
-    const project = store.project(card.project_id);
+    const project = (holder.get(card) ?? store).project(card.project_id);
     return project ? ` · project ${JSON.stringify(project.name)}` : "";
   };
   const lines = cards.map((card) => `${cardLineText(card, initiativeName, context.sessionName)}${scope ? "" : projectOf(card)}`).join("\n");

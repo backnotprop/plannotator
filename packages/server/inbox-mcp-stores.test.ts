@@ -13,6 +13,7 @@ import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { runCardCall } from "./inbox-mcp-cards";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
 type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result> };
@@ -115,6 +116,25 @@ test("read_thread's list names the project's threads in every Inbox, newest firs
   // The session's own list ("me") finds its thread in the second Inbox.
   const mine = await w.tools().read_thread!.handler({ project_path: w.projectRoot, agent_session: "ses_harbor" }, {});
   expect((mine.structuredContent!.threads as { thread_id: string }[]).map((row) => row.thread_id)).toEqual([w.asked.id]);
+});
+
+test("a card for a second Inbox's thread is made and kept there; a list shows every Inbox's cards and one initiative per name", async () => {
+  const w = world();
+  (w.context as { findProjects?: unknown }).findProjects = async () => ({ projects: [w.project], unresolved: false });
+  const agent = { project_path: w.projectRoot, agent_session: "ses_harbor", agent_host: "claude-code" };
+  const made = await runCardCall(w.context, { ...agent, op: "create", title: "Retry order", thread_id: w.asked.id, initiative: "Payments" });
+  const cardId = String((made.structured.card as { id: string }).id);
+  expect(w.work.card(cardId)).not.toBeNull();
+  expect(w.stores.first.card(cardId)).toBeNull();
+
+  await runCardCall(w.context, { ...agent, op: "say", card_id: cardId, say: "Backoff it is." });
+  expect(w.work.card(cardId)!.said).toBe("Backoff it is.");
+
+  const here = await runCardCall(w.context, { ...agent, op: "create", title: "Cache size", initiative: "payments" });
+  const listed = await runCardCall(w.context, { ...agent, op: "list", asked_by: "anyone" });
+  const ids = (listed.structured.cards as { id: string }[]).map((card) => card.id);
+  expect(ids.sort()).toEqual([cardId, String((here.structured.card as { id: string }).id)].sort());
+  expect((listed.structured.initiatives as { name: string; cards: number }[]).map((i) => i.cards)).toEqual([2]);
 });
 
 test("a new thread still starts in the first Inbox (placement is a later step)", async () => {
