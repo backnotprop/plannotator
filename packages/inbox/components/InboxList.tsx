@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction, UnifiedGroup, MailRow } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -77,7 +77,7 @@ export interface InboxListProps {
   titleNote?: string | null;
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
-  sections: readonly InboxListSection[];
+  sections: readonly InboxListSection[]; /** The Conversations view's filter bar (under the header) and its end of list (Load more, empty and error states): drawn only while that view is on. */ unified?: { top: ReactNode; bottom: ReactNode };
   /** One project is shown: its rows drop the project label. */
   filtered: boolean;
   /**
@@ -273,7 +273,7 @@ function FromLine({ row, project, filtered }: { row: InboxListRow; project: stri
  * The project comes first in the DOM and the tiles after it, so a screen reader reads where, then who, as on a wide
  * row (`FromLine`), not every agent's name first; CSS (`.ib-lead > .ib-atiles`, `order: -1`) draws the tiles first.
  */
-function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; project: string; filtered: boolean; tip?: boolean }) {
+export function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; project: string; filtered: boolean; tip?: boolean }) {
   // What it draws is `leadParts`: anything new drawn here goes there too, or a row could fold it away (`leadEmpty`).
   const { project: withProject } = leadParts(filtered, false);
   return (
@@ -310,7 +310,7 @@ function Preview({ row }: { row: InboxListRow }) {
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
 
 /** The record's 1.1: a thread that carries a guided review says so after its subject. */
-function GuideMark({ row }: { row: InboxListRow }) {
+export function GuideMark({ row }: { row: InboxListRow }) {
   if (!row.guide || row.section === 'sent') return null;
   const word = guideWord(row);
   return (
@@ -702,7 +702,7 @@ export function InboxList(props: InboxListProps) {
   const [look, setLook] = useListLook(props.rememberLook !== false);
   // Grouped (the default) or List (listView.ts), this browser's choice in the same ⋮ menu; Recent activity (`sort.by`) draws List's one list whatever it is.
   const [view, setView] = useListView(props.rememberLook !== false);
-  const asList = view === 'list' || props.sort?.by !== undefined;
+  const unified = view === 'unified' && props.unified !== undefined, asList = view === 'list' || view === 'unified' || props.sort?.by !== undefined;
   // Agents (agentsView/): its drawn rows (Select all picks only those), its Shows (each opens the agents rows land under).
   const asAgents = view === 'agents' && !asList, [agentRows, setAgentRows] = useState<readonly string[] | null>(null), [shows, setShows] = useState(0);
   // The starred threads as pills above the list, or (off, the default) the sidebar's Starred section (starredPills.ts).
@@ -960,7 +960,7 @@ export function InboxList(props: InboxListProps) {
       away={!!row.machine && (props.machines?.away.has(row.machine) ?? false)}
       drawn={drawn}
       // A phone's row has no hover action (a hover on a touch screen is a first tap): Mark read is in the thread's header there.
-      shape={asAgents && drawn !== 'archived' ? (props.phone ? 'phone-line' : 'line') : props.phone ? 'phone' : twoLine ? 'narrow' : 'wide'}
+      shape={unified ? (props.phone ? 'mail-phone' : 'mail') : asAgents && drawn !== 'archived' ? (props.phone ? 'phone-line' : 'line') : props.phone ? 'phone' : twoLine ? 'narrow' : 'wide'}
       full={fullWords}
       filtered={noProject}
       selected={row.thread_id === props.selectedThreadId}
@@ -1151,7 +1151,7 @@ export function InboxList(props: InboxListProps) {
           bands={bands}
         >
           {onRowAction && <RowSwipeLayer ref={swipeLayerRef} />}
-          {props.stale}
+          {props.stale}{unified && props.unified?.top}
           {props.ask}
           {awayLines.map((line) => (
             // A linked machine that is away: one quiet line, as a thread's meta line reads (its rows are greyed below).
@@ -1168,11 +1168,11 @@ export function InboxList(props: InboxListProps) {
           {visible.every((section) => section.id === 'snoozed' || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
-          {flat && flat.rows.length > 0 && (
+          {flat && (flat.rows.length > 0 || unified) && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
-            <div className="ib-group" data-section-id="list" data-flat-list="">
+            <UnifiedGroup unified={unified} bottom={props.unified?.bottom}>
               {flat.rows.map(({ row, drawn }) => renderRow(row, drawn))}
-            </div>
+            </UnifiedGroup>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
           {/* List and Agents draw only the Snoozed band, folded under the rows as the groups draw it. */}
@@ -1233,11 +1233,11 @@ export const ListRow = memo(
     const rowLook: RowLook = { noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls };
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
-    if (shape === 'phone') return <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
+    if (shape === 'phone' || shape === 'mail-phone') return shape === 'mail-phone' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} statusMark={statusMark} noPulls={noPulls} picking={picking} picked={picked} phone onOpen={open} onUnstar={unstarRow} tint={tint} tintName={tintName} tintAlso={tintAlso} /> : <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
-        {shape === 'narrow' ? (
+        {shape === 'mail' ? <MailRow row={row} project={project} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} relative={relative} statusMark={statusMark} noPulls={noPulls} picking={picking} picked={picked} phone={false} onOpen={open} onUnstar={unstarRow} tint={tint} tintName={tintName} tintAlso={tintAlso} /> : shape === 'narrow' ? (
           <NarrowRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />
         ) : (
           <WideRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} pinColumn={pinColumn} keys={keys} selected={selected} full={full} pill={pill} noPreview={noPreview} relative={relative} statusMark={statusMark} noPulls={noPulls} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />

@@ -210,7 +210,11 @@ test.if(hasDom)('the lanes in order, the title row, bold while unread, no "on yo
   expect($('[data-board-link="icebox"]')).toBeNull();
   expect(cardEl('crd_price')!.querySelector('.ib-bc-line')!.textContent).toBe('You: Read the copy, then say go');
   // The marks and the age sit in the title row, in this order; a card with nothing owed or pending is that row alone.
-  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-top .ib-bc-meta > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-mark', 'ib-bc-who', 'ib-bc-age']);
+  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-row1 .ib-bc-meta > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-mark']);
+  // The foot: who has the card (mark and name) on the left, "Updated …" on the right.
+  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-foot > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-owner', 'ib-bc-age']);
+  expect(cardEl('crd_vite')!.querySelector('.ib-bc-ownern')!.textContent).toBe('Codex');
+  expect(cardEl('crd_vite')!.querySelector('.ib-bc-age')!.textContent).toMatch(/^Updated \S+/);
   expect(cardEl('crd_vite')!.querySelector('.ib-bc-bot')).toBeNull();
   // Heard after the look: bold. Before it: not.
   expect(cardEl('crd_auto')!.hasAttribute('data-unread')).toBe(true);
@@ -433,10 +437,35 @@ test.if(hasDom)('an empty Board says "No cards yet" with Copy prompt', async () 
   expect($('[data-board-empty]')!.textContent).toContain('No cards yet');
 });
 
-test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end', async () => {
+const PHONE_VIEW = 'plannotator-inbox:board-phone-view';
+
+test.if(hasDom)('a phone: swipeable columns under a strip of chips by default; List shows the stacked list, kept for next time, and Show as columns comes back', async () => {
+  localStorage.clear();
   scriptFetch();
   draw({ phone: true });
   await settle();
+  expect($('.ib-blanes[data-phone]')).not.toBeNull();
+  expect($('.ib-bstack')).toBeNull();
+  const chips = $$('[data-board-tab]');
+  // Every column has a chip, Cancelled is the last, and the first column is the one in front.
+  expect(chips.length).toBeGreaterThan(5);
+  expect(chips.at(-1)!.dataset.boardTab).toBe('dropped');
+  expect(chips[0]!.getAttribute('aria-current')).toBe('true');
+  act(() => ($('[data-board-as-list]') as HTMLButtonElement).click());
+  expect($('.ib-bstack')).not.toBeNull();
+  expect(localStorage.getItem(PHONE_VIEW)).toBe('list');
+  act(() => ($('[data-board-as-board]') as HTMLButtonElement).click());
+  expect($('.ib-blanes[data-phone]')).not.toBeNull();
+  expect(localStorage.getItem(PHONE_VIEW)).toBe('columns');
+  localStorage.clear();
+});
+
+test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end', async () => {
+  localStorage.setItem(PHONE_VIEW, 'list');
+  scriptFetch();
+  draw({ phone: true });
+  await settle();
+  localStorage.clear();
   expect($('[data-board-view="phone"]')).not.toBeNull();
   expect($('.ib-blanes')).toBeNull();
   const folds = $$('[data-board-fold]');
@@ -766,4 +795,25 @@ test.if(hasDom)('New card: a lost answer (a 503) is replayed under its key; that
   expect(replay).toEqual(first!);
   expect(fixed).toMatchObject({ title: 'Check refs', refs: [] });
   expect(drawn.changed).toBe(1);
+});
+
+test.if(hasDom)('a card’s ticket is a link to its issue, the title reads without the number, and every card keeps the same rows', async () => {
+  scriptFetch();
+  const numbered = card('crd_num', { title: '#73 Redesign the stop details screen: premium hierarchy and a very long second half of the sentence that keeps going', column: 'todo', refs: [{ kind: 'issue', source: 'github', ref: 'acme/widgets#73', url: 'https://github.com/acme/widgets/issues/73' }] });
+  const plain = card('crd_plain', { title: 'Short', column: 'todo' });
+  draw({ model: { serverSession: 's', cursor: 1, cards: [numbered, plain], dropped_unseen: 0, seen_seq: LOOK } });
+  await settle();
+  const link = cardEl('crd_num')!.querySelector<HTMLAnchorElement>('a[data-card-ticket]')!;
+  expect(link.textContent).toBe('#73');
+  expect(link.getAttribute('href')).toBe('https://github.com/acme/widgets/issues/73');
+  expect(link.getAttribute('target')).toBe('_blank');
+  expect(link.getAttribute('rel')).toContain('noopener');
+  expect(cardEl('crd_num')!.querySelector('.ib-bc-t')!.textContent).toBe('Redesign the stop details screen: premium hierarchy and a very long second half of the sentence that keeps going');
+  // The link opens the page, never the card.
+  act(() => link.click());
+  expect(calls.some((c) => c.path.startsWith('/api/inbox/cards/'))).toBe(false);
+  // The same rows on every card, with or without a ticket: the top row, the title, the foot (a spare line only when empty).
+  const rows = (id: string) => [...cardEl(id)!.children].map((el) => el.className.split(' ')[0]);
+  expect(rows('crd_num')).toEqual(rows('crd_plain'));
+  expect(cardEl('crd_plain')!.querySelector('[data-card-ticket]')).toBeNull();
 });

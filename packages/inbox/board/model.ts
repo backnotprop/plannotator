@@ -36,6 +36,7 @@ import {
   type InboxCardWire,
 } from '@plannotator/core/inbox-types';
 
+import { inboxDefaultLanes, inboxLaneOf, type InboxBoardLanes, type InboxLane } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardData } from '@plannotator/core/forge-ref-card';
 import { projectNames } from '../search/model';
 import { cardInTag, projectTagMap } from '../projectTags';
@@ -168,23 +169,42 @@ export function inDoneLane(card: Pick<InboxCardWire, 'column' | 'moved_at'>, now
   return !Number.isNaN(at) && now - at < DONE_LANE_MS;
 }
 
-/** One lane: a column and its cards, latest move first (the server's order). */
+/**
+ * The Board's columns as the person set them (inbox-lanes.ts): the built-in five until they change something, and for
+ * an Inbox that does not send them yet (`board_lanes` absent).
+ */
+export const DEFAULT_BOARD: Pick<InboxBoardLanes, 'lanes' | 'default_lane' | 'rev'> = { rev: 0, lanes: inboxDefaultLanes(), default_lane: 'backlog' };
+export type BoardColumns = Pick<InboxBoardLanes, 'lanes' | 'default_lane' | 'rev'>;
+
+/** One lane: a column of the Board and its cards, latest move first (the server's order). */
 export interface BoardLane {
+  /** The lane's stable id: a built-in column's id, or `lan_…`. */
+  id: string;
+  /** The built-in column whose rules the lane follows. */
   column: InboxCardColumn;
   label: string;
+  /** `#rrggbb`, or null for the Board's own dot. */
+  color: string | null;
   /** In review: the person owes the next move. */
   onYou: boolean;
   cards: InboxCardWire[];
 }
 
-export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now()): BoardLane[] {
-  return BOARD_LANE_COLUMNS.map((column) => ({
-    column,
-    label: INBOX_CARD_COLUMN_LABELS[column],
-    onYou: isInboxCardPersonColumn(column),
+/** The lane a card is drawn in (never undefined: a card whose lane is gone reads in the first lane of its kind). */
+export function laneOfCard(card: Pick<InboxCardWire, 'column' | 'lane'>, board: BoardColumns = DEFAULT_BOARD): InboxLane {
+  return inboxLaneOf(card, board);
+}
+
+export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.now(), board: BoardColumns = DEFAULT_BOARD): BoardLane[] {
+  return board.lanes.map((lane) => ({
+    id: lane.id,
+    column: lane.kind,
+    label: lane.name,
+    color: lane.color,
+    onYou: isInboxCardPersonColumn(lane.kind),
     // A card the person sent to an agent sits at the top of Todo until it moves (step 2 amendment).
     cards: cards
-      .filter((card) => (column === 'done' ? inDoneLane(card, now) : card.column === column))
+      .filter((card) => card.column !== 'dropped' && laneOfCard(card, board).id === lane.id && (lane.kind !== 'done' || inDoneLane(card, now)))
       .map((card, index) => ({ card, index }))
       .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || a.index - b.index)
       .map(({ card }) => card),
@@ -226,9 +246,9 @@ export const BOARD_FILTER_ROW_BELOW = 880;
 export const BOARD_LANE_MIN = 188;
 export const BOARD_LANE_GAP = 10;
 
-/** How many whole lanes fit a width (at least one, at most the five). */
-export function lanesThatFit(width: number): number {
-  return Math.max(1, Math.min(BOARD_LANE_COLUMNS.length, Math.floor((width + BOARD_LANE_GAP) / (BOARD_LANE_MIN + BOARD_LANE_GAP))));
+/** How many whole lanes fit a width (at least one, at most `total`: the Board's lanes, five unless the person set up their own). */
+export function lanesThatFit(width: number, total: number = BOARD_LANE_COLUMNS.length): number {
+  return Math.max(1, Math.min(total, Math.floor((width + BOARD_LANE_GAP) / (BOARD_LANE_MIN + BOARD_LANE_GAP))));
 }
 
 /** The first lane of the window of `fit` lanes that shows lane `index`: centred on it, held at the ends. */
@@ -316,12 +336,12 @@ export function boardProjectNames(
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */
-export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' };
+export type BoardMove = { op: 'move'; column: InboxCardColumn; lane?: string } | { op: 'drop'; reason?: string | null } | { op: 'restore' };
 
 /** One item of a card's right-click menu. */
 export type CardMenuItem =
   | { kind: 'thread'; threadId: string; label: string }
-  | { kind: 'column'; column: InboxCardColumn; label: string; current: boolean }
+  | { kind: 'column'; column: InboxCardColumn; lane: string; label: string; current: boolean }
   | { kind: 'restore'; label: string }
   | { kind: 'drop'; label: string };
 
@@ -333,12 +353,12 @@ export type CardMenuItem =
  * lanes, the card's own checked, then Done); then Cancel…. A cancelled
  * card has no menu (its row has Restore): no groups.
  */
-export function cardMenuItems(card: InboxCardWire, thread: string | null): CardMenuItem[][] {
+export function cardMenuItems(card: InboxCardWire, thread: string | null, board: BoardColumns = DEFAULT_BOARD): CardMenuItem[][] {
   if (card.column === 'dropped') return [];
   const groups: CardMenuItem[][] = [];
   if (thread) groups.push([{ kind: 'thread', threadId: thread, label: 'Open thread' }]);
-  const choices = columnChoices(card).map((choice) => ({ kind: 'column' as const, ...choice }));
-  groups.push(choices.slice(0, INBOX_CARD_LIVE_COLUMNS.length), choices.slice(INBOX_CARD_LIVE_COLUMNS.length));
+  const choices = columnChoices(card, board).map((choice) => ({ kind: 'column' as const, ...choice }));
+  groups.push(choices.filter((choice) => choice.column !== 'done'), choices.filter((choice) => choice.column === 'done'));
   groups.push([{ kind: 'drop', label: 'Cancel…' }]);
   return groups;
 }
@@ -355,7 +375,10 @@ export function cardMenuToast(card: InboxCardWire, moved: InboxCardWire): { lead
   if (moved.column === card.column) return null;
   const detail = `“${card.title}”`;
   if (moved.column === 'dropped') return { lead: 'Cancelled', detail, undo: { op: 'restore' } };
-  if (moved.column === 'done' && INBOX_CARD_LIVE_COLUMNS.includes(card.column)) return { lead: 'Done', detail, undo: { op: 'move', column: card.column } };
+  if (moved.column === 'done' && INBOX_CARD_LIVE_COLUMNS.includes(card.column)) {
+    // Back to the exact column of the person's own when it was in one.
+    return { lead: 'Done', detail, undo: card.lane && card.lane !== card.column ? { op: 'move', column: card.column, lane: card.lane } : { op: 'move', column: card.column } };
+  }
   return null;
 }
 
@@ -375,10 +398,11 @@ export function cardUndoStillApplies(moved: Pick<InboxCardWire, 'column' | 'move
 }
 
 /** What the live region says after a move. */
-export function moveSaid(card: InboxCardWire, moved: InboxCardWire): string {
+export function moveSaid(card: InboxCardWire, moved: InboxCardWire, board: BoardColumns = DEFAULT_BOARD): string {
+  const name = moved.column === 'dropped' ? '' : laneOfCard(moved, board).name;
   if (moved.column === 'dropped') return `Cancelled “${card.title}”. It is kept under Cancelled.`;
-  if (card.column === 'dropped') return `Restored “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
-  return `Moved “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[moved.column]}.`;
+  if (card.column === 'dropped') return `Restored “${card.title}” to ${name}.`;
+  return `Moved “${card.title}” to ${name}.`;
 }
 
 /** The agent's name a card belongs to, or "You" for a card the person made. */
@@ -445,10 +469,11 @@ export function cardFoot(card: InboxCardWire): { primary: 'send' | 'start' | 'sh
   return { primary: card.column === 'done' ? null : 'ship', drop: true };
 }
 
-/** The column menu on the opened card: the lanes (the card's own checked), then Done. */
-export function columnChoices(card: InboxCardWire): { column: InboxCardColumn; label: string; current: boolean }[] {
-  const columns: InboxCardColumn[] = [...INBOX_CARD_LIVE_COLUMNS, 'done'];
-  return columns.map((column) => ({ column, label: INBOX_CARD_COLUMN_LABELS[column], current: card.column === column }));
+/** The column menu on the opened card: the Board's lanes in their order (the card's own checked), the Done ones last. */
+export function columnChoices(card: InboxCardWire, board: BoardColumns = DEFAULT_BOARD): { column: InboxCardColumn; lane: string; label: string; current: boolean }[] {
+  const here = laneOfCard(card, board).id;
+  const choices = board.lanes.map((lane) => ({ column: lane.kind, lane: lane.id, label: lane.name, current: lane.id === here }));
+  return [...choices.filter((choice) => choice.column !== 'done'), ...choices.filter((choice) => choice.column === 'done')];
 }
 
 /**

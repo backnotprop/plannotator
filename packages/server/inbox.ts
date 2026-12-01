@@ -63,6 +63,7 @@ import {
   inboxCardMarkRef,
   isInboxCardDropUnseen,
   inboxCardColumnIndex,
+  inboxLaneOf,
   INBOX_CARD_MARKS_MAX,
   type InboxCardColumn,
   type InboxCardWire,
@@ -181,6 +182,7 @@ import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
+import { INBOX_CONVERSATION_FILTERS, INBOX_CONVERSATIONS_PAGE, INBOX_CONVERSATIONS_PAGE_MAX, inboxConversationCursorParts, inboxConversationPage, type InboxConversationFilter } from "@plannotator/shared/inbox/conversations";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
 import {
@@ -1044,6 +1046,11 @@ const ERROR_STATUS: Record<string, number> = {
   initiative_not_found: 404,
   initiative_exists: 409,
   initiative_person_only: 403,
+  // The Board's columns (packages/core/inbox-lanes.ts).
+  lane_not_found: 404,
+  lane_not_empty: 409,
+  board_changed: 409,
+  board_person_only: 403,
   // Over your tailnet (packages/server/inbox-tailscale.ts).
   tailscale_env_decides: 409,
   // Settings → Capabilities → Experimental, while PLANNOTATOR_EXPERIMENTAL decides.
@@ -2501,11 +2508,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     const initiativeThreads = store.initiativeThreads({ limit: INITIATIVE_THREAD_ROWS, linked: (id) => linkedTo.get(id) });
     for (const read of Object.values(initiativeThreads)) for (const id of read.threads) if (!(id in threads)) threads[id] = store.listRow(id);
+    // `repos` (additive): each card's project's repository (its remote, resolved off the request path), so a card's ticket
+    // number (`#73`) links to its page on the forge. A project with none (no git, not resolved yet) is left out.
+    const cardRepos: Record<string, InboxProjectRepo> = {};
+    for (const card of cards) {
+      if (card.project_id in cardRepos) continue;
+      const root = store.project(card.project_id)?.root;
+      const repo = root ? repos.get(root) : null;
+      if (repo) cardRepos[card.project_id] = repo;
+    }
     // `initiatives` (additive, approval "board-initiatives"): every one, deleted ones too (an opened card's
     // history names them); the window offers only the live ones.
     return {
       serverSession,
       cursor: store.cursor(),
+      repos: cardRepos,
       cards,
       dropped_unseen: droppedUnseen,
       seen_seq: readInboxBoardSeen(store.dir),
@@ -2513,6 +2530,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(steps ? { steps } : {}),
       initiatives: store.initiatives(),
       initiative_threads: initiativeThreads,
+      // `board_lanes` (additive): the Board's columns, left to right (inbox-lanes.ts). Absent from an Inbox before it: the built-in columns.
+      board_lanes: store.board(),
     };
   };
 
@@ -2547,13 +2566,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (columns && !columns.has(card.column)) continue;
         listed.add(card.id);
         const initiative = card.initiative ? (merged.idOn(machine, card.initiative) ?? card.initiative) : null;
-        cards.push({ ...card, initiative, machine });
+        // Its column on this Board: a lane id this Board has (a built-in one), else the first of its kind: the other machine's lanes are its own.
+        const mine = card.column === "dropped" ? null : store.board().lanes.find((l) => l.id === card.lane && l.kind === card.column);
+        const lane = card.column === "dropped" ? null : (mine?.id ?? inboxLaneOf({ column: card.column }, store.board()).id);
+        cards.push({ ...card, initiative, lane, machine });
         for (const id of card.threads) if (!(id in threads) && !store.message(id)) threads[id] = board.threads[id] ?? null;
       }
     }
     cards.sort((a, b) => inboxCardColumnIndex(a.column) - inboxCardColumnIndex(b.column) || b.moved_at.localeCompare(a.moved_at) || a.id.localeCompare(b.id));
     return { ...own, cards, threads, initiatives, dropped_unseen: droppedUnseen, self, machines: seen };
   };
+
+  /** The answers of the last 100 Select, then Move operations by `operation_id`, so a retry moves nothing twice. */
+  const bulkMoves = new Map<string, { fingerprint: string; answer: Record<string, unknown> }>();
 
   /**
    * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
@@ -2567,8 +2592,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
     switch (body.op) {
       case "move":
-        if (body.column === undefined) throw new InboxError("validation_error", "column: where the card goes.", { field: "column" });
-        return store.updateCard(id, { by, column: body.column, reason: body.column === "dropped" ? reason : undefined });
+        if (body.column === undefined && body.lane === undefined) throw new InboxError("validation_error", "column or lane: where the card goes.", { field: "column" });
+        return store.updateCard(id, { by, column: body.column, lane: body.lane, reason: body.column === "dropped" ? reason : undefined });
       case "icebox":
         return store.updateCard(id, { by, column: "backlog" });
       case "drop":
@@ -2623,6 +2648,48 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       throw new InboxError("validation_error", `${name}: a whole number from ${min} to ${max}.`, { field: name });
     }
     return n;
+  };
+
+  /**
+   * The unified conversation list's rows (`GET /api/inbox/conversations`, shared's inbox/conversations.ts): the list's
+   * own decorated rows, flattened, built once per store cursor and kept two seconds, so the pages of one scroll, a
+   * filter change and the counters read the same rows without decorating every thread again.
+   */
+  let conversationCache: { key: string; at: number; rows: InboxListRow[] } | null = null;
+  const conversationRows = (merged: boolean): InboxListRow[] => {
+    const key = `${store.cursor()}|${merged ? 1 : 0}`;
+    const at = Date.now();
+    if (conversationCache && conversationCache.key === key && at - conversationCache.at < 2000) return conversationCache.rows;
+    const rows = listModel(null, "include", merged, "include", true).sections.flatMap((section) => section.threads);
+    conversationCache = { key, at, rows };
+    return rows;
+  };
+
+  /** The conversation list's page (`filter`, `limit`, `cursor`, `project`, `agent`): bounded, ordered, with the whole set's counters. */
+  const conversationsModel = (url: URL) => {
+    const merged = url.searchParams.get("machines") === "1";
+    const filterValue = url.searchParams.get("filter") ?? "all";
+    if (!(INBOX_CONVERSATION_FILTERS as readonly string[]).includes(filterValue)) throw new InboxError("validation_error", "filter: all, unread or attention.", { field: "filter" });
+    const filter = filterValue as InboxConversationFilter;
+    const limit = queryCount(url, "limit", INBOX_CONVERSATIONS_PAGE, 1, INBOX_CONVERSATIONS_PAGE_MAX);
+    const cursor = url.searchParams.get("cursor") || null;
+    if (cursor !== null && inboxConversationCursorParts(cursor) === null) throw new InboxError("validation_error", "cursor: one this list gave.", { field: "cursor" });
+    const projectFilter = projectFilterOf(url);
+    const project = projectFilter && store.project(projectFilter) ? store.canonicalProjectId(projectFilter) : projectFilter;
+    const agent = (url.searchParams.get("agent") ?? "").trim().slice(0, 80) || null;
+    const page = inboxConversationPage(conversationRows(merged), { filter, limit, cursor, project, agent });
+    return {
+      serverSession,
+      cursor: store.cursor(),
+      filter,
+      limit,
+      project,
+      agent,
+      total: page.total,
+      counts: page.counts,
+      next_cursor: page.next_cursor,
+      conversations: page.rows,
+    };
   };
 
   /**
@@ -4622,6 +4689,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "initiative":
         // A Board initiative (approval "board-initiatives"): silent. A reader that does not know the kind skips it.
         return { seq: line.seq, kind: line.kind, id: line.id, initiative: line.record };
+      case "board_lanes":
+        // The Board's columns were set up: silent; the window reads them again. A reader that does not know the kind skips it.
+        return { seq: line.seq, kind: line.kind, id: line.id, board: line.record };
       case "thread_pull":
         // A thread's PRs changed (approval "inbox-pr-binding"): silent, never a notification or unread. `thread_id` so a
         // window reads that thread's PRs again (and its row). A reader that does not know the kind skips it.
@@ -6907,6 +6977,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's Rex showed a pane for this computer's own window: this computer's Rex app comes to the front (inbox-rex-far.ts).
         if (answer) return thisComputersWindow(req, via) ? await inboxRaiseAfterFarShow(path, answer, rex) : answer;
       }
+      // The unified conversation list (additive; the classic list above is unchanged): one page of rows, newest first, filtered and counted over the whole set.
+      if (path === "/api/inbox/conversations" && req.method === "GET") return json(conversationsModel(url));
       if (path === "/api/inbox/threads/archived" && req.method === "GET") return json(url.searchParams.get("machines") === "1" ? await mergedArchivedModel(url) : archivedModel(url));
       // Decision mode (Settings → Capabilities, on unless turned off): a read-only projection of every decision
       // waiting on the person. Turned off, the route does not exist.
@@ -8398,9 +8470,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // that thread's project, sent, in Todo.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const asked = body.column === undefined || body.column === null ? "backlog" : body.column;
-        if (asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
-        const column = asked === "icebox" ? "backlog" : asked;
+        // A New card starts where the person said (a column of the Board: `lane`), else in the Board's default column.
+        const lane = body.lane === undefined || body.lane === null ? undefined : body.lane;
+        const asked = body.column === undefined || body.column === null ? (lane === undefined ? undefined : "") : body.column;
+        if (asked !== undefined && asked !== "" && asked !== "backlog" && asked !== "icebox" && asked !== "todo") throw new InboxError("validation_error", "column: backlog or todo (a New card).", { field: "column" });
+        const column = asked === "icebox" ? "backlog" : asked === "" ? undefined : asked;
         let projectId: unknown = body.project;
         if (body.thread_id !== undefined && body.thread_id !== null) {
           const message = typeof body.thread_id === "string" ? store.message(body.thread_id) : null;
@@ -8417,6 +8491,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           by: { kind: "person" },
           title: body.title,
           column,
+          lane,
           notes: body.notes,
           refs,
           idempotency_key: body.idempotency_key,
@@ -8425,6 +8500,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           initiative: body.initiative ?? undefined,
         });
         return json({ card: store.cardWire(made.card), replayed: made.replayed });
+      }
+      // The Board's columns (inbox-lanes.ts): the person sets them up. `op` set (`lanes`, `default_lane`, `if_rev`, `move_to`) or reset (`if_rev`).
+      if (path === "/api/inbox/board/lanes") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const by = { kind: "person" } as const;
+        // The window always sends the list's `rev`: a write without it could lay an old list over a newer one.
+        if ((body.op === "set" || body.op === "reset") && typeof body.if_rev !== "number") throw new InboxError("validation_error", "if_rev: the rev of the columns you edited (the Board read shows it).", { field: "if_rev" });
+        if (body.op === "set") return json({ board: store.setBoardLanes({ by, lanes: body.lanes, default_lane: body.default_lane, if_rev: body.if_rev, move_to: body.move_to }) });
+        if (body.op === "reset") return json({ board: store.resetBoardLanes({ by, if_rev: body.if_rev }) });
+        throw new InboxError("validation_error", "op: set or reset.", { field: "op" });
       }
       // The Board's initiatives (approval "board-initiatives"): the person makes one (`POST`, `name`).
       if (path === "/api/inbox/initiatives") {
@@ -8473,6 +8560,39 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "cards: the crd_ ids of the drops the person was shown (at most 1000).", { field: "cards" });
         }
         return json({ cards: store.markCardDropsSeen(projectIds, new Set(ids as string[])).map((card) => store.cardWire(card)) });
+      }
+      // The Board's Select, then Move: several of this Inbox's cards to one column, all or none (store.moveCards).
+      // `operation_id` makes a retry safe: the answer of an operation this Inbox already did is sent again (`replayed`).
+      if (path === "/api/inbox/cards/move") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const ids = body.cards;
+        if (!Array.isArray(ids) || ids.some((id) => !isInboxId("crd", id))) throw new InboxError("validation_error", "cards: the crd_ ids of the cards to move.", { field: "cards" });
+        if (body.column === undefined && body.lane === undefined) throw new InboxError("validation_error", "column or lane: where the cards go.", { field: "column" });
+        const operation = body.operation_id;
+        if (operation !== undefined && (typeof operation !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(operation))) throw new InboxError("validation_error", "operation_id: 8 to 64 letters, digits, - or _.", { field: "operation_id" });
+        // The same operation id asks for the same cards and column; another request under it is a mistake, not a replay.
+        const fingerprint = JSON.stringify([[...new Set(ids as string[])].sort(), body.column ?? null, body.lane ?? null]);
+        const known = typeof operation === "string" ? bulkMoves.get(operation) : undefined;
+        if (known && known.fingerprint !== fingerprint) throw new InboxError("validation_error", "operation_id: already used for a different move.", { field: "operation_id" });
+        if (known) return json({ ...known.answer, replayed: true });
+        const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
+        const done = store.moveCards(ids as string[], { by: { kind: "person" }, column: body.column, lane: body.lane, reason: body.column === "dropped" ? reason : undefined });
+        const answer = {
+          operation_id: typeof operation === "string" ? operation : null,
+          replayed: false,
+          results: [
+            ...done.moved.map(({ card, from }) => ({ id: card.id, status: "moved" as const, from })),
+            ...done.unchanged.map((id) => ({ id, status: "unchanged" as const })),
+          ],
+          cards: done.moved.map(({ card }) => store.cardWire(card)),
+        };
+        if (typeof operation === "string") {
+          bulkMoves.set(operation, { fingerprint, answer });
+          if (bulkMoves.size > 100) bulkMoves.delete(bulkMoves.keys().next().value as string);
+        }
+        return json(answer);
       }
       // The lane cards' marks (inbox-card-marks.ts): the state of each card's one marked link, for the
       // cards on screen. Only the owner's window, only while the Board is on; never on the device

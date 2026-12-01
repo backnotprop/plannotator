@@ -114,6 +114,7 @@ export function threadOfRecord(event: InboxEvent): string | null {
     case 'project':
     case 'card':
     case 'initiative':
+    case 'board_lanes':
     case 'scheduled':
       return null;
     default: {

@@ -7502,6 +7502,91 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lane-dot[data-col="in_review"] { background: var(--warning, oklch(0.75 0.15 85)); }
 .ib-lane-dot[data-col="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-lane-dot[data-col="dropped"] { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+/* A column the person coloured (inbox-lanes.ts): the dot keeps its shape (open ring for Backlog and Todo, solid otherwise) in their colour. */
+.ib-lane-dot[data-color] { background: var(--ib-lane-color); box-shadow: none; }
+.ib-lane-dot[data-color][data-col="backlog"], .ib-lane-dot[data-color][data-col="todo"] { background: none; box-shadow: inset 0 0 0 1.75px var(--ib-lane-color); }
+.ib-lane-h[draggable="true"] { cursor: grab; }
+.ib-lane[data-lane-dragging] { opacity: 0.5; }
+.ib-lane-l { flex: 0 1 auto; }
+.ib-lane-n { margin-inline-end: auto; }
+.ib-lane-more { flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); opacity: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-h:hover .ib-lane-more, .ib-lane-more:focus-visible, .ib-lane-more[data-popup-open], .ib-lane-h:focus-within .ib-lane-more { opacity: 1; }
+@media (hover: none) { .ib-lane-more { opacity: 1; } }
+.ib-lane-more:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-rename { flex: 1; min-width: 0; height: 28px; }
+.ib-lane-err { position: absolute; left: 24px; right: 24px; bottom: 12px; margin: 0; z-index: 2; }
+.ib-lane-sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 18%, transparent); }
+.ib-lane-sw[data-none] { background: none; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
+.ib-lane-swb { width: 24px; height: 24px; border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-swb:hover { background: var(--ib-hover); }
+.ib-lane-swb[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ring); }
+/* The columns dialog's choices, drawn like the app's own fields: a flat box with the app's chevron (never the system's raised select), a ring on focus, and a round radio in the app's colour. */
+.ib-lane-select, .ib-lanes-to select { -webkit-appearance: none; appearance: none; height: 32px; max-width: 100%; border-radius: 7px; border: 1px solid var(--ib-line); background-color: var(--card); background-repeat: no-repeat; background-position: right 9px center; background-size: 12px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); padding: 0 28px 0 10px; text-overflow: ellipsis; cursor: pointer; }
+[dir="rtl"] .ib-lane-select, [dir="rtl"] .ib-lanes-to select { background-position: left 9px center; padding: 0 10px 0 28px; }
+.ib-lane-select:hover, .ib-lanes-to select:hover { border-color: color-mix(in oklch, var(--foreground) 24%, transparent); }
+.ib-lane-select:focus-visible, .ib-lanes-to select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-lane-select:disabled { opacity: 0.5; cursor: default; }
+.ib-lanes-start input[type="radio"] { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 50%; border: 1.5px solid color-mix(in oklch, var(--foreground) 35%, transparent); background: transparent; display: inline-grid; place-content: center; cursor: pointer; transition: border-color 120ms ease-out; }
+.ib-lanes-start input[type="radio"]::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); transform: scale(0); transition: transform 120ms ease-out; }
+.ib-lanes-start input[type="radio"]:checked { border-color: var(--primary); }
+.ib-lanes-start input[type="radio"]:checked::after { transform: scale(1); }
+.ib-lanes-start input[type="radio"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-lanes-start input[type="radio"]:disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ib-lanes-start input[type="radio"], .ib-lanes-start input[type="radio"]::after { transition: none; } }
+@media (pointer: coarse) { .ib-lane-select, .ib-lanes-to select { height: 44px; font-size: var(--ib-fs-16, 16px); } }
+.ib-lane-dlgp { margin: 12px 0 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+/* Add column: a quiet lane at the right end, GitHub Projects' "+". */
+.ib-lane-add { flex: 0 0 40px; min-width: 40px; background: transparent; box-shadow: inset 0 0 0 1px var(--ib-line); align-self: flex-start; }
+.ib-lane-add[data-open] { flex-basis: 188px; min-width: 188px; background: var(--ib-lane-bg); box-shadow: none; }
+.ib-lane-addb { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; cursor: pointer; }
+.ib-lane-addb:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-addf { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ib-lane-addrow { display: flex; gap: 6px; }
+.ib-blanes[data-fit] > .ib-lane-add { flex: 0 0 40px; }
+.ib-blanes[data-fit] > .ib-lane-add[data-open] { flex: 0 0 188px; }
+/* Edit columns. */
+.pn-inbox dialog.ib-inid.ib-lanes-dlg { width: min(720px, calc(100vw - 32px)); }
+.pn-inbox .ib-lanes-row .ib-inid-in { border-color: var(--ib-line); }
+.ib-lanes-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; }
+.ib-lanes-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; grid-template-areas: "grip name color kind start move del n"; align-items: center; gap: 6px; min-height: 40px; border-radius: 8px; }
+.ib-lanes-head { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; gap: 6px; margin: 14px 0 -8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-lanes-head span:nth-child(1) { grid-column: 2; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(2) { grid-column: 3; }
+.ib-lanes-head span:nth-child(3) { grid-column: 4; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(4) { grid-column: 5; white-space: nowrap; text-align: center; }
+.ib-lanes-head span:nth-child(5) { grid-column: 6; white-space: nowrap; text-align: center; }
+.ib-lanes-row[data-dragging] { opacity: 0.45; }
+.ib-lanes-row .ib-lanes-grip {  display: inline-flex; justify-content: center; color: var(--muted-foreground); cursor: grab; transform: rotate(90deg); }
+.pn-inbox .ib-lanes-row .ib-lanes-name {  flex: none; width: 100%; min-width: 0; }
+.ib-lanes-row .ib-lanes-color {  position: relative; display: inline-flex; }
+.ib-lanes-row .ib-lanes-kind {  min-width: 0; width: 100%; }
+.ib-lanes-row .ib-lanes-start {  display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--muted-foreground); cursor: pointer; }
+.ib-lanes-row [data-lane-up] {  }
+.ib-lanes-row [data-lane-down] {  }
+.ib-lanes-row [data-lane-delete] {  }
+.ib-lanes-row .ib-lanes-n {  }
+.ib-lanes-sws { position: absolute; z-index: 5; top: 28px; inset-inline-start: 0; display: grid; grid-template-columns: repeat(7, 24px); gap: 2px; padding: 6px; border-radius: 10px; background: var(--popover, var(--card)); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--ib-line); }
+.ib-lanes-start input:disabled { opacity: 0.3; }
+.ib-lanes-n { width: 22px; text-align: end; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+.ib-lanes-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 6px 4px 24px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-lanes-to { display: inline-flex; align-items: center; gap: 6px; }
+.ib-lanes-foot { align-items: center; }
+.ib-lanes-reset p { margin: 12px 0 4px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+.ib-grow { flex: 1; }
+.ib-lanes-gone { grid-column: 1 / -1; }
+/* A phone: each column is three lines (its name / what it counts as / start, colour, up, down, delete); the dialog is as tall as the screen and its list scrolls. */
+@media (max-width: 640px) {
+  .ib-lanes-head { display: none; }
+  .pn-inbox dialog.ib-lanes-dlg { max-height: calc(100dvh - 24px); overflow-y: auto; }
+  .ib-lanes-list { max-height: none; overflow: visible; }
+  .ib-lanes-row { grid-template-columns: 20px minmax(0, 1fr) 40px 40px 82px 40px; grid-template-areas: "grip name name name name name" ". kind kind kind kind kind" ". . start color move del"; row-gap: 4px; padding-block: 8px; }
+  .pn-inbox .ib-lanes-row .ib-lanes-name { height: 44px; }
+  .ib-lanes-row .ib-lanes-kind { height: 40px; }
+  .ib-lanes-row .ib-iconbtn, .ib-lanes-row .ib-lane-swb, .ib-lanes-color .ib-lane-swb { width: 40px; height: 40px; }
+  .ib-lanes-move { height: 40px; justify-self: start; }
+  .ib-lanes-row .ib-lanes-move .ib-iconbtn { width: 40px; }
+  .ib-lanes-row .ib-lanes-n { display: none; }
+}
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .ib-lane-empty { margin: 0; padding: 4px 14px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 
@@ -7629,6 +7714,62 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-bprojects legend { font-size: var(--ib-fs-13, 13px); font-weight: 550; margin-bottom: 6px; padding: 0; }
 .ib-bproject { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: var(--ib-fs-14, 14px); }
 .ib-bfield-err { margin: 10px 0 0; }
+
+/* Up and down are one paired control per column (a joined pair, one divider), the order buttons together. */
+.ib-lanes-move { justify-self: start; display: inline-flex; align-items: stretch; height: 32px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--ib-line); overflow: hidden; }
+.ib-lanes-move .ib-iconbtn { width: 32px; height: 100%; border-radius: 0; }
+.ib-lanes-move > :first-child { border-inline-end: 1px solid var(--ib-line); }
+.ib-lanes-move .ib-iconbtn:disabled { opacity: 0.35; }
+/* Polish. A column's name wraps to a second line before it is cut (the menu keeps its place, the count its own), the heading grows with it. */
+.ib-lane-h { height: auto; min-height: 44px; padding-block: 8px; }
+.ib-lane-l { flex: 1; min-width: 0; white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
+.ib-lane-n { flex: none; min-width: 20px; text-align: end; }
+/* Where the pointer can hover, the column menu takes the count's place while the heading is hovered, so the name keeps that width at rest. */
+@media (hover: hover) {
+  .ib-lane-h { position: relative; }
+  .ib-lane-h .ib-lane-more { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); }
+  .ib-lane-h:hover .ib-lane-n, .ib-lane-h:focus-within .ib-lane-n, .ib-lane-h:has(.ib-lane-more[data-popup-open]) .ib-lane-n { opacity: 0; }
+}
+/* The dialog's list never clips a field's focus ring or an open colour row at its edges, and says it scrolls by fading out. */
+.ib-lanes-list { padding: 4px 4px 10px; margin-inline: -4px; }
+.ib-lanes-list[data-scrolls] { -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
+/* The colour button is a field of its own, the height of the name's, with one clear swatch (none is a slashed ring, never a second radio). */
+.ib-lanes-color .ib-lane-swb { width: 32px; height: 32px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--ib-line); background: var(--card); }
+.ib-lanes-color .ib-lane-swb:hover { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 24%, transparent); background: var(--card); }
+.ib-lanes-color .ib-lane-swb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-lanes-color .ib-lane-sw { width: 16px; height: 16px; }
+.ib-lanes-color .ib-lane-sw[data-none], .ib-lanes-sws .ib-lane-sw[data-none] { background: none; box-shadow: none; border: 1.5px dashed color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
+.ib-lanes-sws .ib-lane-swb { box-shadow: none; }
+.ib-lanes-sws .ib-lane-swb[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ring); }
+.ib-lanes-row .ib-lanes-name:focus-visible, .pn-inbox .ib-lanes-row .ib-inid-in:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; border-color: transparent; }
+
+/* A phone's columns: one column wide at a time (the next one's edge peeking), swiped like a carousel under a strip of chips. */
+.ib-bphone { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.ib-bmain > .ib-bphone { padding: 0; }
+.ib-bphone > .ib-blanes { min-width: 0; }
+.ib-btabs { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 8px 12px 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.ib-btabs::-webkit-scrollbar { display: none; }
+.ib-btab { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 550; white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
+.ib-btab[aria-current="true"] { color: var(--foreground); background: var(--ib-lane-bg); box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--primary) 55%, transparent); }
+.ib-btab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-btab { max-width: 72vw; }
+.ib-btab-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-btab-n { flex: none; font-weight: 450; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.ib-btabbar { flex: none; display: flex; align-items: center; min-width: 0; padding-inline-end: 8px; }
+.ib-btabbar > .ib-btabs { flex: 1; min-width: 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+[dir="rtl"] .ib-btabbar > .ib-btabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
+.ib-btab-list { flex: none; min-height: 36px; padding: 0 10px; box-shadow: none; }
+[data-board-move-sheet] .ib-sheet-words { flex: 1; text-align: start; }
+.ib-blanes[data-phone] { scroll-snap-type: x mandatory; scroll-padding-inline: 12px; gap: 10px; padding: 4px 12px calc(12px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.ib-blanes[data-phone] > .ib-lane { flex: 0 0 calc(100% - 32px); min-width: 0; scroll-snap-align: center; scroll-snap-stop: always; }
+.ib-blanes[data-phone] .ib-lane-h { height: 48px; }
+.ib-blanes[data-phone] .ib-lane-cards { padding: 2px 8px calc(14px + env(safe-area-inset-bottom)); gap: 8px; -webkit-overflow-scrolling: touch; }
+.ib-blanes[data-phone] .ib-bcard { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ib-blanes[data-phone] .ib-lane-more { width: 44px; height: 44px; margin-inline-end: -10px; }
+.ib-blanes[data-phone] .ib-lane > .ib-blist { padding: 0 8px; overflow-y: auto; }
+.ib-bviewbar { display: flex; justify-content: flex-end; padding: 8px 16px 0; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-bmove-card { margin: 0 20px 6px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-board-move-sheet] .ib-sheet-row[aria-pressed="true"] { font-weight: 600; }
 
 /* A phone: the stacked list in column order, Done and Cancelled folded at the end. */
 .ib-bstack { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 calc(10px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
@@ -13174,3 +13315,214 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+
+/* The row's items by place (a tooltip wraps some of them): grip, name, colour, kind, start, up, down, delete, count. */
+.ib-lanes-row > :nth-child(1) { grid-area: grip; }
+.ib-lanes-row > :nth-child(2) { grid-area: name; }
+.ib-lanes-row > :nth-child(3) { grid-area: color; }
+.ib-lanes-row > :nth-child(4) { grid-area: kind; }
+.ib-lanes-row > :nth-child(5) { grid-area: start; }
+.ib-lanes-row > :nth-child(6) { grid-area: move; }
+.ib-lanes-row > :nth-child(7) { grid-area: del; }
+.ib-lanes-row > :nth-child(8) { grid-area: n; }
+.ib-lanes-row > .ib-lanes-gone { grid-area: auto; }
+/* The unified conversation list (inbox/conversations.ts): its filter bar, what a row adds beside its title, and the list's end. */
+.ib-cbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 4px 12px 8px; flex: none; box-sizing: border-box; width: 100%; }
+.ib-cchips, .ib-cmenus { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ib-cmenus { margin-inline-start: auto; }
+.ib-cchip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
+.ib-cchip:hover { color: var(--foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 24%, transparent); }
+.ib-cchip[aria-pressed="true"], .ib-cchip[data-active] { color: var(--foreground); font-weight: 550; background: color-mix(in oklch, var(--primary) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
+.ib-cchip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-cchip-n { font-weight: 450; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.ib-cmenu .ib-cchip-l { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
+.ib-cclear { height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--primary); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+.ib-cclear:hover { background: var(--ib-hover); }
+.ib-cclear:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-cpop { max-height: min(60vh, 340px); overflow-y: auto; min-width: 200px; }
+.ib-cpop .ib-pmi { display: flex; align-items: center; gap: 8px; }
+.ib-cpop-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cpop-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12, 12px); }
+.ib-conv-attn { display: inline-block; margin-inline-start: 0; padding: 1px 7px; border-radius: 999px; font-size: var(--ib-fs-12, 12px); font-weight: 550; line-height: 1.5; white-space: nowrap; vertical-align: baseline; color: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 78%, var(--foreground)); background: color-mix(in oklch, var(--warning, oklch(0.75 0.15 85)) 15%, transparent); }
+.ib-cmore { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 16px 28px; }
+.ib-cmore-l, .ib-cerr { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.ib-cerr { color: var(--destructive, #c0392b); }
+.ib-cempty { padding: 44px 16px; text-align: center; color: var(--muted-foreground); }
+.ib-cempty p { margin: 0 0 8px; }
+.ib-cskel { padding: 4px 16px; }
+.ib-cskel-row { height: 58px; margin: 8px 0; border-radius: 8px; background: var(--ib-hover); animation: ib-cskel 1.4s ease-in-out infinite; }
+@keyframes ib-cskel { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .ib-cskel-row { animation: none; } }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-cbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 12px 12px; gap: 8px; scroll-padding-inline: 12px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .ib-cbar::after { content: ''; flex: none; width: 16px; }
+  .ib-cbar::-webkit-scrollbar { display: none; }
+  .ib-cchips { flex-wrap: nowrap; flex: none; }
+  .ib-cmenus { margin-inline-start: 0; flex-wrap: nowrap; }
+  .ib-cchip { height: 38px; padding: 0 14px; flex: none; }
+  .ib-cclear { height: 44px; flex: none; }
+}
+
+/* Settings → Rows: the Inbox layout choice above the look editor. */
+.ib-lay { display: grid; gap: 8px; margin: 4px 0 18px; }
+.ib-lay h2 { margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-lay-help { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; max-width: 62ch; }
+
+/*
+ * The Conversations layout draws each thread as one card that carries everything the table row did (components/MailRow.tsx):
+ * who and where with the time, the topic, the latest message, and a line of facts (messages and how many are new, where it
+ * stands, open questions, pull request, guided review, tag). The cards use the whole width. An unread card is the strong one
+ * (a lighter surface, an accent edge, dark bold text); a read one is quiet, so an agent's reply stands out at a glance.
+ * `all: unset` clears the table row's own layout; the swipe, the menu and the keys still find the card by its attributes.
+ */
+.ib-group[data-unified] { display: flex; flex-direction: column; gap: 6px; width: 100%; box-sizing: border-box; padding: 2px 8px 12px; }
+.ib-group[data-unified] > .ib-rw { position: relative; display: block; min-width: 0; }
+.ib-group[data-unified] .ib-mail { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 4px; width: 100%; padding: 12px 16px 11px; border-radius: 12px; cursor: pointer; position: relative; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 55%, var(--background)); transition: background-color 120ms ease-out, box-shadow 120ms ease-out, padding 120ms ease-out; -webkit-tap-highlight-color: transparent; }
+.ib-group[data-unified] .ib-mail:hover { background: color-mix(in oklch, var(--muted) 85%, var(--background)); }
+.ib-group[data-unified] .ib-mail.ib-u { color: var(--foreground); background: var(--card); box-shadow: 0 0 0 1px var(--ib-line), 0 1px 3px oklch(0 0 0 / 0.07); }
+.ib-group[data-unified] .ib-mail.ib-u:hover { box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 22%, transparent), 0 2px 8px oklch(0 0 0 / 0.1); }
+:root:not(.light) .ib-group[data-unified] .ib-mail.ib-u { box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 14%, transparent), 0 2px 6px oklch(0 0 0 / 0.35); }
+.ib-group[data-unified] .ib-mail.ib-sel { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); }
+.ib-group[data-unified] .ib-mail.ib-picked { box-shadow: 0 0 0 2px var(--primary); }
+/* An unread card carries an accent tick on its edge (not a heavy bar), so unread never rests on weight or colour alone. */
+.ib-group[data-unified] .ib-mail.ib-u::before { content: ''; position: absolute; inset-block: 12px; inset-inline-start: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--primary); }
+.ib-group[data-unified] .ib-mail:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-group[data-unified] .ib-mail[data-away] { opacity: 0.55; }
+/* Picking rows: the box sits in its own gutter, centred on the card, and the card makes room for it. */
+.ib-group[data-unified] > .ib-rw > .ib-pick-box { position: absolute; top: 50%; left: 15px; width: 20px; height: 20px; margin: 0; transform: translateY(-50%); border-radius: 6px; z-index: 2; }
+.ib-group[data-unified] > .ib-rw > .ib-pick-box svg { width: 14px; height: 14px; }
+.ib-listcol[data-picking] .ib-group[data-unified] .ib-mail { padding-inline-start: 52px; }
+.ib-group[data-unified] .ib-mail .ib-pick-mark { position: absolute; top: 50%; inset-inline-start: 12px; width: 20px; height: 20px; transform: translateY(-50%); border-radius: 6px; }
+.ib-mail-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.3; }
+.ib-mail-l1 .ib-lead { flex: none; max-width: 40%; gap: 6px; }
+.ib-mail-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 450; }
+.ib-mail.ib-u .ib-mail-who { font-weight: 650; }
+.ib-mail-t { flex: none; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 450; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.ib-mail.ib-u .ib-mail-t { color: var(--primary); font-weight: 600; }
+.ib-mail-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--primary); flex: none; }
+.ib-mail-subj { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.35; }
+.ib-mail-st { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 450; color: color-mix(in oklch, var(--foreground) 80%, transparent); }
+.ib-mail.ib-u .ib-mail-st { font-weight: 650; color: var(--foreground); }
+.ib-mail-subj .ib-conv-attn { flex: none; }
+.ib-mail-pv { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-mail.ib-u .ib-mail-pv { color: color-mix(in oklch, var(--foreground) 72%, transparent); }
+.ib-mail-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; margin-top: 3px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.3; }
+.ib-mail-facts:empty { display: none; }
+.ib-mail-fact { display: inline-flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-mail-disc { padding: 2px 9px 2px 7px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 7%, transparent); font-weight: 550; }
+.ib-mail.ib-u .ib-mail-disc { color: var(--foreground); }
+.ib-mail-new { margin-inline-start: 2px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 600; line-height: 1.5; }
+.ib-mail-upd { margin-inline-start: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 500; }
+.ib-mail-status { padding: 2px 9px; border-radius: 999px; font-weight: 550; white-space: nowrap; color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.ib-mail-status[data-tone="stop"] { color: color-mix(in oklch, var(--destructive, oklch(0.6 0.2 25)) 80%, var(--foreground)); background: color-mix(in oklch, var(--destructive, oklch(0.6 0.2 25)) 14%, transparent); }
+.ib-mail-status[data-tone="hold"] { color: color-mix(in oklab, oklch(0.7 0.16 55) 70%, var(--foreground)); background: color-mix(in oklch, oklch(0.7 0.16 55) 16%, transparent); }
+.ib-mail-status[data-tone="wait"] { color: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 78%, var(--foreground)); background: color-mix(in oklch, var(--warning, oklch(0.75 0.15 85)) 15%, transparent); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-group[data-unified] { gap: 8px; padding: 4px 12px 16px; }
+  .ib-group[data-unified] .ib-mail { padding: 13px 14px 12px; border-radius: 16px; row-gap: 4px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 7%, transparent); }
+  .ib-group[data-unified] .ib-mail.ib-sel { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); }
+  .ib-group[data-unified] .ib-mail.ib-picked { box-shadow: 0 0 0 2px var(--primary); }
+  .ib-mail-subj { font-size: var(--ib-fs-15, 15px); }
+  .ib-mail-facts { margin-top: 5px; }
+  .ib-mail-l1 .ib-lead { max-width: 32%; }
+    .ib-mail-pv { -webkit-line-clamp: 1; line-clamp: 1; font-size: var(--ib-fs-13, 13px); }
+  .ib-mail-facts { gap: 4px 8px; margin-top: 2px; }
+}
+
+/* Board: Select mode (select/): the toolbar button, the contextual bar, the card's checkbox, a column's select all, the Move sheet. */
+.ib-bselect[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); }
+.ib-bselbar { display: flex; align-items: center; gap: 8px; flex: none; box-sizing: border-box; padding: 8px 22px; background: color-mix(in oklch, var(--primary) 7%, var(--background)); border-block: 1px solid var(--ib-hair); }
+.ib-bselbar-n { font-size: var(--ib-fs-14, 14px); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ib-bselbar-b { gap: 6px; }
+.ib-bselbar[data-phone] { position: fixed; z-index: 30; inset-inline: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-block-end: 0; background: var(--card); box-shadow: 0 -6px 18px oklch(0 0 0 / 0.14); }
+.ib-bselbar[data-phone] .ib-bselbar-b { min-height: 44px; padding-inline: 14px; }
+.ib-bpage:has(.ib-bselbar[data-phone]) .ib-blanes[data-phone], .ib-bpage:has(.ib-bselbar[data-phone]) .ib-bstack { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+.ib-bcard[data-selected] { background: color-mix(in oklab, var(--primary) 8%, var(--ib-bcard-bg)); box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--primary) 70%, transparent); }
+.ib-lane-all { flex: none; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: var(--primary); cursor: pointer; }
+.ib-blanes[data-phone] .ib-lane-all { width: 22px; height: 22px; }
+.ib-bmovesel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ib-bmovesel-wrap { padding: 4px 16px calc(14px + env(safe-area-inset-bottom)); }
+.ib-bmovesel-h { margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-bmovesel-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.ib-bmovesel-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: var(--ib-fs-15, 15px); }
+.ib-bmovesel-row:hover:not([disabled]) { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.ib-bmovesel-row[aria-checked="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
+.ib-bmovesel-row[disabled] { opacity: 0.5; cursor: default; }
+.ib-bmovesel-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-bmovesel-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bmovesel-s { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-bmovesel-q { width: 100%; box-sizing: border-box; }
+.ib-bdragghost { position: fixed; top: -200px; left: -200px; padding: 6px 12px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 13px/1 system-ui, sans-serif; }
+@media (max-width: 767px) { .ib-bselbar:not([data-phone]) { padding-inline: 12px; } }
+.ib-bselbar-err { font-size: var(--ib-fs-13, 13px); color: var(--destructive, oklch(0.6 0.2 25)); margin-inline-start: 12px; }
+
+/* Board card foot: who has the card, and when it was last heard (the reference card's last row). */
+.ib-bc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-top: 6px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-bc-owner { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--foreground); font-weight: 500; }
+.ib-bc-ownern { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bc-foot .ib-bc-who { width: 18px; height: 18px; background: none; }
+.ib-bc-foot .ib-bc-age { color: var(--muted-foreground); }
+.ib-bc-foot { container-type: inline-size; }
+.ib-bc-age { white-space: nowrap; }
+@container (max-width: 200px) { .ib-bc-upd { display: none; } }
+
+/* Board columns (not the phone's stacked list): every card is the same height, as on a kanban board. The title always has room
+   for two lines (a longer one is cut; its tooltip has it all), the line under it keeps its room when empty, and the foot is last. */
+.ib-bc-gap { display: none; }
+.ib-blanes .ib-bc-gap { display: block; min-height: calc(var(--ib-fs-13, 13px) * 1.4); }
+.ib-blanes .ib-bc-bot { min-height: calc(var(--ib-fs-13, 13px) * 1.4); }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { -webkit-line-clamp: 2; line-clamp: 2; flex: 1 1 auto; min-width: 0; height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); max-height: none; }
+
+/* Board card, final layout: a top row (ticket link, project, marks, the Select checkbox), the title, an optional line, the foot.
+   Every part has a fixed room, so a card is the same height whatever it holds, and nothing moves when Select turns on. */
+.ib-bpage .ib-bcard { gap: 7px; padding: 11px 12px 11px; }
+.ib-bcard[data-selecting] { cursor: pointer; }
+.ib-bc-row1 { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; }
+.ib-bc-ticket { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; max-width: 60%; padding: 0 9px 0 7px; box-sizing: border-box; border-radius: 999px; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; white-space: nowrap; color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 6%, transparent); text-decoration: none; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.ib-bc-ticket > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-bc-ticket .ib-refmark { flex: none; }
+a.ib-bc-ticket:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 11%, transparent); text-decoration: underline; text-underline-offset: 2px; }
+a.ib-bc-ticket:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-bc-ticket-none { width: 0; padding: 0; background: none; }
+.ib-bc-row1 .ib-bc-proj { flex: 1 1 0; min-width: 0; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-bpage .ib-bcard .ib-bc-row1 .ib-bc-meta { float: none; display: inline-flex; height: auto; margin: 0 0 0 auto; gap: 6px; flex: none; }
+.ib-bc-row1 .ib-pick-box { position: static; flex: none; width: 18px; height: 18px; border-radius: 5px; margin: 0; }
+.ib-blanes[data-phone] .ib-bc-row1 .ib-pick-box { width: 22px; height: 22px; border-radius: 6px; }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { font-size: var(--ib-fs-14, 14px); }
+.ib-bpage .ib-bcard .ib-bc-t { font-weight: 600; }
+.ib-bc-foot { margin-top: auto; padding-top: 2px; }
+.ib-blanes .ib-bc-top { height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); align-items: flex-start; }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { height: auto; max-height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); }
+
+/* Alignment: the ticket, the title, the "You:" line and the foot all start on the card's padding edge; the right edges (marks, the
+   checkbox, the age) end on the other. The ticket is plain text with its state icon, not a pill, so it has no inset of its own. */
+.ib-bc-ticket { padding: 0; background: none; border-radius: 4px; gap: 6px; color: var(--muted-foreground); }
+a.ib-bc-ticket:hover { background: none; color: var(--foreground); }
+.ib-bc-foot .ib-bc-who { width: auto; height: 16px; justify-content: flex-start; background: none; }
+.ib-bc-foot .ib-bc-who .ib-mk, .ib-bc-foot .ib-bc-who .ib-mk > svg, .ib-bc-foot .ib-bc-who .ib-mk > img { width: 16px; height: 16px; }
+.ib-bc-foot .ib-bc-who > .ib-bc-yourdot { margin-inline-start: 1.5px; }
+.ib-bc-row1 .ib-bc-meta { margin-inline-end: 0; }
+
+/* Board card, the reference layout: the state icon and the ticket number on top (Select puts the checkbox where the icon is), the
+   title large and bold, the tag as a chip, then who has the card and when it was last heard. Rooms are fixed, so all cards match. */
+.ib-blanes { --ib-bc-title-h: calc(var(--ib-fs-15, 15px) * 1.35 * 2); }
+.ib-bpage .ib-bcard { gap: 9px; padding: 14px 14px 12px; border-radius: 12px; }
+.ib-bc-lead { flex: none; display: inline-flex; align-items: center; justify-content: flex-start; width: 18px; height: 22px; color: var(--muted-foreground); }
+.ib-bc-lead .ib-pick-box { position: static; width: 18px; height: 18px; border-radius: 5px; margin: 0; }
+.ib-bc-ticket { font-size: var(--ib-fs-14, 14px); font-weight: 500; letter-spacing: 0; color: var(--muted-foreground); }
+.ib-bc-row1 { gap: 7px; height: 22px; }
+.ib-bpage .ib-bcard .ib-bc-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; line-height: 1.35; color: var(--foreground); }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { font-size: var(--ib-fs-15, 15px); line-height: 1.35; max-height: var(--ib-bc-title-h); }
+.ib-blanes .ib-bc-top { height: var(--ib-bc-title-h); }
+.ib-bc-tagrow { display: flex; align-items: center; min-width: 0; height: 24px; }
+.ib-bc-tag { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 24px; padding: 0 10px 0 8px; box-sizing: border-box; border-radius: 999px; background: color-mix(in oklab, var(--foreground) 6%, transparent); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+.ib-bc-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bc-tag > svg { flex: none; }
+.ib-bc-foot { font-size: var(--ib-fs-13, 13px); }
+.ib-bc-owner { gap: 8px; font-size: var(--ib-fs-14, 14px); font-weight: 500; }
+.ib-bc-foot .ib-bc-who { width: 20px; height: 20px; border-radius: 6px; justify-content: center; background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+.ib-bc-foot .ib-bc-who .ib-mk, .ib-bc-foot .ib-bc-who .ib-mk > svg, .ib-bc-foot .ib-bc-who .ib-mk > img { width: 14px; height: 14px; }
+.ib-bc-foot .ib-bc-who > .ib-bc-yourdot { margin-inline-start: 0; }
+.ib-bpage .ib-bcard .ib-bc-age { font-size: var(--ib-fs-13, 13px); }
+.ib-bpage .ib-bcard { gap: 7px; }
+.ib-bc-owner { gap: 6px; font-size: var(--ib-fs-13, 13px); }

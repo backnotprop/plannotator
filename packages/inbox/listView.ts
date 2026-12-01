@@ -1,7 +1,9 @@
 /**
  * The list's view (approval "inbox-list-view", 2026-11-05, issue #2714): Grouped, today's list with its section
  * bands, or List, one list newest first with the same rows and badges and no bands. A choice in the list's ⋮ menu;
- * Grouped is the default.
+ * Grouped is the default. Conversations (inbox/conversations.ts) is the mail-style list: one row per thread, newest
+ * first, read from the server a page at a time with Unread and Needs attention filters; unread and attention are
+ * independent of each other there.
  *
  * Remembered per browser, as the thread panel and the sidebar's closed sections are: a cookie through `storage`,
  * "list" while List is on, "agents" while Agents is, and removed for Grouped, so an untouched browser carries none.
@@ -24,7 +26,7 @@ import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannota
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { storage } from '@plannotator/ui/utils/storage';
 
-export type ListView = 'grouped' | 'list' | 'agents';
+export type ListView = 'grouped' | 'list' | 'agents' | 'unified';
 
 export const LIST_VIEW_COOKIE = 'plannotator-inbox-list-view';
 
@@ -37,13 +39,14 @@ export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string }
   { value: 'grouped', label: 'Smart groups' },
   { value: 'list', label: 'Simple list' },
   { value: 'agents', label: 'Agents' },
+  { value: 'unified', label: 'Conversations' },
 ];
 
 /** The remembered choice; anything but "list" or "agents" (or no cookie) is Grouped. */
 export function readListView(): ListView {
   try {
     const kept = storage.getItem(LIST_VIEW_COOKIE);
-    return kept === 'list' || kept === 'agents' ? kept : 'grouped';
+    return kept === 'list' || kept === 'agents' || kept === 'unified' ? kept : 'grouped';
   } catch {
     return 'grouped';
   }

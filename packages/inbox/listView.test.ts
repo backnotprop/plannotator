@@ -136,4 +136,13 @@ describe('the remembered choice', () => {
     resetListViewForTests();
     expect(readListView()).toBe('agents');
   });
+
+  test('Conversations is remembered for the next load; a value this code does not know reads as Grouped', () => {
+    writeListView('unified');
+    expect(stored.get(LIST_VIEW_COOKIE)).toBe('unified');
+    resetListViewForTests();
+    expect(readListView()).toBe('unified');
+    stored.set(LIST_VIEW_COOKIE, 'conversations');
+    expect(readListView()).toBe('grouped');
+  });
 });

@@ -131,6 +131,7 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
   switch (event.kind) {
     case 'card':
     case 'initiative':
+    case 'board_lanes':
     case 'steps':
     case 'thread_pull':
     case 'scheduled':

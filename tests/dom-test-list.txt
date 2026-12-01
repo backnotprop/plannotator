@@ -176,6 +176,7 @@ packages/inbox/leakedSubject.test.tsx
 packages/inbox/connectPromptRow.test.tsx
 packages/inbox/agentsPagePill.test.tsx
 packages/inbox/boardPage.test.tsx
+packages/inbox/conversationList.test.tsx
 packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
@@ -778,6 +779,7 @@ packages/inbox/aboutAutoReload.test.tsx
 packages/inbox/snoozeIntroDialog.test.tsx
 packages/inbox/priorityIntro.test.tsx
 packages/inbox/boardReveal.test.tsx
+packages/inbox/boardSelect.test.tsx
 packages/inbox/broReveal.test.tsx
 packages/inbox/broRevealApp.test.tsx
 packages/inbox/grillMeTip.test.tsx

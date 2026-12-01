@@ -249,7 +249,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   // The sidebar's names; the marks and the age leave the title's button for the project's row.
   expect(projectOf('web_design')).toBe('web');
   expect(projectOf('api_build')).toBe('api');
-  expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-head .ib-bc-meta')).not.toBeNull();
+  expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-row1 .ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').querySelector('.ib-bc-meta')).toBeNull();
   // The title stays first in the card's name (it is the button's visible words), the project right after it.
   expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. api. In progress');
@@ -264,7 +264,7 @@ test.if(hasDom)('cards name their project while the Board spans projects, on a r
   drawn.rerender({ view: 'lanes', project: API });
   await settle();
   expect($$('[data-card-project]')).toEqual([]);
-  expect(cardButton('api_build').querySelector('.ib-bc-meta')).not.toBeNull();
+  expect($('.ib-bcard[data-card-id="api_build"] .ib-bc-row1 .ib-bc-meta')).not.toBeNull();
   expect(cardButton('api_build').getAttribute('aria-label')).toStartWith('api_build. In progress');
 });
 

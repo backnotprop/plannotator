@@ -34,7 +34,7 @@ import { applyStreamRecord } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
-import { leaveRecentViewOnEscape, useListShown } from './app/useListView';
+import { leaveRecentViewOnEscape, useListShown, useUnifiedList } from './app/useListView';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
@@ -1570,7 +1570,7 @@ function Inbox() {
         onRecord: (event) => {
           // A Board card (approval "inbox-board"): only the Board reads it; it never changes the list or a thread.
           // A Board initiative (approval "board-initiatives") reaches the Board through its cards' read too.
-          if (event?.kind === 'card' || event?.kind === 'initiative') {
+          if (event?.kind === 'card' || event?.kind === 'initiative' || event?.kind === 'board_lanes') {
             if (cardsTimer) clearTimeout(cardsTimer);
             cardsTimer = setTimeout(() => void refreshCards(), 60);
             return;
@@ -3851,7 +3851,7 @@ function Inbox() {
   // "Which view do you prefer?", registered with the line (reveals.ts `view_choice`; reveal.ts `useLineReveal`): armed
   // while it is `reveal.next`, or in `reveal.ahead` (it goes at its own moment, ahead of the other offers), back on the
   // list with no thread open or the page idle (any layout), on any view but Agents (`viewChoiceWanted`).
-  const [listView, setListView] = useListView();
+  const [listView, setListView] = useListView(), unifiedList = useUnifiedList(listView, route, machines.linked.length > 0, storeCursor, go);
   const listViewThread = route.page === 'inbox' ? (route.thread ?? null) : null;
   const listViewReveal = useLineReveal({
     id: 'view_choice',
@@ -5322,7 +5322,6 @@ function Inbox() {
           titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
-          sections={listSections ?? filterShown(listShown ?? shown)}
           listFilter={{ rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, place: [route.project, route.machine, route.agent, route.tag].join('\n') }}
           sort={listSortShown}
           filtered={filterProject !== null}
@@ -5426,6 +5425,7 @@ function Inbox() {
               </div>
             ) : null
           }
+          {...unifiedList(listSections ?? filterShown(listShown ?? shown), (row) => void markRead(row.thread_id, true), bulk, filterShown)}
         />
         )}
         {panelView && !route.thread && (
