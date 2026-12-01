@@ -8,10 +8,13 @@
  * answers; otherwise there is no login item and the Settings row says so. Windows: none (routines are not offered
  * there). Tests pass their own `home` and `run`.
  *
- * One label and one file for every data dir: the plist belongs to the data dir it names. A data dir writes or removes
- * it only when it names that data dir, names none (a fresh or unreadable file), names one that no longer exists (a moved
- * data dir), or this is the default data dir (the person's usual Inbox, which takes it back). So a second setup with its
- * own `PLANNOTATOR_DATA_DIR` (a dev Inbox with routines on) never points the person's login item at itself.
+ * One label and one file for every data dir: the plist belongs to the data dir it names. A data dir writes it when it
+ * names that data dir, names none (a fresh or unreadable file), names one that no longer exists (a moved data dir),
+ * names one where no Inbox runs or is starting (its registry and start lock say so: a person who moved to their own
+ * `PLANNOTATOR_DATA_DIR` and left the old folder behind), or this is the default data dir (the person's usual Inbox,
+ * which takes it back). While another data dir's Inbox runs, a second setup never points the login item at itself. A
+ * data dir removes the file only when it names that data dir, none, or one that no longer exists: no data dir, the
+ * default included, deletes another existing one's. `plannotator uninstall` reads no entries, so it always removes it.
  *
  * Both set `PLANNOTATOR_INBOX_LOGIN_ITEM=1`, so the Inbox they start knows it has launchd's or systemd's short PATH
  * and reads the login shell's once (inbox-login-item-path.ts, #4176).
@@ -150,17 +153,20 @@ export function inboxLoginItem(o: {
   if (o.platform === "darwin") {
     const dir = join(o.home, "Library", "LaunchAgents");
     const path = join(dir, `${INBOX_LOGIN_LABEL}.plist`);
-    // Whether this data dir may write or remove the one plist (the file comment), and what it holds now.
+    // Whether this data dir may remove the one plist, and whether it may write it (the file comment).
     const ours = (existing: Record<string, string>) => {
       const named = existing.PLANNOTATOR_DATA_DIR;
-      return !named || resolve(named) === resolve(o.dataDir) || !existsSync(named) || resolve(o.dataDir) === resolve(getDefaultPlannotatorDataDir(o.home));
+      return !named || resolve(named) === resolve(o.dataDir) || !existsSync(named);
     };
+    // Loaded only here: the CI smoke writes its plist with this module's generator and no installed dependencies.
+    const mayTake = async (existing: Record<string, string>) =>
+      ours(existing) || resolve(o.dataDir) === resolve(getDefaultPlannotatorDataDir(o.home)) || !(await (await import("./inbox-login-owner")).inboxRunsFor(existing.PLANNOTATOR_DATA_DIR!));
     return {
       path,
       async add() {
         mkdirSync(dir, { recursive: true });
         const existing = await inboxLoginItemEnv(path, o.run);
-        if (!ours(existing)) return "unavailable";
+        if (!(await mayTake(existing))) return "unavailable";
         writeAtomic(path, inboxLoginPlist({ argv: o.argv, dataDir: o.dataDir, log: join(o.dataDir, "inbox", "inbox.log") }, existing));
         return "added";
       },

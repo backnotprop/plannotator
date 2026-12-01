@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { acquireInboxStartLock, writeInboxRegistry, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
 
 const roots: string[] = [];
@@ -48,7 +49,7 @@ test("macOS: a launchd item that starts the Inbox with no window; removing it de
   expect(existsSync(item.path!)).toBe(false);
 });
 
-test("macOS: the plist is the data dir's it names: another existing data dir never rewrites or removes it; a gone one's is taken; the default data dir takes it back", async () => {
+test("macOS: the plist is the data dir's it names: while another data dir's Inbox runs, it is never rewritten or removed; a gone one's is taken; the default data dir takes it back", async () => {
   const w = world();
   const realData = join(w.home, "real-data");
   mkdirSync(realData, { recursive: true });
@@ -56,9 +57,12 @@ test("macOS: the plist is the data dir's it names: another existing data dir nev
   const dev = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(realData) });
   putExisting(dev, freshPlist(realData));
   const before = readFileSync(dev.path!, "utf8");
+  // An Inbox is starting there (its start lock, held by this live process).
+  const release = acquireInboxStartLock(realData)!;
   expect(await dev.add()).toBe("unavailable");
   await dev.remove();
   expect(readFileSync(dev.path!, "utf8")).toBe(before);
+  release();
 
   // The data dir it names is gone (moved): this one takes it, keeping the person's entries.
   const moved = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(join(w.home, "moved-away")) });
@@ -70,6 +74,44 @@ test("macOS: the plist is the data dir's it names: another existing data dir nev
   const usual = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: defaultDir, run: naming(realData) });
   expect(await usual.add()).toBe("added");
   expect(readFileSync(usual.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${defaultDir}</string>`);
+});
+
+test("macOS: a person who moved to their own data dir takes the login item from the old default folder when no Inbox runs there", async () => {
+  const w = world();
+  const defaultDir = getDefaultPlannotatorDataDir(w.home);
+  mkdirSync(defaultDir, { recursive: true });
+  const naming = (dir: string): LoginRunner => async () => ({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: dir, PATH: "/opt/homebrew/bin:/usr/bin" }) });
+  const moved = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(defaultDir) });
+  putExisting(moved, freshPlist(defaultDir));
+  // The old folder's registry names an Inbox that is gone (a pid no process has, nothing answering its port).
+  writeInboxRegistry(defaultDir, { v: 1, pid: 2 ** 22 + 12_345, port: 9, url: "http://localhost:9", version: "0.0.0", token: "t".repeat(64), serverSession: "old", startedAt: new Date(0).toISOString() } as InboxRegistryEntry);
+  expect(await moved.add()).toBe("added");
+  const plist = readFileSync(moved.path!, "utf8");
+  expect(plist).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+  // The person's own entries come along.
+  expect(plist).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>");
+});
+
+test("macOS: removing takes away only this data dir's plist: the default data dir never deletes another existing one's, even with no Inbox there", async () => {
+  const w = world();
+  const other = join(w.home, "other-data");
+  mkdirSync(other, { recursive: true });
+  const naming = (dir: string): LoginRunner => async () => ({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: dir }) });
+  const usual = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: getDefaultPlannotatorDataDir(w.home), run: naming(other) });
+  putExisting(usual, freshPlist(other));
+  await usual.remove();
+  expect(existsSync(usual.path!)).toBe(true);
+  const dev = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(other) });
+  await dev.remove();
+  expect(existsSync(dev.path!)).toBe(true);
+  // A plist that names a folder that no longer exists, or this data dir, goes.
+  const gone = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(join(w.home, "moved-away")) });
+  await gone.remove();
+  expect(existsSync(gone.path!)).toBe(false);
+  putExisting(dev, freshPlist(w.dataDir));
+  const own = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(w.dataDir) });
+  await own.remove();
+  expect(existsSync(own.path!)).toBe(false);
 });
 
 /** The EnvironmentVariables dictionary of a written plist, as text, to compare key order and escaping exactly. */
