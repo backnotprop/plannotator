@@ -9274,8 +9274,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       agentRead: { read: (url, device) => agentReadDoorAnswer(mcpContext, url, machines?.readerNameOfDevice(device.id, device.name) ?? ""), file: (url) => agentFileDoorAnswer(store, url, mcpContext) },
       // ...and search and list them (inbox-far-find.ts): a project named by its git remote (unknown while git has not said).
       agentFind: {
-        search: (url) => agentSearchDoorAnswer({ store, searchIndex: search.reader, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
-        threads: (url) => agentThreadsDoorAnswer({ store, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
+        // Every Inbox's projects and threads (multiple Inboxes); one Inbox: the first's, as before.
+        search: (url) => agentSearchDoorAnswer({ store, stores, searchIndex: search.reader, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
+        threads: (url) => agentThreadsDoorAnswer({ store, stores, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
       },
       // Tag an agent on another computer (inbox-far-tags.ts): this Inbox's agents for that computer's `@` list, a wake
       // for one of them (kept until it polls, inbox-far-wakes.ts), and that computer's sessions' answers and deliveries here.

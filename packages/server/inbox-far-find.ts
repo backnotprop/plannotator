@@ -10,6 +10,8 @@
 
 import { inboxSearchTerms, INBOX_SEARCH_LIMIT_MAX, INBOX_SEARCH_QUERY_MAX, type InboxSearchMessageRow } from "@plannotator/core/inbox-search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { agentStores, newestFirst } from "./inbox-mcp-route";
 import type { InboxSearchReader } from "./inbox-search-stores";
 import { FAR_REMOTE_UNKNOWN, farProjectMatches, farScopeFromQuery, type FarProjectAsk, type FarRemote, type FarSearchAnswer, type FarSearchRow, type FarThreadsAnswer } from "./inbox-machine-agent-find";
 import { agentThreadRow, listScopedRows } from "./inbox-mcp";
@@ -22,6 +24,8 @@ const FAR_DOOR_REMOTE_WAIT_MS = 1_000;
 
 export interface AgentFindHost {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): projects and threads are read in each, a thread once, from its holder. Absent: `store`. */
+  stores?: InboxRouter;
   searchIndex?: InboxSearchReader;
   /**
    * A project root's git remote as `farRemoteKey` writes it: the cache's, else git's within `waitMs`, else
@@ -38,12 +42,19 @@ const refusal = (status: number, code: string, error: string): Response => answe
  * A project whose remote git has not named within the wait is unknown, so it is matched by nothing.
  */
 async function projectsOf(host: AgentFindHost, scope: readonly FarProjectAsk[], waitMs: number): Promise<string[]> {
-  const { store } = host;
   if (scope.length === 0) return [];
-  const projects = store.allProjects();
-  const remotes = await Promise.all(projects.map((project) => (host.remoteOf ? host.remoteOf(project.root, waitMs).catch(() => FAR_REMOTE_UNKNOWN) : FAR_REMOTE_UNKNOWN)));
+  // One folder is one project id across Inboxes: each once, as the first Inbox keeping it reads it.
+  const seen = new Set<string>();
+  const projects = agentStores(host).flatMap((store) =>
+    store.allProjects().flatMap((project) => {
+      if (seen.has(project.id)) return [];
+      seen.add(project.id);
+      return [{ project, store }];
+    }),
+  );
+  const remotes = await Promise.all(projects.map(({ project }) => (host.remoteOf ? host.remoteOf(project.root, waitMs).catch(() => FAR_REMOTE_UNKNOWN) : FAR_REMOTE_UNKNOWN)));
   const ids = new Set<string>();
-  projects.forEach((project, i) => {
+  projects.forEach(({ project, store }, i) => {
     if (farProjectMatches(scope, { name: project.name, remote: remotes[i]! })) ids.add(store.canonicalProjectId(project.id));
   });
   return [...ids];
@@ -107,17 +118,19 @@ export async function agentSearchDoorAnswer(host: AgentFindHost, url: URL): Prom
  * agent's. A row carries no `unread`: read here with no session, it would not say what the asking agent has read.
  */
 export async function agentThreadsDoorAnswer(host: AgentFindHost, url: URL): Promise<Response> {
-  const { store } = host;
+  const { store, stores } = host;
   const limit = boundedLimit(url.searchParams.get("limit"), 20, 100);
   if (limit === null) return refusal(422, "validation_error", "limit: a whole number from 1 to 100.");
   const scope = farScopeFromQuery(url.searchParams);
-  const projectIds = scope === null ? null : new Set((await projectsOf(host, scope, FAR_DOOR_REMOTE_WAIT_MS)).flatMap((id) => store.projectGroup(id)));
+  const every = agentStores(host);
+  const projectIds = scope === null ? null : new Set((await projectsOf(host, scope, FAR_DOOR_REMOTE_WAIT_MS)).flatMap((id) => every.flatMap((one) => one.projectGroup(id))));
   if (projectIds?.size === 0) return answer({ total: 0, threads: [] } satisfies FarThreadsAnswer);
-  let rows = listScopedRows(store, projectIds, null);
+  // Every Inbox's rows, newest first; mid-move a thread is listed once, from its holder.
+  let rows = newestFirst(every.map((one) => (stores ? heldOnly(stores, one, listScopedRows(one, projectIds, null), (row) => row.thread_id) : listScopedRows(one, projectIds, null))));
   // As this Inbox's own list: a thread an agent wrote in after its archive line is listed like an open one.
   if (url.searchParams.get("include_resolved") !== "1") rows = rows.filter((t) => t.resolved_at === null || t.agent_after_archive === true);
   const threads = rows.slice(0, limit).map((row) => {
-    const { unread: _unread, ...rest } = agentThreadRow(store, row, null);
+    const { unread: _unread, ...rest } = agentThreadRow(stores?.forThread(row.thread_id) ?? store, row, null);
     return { ...rest, project: row.project.name };
   });
   return answer({ total: rows.length, threads } satisfies FarThreadsAnswer);

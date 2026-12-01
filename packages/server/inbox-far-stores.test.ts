@@ -13,6 +13,7 @@ import { writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxFarTags, FAR_WAKE_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
 import { agentFileDoorAnswer, agentReadDoorAnswer } from "./inbox-far-read";
+import { agentThreadsDoorAnswer } from "./inbox-far-find";
 import type { PeerLink } from "./inbox-peer-link";
 
 // A 1x1 PNG: a drawing must be an image by its bytes.
@@ -92,4 +93,15 @@ test("a person's drawing in a second Inbox's thread is listed by a linked comput
   const file = await agentFileDoorAnswer(w.stores.first, new URL(`http://studio/agent-file?message_id=${reply.id}&file=${drawing.name}`), host);
   expect(file.status).toBe(200);
   expect(Buffer.from(await file.arrayBuffer()).equals(PNG)).toBe(true);
+});
+
+test("a linked computer's thread list names a second Inbox's thread, by a project only that Inbox keeps and with every project", async () => {
+  const w = world();
+  const host = { store: w.stores.first, stores: w.stores, remoteOf: async () => null };
+  const scoped = new URL(`http://studio/agent-threads?limit=10&scope=${encodeURIComponent(JSON.stringify([{ name: "api", remote: null }]))}`);
+  const every = new URL("http://studio/agent-threads?limit=10&all=1");
+  for (const url of [scoped, every]) {
+    const answer = (await (await agentThreadsDoorAnswer(host, url)).json()) as { total: number; threads: { thread_id: string }[] };
+    expect([answer.total, answer.threads.map((thread) => thread.thread_id)]).toEqual([1, [w.asked.thread_id]]);
+  }
 });
