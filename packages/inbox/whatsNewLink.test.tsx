@@ -5,7 +5,8 @@
  * process, tests/helpers/inbox-dom-server.ts in `whats-new` mode: this Inbox
  * is 0.28.19, the one before it 0.28.18, the release API a fake on loopback).
  * What is proved: the link shows and opens the notes the server fetched by the
- * release's tag; with update checks off and no notes saved there is no link.
+ * release's tag, and goes once they were looked at; with update checks off and
+ * no notes saved there is no link.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -30,9 +31,11 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
 
+/** The page's own request, as the browser sends it: a write carries the window's Origin (the Inbox's window-only writes need it). */
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}` } }, (res) => {
+    const origin = method === 'GET' ? {} : { Origin: `http://127.0.0.1:${port}` };
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...origin } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
