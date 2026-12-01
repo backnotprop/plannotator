@@ -199,10 +199,7 @@ class JsonlInboxLog implements InboxLog {
 
   /** Keep the highest seq across a deletion: the lines removed may hold it. */
   private keepSeqFloor(seq: number): void {
-    const path = join(this.dir, SEQ_FLOOR_FILE);
-    const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify({ seq })}\n`, { mode: 0o600 });
-    renameSync(temp, path);
+    keepInboxSeqFloor(this.dir, seq);
   }
 
   private readSeqFloor(): number {
@@ -213,6 +210,14 @@ class JsonlInboxLog implements InboxLog {
       return 0;
     }
   }
+}
+
+/** Write `seq` as the store folder `dir`'s floor (`seq.json`): a store opening `dir` never hands out a seq at or under it. */
+export function keepInboxSeqFloor(dir: string, seq: number): void {
+  const path = join(dir, SEQ_FLOOR_FILE);
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify({ seq })}\n`, { mode: 0o600 });
+  renameSync(temp, path);
 }
 
 /**

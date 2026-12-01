@@ -62,6 +62,8 @@ export interface InboxWorldOptions {
   log?: InboxLogFactory;
   /** Leave out the steps that rewrite or delete (the size budget only grows a store). */
   growOnly?: boolean;
+  /** How the store is opened (the byte test opens it through the Inbox router); `InboxStore.open` by default. */
+  open?: (now: () => Date) => InboxStore;
 }
 
 export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
@@ -70,7 +72,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
   const chance = (p: number) => random() < p;
   let clock = Date.parse("2026-10-01T09:00:00.000Z");
   const now = () => new Date(clock);
-  const store = InboxStore.open(options.dataDir, { now, log: options.log });
+  const store = options.open ? options.open(now) : InboxStore.open(options.dataDir, { now, log: options.log });
   const projects = ["web", "api", "billing"].map((name) => store.ensureProject({ name, root: `/work/${name}` }));
   const roots: string[] = [];
   /** Threads the person started, with the session each went to. */

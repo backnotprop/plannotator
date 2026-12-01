@@ -262,6 +262,14 @@ import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
+import { ownSeqClock, type SeqClock } from "./clock";
+
+/** How a store is opened: its clock for stamps (`now`), where its records are kept (`log`), its seq clock (`clock`). */
+export interface InboxStoreOpenOptions {
+  now?: () => Date;
+  log?: InboxLogFactory;
+  clock?: SeqClock;
+}
 
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
@@ -898,7 +906,15 @@ export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
   private deliveryPresence: InboxDeliveryPresence | null = null;
-  private seq = 0;
+  /** Where this store's seqs come from (`clock.ts`): its own counter, or the one every Inbox on this computer shares. */
+  private readonly clock: SeqClock;
+  /** The highest seq written or read: the clock's. Setting it only ever raises the clock. */
+  private get seq(): number {
+    return this.clock.now();
+  }
+  private set seq(value: number) {
+    this.clock.observe(value);
+  }
   private readonly latest = new Map<string, InboxLine>();
   private readonly projectsById = new Map<string, InboxProject>();
   private readonly projectsByRoot = new Map<string, InboxProject>();
@@ -1114,16 +1130,25 @@ export class InboxStore {
   /** Multiple Inboxes (inboxes.ts): the person's Inboxes and which Inbox each thread is in, in side files. */
   readonly inboxes: InboxInboxes;
 
-  private constructor(dataDir: string, now: () => Date, log: InboxLogFactory) {
-    this.dir = inboxDir(dataDir);
+  private constructor(dir: string, now: () => Date, log: InboxLogFactory, clock: SeqClock) {
+    this.dir = dir;
     this.now = now;
+    this.clock = clock;
     this.log = log(this.dir);
     this.inboxes = new InboxInboxes(this.dir, () => this.now().getTime());
   }
 
   /** Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by default. */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog);
+  static open(dataDir: string, options: InboxStoreOpenOptions = {}): InboxStore {
+    return InboxStore.openAt(inboxDir(dataDir), options);
+  }
+
+  /**
+   * Read the store kept in `dir` itself (created owner-only when missing): the first Inbox's is `<dataDir>/inbox`
+   * (`open`), another Inbox's `<dataDir>/inboxes/<box>` (`stores.ts`). `clock`: the seq clock it shares; its own by default.
+   */
+  static openAt(dir: string, options: InboxStoreOpenOptions = {}): InboxStore {
+    const store = new InboxStore(dir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.clock ?? ownSeqClock());
     store.load();
     return store;
   }
