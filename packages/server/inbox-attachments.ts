@@ -60,6 +60,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { createHtmlAssetRegistry } from "./html-assets";
 import { diskUsageEverywhere } from "./inbox-stats-stores";
+import { deleteProjectEverywhere } from "./inbox-projects-stores";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -716,8 +717,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      // The Inbox that holds this project id (each Inbox has its own instance of a project for now).
-      holding((one) => one.project(deleteProject[1]!)).deleteProject(deleteProject[1]!);
+      // Every Inbox's copy of the project (one folder is one project id across them; one Inbox: `store`'s own call).
+      deleteProjectEverywhere(stores, deleteProject[1]!);
       return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 

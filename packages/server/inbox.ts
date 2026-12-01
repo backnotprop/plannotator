@@ -331,6 +331,7 @@ import { createInboxPriority } from "./inbox-priority";
 import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
 import { personTagChange, personTagCreate } from "./inbox-tags-stores";
+import { renameProjectEverywhere } from "./inbox-projects-stores";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
@@ -8551,7 +8552,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!("name" in body) || (body.name !== null && typeof body.name !== "string")) {
           throw new InboxError("validation_error", "name: the project's new name, or null to go back to its folder's name.", { field: "name" });
         }
-        store.renameProject(projectId, body.name as string | null);
+        // Multiple Inboxes: every Inbox's copy of the project (inbox-projects-stores.ts).
+        renameProjectEverywhere(stores, projectId, body.name as string | null);
         return json({ project: projectFolders().find((p) => p.id === projectId) ?? null });
       }
 
@@ -8566,7 +8568,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (projectPictureMatch) {
         const projectId = projectPictureMatch[1]!;
         if (!isInboxId("prj", projectId)) throw new InboxError("validation_error", "A project id (prj_).", { field: "project" });
-        const project = store.project(projectId);
+        // A project only another Inbox keeps has its picture too.
+        const project = projectAnywhere(stores, projectId);
         if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
         if (req.method === "GET") {
           if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
