@@ -37,7 +37,8 @@ export function bridgeRecordDelivery(stores: InboxRouter, id: string, by: Parame
 export function handedToAnywhere(stores: InboxRouter, session: string): string[] {
   const every = stores.everywhere("wake");
   if (every.length === 1) return stores.first.handover.handedTo(session);
-  return every.flatMap((one) => one.handover.handedTo(session));
+  // Each id once: mid-move a message is in two stores, and a move carries its hand-offs (move.ts).
+  return [...new Set(every.flatMap((one) => one.handover.handedTo(session)))];
 }
 
 /** A poll handed `items` to `session`: each Inbox notes its own. */

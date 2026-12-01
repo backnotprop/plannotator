@@ -142,6 +142,8 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
     keepMovedFiles(source.dir, { thread: threadId, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
     journal("copied");
     stores.pinThread(threadId, target);
+    // The hand-offs in flight (kept in memory) go where its messages are now read, so none is offered twice.
+    target.handover.adopt(source.handover.carry(thread.messageIds));
   });
   stage("evicted", () => {
     source.evictMovedThread(threadId, thread.project.id, thread.messageIds, thread.also, true);

@@ -88,7 +88,12 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       if (!farOf(id, session)) stores.forMessage(id).handover.giveBack(id, session);
     },
     holder: (message) => stores.forMessage(message.id).handover.holder(message),
-    handedTo: (session) => all().flatMap((one) => one.handover.handedTo(session)),
+    // Each id once (with one Inbox the first's own list): as handedToAnywhere.
+    handedTo: (session) => (all().length === 1 ? store.handover.handedTo(session) : [...new Set(all().flatMap((one) => one.handover.handedTo(session)))]),
+    carry: (ids) => all().flatMap((one) => one.handover.carry(ids)),
+    adopt: (records) => {
+      for (const record of records) stores.forMessage(record.id).handover.adopt([record]);
+    },
   };
 
   /** Every store's waiting replies for `sessions`, each session's in seq order across the stores. */

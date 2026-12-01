@@ -82,7 +82,12 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
     },
     giveBack: (id, session) => stores.forMessage(id).handover.giveBack(id, session),
     holder: (message) => stores.forMessage(message.id).handover.holder(message),
-    handedTo: (session) => all().flatMap((one) => held(one, one.handover.handedTo(session), (id) => one.message(id)?.thread_id ?? id)),
+    // Every Inbox's, each id once (a move carries its hand-offs; mid-move both copies may say one): as handedToAnywhere.
+    handedTo: (session) => (all().length === 1 ? first.handover.handedTo(session) : [...new Set(all().flatMap((one) => one.handover.handedTo(session)))]),
+    carry: (ids) => all().flatMap((one) => one.handover.carry(ids)),
+    adopt: (records) => {
+      for (const record of records) stores.forMessage(record.id).handover.adopt([record]);
+    },
   };
 
   const overrides: Partial<Record<keyof InboxStore, unknown>> = {
