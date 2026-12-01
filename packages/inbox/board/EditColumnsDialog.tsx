@@ -169,7 +169,8 @@ export function EditColumnsDialog({
           <span>Name</span>
           <span>Color</span>
           <span>Counts as</span>
-          <span>New cards</span>
+          <span>Start</span>
+          <span>Move</span>
         </div>
         <ul className="ib-lanes-list" aria-label="Columns" ref={list} data-scrolls={more ? '' : undefined}>
           {rows.map((row, at) => {
@@ -246,16 +247,18 @@ export function EditColumnsDialog({
                         <input type="radio" name="ib-lanes-start" checked={defaultKey === row.key} disabled={row.kind === 'done'} onChange={() => setStart(row.key)} aria-label={`New cards start in ${row.name}`} data-lane-start="" />
                       </label>
                     </Tip>
-                    <Tip content="Move up">
-                      <button type="button" className="ib-iconbtn" aria-label={`Move ${row.name} up`} disabled={at === 0} onClick={() => move(row.key, -1)} data-lane-up="">
-                        <Icon name="chevU" size={15} />
-                      </button>
-                    </Tip>
-                    <Tip content="Move down">
-                      <button type="button" className="ib-iconbtn" aria-label={`Move ${row.name} down`} disabled={at === rows.length - 1} onClick={() => move(row.key, 1)} data-lane-down="">
-                        <Icon name="chevD" size={15} />
-                      </button>
-                    </Tip>
+                    <span className="ib-lanes-move" role="group" aria-label={`Move ${row.name}`}>
+                      <Tip content="Move up">
+                        <button type="button" className="ib-iconbtn" aria-label={`Move ${row.name} up`} disabled={at === 0} onClick={() => move(row.key, -1)} data-lane-up="">
+                          <Icon name="chevU" size={15} />
+                        </button>
+                      </Tip>
+                      <Tip content="Move down">
+                        <button type="button" className="ib-iconbtn" aria-label={`Move ${row.name} down`} disabled={at === rows.length - 1} onClick={() => move(row.key, 1)} data-lane-down="">
+                          <Icon name="chevD" size={15} />
+                        </button>
+                      </Tip>
+                    </span>
                     <Tip content="Delete">
                       <button type="button" className="ib-iconbtn" aria-label={`Delete ${row.name}`} disabled={live.length <= 1 || (row.kind === 'done' && live.filter((r) => r.kind === 'done').length <= 1)} onClick={() => remove(row)} data-lane-delete="">
                         <Icon name="trash" size={15} />

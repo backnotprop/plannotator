@@ -7515,12 +7515,13 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox dialog.ib-inid.ib-lanes-dlg { width: min(720px, calc(100vw - 32px)); }
 .pn-inbox .ib-lanes-row .ib-inid-in { border-color: var(--ib-line); }
 .ib-lanes-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; }
-.ib-lanes-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 30px minmax(0, 150px) 40px 30px 30px 30px 22px; grid-template-areas: "grip name color kind start up down del n"; align-items: center; gap: 6px; min-height: 40px; border-radius: 8px; }
-.ib-lanes-head { display: grid; grid-template-columns: 18px minmax(0, 1fr) 30px minmax(0, 150px) 40px 30px 30px 30px 22px; gap: 6px; margin: 14px 0 -8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-lanes-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; grid-template-areas: "grip name color kind start move del n"; align-items: center; gap: 6px; min-height: 40px; border-radius: 8px; }
+.ib-lanes-head { display: grid; grid-template-columns: 18px minmax(0, 1fr) 32px minmax(0, 150px) 40px 66px 30px 22px; gap: 6px; margin: 14px 0 -8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-lanes-head span:nth-child(1) { grid-column: 2; padding-inline-start: 8px; }
 .ib-lanes-head span:nth-child(2) { grid-column: 3; }
 .ib-lanes-head span:nth-child(3) { grid-column: 4; padding-inline-start: 8px; }
-.ib-lanes-head span:nth-child(4) { grid-column: 5; white-space: nowrap; }
+.ib-lanes-head span:nth-child(4) { grid-column: 5; white-space: nowrap; text-align: center; }
+.ib-lanes-head span:nth-child(5) { grid-column: 6; white-space: nowrap; text-align: center; }
 .ib-lanes-row[data-dragging] { opacity: 0.45; }
 .ib-lanes-row .ib-lanes-grip {  display: inline-flex; justify-content: center; color: var(--muted-foreground); cursor: grab; transform: rotate(90deg); }
 .pn-inbox .ib-lanes-row .ib-lanes-name {  flex: none; width: 100%; min-width: 0; }
@@ -7544,11 +7545,13 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 @media (max-width: 640px) {
   .ib-lanes-head { display: none; }
   .pn-inbox dialog.ib-lanes-dlg { max-height: calc(100dvh - 24px); overflow-y: auto; }
-  .ib-lanes-list { max-height: calc(100dvh - 330px); }
-  .ib-lanes-row { grid-template-columns: 20px minmax(0, 1fr) 36px 36px 36px 36px 36px; grid-template-areas: "grip name name name name name name" ". kind kind kind kind kind kind" ". . start color up down del"; row-gap: 4px; padding-block: 8px; }
+  .ib-lanes-list { max-height: none; overflow: visible; }
+  .ib-lanes-row { grid-template-columns: 20px minmax(0, 1fr) 40px 40px 82px 40px; grid-template-areas: "grip name name name name name" ". kind kind kind kind kind" ". . start color move del"; row-gap: 4px; padding-block: 8px; }
   .pn-inbox .ib-lanes-row .ib-lanes-name { height: 44px; }
   .ib-lanes-row .ib-lanes-kind { height: 40px; }
   .ib-lanes-row .ib-iconbtn, .ib-lanes-row .ib-lane-swb, .ib-lanes-color .ib-lane-swb { width: 40px; height: 40px; }
+  .ib-lanes-move { height: 40px; justify-self: start; }
+  .ib-lanes-row .ib-lanes-move .ib-iconbtn { width: 40px; }
   .ib-lanes-row .ib-lanes-n { display: none; }
 }
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
@@ -7679,6 +7682,11 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-bproject { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: var(--ib-fs-14, 14px); }
 .ib-bfield-err { margin: 10px 0 0; }
 
+/* Up and down are one paired control per column (a joined pair, one divider), the order buttons together. */
+.ib-lanes-move { justify-self: start; display: inline-flex; align-items: stretch; height: 32px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--ib-line); overflow: hidden; }
+.ib-lanes-move .ib-iconbtn { width: 32px; height: 100%; border-radius: 0; }
+.ib-lanes-move > :first-child { border-inline-end: 1px solid var(--ib-line); }
+.ib-lanes-move .ib-iconbtn:disabled { opacity: 0.35; }
 /* Polish. A column's name wraps to a second line before it is cut (the menu keeps its place, the count its own), the heading grows with it. */
 .ib-lane-h { height: auto; min-height: 44px; padding-block: 8px; }
 .ib-lane-l { flex: 1; min-width: 0; white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
@@ -13270,8 +13278,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-lanes-row > :nth-child(3) { grid-area: color; }
 .ib-lanes-row > :nth-child(4) { grid-area: kind; }
 .ib-lanes-row > :nth-child(5) { grid-area: start; }
-.ib-lanes-row > :nth-child(6) { grid-area: up; }
-.ib-lanes-row > :nth-child(7) { grid-area: down; }
-.ib-lanes-row > :nth-child(8) { grid-area: del; }
-.ib-lanes-row > :nth-child(9) { grid-area: n; }
+.ib-lanes-row > :nth-child(6) { grid-area: move; }
+.ib-lanes-row > :nth-child(7) { grid-area: del; }
+.ib-lanes-row > :nth-child(8) { grid-area: n; }
 .ib-lanes-row > .ib-lanes-gone { grid-area: auto; }

@@ -482,6 +482,15 @@ test('keyboard: Edit columns is reachable and operable without a pointer', async
   // Every control in the list has an accessible name.
   const unnamed = await dialog.locator('button, input, select').evaluateAll((els) => els.filter((el) => !(el.getAttribute('aria-label') || el.textContent?.trim() || el.getAttribute('title'))).length);
   expect(unnamed).toBe(0);
+  // Each column's Move up and Move down are one paired control on one line, and nothing in a row is cut by the dialog's edge.
+  const pair = await dialog.locator('.ib-lanes-row').first().evaluate((row) => {
+    const up = row.querySelector('[data-lane-up]')!.getBoundingClientRect();
+    const down = row.querySelector('[data-lane-down]')!.getBoundingClientRect();
+    const box = row.closest('dialog')!.getBoundingClientRect();
+    const inside = [...row.querySelectorAll('input, select, button')].every((el) => { const r = el.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; });
+    return { sameLine: Math.abs(up.top - down.top) < 1, together: down.left - up.right < 2, inside, grouped: !!row.querySelector('[data-lane-up]')!.closest('.ib-lanes-move')!.querySelector('[data-lane-down]') };
+  });
+  expect(pair).toEqual({ sameLine: true, together: true, inside: true, grouped: true });
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-board-edit-columns]')).toBeFocused();
@@ -526,6 +535,8 @@ test('an iPhone: swipeable columns, a held card moved by its sheet, Edit columns
     const dialog = page.locator('[data-dialog="edit-columns"]');
     await expect(dialog).toBeVisible();
     await shot(page, '11-phone-edit-columns.png');
+    // The list is not a second scroll area inside the dialog: nothing is cut by a box of its own.
+    expect(await dialog.locator('.ib-lanes-list').evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     const box = await dialog.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
