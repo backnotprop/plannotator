@@ -78,7 +78,10 @@ export async function inboxMessageImageRoute(
   // A picture sent as bytes (a cloud agent's, inbox-cloud-pictures.ts) is in no folder on disk: it is shown from the
   // Inbox's own copy, captured at send, before any file of that name. Every other picture is read live, as below.
   const src = url.searchParams.get("path");
-  const fromBytes = src ? message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(store.dir, image)) : undefined;
+  // The door keeps those bytes in the first Inbox's folder and the send copies them into the message's Inbox: the
+  // recorded path may name any Inbox's blob, and the picture is served from the message's own Inbox's copy.
+  const dirs = stores ? stores.everywhere("door").map((one) => one.dir) : [store.dir];
+  const fromBytes = src ? message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(dirs, image)) : undefined;
   if (fromBytes) return inboxImageResponse(req, await capturedPicture(store.dir, fromBytes), inboxImageWidth(url));
 
   const input = {
@@ -109,17 +112,20 @@ export async function inboxMessageImageRoute(
 }
 
 /**
- * Whether a message's picture was captured at send from bytes sent with it (an upload): its recorded realpath is the
- * Inbox's own blob of those bytes, not a file of the agent's.
+ * Whether a message's picture was captured at send from bytes sent with it (an upload): its recorded realpath is an
+ * Inbox's own blob of those bytes (any of `inboxDirPaths`), not a file of the agent's.
  */
-export function inboxPictureFromUpload(inboxDirPath: string, image: InboxInlineImage): boolean {
+export function inboxPictureFromUpload(inboxDirPaths: string | readonly string[], image: InboxInlineImage): boolean {
   if (image.captured !== undefined || typeof image.path !== "string") return false;
-  if (image.path === inboxBlobPath(inboxDirPath, image.sent_sha256)) return true;
-  try {
-    return image.path === join(realpathSync(inboxBlobsDir(inboxDirPath)), image.sent_sha256);
-  } catch {
-    return false;
+  for (const inboxDirPath of typeof inboxDirPaths === "string" ? [inboxDirPaths] : inboxDirPaths) {
+    if (image.path === inboxBlobPath(inboxDirPath, image.sent_sha256)) return true;
+    try {
+      if (image.path === join(realpathSync(inboxBlobsDir(inboxDirPath)), image.sent_sha256)) return true;
+    } catch {
+      // This Inbox has no blobs folder: not its blob.
+    }
   }
+  return false;
 }
 
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
