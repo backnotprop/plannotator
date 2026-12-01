@@ -32,7 +32,8 @@ function comment(id: string): Annotation {
   };
 }
 // 'placed' finds its fence; 'lost' finds none (its fence was deleted), so every report names it.
-const ANNOTATIONS = [comment('placed'), comment('lost')];
+// Built only with a DOM: without one the modules above are not loaded and the suite skips.
+const ANNOTATIONS = hasDom ? [comment('placed'), comment('lost')] : [];
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
