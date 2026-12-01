@@ -226,15 +226,18 @@ export interface ComposeSnapshot {
   threadName?: string;
   /** The Board chip is on (approval "inbox-compose-board-chip"); absent counts as off. */
   board?: boolean;
+  /** "Starts in" changed for this message (approval "new-message-starts-in"); absent counts as not changed. */
+  startIn?: string | null;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
     files: (draft?.files ?? []).map((file) => file.upload_id),
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
+    startIn: draft?.start_in ?? null,
   };
 }
 
@@ -274,7 +277,8 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     now.session !== saved.session ||
     now.files.join('\n') !== saved.files.join('\n') ||
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
-    (now.board === true) !== (saved.board === true)
+    (now.board === true) !== (saved.board === true) ||
+    (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }
 
@@ -658,3 +662,10 @@ export function launchGroups(input: {
   const groups = [...all].sort((a, b) => (at(a.id) === at(b.id) ? a.order - b.order : at(a.id) > at(b.id) ? -1 : 1)).map((g) => lead(g.group));
   return { grouped: true, groups };
 }
+
+/**
+ * The idempotency key of "Send to that thread" after the Send under `sendKey` was refused for its name: its own,
+ * since that key is already held for the Send's route (here, and by another computer's outbox and door), and the same
+ * for a retry of the same press, since the Send's key changes only when what would be sent does.
+ */
+export const joinThreadKey = (sendKey: string): string => `${sendKey}:thread`;

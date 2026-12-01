@@ -2364,7 +2364,14 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-dpage { padding: 28px 44px; flex: 1; min-width: 0; overflow-y: auto; }
 .ib-dh { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; padding-left: max(0px, var(--ib-controls-left, 0px) - 44px); }
 .ib-dh h1 { font-size: var(--ib-fs-22, 22px); font-weight: 650; margin: 0; letter-spacing: -0.01em; }
-.ib-drafts .ib-dh { margin-bottom: 18px; }
+/* Drafts takes the Inbox list's header and inset (the owner, 2026-12-01: the page should match the list's sizing):
+   a 60 px head with the list's 20 px title, the rows 10 px in from the card and their words 22 px in, the sidebar
+   toggle's box at 13 px as the list's. Each rule weighs what the plain class does (`:where` adds nothing), so the
+   phone's rules and the window buttons' 46 px head, later in this file, still win. */
+.ib-drafts { padding: 0 10px 10px; }
+:where(.ib-drafts) > .ib-dh { height: 60px; margin-bottom: 0; padding-left: max(12px, var(--ib-controls-left, 0px) - 10px); }
+:where(.ib-drafts) > .ib-dh h1 { font-size: var(--ib-fs-20, 20px); }
+:where(.ib-drafts) > .ib-dh > .ib-sb-trigger:first-child { margin-left: calc(max(13px, var(--ib-controls-left, 0px)) - max(22px, var(--ib-controls-left, 0px))); }
 
 /* attachments (step 2, record 2.1 to 2.8) */
 /* One line, "Changed 6:43 PM": the whole sentence is the hover text (tiles of a grid kept their heights uneven when it wrapped). */
@@ -4101,7 +4108,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-dpage { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   .ib-dh { min-height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 6px; margin-bottom: 6px; }
   .ib-dh h1 { font-size: var(--ib-fs-22, 22px); flex: none; }
-  .ib-drafts .ib-dh { margin-bottom: 6px; }
+  .ib-drafts .ib-dh { margin-bottom: 6px; height: auto; }
+  .ib-drafts > .ib-dh > .ib-sb-trigger:first-child { margin-left: 0; }
 
   /* settings, What's new, the first run */
   .ib-spage { padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
@@ -5303,23 +5311,47 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-tobtn[data-loading] { cursor: progress; color: var(--muted-foreground); }
 .ib-readdress .ib-routeform { max-width: 460px; }
 
-/* The Drafts page. */
-.ib-drafts-empty { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
-.ib-draft { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--ib-hair); }
-.pn-inbox .ib-draft-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--ib-mark-30) minmax(0, 1fr) max-content; align-items: center; gap: 14px; padding: 12px 8px 12px 0; border: 0; background: none; text-align: left; color: var(--foreground); }
-.pn-inbox .ib-draft-open:hover { background: color-mix(in oklch, var(--muted) 30%, transparent); }
-/* A draft's mark: the scale's 30 (was a 36 tile around the 30 mark). */
-.ib-draft-mk { width: var(--ib-mark-30); height: var(--ib-mark-30); border-radius: var(--ib-mark-30-r); background: var(--muted); display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
-.ib-draft-mk .ib-mk.ib-big { background: transparent; }
-.ib-draft-t { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.ib-draft-to { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-draft-to b { color: var(--foreground); font-weight: 600; }
-.ib-draft-s { font-size: var(--ib-fs-15, 15px); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-draft-sn { font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-draft-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
-.ib-draft-when { display: inline-flex; align-items: center; gap: 3px; }
-.pn-inbox .ib-draft-del { flex: none; width: 32px; height: 32px; border-radius: 7px; border: 0; background: none; color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
+/* The Drafts page (DraftsPage.tsx; its header and inset are with `.ib-dpage` above). The owner, 2026-12-01: lighter
+   than the old rows and sized as the rest of the Inbox ("condense and compact down"), but the bigger, bolder title
+   read better and each draft must stay its own block. A row: the list's 20 px agent tile (`.ib-atile`), level with
+   line 1; three lines: whom it is for in the list's quiet line-1 size (`.ib-nrow .ib-l1 .ib-p`, 13 px on a 17 px
+   line), the title in a wide list row's unread title (`.ib-row.ib-u .ib-title`: 14.5 px, 600), and, only when there
+   are words past the title, their grey start on a line of its own in the three-line row's preview size (13.5 px),
+   cut with "…". The lines keep 3 px apart and the row 10 px above and below them (the owner, again: the tight
+   version was "a bit too compact"). At the right the saved time (the list's 12.5 px time), over "That session ended"
+   when the session has ended, then Delete, always there. Each row has the list's hairline under it; hover is the
+   list's pill (3 px in, radius 8) across the row. Nothing written yet sits where the title goes, in the grey at
+   weight 400. */
+.ib-drafts-empty { margin: 8px 12px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
+/* The row is `.ib-draft` inside the page (`.ib-drafts`): the video rail's draft dot is `.ib-vdot.ib-draft` too. */
+.ib-drafts .ib-draft { position: relative; isolation: isolate; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-drafts .ib-draft::before { content: ""; position: absolute; inset: 3px 0; border-radius: 8px; z-index: -1; pointer-events: none; }
+.pn-inbox .ib-draft-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--ib-mark-20) minmax(0, 1fr) max-content; align-items: start; column-gap: 10px; padding: 10px 4px 10px 12px; border: 0; background: none; text-align: left; color: var(--foreground); }
+.pn-inbox .ib-draft-open:focus-visible { outline: 2px solid transparent; }
+.ib-drafts .ib-draft:has(> .ib-draft-open:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--ring); }
+.ib-draft-tile { margin-top: -1.5px; color: var(--muted-foreground); }
+.ib-draft-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ib-draft-to { font-size: var(--ib-fs-13, 13px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-draft-to b { font-weight: 500; color: var(--foreground); }
+.ib-draft-s { font-size: var(--ib-fs-14-5, 14.5px); font-weight: 600; letter-spacing: -0.006em; line-height: 1.3; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-draft-s[data-draft-empty] { font-weight: 400; letter-spacing: 0; color: var(--muted-foreground); }
+.ib-draft-sn { font-size: var(--ib-fs-13-5, 13.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The right side: the saved time on line 1's 17 px line, the session's state level with the title under it. */
+.ib-draft-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-draft-meta > * + * { line-height: calc(var(--ib-fs-14-5, 14.5px) * 1.3); }
+.ib-draft-when { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.ib-draft-files { display: inline-flex; align-items: center; gap: 3px; }
+/* An ended session: the list's "Session ended" (`.ib-gone`, a ring before the words). Quiet words, no pill. */
+.ib-draft-st { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* Delete: always there at the row's end, as before. */
+.pn-inbox .ib-draft-del { flex: none; width: 32px; height: 32px; margin-right: 4px; border-radius: 7px; border: 0; background: none; color: var(--muted-foreground); display: inline-flex; align-items: center; justify-content: center; }
 .pn-inbox .ib-draft-del:hover { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 8%, transparent); }
+@media (hover: hover) {
+  /* The list's hover fill on the pill, and its tile's step toward the border's grey so the tile holds on it. */
+  .ib-drafts .ib-draft:hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent); }
+  /* `:where` keeps this at its weight, under agents.css's own and project faces, which clear the tile. */
+  :where(.ib-drafts) .ib-draft:hover .ib-draft-tile { background: color-mix(in oklch, var(--muted) 50%, var(--border)); }
+}
 
 /* A phone (PHONE_QUERY): compose is a full-screen sheet with Cancel · title (Save draft at the right only when nothing can be sent) and Send on the foot's row (approval inbox-phone-compose-send); the picker a second sheet. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -5440,14 +5472,18 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-cp-picker[data-phone] .ib-cp-ol { flex: 0 1 auto; min-width: 0; }
   .ib-cp-picker[data-phone] .ib-cp-olp { flex: 0 0 auto; max-width: 45%; margin-inline-start: 0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
   .ib-cp-picker[data-phone] .ib-cp-of { display: none; }
-  .ib-draft-open { grid-template-columns: 36px minmax(0, 1fr); }
-  .pn-inbox .ib-draft-open { padding: 14px 0 14px 12px; align-items: start; }
   .ib-drafts .ib-drafts-empty, .ib-drafts > .ib-error { margin-inline: 16px; }
-  .ib-drafts .ib-draft { padding-right: 4px; }
-  .ib-draft-s { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
-  .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
-  .pn-inbox .ib-draft-del { width: 44px; height: 44px; }
+  /* A phone keeps the three lines (the grey words up to two lines, as before) at the phone list's 16 px inset; the
+     saved time and the state move under them as one quiet line, so whom it is for keeps the whole width. The title
+     is the three-line row's unread title (`.ib-nrow.ib-u .ib-title`, 15 px 600). Delete is a finger's 44 px. */
+  .pn-inbox .ib-draft-open { grid-template-columns: var(--ib-mark-20) minmax(0, 1fr); padding: 14px 0 14px 16px; }
+  /* A reply draft's row has no Delete after it: its words keep the page's edge. */
+  .pn-inbox .ib-draft[data-reply-draft] > .ib-draft-open { padding-right: 16px; }
+  .ib-draft-s { font-size: var(--ib-fs-15, 15px); }
+  .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
+  .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 8px; margin-top: 6px; }
+  .ib-draft-meta > * + * { line-height: inherit; }
+  .pn-inbox .ib-draft-del { width: 44px; height: 44px; margin-right: 0; }
 }
 
 /* "Open in" for attachments (design record inbox-open-in, mock-v2; components/OpenIn.tsx).
@@ -6072,10 +6108,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-sback { border-radius: var(--ib-r10-s, 6px); }
 .ib-way-sec h5, .ib-before h5 { font-size: var(--ib-lbl-size-s, var(--ib-fs-11, 11px)); letter-spacing: var(--ib-lbl-track-s, 0.06em); text-transform: var(--ib-lbl-case-s, uppercase); }
 
-/* Drafts: Soft rows. */
-.ib-draft { border-bottom-color: var(--ib-sep-s, var(--ib-hair)); }
-.pn-inbox .ib-draft-open:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 30%, transparent)); }
-
 /* What's new: its bar shares the panes' hairline. */
 .ib-wn-bar { border-bottom-color: var(--ib-sep-s, var(--ib-wn-hair)); }
 
@@ -6396,8 +6428,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-draft-discard:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-draft-foot { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; min-width: 0; white-space: nowrap; }
 .ib-draft-foot .ib-st { margin-right: 0; }
-.ib-drafts-h { margin: 18px 0 8px; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); }
-.ib-draft-meta .ib-draft-l { font-size: var(--ib-fs-12-5, 12.5px); }
+/* The Drafts page's "Replies not sent" and "Messages": quiet, on the rows' words' left edge. */
+.ib-drafts-h { margin: 8px 12px 2px; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); }
+.ib-drafts-list + .ib-drafts-h { margin-top: 18px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-draft-discard::after { inset: -14px -8px; }
   .ib-drafts .ib-drafts-h { margin-inline: 16px; }
@@ -12856,12 +12889,23 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-tbtn:disabled { opacity: 0.5; }
 /* Remove <PR>: wraps inside the card or the phone's sheet, however long the project's path. */
 .ib-prpop-rm1 { align-self: flex-start; background: none; color: var(--muted-foreground); padding: 4px; height: auto; min-height: 28px; max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-/* Post decisions (export-decisions step 2): a quiet button on each PR's row, and above the edit for one PR. */
-.ib-prpop-post { margin: 7px 2px 0 0; font-weight: 500; color: var(--muted-foreground); }
-.ib-prpop-post:hover:not(:disabled) { color: var(--foreground); }
+/* Post decisions (export-decisions step 2): a quiet link-style action (Open review thread's type and icon size, the
+   muted action colour) on each PR row's last line, after Open review thread or alone there, so the title has line 1
+   up to the ×; for one PR, the same action above the edit. The × stays at line 1's end but comes last for Tab. */
+.ib-prpop-row[data-acts] { flex-wrap: wrap; }
+.ib-prpop-row[data-acts] .ib-prpop-rm { order: 1; }
+.ib-prpop-lastline { order: 2; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; flex: 1 0 calc(100% - 42px); min-width: 0; margin: -5px 8px 7px 34px; }
+.ib-prpop-lastline .ib-prpop-rv { flex: 0 1 auto; margin: 0; }
+.ib-prpop-postact { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 6px; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; text-align: start; color: var(--muted-foreground); }
+.ib-prpop-postact:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); }
+.ib-prpop-postact:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
 .ib-prpop-post1 { align-self: flex-start; }
+@media (pointer: coarse) {
+  .ib-prpop-lastline { margin: -6px 4px 4px 34px; }
+  .ib-prpop-postact { min-height: 44px; font-size: var(--ib-fs-13-5, 13.5px); }
+}
 /* Open review thread (ThreadPulls.tsx `ReviewLine`): its own line under the PR, in the link colour, lined up with the
-   title (14 px padding + 16 px mark + 10 px gap); the row's own link keeps line 1 with Post decisions and the ×. The
+   title (14 px padding + 16 px mark + 10 px gap); the row's own link keeps line 1 with the ×. The
    line's whole width is the target, no fill at rest, the row's fill on hover. */
 .ib-prpop-row[data-rv] { flex-wrap: wrap; }
 .ib-prpop-rv { display: flex; align-items: center; gap: 6px; flex: 1 0 calc(100% - 42px); min-width: 0; margin: -5px 8px 7px 34px; padding: 4px 6px; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; text-align: start; color: var(--primary); }
@@ -12872,10 +12916,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-rv-with { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; font-weight: 400; color: var(--muted-foreground); }
 .ib-prpop-rv-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* In a stack the hairline runs on past the line (26 px tall less its -5 px top margin, plus its 7 px bottom one). */
-.ib-prpop-stack .ib-prpop-row[data-rv]:not(:last-child) .ib-prpop-ic::after { bottom: -47px; }
+.ib-prpop-stack .ib-prpop-row:is([data-rv], [data-acts]):not(:last-child) .ib-prpop-ic::after { bottom: -47px; }
 @media (pointer: coarse) {
   .ib-prpop-rv { min-height: 44px; margin: -6px 4px 4px 34px; font-size: var(--ib-fs-13-5, 13.5px); }
-  .ib-prpop-stack .ib-prpop-row[data-rv]:not(:last-child) .ib-prpop-ic::after { bottom: -61px; }
+  .ib-prpop-stack .ib-prpop-row:is([data-rv], [data-acts]):not(:last-child) .ib-prpop-ic::after { bottom: -61px; }
 }
 /* Export decisions › Post on a pull request: Where to post is part of the PR group (no divider), a quiet sub-choice
    indented under the PR rows' text; the unchecked choices keep the check's room. */

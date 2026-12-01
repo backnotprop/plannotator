@@ -2,10 +2,10 @@
  * The Help menu's dot goes once What's new was looked at (whatsNewSeen.ts; the owner, 2026-11-30: "a persistent like
  * little dot that I can't get rid of ... I clicked and clicked on the new version and it's still just a purple little
  * dot"). After an update, "?" and the What's new row carry the dot; once the What's new page has shown that release
- * (opened from the menu's row or from the "What's new in X" notice) both go, and a newer release brings them back. The
- * Inbox keeps the stamp, so a look on one device clears the dot in every window of it: the list read and `event: status`
- * carry `whats_new_seen`. Against an older Inbox (no such field, no such route) this browser's copy still clears it.
- * The notice itself stays, a plain link. The menu's rows and the dot's first rule: helpMenu.test.tsx.
+ * (opened from the menu's row or from the "What's new in X" notice) both go, with the notice, and a newer release brings
+ * them back. The Inbox keeps the stamp, so a look on one device clears the dot in every window of it: the list read and
+ * `event: status` carry `whats_new_seen`. Against an older Inbox (no such field, no such route) this browser's copy still
+ * clears it. "Reload Claude Code N" stays when the notice goes. The menu's rows and the dot's first rule: helpMenu.test.tsx.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -77,7 +77,7 @@ function unmount() {
 const notes = (version: string) => ({ version, current: version, published_at: null, release_url: `https://example.invalid/v${version}`, notes: 'Faster lists.', skipped: [] });
 
 /** The sidebar beside the page it opens: What's new for the release picked, its notes loaded, as the window shows it. */
-function Window({ updated }: { updated: string }) {
+function Window({ updated, reload = 0 }: { updated: string; reload?: number }) {
   const [page, setPage] = useState<string | null>(null);
   return (
     <SidebarProvider>
@@ -99,6 +99,8 @@ function Window({ updated }: { updated: string }) {
         onShortcuts={() => {}}
         onTour={() => {}}
         onFeedback={() => {}}
+        restartClaudeCode={reload}
+        onRestartSessions={() => {}}
       />
       {page && <WhatsNewPage version={page} model={notes(page)} error={null} update={null} onBack={() => setPage(null)} onUpdate={() => {}} />}
     </SidebarProvider>
@@ -106,13 +108,13 @@ function Window({ updated }: { updated: string }) {
 }
 
 /** A fresh window (a reload, or another window of this browser) on an Inbox that just updated to `updated`. */
-function draw(updated: string) {
+function draw(updated: string, reload = 0) {
   unmount();
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Window updated={updated} />));
+  act(() => root!.render(<Window updated={updated} reload={reload} />));
 }
 
 /** Another device's window: this browser's storage is not its, and it has heard nothing from the Inbox yet. */
@@ -150,14 +152,26 @@ test.skipIf(!hasDom)('What\'s new opened from the menu\'s row: both dots go, the
   expect(one('[data-whats-new-page="0.29.8"]')).not.toBeNull();
   expect(await dots()).toEqual(gone);
   expect(posted.filter((p) => p.path.startsWith('/api/inbox/whats-new/seen')).map((p) => p.body.version)).toEqual(['0.29.8']);
-  // The notice above the row stays for the run, a plain link.
-  expect(one('[data-whats-new-link="0.29.8"]')).not.toBeNull();
+  // The notice above the row goes with the dots.
+  expect(one('[data-whats-new-link]')).toBeNull();
 
   draw('0.29.8');
   expect(await dots()).toEqual(gone);
+  expect(one('[data-whats-new-link]')).toBeNull();
 
   draw('0.29.9');
   expect(await dots()).toEqual({ ...lit, name: "Help, what's new in 0.29.9" });
+  expect(one('[data-whats-new-link="0.29.9"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('"Reload Claude Code N" stays above Settings when the notice above it goes', async () => {
+  await inboxApi.list();
+  draw('0.29.8', 2);
+  const foot = () => [...one('.ib-side-foot')!.children].map((el) => (el.matches('[data-whats-new-link]') ? 'whats-new' : el.matches('[data-restart-sidebar]') ? 'reload' : el.matches('[data-sidebar-item="settings"]') ? 'settings' : null)).filter(Boolean);
+  expect(foot()).toEqual(['whats-new', 'reload', 'settings']);
+  await openFromRow();
+  expect(foot()).toEqual(['reload', 'settings']);
+  expect(one('[data-restart-sidebar="2"]')!.textContent).toContain('Reload Claude Code');
 });
 
 test.skipIf(!hasDom)('What\'s new opened from the "What\'s new in X" notice clears the dots too', async () => {
@@ -167,6 +181,7 @@ test.skipIf(!hasDom)('What\'s new opened from the "What\'s new in X" notice clea
   await settle();
   expect(one('[data-whats-new-page="0.29.8"]')).not.toBeNull();
   expect(await dots()).toEqual(gone);
+  expect(one('[data-whats-new-link]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('looked at on another device: a window whose Inbox says so shows no dot, with nothing in this browser', async () => {
@@ -188,6 +203,7 @@ test.skipIf(!hasDom)('an open window loses its dot without a reload when another
   const handlers = { onRecord: () => {}, onStatus: () => {} } as unknown as Parameters<typeof dispatchInboxFrame>[1];
   await act(async () => dispatchInboxFrame({ name: 'status', id: null, data: JSON.stringify({ update: null, updated: '0.29.8', whats_new_seen: '0.29.8' }) }, handlers));
   expect(await dots()).toEqual(gone);
+  expect(one('[data-whats-new-link]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('an older Inbox (no whats_new_seen, no route): opening What\'s new still clears the dot in this browser, without an error', async () => {
