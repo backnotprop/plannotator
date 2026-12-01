@@ -1877,6 +1877,11 @@ Everything below is opt-in and byte-identical when a host passes none of it.
 
 ## Publishing & versioning
 
+- **ui 0.70.1: core 0.25.38 first, as for 0.70.0.** ui 0.70.1 pins `@plannotator/core` `0.25.38` and `@plannotator/diagrams` `0.1.0` exactly, the same pins as 0.70.0; core and diagrams do not change. No `exports` subpath is added, removed or renamed. Four opt-in additions, each a no-op for a host that passes none of it (Plannotator's apps and the Inbox pass none); see their sections below:
+  - A mark before the author's name on a comment card's "author · time" line: `configurePlannotatorUI({ commentCard: { bylineMark } })`, `AnnotationCardByline` `lead` and `AnnotationCard` `bylineLead`.
+  - Native diagrams with the host's own comment cards: `Viewer` `onNativeDiagramPinsMove`, `nativeDiagramNotes`, `nativeDiagramMatch`, `nativeDiagramPopoutContainer` and `renderNativeDiagramAside`, and `nativeDiagramPinInContainer` and `nativeDiagramSpecId` from `@plannotator/ui/components/diagram`. Every host gets one inert attribute: a comment pin also carries `data-native-comment`.
+  - `Viewer` `commentsReadOnly`: a reader sees the page and its comments but cannot comment.
+  - `configurePlannotatorUI({ globalCommentLabels })`: the host's words for a whole-page ("global") comment.
 - **ui 0.70.0 + core 0.25.38: publish core first, then ui.** ui pins `@plannotator/core` `0.25.38` and `@plannotator/diagrams` `0.1.0` exactly. ui 0.69.0 on core 0.25.37 are the newest on npm, so both need these new numbers. This pair ships what merged after `b74c7695f3`, up to v0.29.9. A ui published first fails to install with ETARGET.
   - **diagrams stays at 0.1.0 for this pair; a 0.1.1 is owed.** npm has 0.1.0 (published 2026-11-24, from the source #3964 merged), and ui 0.70.0 pins it. That package lacks #3985's change to `src/routes.ts` (a link's caption moves along its route to clear group borders and arrowheads, and a caption that cannot fit names the parts) and the README sentence that says so; nothing else that ships differs. Plannotator, Pi and OpenCode bundle the workspace source, so they have the change; a host installing ui 0.70.0 from npm does not until diagrams 0.1.1 is published and a later ui pins it. The ui package smoke installs diagrams from the registry, so ui cannot pin a diagrams version that is not on npm yet: publish diagrams first, or teach the smoke to pack it locally as it does core.
   - **ui 0.70.0 is a minor.** Three `exports` subpaths are added: `./components/inbox-thread/reply` (the reply box, #4239, #4244), `./components/diagram/nativeDiagramDrawing` and `./components/diagram/nativeDiagramEnabled` (#3965). ui now depends on `@plannotator/diagrams` `0.1.0` (#3965). New opt-in API, a no-op for a host that passes none of it: `refRepo.users` (#4297), `resetCommentDrafts()` and `configurePlannotatorUI({ commentDraftStore })` (#4301), `Viewer` `imageRegionCreate` (#4301), `commentCard.bounds` (#4306), `ReplyBoxRecipients.rename` (#4260); see their sections below. The large picture view names a picture by its written file name before a hashed address (#4309).
@@ -3476,7 +3481,7 @@ imageRegionCreate?: boolean // default true
 
 Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
 
-## A mark before the author's name: `commentCard: { bylineMark }`, `AnnotationCardByline` `lead`, `AnnotationCard` `bylineLead` (next ui release after 0.70.0; additive, opt-in, no core change)
+## A mark before the author's name: `commentCard: { bylineMark }`, `AnnotationCardByline` `lead`, `AnnotationCard` `bylineLead` (ui 0.70.1; additive, opt-in, no core change)
 
 A host could not tell, on a card's "author · time" line, who wrote a comment beyond the name (an agent's icon beside an agent's comment, say).
 
@@ -3490,7 +3495,7 @@ A host could not tell, on a card's "author · time" line, who wrote a comment be
 
 Pinned by `components/AnnotationCardByline.mark.dom.test.tsx` (no option: no box; the option on a first comment, a threaded reply and a code card, before the name, in the box, the line's words and classes unchanged; null, undefined, false and a throw: the same markup as with none; `lead` absent, present, without an author, and over the option; `AnnotationCard`'s `bylineLead`). happy-dom lays nothing out, so the line's height is pinned by its classes, not measured in pixels.
 
-## Native diagrams with the host's own comment cards (next ui release after 0.70.0; additive, opt-in, no core change)
+## Native diagrams with the host's own comment cards (ui 0.70.1; additive, opt-in, no core change)
 
 For a host app that turns on native diagram review (`NativeDiagramProvider`, the `plannotator-diagram` fence) and shows comments as its own cards beside the page, never as notes inside the drawing. Five `Viewer` props and one finder. A host that passes none of them gets exactly today's markup and behaviour; Plannotator passes none. The one change every host gets is an inert attribute: each comment pin now also carries `data-native-comment="<annotation id>"` (nothing in the package reads it).
 
@@ -3537,7 +3542,7 @@ const pin = nativeDiagramPinInContainer(page, annotationId); // null: no pin to 
 
 Pinned by `components/diagram/NativeDiagramReview.hostSeams.test.tsx`: the finder by id, with null for a gone part or an unknown id; pins-move once after drawing, once for several pans in a frame, not for a render that moved nothing, `'popout'` in the pop-out and `'inline'` on close; host notes: a pin press selects by id and opens nothing, the host's selection lights and lets go, no Comment without a host composer, a drafted part lit until `cancel()` or the add; fence matching by spec id, with one fence per comment and the rest unanchored; the pop-out in the host's element; the aside beside the drawing with its fence and `close`. Each option has a matching "absent" test: today's note with Edit and pin markup, `blockId` matching, the pop-out in the body, and the pop-out with no column.
 
-## `Viewer` `commentsReadOnly`: a page and its comments a reader may see but not comment on (next ui release after 0.70.0; additive, opt-in, no core change)
+## `Viewer` `commentsReadOnly`: a page and its comments a reader may see but not comment on (ui 0.70.1; additive, opt-in, no core change)
 
 For a host app whose readers may read a page and every comment on it, but may not comment (view-only). No earlier prop gives exactly that:
 
@@ -3610,7 +3615,7 @@ Pinned by `components/Viewer.commentsReadOnly.test.tsx`:
 
 Also pinned by `components/Viewer.commentsReadOnly.diagrams.test.tsx`: a Mermaid part opens no composer. A native diagram part has no Comment, and its saved note has no Edit or Delete. Each of these tests also checks the case without the prop.
 
-## `configurePlannotatorUI({ globalCommentLabels })`: a host's words for a global comment (next ui release after 0.70.0; additive, opt-in, no core change)
+## `configurePlannotatorUI({ globalCommentLabels })`: a host's words for a global comment (ui 0.70.1; additive, opt-in, no core change)
 
 The words for a whole-page ("global") comment were written into the components. A host app that names it differently, or shows another language, could not change them.
 
