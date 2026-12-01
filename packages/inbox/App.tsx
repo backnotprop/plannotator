@@ -149,7 +149,7 @@ import { useSystemProjects } from './system/projects';
 import { systemDropped, systemEscapeTo, systemKept } from './system/route';
 import { feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
-import { ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
+import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
 import { pageLinks } from './app/pageLinks';
@@ -4476,10 +4476,9 @@ function Inbox() {
       clearInterval(timer);
     };
   }, [agentNoteReady]);
-  // The connect line (approval "inbox-agent-note-auto"; ConnectLine): once the agents are read (the run that
-  // opened the window has finished connecting and writing notes), the news not said yet shows above the list and
-  // on the first-run screen, quiet, never a dialog. Fixed for this load when it shows, and said at once
-  // (`POST /api/inbox/agents/seen`). On this computer and on its owner's other devices.
+  // The connect line (approval "inbox-agent-note-auto"; ConnectLine): once the agents are read (the run that opened the
+  // window has finished connecting and writing notes), the news not said yet shows above the list and on the first-run
+  // screen, quiet, never a dialog. Fixed for this load, said at once (`POST /api/inbox/agents/seen`), on every device.
   useEffect(() => {
     if (connectLine !== null || !agentsSettled || !agents || !settings) return;
     const news = connectLineNews(agents);
@@ -5347,8 +5346,9 @@ function Inbox() {
           stale={staleNotice}
           ask={
             <>
-              {/* What the last run connected and the notes written by themselves (ConnectLine), above the notification lines. */}
+              {/* What the last run connected and the notes written by themselves (ConnectLine), then a routine a cloud agent changed. */}
               {connectLineEl}
+              <RoutineChangedLine />
               {/* The first real thread's inline ask (the tour's, once) stands in for this line while it shows. */}
               {notifications.ask && offerLinesFree && !(notifyAgain && notifyAgainThread !== null) ? (
                 <NotificationAsk

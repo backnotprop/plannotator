@@ -36,6 +36,7 @@ import { basename, dirname, relative as relativeTo, resolve as resolvePath, sep 
 import { htmlAssetPathRefused, isWithinDirectory } from "@plannotator/shared/html-assets-node";
 import { HTML_ASSET_DOCUMENT_CSP, htmlAssetDocumentHeaders, htmlAssetHeaders, MAX_HTML_ASSET_DOCUMENT_BYTES, refusesHiddenHtmlAssetPath } from "@plannotator/shared/html-assets";
 import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import {
   checkCurrentAsync,
   inboxAttachmentState,
@@ -367,6 +368,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (attachment.kind !== "markdown") throw new InboxError("validation_error", "Only Markdown attachments show inline images.");
       const project = own.project(message.project_id);
       if (!project) throw new InboxError("project_not_found", "The attachment's project is gone.");
+      // A cloud agent's Markdown file: the pictures it names are never read from this computer.
+      if (isInboxCloudAuthor(message.author)) return inboxImageResponse(req, { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's file shows no pictures from this computer." });
       const document = url.searchParams.get("document");
       const page = document === null ? null : await readInboxLinkedPage(attachment.path, document, "markdown");
       const body = page?.text ?? (await readVersion(own, attachment, versionOf(url))).toString("utf8");
@@ -393,7 +396,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         version: version === "sent" ? attachment.sent_sha256 : INBOX_ANNOTATION_CURRENT,
         text,
         // The page as annotate serves it: a <base href> at its own folder's asset route.
-        html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path) : null,
+        html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path, isInboxCloudAuthor(message.author)) : null,
       });
     }
 
@@ -403,7 +406,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (page) {
       if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment, own } = attachmentOf(page[1]!);
+      const { attachment, message, own } = attachmentOf(page[1]!);
+      const ownOnly = isInboxCloudAuthor(message.author);
       if (readInboxAttachmentKind(attachment.kind) !== "html") {
         throw new InboxError("attachment_not_html", `${attachment.name} is not an HTML page.`);
       }
@@ -414,14 +418,14 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         // The file at its own folder's asset URL: relative assets, #anchors and frames
         // resolve natively, with the document CSP. A name the asset route refuses
         // (a hidden page, `.draft.html`) or a page over its size is served below instead.
-        const target = htmlAssets.documentUrl(attachment.path);
+        const target = htmlAssets.documentUrl(attachment.path, ownOnly);
         const name = basename(attachment.path);
         if (target && /\.html?$/i.test(name) && !inboxRefusesAssetPath(name) && check.stat.size <= MAX_HTML_ASSET_DOCUMENT_BYTES) {
           return new Response(null, { status: 303, headers: { Location: target, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
         }
       }
       // The sent bytes (or a page the asset route will not serve), with a <base href> at its folder.
-      const html = htmlAssets.rewriteHtml((await readVersion(own, attachment, version)).toString("utf8"), attachment.path);
+      const html = htmlAssets.rewriteHtml((await readVersion(own, attachment, version)).toString("utf8"), attachment.path, ownOnly);
       return new Response(req.method === "HEAD" ? null : html, {
         headers: { ...htmlAssetDocumentHeaders(INBOX_HTML_DOCUMENT_CSP), ...BYTE_GUARD_HEADERS, "Referrer-Policy": "no-referrer" },
       });
@@ -436,7 +440,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (linked) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment } = attachmentOf(linked[1]!);
+      const { attachment, message } = attachmentOf(linked[1]!);
+      // A cloud agent's page shows no picture from outside its own folder (inbox-no-local-reads.ts).
+      const ownOnly = isInboxCloudAuthor(message.author);
       const kind = readInboxAttachmentKind(attachment.kind);
       if (kind !== "html" && kind !== "markdown") {
         throw new InboxError("attachment_not_html", `${attachment.name} is not an HTML or Markdown document.`);
@@ -448,9 +454,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         path: page.path,
         name: basename(page.path),
         // The page as annotate serves it: a <base href> at its own folder's asset route.
-        html: htmlAssets.rewriteHtml(page.text, page.path),
+        html: htmlAssets.rewriteHtml(page.text, page.path, ownOnly),
         // Open in new tab: the file at its folder's asset URL, under the document CSP.
-        url: htmlAssets.documentUrl(page.path),
+        url: htmlAssets.documentUrl(page.path, ownOnly),
       });
     }
 

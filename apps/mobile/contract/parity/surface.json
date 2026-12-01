@@ -150,6 +150,7 @@
       "POST scheduled/:id/on",
       "POST scheduled/:id/restore",
       "POST scheduled/:id/run",
+      "POST scheduled/:id/seen",
       "POST scheduled/:id/stop",
       "POST scheduled/preview",
       "POST ships",

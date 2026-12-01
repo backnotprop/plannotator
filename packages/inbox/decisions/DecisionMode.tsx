@@ -110,10 +110,11 @@ export interface DecisionModeProps {
   subscribeQuestions: (listener: (question: InboxQuestion) => void) => () => void;
   /**
    * Open the thread behind the dialog: decision mode tucks into a pill. A card's "Open the thread" names its question
-   * (`<message id>`, `key`): the thread scrolls to that question's card and puts focus on its prompt. `file`: an
-   * attached file's id, or a file the message names; the dialog comes back once it closes.
+   * (`<message id>`, `key`): the thread scrolls to that question's card and puts focus on its prompt; with no `key`
+   * (the card's "N files in this message") it lands on the message itself. `file`: an attached file's id, or a file
+   * the message names; the dialog comes back once it closes.
    */
-  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key: string }) => void;
+  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }) => void;
   /** The sitting ends. */
   onClose: () => void;
   /** Tells the pill how many are left. */
@@ -1098,6 +1099,10 @@ export function DecisionMode(props: DecisionModeProps) {
               onOpenThread={(fileId) => {
                 flushTyped();
                 props.onTuck(current.thread.id, fileId, fileId ? undefined : { messageId: current.message.id, key: current.question.key });
+              }}
+              onOpenMessage={() => {
+                flushTyped();
+                props.onTuck(current.thread.id, undefined, { messageId: current.message.id });
               }}
               onOpenFileRef={(ref) => {
                 flushTyped();

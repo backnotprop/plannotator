@@ -21,12 +21,11 @@ import {
 } from "@plannotator/shared/inbox/decision-export";
 import { renderDecisionExportHtml } from "@plannotator/shared/inbox/decision-export-html";
 import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision-export-md";
-import { readInboxMessageImageAsync } from "@plannotator/shared/inbox/message-images";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
-import { contentDisposition } from "./inbox-message-images";
+import { contentDisposition, readInboxMessagePicture } from "./inbox-message-images";
 
 export const INBOX_DECISION_EXPORT_ROUTE = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/decisions$/;
 
@@ -38,14 +37,19 @@ const FORMATS: Record<DecisionExportFormat, string> = {
   json: "application/json; charset=utf-8",
 };
 
-/** Read each picture the document names into `images`, within the caps. Pictures that can't be read show their alt text. */
-async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionExportPictureSource[], store: InboxStore): Promise<void> {
+/**
+ * Read each picture the document names into `images`, within the caps. Pictures that can't be read show their alt text.
+ * `uploadDirs`: the Inbox folders whose blob a picture sent as bytes may name (multiple Inboxes: every Inbox's, as the
+ * image route reads them); absent, `store.dir`.
+ */
+async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionExportPictureSource[], store: InboxStore, uploadDirs: string | readonly string[] = store.dir): Promise<void> {
   let total = 0;
   for (const source of pictures) {
     const message = store.message(source.message_id);
     const project = message ? store.project(message.project_id) : null;
     if (!message || !project) continue;
-    const read = await readInboxMessageImageAsync({ body: message.body, root: project.root, base: message.base_path ?? null, path: source.src, anywhere: message.author.kind === "agent" });
+    // As the window shows it: a cloud agent's question shows only the pictures it sent as bytes.
+    const read = await readInboxMessagePicture(store.dir, message, project.root, source.src, uploadDirs);
     if (!read.ok) continue;
     let bytes: Uint8Array = new Uint8Array(read.bytes);
     let type = read.contentType;
@@ -109,7 +113,7 @@ export async function inboxDecisionExportRoute(
   url: URL,
   first: InboxStore,
   /** `stores`: every Inbox (multiple Inboxes): the thread is read in the Inbox holding it. Absent: `first` alone. */
-  options: { version: string; now?: () => Date; agent?: boolean; stores?: Pick<InboxRouter, "forThread"> },
+  options: { version: string; now?: () => Date; agent?: boolean; stores?: Pick<InboxRouter, "forThread" | "everywhere"> },
 ): Promise<Response | null> {
   const match = INBOX_DECISION_EXPORT_ROUTE.exec(url.pathname);
   if (!match) return null;
@@ -121,7 +125,7 @@ export async function inboxDecisionExportRoute(
   const built = threadDecisionExport(store, threadId, { tz: url.searchParams.get("tz") || inboxDecisionsZone(), version: options.version, now: options.now, agent: options.agent });
   if (!built) return Response.json({ error: "No such thread.", code: "thread_not_found" }, { status: 404 });
   const { doc, pictures } = built;
-  if (format !== "md") await withPictures(doc, pictures, store);
+  if (format !== "md") await withPictures(doc, pictures, store, options.stores ? options.stores.everywhere("door").map((one) => one.dir) : store.dir);
   const body = format === "md" ? renderDecisionExportMarkdown(doc) : format === "html" ? renderDecisionExportHtml(doc) : `${JSON.stringify(doc, null, 2)}\n`;
   return new Response(body, {
     headers: {

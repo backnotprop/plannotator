@@ -24,6 +24,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
@@ -48,6 +49,7 @@ import {
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCombineFar, InboxCombineFarThread } from "./inbox-combine-far";
 import { createCombineAcross, type CombineFile, type FarPick } from "./inbox-combine-across";
+import { inboxPersonDiskPicture } from "./inbox-agent-files";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -236,14 +238,20 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       return { id: threadId, subject: store.threadSubject(threadId) ?? "(no subject)", project: store.project(root.project_id)?.name ?? "", messages: ids.filter((id) => !store.message(id)?.tidy).length, open };
     });
 
-  /** A pick of this computer's files and pictures, in thread order, for the new thread (attached as they are, not copied). */
-  const localFiles = (threadId: string) => ({
+  /**
+   * A pick of this computer's files and pictures, in thread order, for the new thread (attached as they are, not copied).
+   * `cloud`: the writer is a paired cloud agent, which is not given a person's picture read from this disk (inbox-agent-files.ts).
+   */
+  const localFiles = (threadId: string, cloud: boolean) => ({
     local: true as const,
     files: store.threadMessageIds(threadId).flatMap((mid) => {
       const m = store.message(mid);
-      return !m || m.tidy ? [] : [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => ({ message: m.id, file: a.id, name: a.name, size: a.size }));
+      const pictures = (m?.inline_images ?? []).filter((image) => !(cloud && inboxPersonDiskPicture(store.dir, m!, image)));
+      return !m || m.tidy ? [] : [...(m.attachments ?? []), ...pictures].map((a) => ({ message: m.id, file: a.id, name: a.name, size: a.size }));
     }),
   });
+  /** A linked computer's pick for a cloud writer: without the pictures a person's message there shows (inbox-far-cloud-read.ts). */
+  const farFiles = (thread: InboxCombineFarThread, cloud: boolean) => (cloud ? { ...thread, files: thread.files.filter((f) => !f.person_picture) } : thread);
 
   const busyHere = (id: string) => combines.some((c) => c.state === "asked" && c.threads.some((t) => t.id === id));
   /** Once a thread is in a Combine still waiting, here or on a linked computer, it is not asked about in another. */
@@ -307,7 +315,8 @@ export function createInboxCombine(deps: InboxCombineDeps) {
     across.confirm(record);
     // Every pick's files: this computer's attached as they are, the other computer's copied in while it is surely on;
     // all of them on the new thread once it is here.
-    void across.copyFiles(record, threadIds.map((t) => there.get(t) ?? localFiles(t))).catch(() => {});
+    const cloud = isInboxCloudAuthor({ kind: "agent", host: agent.host, session: agent.session });
+    void across.copyFiles(record, threadIds.map((t) => (there.has(t) ? farFiles(there.get(t)!, cloud) : localFiles(t, cloud)))).catch(() => {});
     return wire(record);
   };
 

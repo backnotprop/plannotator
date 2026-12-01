@@ -118,7 +118,7 @@ describe("the agent door", () => {
     expect(answer.error).toStartWith("tool_not_allowed: routine is not an Inbox action.");
   });
 
-  test("it cannot set its identity; a folder, a file path and a picture path are a local agent's; uploaded bytes are attached", async () => {
+  test("it cannot set its identity; it names a project's folder; a file path is refused and nothing of it is kept; uploaded bytes are attached", async () => {
     const w = await world();
     const { agent, pairing } = await w.pair("claude-routine", "Fixer");
     for (const [field, code] of [
@@ -129,14 +129,13 @@ describe("the agent door", () => {
     ] as const) {
       expect((await w.door(pairing.token, "send_message", { body: "Hi", [field]: "ses-pi" })).error).toStartWith(`${code}:`);
     }
-    // A folder on the person's computer, as a local agent names it.
+    // A project the Inbox has, named by its folder.
     expect((await w.door(pairing.token, "read_thread", { project_path: w.project })).error).toBeNull();
-    const pathSent = await w.door(pairing.token, "send_message", { project_path: w.project, body: "See this.", attachments: [join(w.project, "secret.png")] });
-    expect(pathSent.error).toBeNull();
-    const withPath = (await w.thread(pathSent.result!.structuredContent!.thread_id as string)).messages[0]!;
-    expect(withPath.attachments!.map((a) => a.name)).toEqual(["secret.png"]);
-    // The local agent's refusals and no other: a file that is not there.
-    expect((await w.door(pairing.token, "send_message", { body: "See this.", attachments: [join(w.project, "gone.txt")] })).error).toStartWith("validation_error:");
+    // Its files are the bytes it sent: a path, to a file there or not, is refused, and nothing of that file is kept.
+    for (const path of [join(w.project, "secret.png"), join(w.project, "gone.txt")]) {
+      expect((await w.door(pairing.token, "send_message", { project_path: w.project, body: "See this.", attachments: [path] })).error).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    }
+    expect(filesUnder(w.dataDir).filter((file) => file.text.includes("not for the cloud"))).toEqual([]);
     const before = filesUnder(join(w.dataDir, "inbox")).filter((file) => /blobs|upload/.test(file.path)).length;
     expect((await w.door(pairing.token, "send_message", { body: "Big.", attachments: [{ name: "big.bin", data: Buffer.alloc(INBOX_AGENT_ATTACHMENTS_MAX_BYTES + 1).toString("base64") }] })).error).toStartWith("attachments_too_large:");
     expect(filesUnder(join(w.dataDir, "inbox")).filter((file) => /blobs|upload/.test(file.path)).length).toBe(before);

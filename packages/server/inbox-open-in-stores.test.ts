@@ -2,12 +2,14 @@
  * Multiple Inboxes: a file an agent's message names, in a thread held in an Inbox other than the first, is viewed,
  * attached when commented on, and its attachment opened in an app, through the open-in route's own handler (no Inbox
  * running, nothing launched: a stand-in launcher). What can regress: "not found" for a file the message names, "No
- * message" on attach, and "No attachment" on Open in, because the route read the first Inbox alone.
+ * message" on attach, and "No attachment" on Open in, because the route read the first Inbox alone; and a cloud
+ * agent's message there opening files on this computer, because its author was looked up in the first Inbox alone.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxOpenInRoute, type InboxOpenInLauncher } from "./inbox-open-in";
@@ -87,4 +89,15 @@ test("a file a second Inbox's message names opens in the pane, is attached there
   const open = await w.post("/api/inbox/open-in", { attachment_id: kept[0]!.id, app_id: "default" });
   expect(open.status).toBe(200);
   expect(w.opened).toEqual([join(w.project, "docs", "plan.md")]);
+});
+
+test("a file a cloud agent's message in a second Inbox names is not found, shown or attached, as in the first", async () => {
+  const w = world();
+  const cloud = w.box.sendMessage({ project_id: w.message.project_id, reply_to: w.message.id, author: { kind: "agent", host: INBOX_CLOUD_HOSTS.other, session: "cloud.0123456789ab", name: "Fixer" }, body: "See docs/plan.md." }).message;
+  const query = new URLSearchParams({ thread: cloud.thread_id, message: cloud.id, path: "docs/plan.md" });
+  const view = await w.call(new Request(`http://127.0.0.1/api/inbox/open-in/file/view?${query}`));
+  expect([view.status, view.body.found, view.body.contents]).toEqual([200, false, undefined]);
+  const attached = await w.post("/api/inbox/open-in/file/attach", { thread: cloud.thread_id, message: cloud.id, path: "docs/plan.md" });
+  expect([attached.status, attached.body.code]).toEqual([400, "attachment_missing"]);
+  expect(w.box.message(cloud.id)!.attachments ?? []).toEqual([]);
 });

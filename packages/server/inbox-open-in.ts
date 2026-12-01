@@ -71,6 +71,7 @@ import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/sha
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxStorePath } from "@plannotator/shared/inbox/uploads";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { checkoutOf, holdsCredentials, inboxMessageCandidates, inboxMessagePlaces, inboxPullPaths, pathInside, realpathOrNull, type FileScope } from "./inbox-message-places";
 import { earlierFolderPaths, linkFallbacks, sameNamedAttachment, type LinkFallback } from "./inbox-link-fallback";
 import { fileNotFoundSentence } from "@plannotator/core/inbox-types";
@@ -335,6 +336,16 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const candidatesOf = (scope: FileScope, named: string): string[] => inboxMessageCandidates(storeOf(scope), givenHome, home, scope, named);
 
   /**
+   * Whether the scope's message is a cloud agent's: it has no files here, so a path it names is never found, shown,
+   * opened or attached on this computer (inbox-no-local-reads.ts), as if nothing were there.
+   */
+  const namedByCloud = (scope: FileScope): boolean => {
+    // Read in the Inbox holding the message (multiple Inboxes), as `namedBy` reads it.
+    const message = typeof scope.message === "string" ? storeOf(scope).message(scope.message) : null;
+    return !!message && isInboxCloudAuthor(message.author);
+  };
+
+  /**
    * Whether the message names this path as the window sends it (as written; a link's own spelling, encoded or with
    * backslashes): a whole word of its body, so `c/retry.ts` is not named by `src/retry.ts`.
    */
@@ -380,6 +391,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
    * latter is there, only out of reach (`away`): missing to that window, and said with no place, as it is at that path.
    */
   const readableWithin = async (roots: string[] | null, scope: FileScope, named: string, keep: boolean, candidates = candidatesOf(scope, named)): Promise<Reached> => {
+    if (namedByCloud(scope)) return { ok: false, code: "missing" };
     const file = await checkInboxReadableFile(candidates.filter((path) => within(roots, path)), refusedHere, { keep });
     if (!file.ok || within(roots, file.path)) return file;
     await file.handle?.close().catch(() => {});
@@ -472,6 +484,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
    * is a miss, and the file may still be in a folder the sender wrote from before.
    */
   const projectFileOf = async (scope: FileScope, named: string) => {
+    if (namedByCloud(scope)) return { ok: false as const, code: "missing" as const };
     const places = placesOf(scope, named);
     const file = await checkInboxProjectFile(places);
     if (file.ok) return file;

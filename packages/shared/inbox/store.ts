@@ -9061,6 +9061,11 @@ export class InboxStore {
     return record?.deleted_at ? record : null;
   }
 
+  /** Every agent's change line about routine `id` (`scheduled_change`), in any thread, in log order. */
+  scheduledChangeLines(id: string): InboxMessage[] {
+    return [...this.messages.values()].filter((message) => message.scheduled_change?.scheduled_id === id);
+  }
+
   /** One snapshot of a routine (its own file in the inbox folder, on the one seq). */
   putScheduledThread(record: InboxScheduledThread): InboxScheduledThread {
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: record.updated_at, kind: "scheduled", id: record.id, record });

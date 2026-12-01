@@ -567,7 +567,11 @@ async function session(sessionId) {
         method: "tools/call",
         params: { name: "send_message", arguments: { body, reply_to: command.id, project_path: agent.cwd, agent_session: sessionId, agent_host: "claude-code" } },
       }),
-    }).catch(() => {});
+    })
+      // Read the answer to its end, as a real session does: the Inbox answers with a stream, its headers at once
+      // and the stored message after, so going idle on the headers alone can end the run before the reply exists.
+      .then((answer) => answer.text())
+      .catch(() => {});
     busy = false;
     idleSince = new Date().toISOString();
     updateAgent(sessionId, { status: "idle" });
