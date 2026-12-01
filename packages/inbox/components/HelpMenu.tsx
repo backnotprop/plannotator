@@ -9,9 +9,10 @@
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
  * the Inbox's bottom sheet ("Help" at its head) and leaves out Keyboard shortcuts, as the phone had no keyboard button.
  *
- * While the "What's new in X" notice above the row shows (this run updated; it stays for the run, notes opened or not),
- * the sidebar toggle's 7 px dot is on "?" and on the What's new row; both go when the notice goes. The row's name
- * never claims the notes are unread: the dot only echoes the notice. No shortcut opens the menu (the
+ * While the "What's new in X" notice above the row shows (this run updated; it stays for the run), the sidebar toggle's
+ * 7 px dot is on "?" and on the What's new row until that release's What's new page has been looked at, from anywhere
+ * (whatsNewSeen.ts: kept by the Inbox, so it goes in every window of it, the phone's too, and stays gone after a reload;
+ * a newer release brings it back). Both go when the notice goes too. The row's name never claims the notes are unread. No shortcut opens the menu (the
  * owner's rule for the Inbox); `?` still opens the shortcut map, whether or not the menu is shown. The product's menu
  * (`.ib-pm`, Base UI): the arrows, Home/End and type-ahead move in it, Enter or Space picks, Escape and Tab close it
  * and focus goes back to "?".
@@ -29,6 +30,12 @@ export type HelpFeedbackTab = 'message' | 'questions';
 const STABLE = /^\d+\.\d+\.\d+$/;
 
 /**
+ * The menu's left edge, from "?"'s: the menu's 6 px padding and a row's 10 px (helpMenu.css) less the 5 px from "?"'s
+ * edge to its 16 px glyph (inbox.css `.ib-keys-tg`), so the rows' icons stand in line with the "?" glyph.
+ */
+const HELP_MENU_ALIGN_OFFSET = -11;
+
+/**
  * The release the menu's What's new opens: the one this run updated to, else the running one. None for a development
  * build that did not just update (it has no notes to name, as Settings → About's own What's new link).
  */
@@ -43,7 +50,7 @@ export interface HelpMenuProps {
   version: string;
   /** The release What's new opens (this run's update, else the running release); null: no row (a development build, or before the settings read). */
   whatsNew: string | null;
-  /** The "What's new in X" notice shows (this run updated): the dot. */
+  /** The "What's new in X" notice shows (this run updated) and its notes were not looked at yet: the dot. */
   unread: boolean;
   onWhatsNew: (version: string) => void;
   /** The shortcut map. Absent (a phone, the tour's sidebar): no row. */
@@ -97,11 +104,14 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner
           className="ib-pm-pos"
-          // Above the whole Settings row, from its left edge, as a menu from the foot of the sidebar opens.
-          anchor={() => trigger.current?.closest('.ib-setrow') ?? trigger.current}
+          // Above "?" and out to its right, over the list (the owner, 2026-11-30: "float out to the right"), its icons
+          // in line with the "?" glyph. Base UI flips it to end at "?" only when the window has no room on the right,
+          // then shifts it so it keeps the 8 px gap to every window edge. A phone's sheet ignores all this (inbox.css).
           side="top"
           align="start"
-          sideOffset={4}
+          sideOffset={6}
+          alignOffset={HELP_MENU_ALIGN_OFFSET}
+          collisionPadding={8}
           data-phone={phone ? '' : undefined}
         >
           <Menu.Popup className="ib-pm ib-help-menu" aria-label="Help" data-help-menu="">

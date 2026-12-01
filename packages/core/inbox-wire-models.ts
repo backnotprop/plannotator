@@ -160,6 +160,8 @@ export interface ListModel extends ListTagsFields {
   update: InboxHealth['update'];
   /** This Inbox started on a newer version than the one before it: "What's new in X" for this run. Absent from an older Inbox. */
   updated?: string | null;
+  /** The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot goes once it reaches `updated`. Absent from an older Inbox. */
+  whats_new_seen?: string | null;
   /** Claude Code sessions a /reload-plugins would bring up to date: the sidebar's "Reload Claude Code N". Absent from an older Inbox. */
   restart_claude_code?: number;
   /** Every runtime's sessions a reload brings up to date: the sidebar's "Reload agents N". Absent from an older Inbox. */

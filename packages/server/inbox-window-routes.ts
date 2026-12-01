@@ -91,6 +91,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-tour.ts',
   'packages/server/inbox-voice.ts',
   'packages/server/inbox-whats-new-images.ts',
+  'packages/server/inbox-whats-new-seen.ts',
   'packages/shared/html-assets.ts',
   'packages/shared/inbox/connection.ts',
   'packages/shared/inbox/debug-log.ts',

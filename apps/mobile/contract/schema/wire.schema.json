@@ -8181,6 +8181,16 @@
             }
           ]
         },
+        "whats_new_seen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "restart_claude_code": {
           "type": "number"
         },

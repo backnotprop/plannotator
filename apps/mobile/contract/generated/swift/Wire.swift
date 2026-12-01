@@ -11562,6 +11562,7 @@ public struct ListModel: Codable, Hashable, Sendable {
   public var cursor: Int64
   public var update: InboxUpdate?
   public var updated: String?
+  public var whatsNewSeen: String?
   public var restartClaudeCode: Double?
   public var restartAgents: InboxRestartAgents?
   public var updateCheckFailing: UpdateCheckFailing?
@@ -11580,9 +11581,9 @@ public struct ListModel: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours"]
+  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "whats_new_seen", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours"]
 
-  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, whatsNewSeen: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.selfValue = selfValue
     self.machines = machines
     self.serverSession = serverSession
@@ -11590,6 +11591,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.cursor = cursor
     self.update = update
     self.updated = updated
+    self.whatsNewSeen = whatsNewSeen
     self.restartClaudeCode = restartClaudeCode
     self.restartAgents = restartAgents
     self.updateCheckFailing = updateCheckFailing
@@ -11617,6 +11619,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.cursor = try c.decode(Int64.self, forKey: WireKey("cursor"))
     self.update = try c.decodeIfPresent(InboxUpdate.self, forKey: WireKey("update"))
     self.updated = try c.decodeIfPresent(String.self, forKey: WireKey("updated"))
+    self.whatsNewSeen = try c.decodeIfPresent(String.self, forKey: WireKey("whats_new_seen"))
     self.restartClaudeCode = try c.decodeIfPresent(Double.self, forKey: WireKey("restart_claude_code"))
     self.restartAgents = try c.decodeIfPresent(InboxRestartAgents.self, forKey: WireKey("restart_agents"))
     self.updateCheckFailing = try c.decodeIfPresent(UpdateCheckFailing.self, forKey: WireKey("update_check_failing"))
@@ -11644,6 +11647,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     try c.encode(self.cursor, forKey: WireKey("cursor"))
     try c.encode(self.update, forKey: WireKey("update"))
     try c.encodeIfPresent(self.updated, forKey: WireKey("updated"))
+    try c.encodeIfPresent(self.whatsNewSeen, forKey: WireKey("whats_new_seen"))
     try c.encodeIfPresent(self.restartClaudeCode, forKey: WireKey("restart_claude_code"))
     try c.encodeIfPresent(self.restartAgents, forKey: WireKey("restart_agents"))
     try c.encodeIfPresent(self.updateCheckFailing, forKey: WireKey("update_check_failing"))
