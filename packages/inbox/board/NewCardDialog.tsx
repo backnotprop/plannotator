@@ -58,6 +58,7 @@ export function NewCardDialog({
   fixed = null,
   initiatives = [],
   defaultInitiative = null,
+  startName = 'Backlog',
   onClose,
   onCreate,
 }: {
@@ -65,6 +66,8 @@ export function NewCardDialog({
   initiatives?: readonly InboxInitiative[];
   /** The initiative the Board is filtered to: the card starts in it (the × takes it out). */
   defaultInitiative?: string | null;
+  /** The column new cards start in (Edit columns): named on the button. Backlog unless the person chose another. */
+  startName?: string;
   /** Sending a card that exists (the opened card's Send to an agent): its title and notes, shown and not edited; only the agent is picked. */
   fixed?: { title: string; notes: string | null } | null;
   projects: readonly ProjectFolder[];
@@ -105,7 +108,7 @@ export function NewCardDialog({
   const target = sessions ? findTarget(sessions.projects, chosen) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
 
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host)}` : 'Send to an agent') : 'Add to Backlog';
+  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host)}` : 'Send to an agent') : `Add to ${startName}`;
   const submit = async () => {
     const text = title.replace(/\s+/g, ' ').trim();
     if (!text) {
@@ -327,7 +330,7 @@ export function NewCardDialog({
         <div className="ib-ncd-foot">
           {fixed === null && (
             <div className="ib-ncd-modes" role="radiogroup" aria-label="Where it goes">
-              {modeButton('backlog', 'board', 'Backlog', 'Backlog')}
+              {modeButton('backlog', 'board', startName, startName)}
               {modeButton('send', 'send', 'Send to an agent', 'Agent')}
             </div>
           )}

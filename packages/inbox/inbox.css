@@ -7469,6 +7469,76 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lane-dot[data-col="in_review"] { background: var(--warning, oklch(0.75 0.15 85)); }
 .ib-lane-dot[data-col="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-lane-dot[data-col="dropped"] { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+/* A column the person coloured (inbox-lanes.ts): the dot keeps its shape (open ring for Backlog and Todo, solid otherwise) in their colour. */
+.ib-lane-dot[data-color] { background: var(--ib-lane-color); box-shadow: none; }
+.ib-lane-dot[data-color][data-col="backlog"], .ib-lane-dot[data-color][data-col="todo"] { background: none; box-shadow: inset 0 0 0 1.75px var(--ib-lane-color); }
+.ib-lane-h[draggable="true"] { cursor: grab; }
+.ib-lane[data-lane-dragging] { opacity: 0.5; }
+.ib-lane-l { flex: 0 1 auto; }
+.ib-lane-n { margin-inline-end: auto; }
+.ib-lane-more { flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); opacity: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-h:hover .ib-lane-more, .ib-lane-more:focus-visible, .ib-lane-more[data-popup-open], .ib-lane-h:focus-within .ib-lane-more { opacity: 1; }
+@media (hover: none) { .ib-lane-more { opacity: 1; } }
+.ib-lane-more:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-rename { flex: 1; min-width: 0; height: 28px; }
+.ib-lane-err { position: absolute; left: 24px; right: 24px; bottom: 12px; margin: 0; z-index: 2; }
+.ib-lane-sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 18%, transparent); }
+.ib-lane-sw[data-none] { background: none; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
+.ib-lane-swb { width: 24px; height: 24px; border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ib-lane-swb:hover { background: var(--ib-hover); }
+.ib-lane-swb[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ring); }
+.ib-lane-select { height: 32px; max-width: 100%; border-radius: 7px; border: 1px solid var(--ib-line); background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); padding: 0 8px; }
+.ib-lane-dlgp { margin: 12px 0 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+/* Add column: a quiet lane at the right end, GitHub Projects' "+". */
+.ib-lane-add { flex: 0 0 40px; min-width: 40px; background: transparent; box-shadow: inset 0 0 0 1px var(--ib-line); align-self: flex-start; }
+.ib-lane-add[data-open] { flex-basis: 188px; min-width: 188px; background: var(--ib-lane-bg); box-shadow: none; }
+.ib-lane-addb { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; cursor: pointer; }
+.ib-lane-addb:hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-lane-addf { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ib-lane-addrow { display: flex; gap: 6px; }
+.ib-blanes[data-fit] > .ib-lane-add { flex: 0 0 40px; }
+.ib-blanes[data-fit] > .ib-lane-add[data-open] { flex: 0 0 188px; }
+/* Edit columns. */
+.pn-inbox dialog.ib-inid.ib-lanes-dlg { width: min(720px, calc(100vw - 32px)); }
+.pn-inbox .ib-lanes-row .ib-inid-in { border-color: var(--ib-line); }
+.ib-lanes-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; }
+.ib-lanes-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 30px minmax(0, 150px) 40px 30px 30px 30px 22px; grid-template-areas: "grip name color kind start up down del n"; align-items: center; gap: 6px; min-height: 40px; border-radius: 8px; }
+.ib-lanes-head { display: grid; grid-template-columns: 18px minmax(0, 1fr) 30px minmax(0, 150px) 40px 30px 30px 30px 22px; gap: 6px; margin: 14px 0 -8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-lanes-head span:nth-child(1) { grid-column: 2; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(2) { grid-column: 3; }
+.ib-lanes-head span:nth-child(3) { grid-column: 4; padding-inline-start: 8px; }
+.ib-lanes-head span:nth-child(4) { grid-column: 5; white-space: nowrap; }
+.ib-lanes-row[data-dragging] { opacity: 0.45; }
+.ib-lanes-row .ib-lanes-grip {  display: inline-flex; justify-content: center; color: var(--muted-foreground); cursor: grab; transform: rotate(90deg); }
+.pn-inbox .ib-lanes-row .ib-lanes-name {  flex: none; width: 100%; min-width: 0; }
+.ib-lanes-row .ib-lanes-color {  position: relative; display: inline-flex; }
+.ib-lanes-row .ib-lanes-kind {  min-width: 0; width: 100%; }
+.ib-lanes-row .ib-lanes-start {  display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--muted-foreground); cursor: pointer; }
+.ib-lanes-row [data-lane-up] {  }
+.ib-lanes-row [data-lane-down] {  }
+.ib-lanes-row [data-lane-delete] {  }
+.ib-lanes-row .ib-lanes-n {  }
+.ib-lanes-sws { position: absolute; z-index: 5; top: 28px; inset-inline-start: 0; display: grid; grid-template-columns: repeat(7, 24px); gap: 2px; padding: 6px; border-radius: 10px; background: var(--popover, var(--card)); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--ib-line); }
+.ib-lanes-start input:disabled { opacity: 0.3; }
+.ib-lanes-n { width: 22px; text-align: end; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+.ib-lanes-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 4px 6px 4px 24px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-lanes-to { display: inline-flex; align-items: center; gap: 6px; }
+.ib-lanes-to select { height: 28px; border-radius: 6px; border: 1px solid var(--ib-line); background: var(--card); color: var(--foreground); font: inherit; }
+.ib-lanes-foot { align-items: center; }
+.ib-lanes-reset p { margin: 12px 0 4px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
+.ib-grow { flex: 1; }
+.ib-lanes-gone { grid-column: 1 / -1; }
+/* A phone: each column is two lines (name, colour, delete / what it counts as, start, up, down); the dialog is as tall as the screen and its list scrolls. */
+@media (max-width: 640px) {
+  .ib-lanes-head { display: none; }
+  .pn-inbox dialog.ib-lanes-dlg { max-height: calc(100dvh - 24px); overflow-y: auto; }
+  .ib-lanes-list { max-height: calc(100dvh - 330px); }
+  .ib-lanes-row { grid-template-columns: 20px minmax(0, 1fr) 36px 36px 36px 36px; grid-template-areas: "grip name name name color del" ". kind kind start up down"; row-gap: 4px; padding-block: 6px; }
+  .pn-inbox .ib-lanes-row .ib-lanes-name { height: 44px; }
+  .ib-lanes-row .ib-lanes-kind { height: 40px; }
+  .ib-lanes-row .ib-iconbtn, .ib-lanes-row .ib-lane-swb { width: 36px; height: 36px; }
+  .ib-lanes-row .ib-lanes-n { display: none; }
+}
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .ib-lane-empty { margin: 0; padding: 4px 14px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 
@@ -13130,3 +13200,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+
+/* The row's items by place (a tooltip wraps some of them): grip, name, colour, kind, start, up, down, delete, count. */
+.ib-lanes-row > :nth-child(1) { grid-area: grip; }
+.ib-lanes-row > :nth-child(2) { grid-area: name; }
+.ib-lanes-row > :nth-child(3) { grid-area: color; }
+.ib-lanes-row > :nth-child(4) { grid-area: kind; }
+.ib-lanes-row > :nth-child(5) { grid-area: start; }
+.ib-lanes-row > :nth-child(6) { grid-area: up; }
+.ib-lanes-row > :nth-child(7) { grid-area: down; }
+.ib-lanes-row > :nth-child(8) { grid-area: del; }
+.ib-lanes-row > :nth-child(9) { grid-area: n; }
+.ib-lanes-row > .ib-lanes-gone { grid-area: auto; }

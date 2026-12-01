@@ -1,4 +1,4 @@
-import type { InboxCardWire, InboxInitiative, InboxListRow, InboxStepsWire } from '@plannotator/core/inbox-types';
+import type { InboxBoardLanes, InboxCardWire, InboxInitiative, InboxListRow, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxUrl, machineOf, rememberLocal, rememberMachine, setSelfMachine } from './inboxUrl';
 
 /** `GET /api/inbox/cards`: the Board. `seen_seq` (the person's last look, a store seq) is absent from an Inbox before step 2. */
@@ -14,6 +14,8 @@ export interface CardsModel {
   steps?: Record<string, InboxStepsWire[]>;
   /** The Board's initiatives, deleted ones too (approval "board-initiatives"). Absent from an older Inbox: none. */
   initiatives?: InboxInitiative[];
+  /** The Board's columns, left to right (inbox-lanes.ts). Absent from an older Inbox: the built-in columns. */
+  board_lanes?: InboxBoardLanes;
   /**
    * Approval "board-hashtags": per live initiative that a message tags, the latest-tagged threads no card of it
    * links (at most 4, newest first; their rows are in `threads`) and `total`, how many such threads in all.

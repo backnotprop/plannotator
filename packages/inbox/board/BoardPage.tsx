@@ -25,6 +25,13 @@ import { OnceButton } from './OnceButton';
 import { runCardTry } from './cardTry';
 import { RefMark, markLabel } from './RefMark';
 import { useCardMarks } from './useCardMarks';
+import { LaneDot } from './LaneDot';
+import { LaneMenu } from './LaneMenu';
+import { AddColumn } from './AddColumn';
+import { EditColumnsDialog } from './EditColumnsDialog';
+import { MoveCardsDialog } from './MoveCardsDialog';
+import { canRemoveLane, cleanLaneName, laneCounts, laneNameTaken } from './boardColumns';
+import { useBoardColumns, type BoardColumnOps } from './useBoardColumns';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
 import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
@@ -35,7 +42,10 @@ import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
 import {
-  BOARD_LANE_COLUMNS,
+  type BoardLane,
+  DEFAULT_BOARD,
+  laneOfCard,
+  type BoardColumns,
   boardCounts,
   boardLanes,
   boardProjects,
@@ -170,6 +180,14 @@ export function BoardPage(props: BoardPageProps) {
   const initiativeName = initiativeLabel(initiatives, initiative);
   const counts = boardCounts(cards);
   const drops = unseenDrops(cards);
+  // The Board's columns (inbox-lanes.ts): the person's, or the built-in five (and for an Inbox that does not send them).
+  const board: BoardColumns = model?.board_lanes ?? DEFAULT_BOARD;
+  const columnOps = useBoardColumns(board, props.onChanged);
+  const everyLaneCount = useMemo(() => laneCounts(allCards, board), [allCards, board]);
+  /** Edit columns (the header's button): the whole list in one dialog. */
+  const [editingColumns, setEditingColumns] = useState(false);
+  /** A column Delete is asking about: its cards go where the person says first. */
+  const [deletingLane, setDeletingLane] = useState<{ id: string; error: string | null; busy: boolean } | null>(null);
   const [creating, setCreating] = useState<null | 'backlog' | 'send'>(null);
   /** The Tags dialog (the filter's New tag… or Edit tags…). */
   const [managing, setManaging] = useState<null | 'new' | 'edit'>(null);
@@ -259,7 +277,9 @@ export function BoardPage(props: BoardPageProps) {
    */
   const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false): Promise<InboxCardWire | null> => {
     setFailed(null);
-    const moved = await props.onMove(card, change);
+    // A linked machine's lanes are its own: its card is asked for the built-in column of the lane (`column`), which every Inbox reads.
+    const sent: BoardMove = change.op === 'move' && farMachine(card) ? { op: 'move', column: change.column } : change;
+    const moved = await props.onMove(card, sent);
     if (moved === 'held') return null;
     if (!moved) {
       setFailed(`“${card.title}” did not move. Try again.`);
@@ -270,7 +290,7 @@ export function BoardPage(props: BoardPageProps) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
       props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo) });
     } else {
-      setSaid(moveSaid(card, moved));
+      setSaid(moveSaid(card, moved, board));
     }
     return moved;
   };
@@ -303,6 +323,18 @@ export function BoardPage(props: BoardPageProps) {
     requestAnimationFrame(() =>
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
     );
+  };
+  /** Delete a column: empty, or with its cards sent to `to` (a column's id). The Board reads again either way. */
+  const deleteLane = async (id: string, to: string | null) => {
+    setDeletingLane((now) => (now ? { ...now, busy: true, error: null } : now));
+    const refused = await columnOps.remove(id, to);
+    if (refused) {
+      if (to === null) setFailed(refused);
+      setDeletingLane((now) => (now ? { ...now, busy: false, error: refused } : now));
+      return;
+    }
+    setDeletingLane(null);
+    setSaid(`Deleted the column${to ? ' and moved its cards' : ''}.`);
   };
   /** The card whose right-click menu is open (its muted fill). */
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -357,6 +389,8 @@ export function BoardPage(props: BoardPageProps) {
   const makeTry = (input: NewCardInput): { key: string; run: () => Promise<InboxCardWire> } => {
     const key = newUuid();
     const column = 'backlog' as const;
+    // The column the person chose for new cards (Edit columns), when it is not the built-in Backlog.
+    const lane = board.default_lane !== 'backlog' ? board.default_lane : undefined;
     if (input.mode === 'send' && input.to && !input.to.project.id) {
       // A folder the Inbox has not seen has no project yet: the thread makes it, and the card is
       // made and sent in one step with it (checked by the server before anything is written).
@@ -375,7 +409,7 @@ export function BoardPage(props: BoardPageProps) {
     const project = input.mode === 'send' && input.to ? input.to.project.id : input.project;
     return {
       key,
-      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column, idempotency_key: key, initiative: input.initiative })).card,
+      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column: lane ? undefined : column, lane, idempotency_key: key, initiative: input.initiative })).card,
     };
   };
 
@@ -425,7 +459,9 @@ export function BoardPage(props: BoardPageProps) {
     for (const ref of input.refs) if (!was || !was.refs.includes(ref)) card = (await inboxApi.editCard(card.id, { op: 'link', ref })).card;
     if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
     // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
-    if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
+    // Brought to the column new cards start in (Backlog unless the person chose another).
+    const startLane = board.lanes.find((l) => l.id === board.default_lane) ?? board.lanes[0]!;
+    if (!card.sent && laneOfCard(card, board).id !== startLane.id) card = (await inboxApi.moveCard(card.id, { op: 'move', column: startLane.kind, lane: startLane.id })).card;
     dialogCard.current = card;
     madeFrom.current = { input, target };
     return card;
@@ -605,7 +641,7 @@ export function BoardPage(props: BoardPageProps) {
         {showAll}
       </div>
     );
-  else if (phone) body = <PhoneBoard cards={cards} counts={counts} {...common} onRestore={(card) => move(card, { op: 'restore' })} />;
+  else if (phone) body = <PhoneBoard cards={cards} counts={counts} board={board} {...common} onRestore={(card) => move(card, { op: 'restore' })} />;
   else if (view === 'done')
     body = (
       <CardList
@@ -617,12 +653,25 @@ export function BoardPage(props: BoardPageProps) {
     );
   else if (view === 'cancelled')
     body = <CancelledPage cards={cards} inProject={filtered ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
-  else body = <Lanes cards={cards} {...common} openColumn={open?.column ?? null} onMove={(card, column) => void move(card, { op: 'move', column })} />;
+  else
+    body = (
+      <Lanes
+        cards={cards}
+        board={board}
+        ops={columnOps}
+        counts={everyLaneCount}
+        {...common}
+        openLane={open && open.column !== 'dropped' ? laneOfCard(open, board).id : null}
+        onMove={(card, lane) => void move(card, { op: 'move', column: lane.column, ...(lane.id !== lane.column ? { lane: lane.id } : {}) })}
+        onDelete={(id) => (everyLaneCount.get(id) ?? 0) === 0 ? void deleteLane(id, null) : setDeletingLane({ id, error: null, busy: false })}
+      />
+    );
 
   const titleId = useId();
   const panel = open ? (
     <OpenedCard
       key={open.id}
+      board={board}
       card={open}
       projectName={names.get(open.project_id) ?? projectOf(open)?.name ?? ''}
       projectRoot={projectOf(open)?.root ?? null}
@@ -699,7 +748,14 @@ export function BoardPage(props: BoardPageProps) {
             </a>
           </nav>
         )}
-        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} phone={phone} onOpen={() => openCreate('backlog')} />}
+        {(view === 'lanes' || phone) && model && (
+          <Tip content="Edit columns">
+            <button type="button" className="ib-iconbtn ib-bcols" aria-label="Edit columns" aria-haspopup="dialog" onClick={() => setEditingColumns(true)} data-board-edit-columns="">
+              <Icon name="board" size={16} />
+            </button>
+          </Tip>
+        )}
+        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} phone={phone} startName={board.lanes.find((l) => l.id === board.default_lane)?.name} onOpen={() => openCreate('backlog')} />}
         {props.tidy && (view === 'lanes' || phone) && (
           <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
         )}
@@ -717,8 +773,9 @@ export function BoardPage(props: BoardPageProps) {
         className="ib-bmain"
         cardOf={(id) => allCards.find((c) => c.id === id) ?? null}
         rowOf={props.rowOf}
+        board={board}
         onTarget={setMenuId}
-        onColumn={(card, column) => void move(card, { op: 'move', column }, true)}
+        onColumn={(card, choice) => void move(card, { op: 'move', ...choice }, true)}
         onRestore={(card) => void move(card, { op: 'restore' })}
         onDrop={(card) => {
           setDropAsk((ask) => ({ id: card.id, n: (ask?.n ?? 0) + 1 }));
@@ -759,8 +816,29 @@ export function BoardPage(props: BoardPageProps) {
           initialMode={creating}
           initiatives={initiatives}
           defaultInitiative={newCardInitiative(initiative)}
+          startName={board.lanes.find((l) => l.id === board.default_lane)?.name}
           onClose={() => setCreating(null)}
           onCreate={create}
+        />
+      )}
+      {editingColumns && model && (
+        <EditColumnsDialog
+          board={board}
+          counts={everyLaneCount}
+          phone={phone}
+          onClose={() => setEditingColumns(false)}
+          onSaved={() => props.onChanged()}
+        />
+      )}
+      {deletingLane && board.lanes.find((l) => l.id === deletingLane.id) && (
+        <MoveCardsDialog
+          lane={board.lanes.find((l) => l.id === deletingLane.id)!}
+          cards={everyLaneCount.get(deletingLane.id) ?? 0}
+          others={board.lanes.filter((l) => l.id !== deletingLane.id)}
+          busy={deletingLane.busy}
+          error={deletingLane.error}
+          onDelete={(to) => void deleteLane(deletingLane.id, to)}
+          onClose={() => setDeletingLane(null)}
         />
       )}
       {managing && (
@@ -836,7 +914,7 @@ interface CardCommon {
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
 }
 
-function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: boolean; onOpen: () => void }) {
+function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: boolean; startName?: string; onOpen: () => void }) {
   const button = (
     <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" disabled={disabled} aria-haspopup="dialog" onClick={onOpen} aria-label={phone ? 'New card' : undefined}>
       <Icon name="plus" size={15} />
@@ -848,41 +926,62 @@ function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: 
 
 function Lanes({
   cards,
+  board,
+  ops,
+  counts,
   onMove,
-  openColumn,
+  onDelete,
+  openLane,
   ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; openColumn: InboxCardColumn | null; onMove: (card: InboxCardWire, column: InboxCardColumn) => void }) {
+}: CardCommon & {
+  cards: readonly InboxCardWire[];
+  board: BoardColumns;
+  ops: BoardColumnOps;
+  /** Cards in each lane (Cancelled left out), by lane id. */
+  counts: ReadonlyMap<string, number>;
+  openLane: string | null;
+  onMove: (card: InboxCardWire, lane: BoardLane) => void;
+  onDelete: (id: string) => void;
+}) {
   const [dragging, setDragging] = useState<InboxCardWire | null>(null);
-  const [over, setOver] = useState<InboxCardColumn | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  /** A column being dragged by its heading (to reorder), and the one it would go before. */
+  const [laneDrag, setLaneDrag] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [laneError, setLaneError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const lanes = boardLanes(cards, common.now, board);
   // With a card open the lanes narrow to as many whole lanes as fit (never a cut sliver of one),
   // the open card's lane among them: the window centres on it, held at the ends (the mock).
   const [fit, setFit] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!openColumn || !el) {
+    if (!openLane || !el) {
       setFit(null);
       return;
     }
     const measure = () => {
       const style = getComputedStyle(el);
       const width = el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-      setFit(lanesThatFit(width));
+      setFit(lanesThatFit(width, board.lanes.length));
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(el);
     return () => observer?.disconnect();
-  }, [openColumn]);
+  }, [openLane, board.lanes.length]);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!openColumn || !el || fit === null) return;
-    const index = BOARD_LANE_COLUMNS.indexOf(openColumn);
+    if (!openLane || !el || fit === null) return;
+    const index = board.lanes.findIndex((lane) => lane.id === openLane);
     if (index < 0) return;
-    const start = laneWindowStart(index, fit, BOARD_LANE_COLUMNS.length);
+    const start = laneWindowStart(index, fit, board.lanes.length);
     const lane = el.querySelectorAll<HTMLElement>('[data-lane]')[start];
     if (lane) el.scrollLeft = lane.offsetLeft - el.querySelector<HTMLElement>('[data-lane]')!.offsetLeft;
-  }, [openColumn, common.openId, fit]);
+  }, [openLane, common.openId, fit]);
+  const reorder = async (from: number, to: number) => {
+    setLaneError(await ops.reorder(from, to));
+  };
   return (
     <div
       className="ib-blanes"
@@ -891,42 +990,101 @@ function Lanes({
       data-fit={fit ?? undefined}
       style={fit ? ({ '--ib-lanes-fit': fit } as CSSProperties) : undefined}
     >
-      {boardLanes(cards, common.now).map((lane) => {
-        const target = dragging !== null && dragging.column !== lane.column;
+      {lanes.map((lane, index) => {
+        const target = dragging !== null && laneOfCard(dragging, board).id !== lane.id;
         const dragOver = (event: DragEvent) => {
+          if (laneDrag !== null) {
+            if (laneDrag === lane.id) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            if (over !== lane.id) setOver(lane.id);
+            return;
+          }
           if (!target) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
-          if (over !== lane.column) setOver(lane.column);
+          if (over !== lane.id) setOver(lane.id);
         };
+        const config = board.lanes[index]!;
         return (
           <section
-            key={lane.column}
+            key={lane.id}
             className="ib-lane"
-            aria-labelledby={`ib-lane-${lane.column}`}
-            data-lane={lane.column}
+            aria-labelledby={`ib-lane-${lane.id}`}
+            data-lane={lane.id}
+            data-lane-kind={lane.column}
             data-drop={target ? '' : undefined}
-            data-over={target && over === lane.column ? '' : undefined}
+            data-over={(target || (laneDrag !== null && laneDrag !== lane.id)) && over === lane.id ? '' : undefined}
+            data-lane-dragging={laneDrag === lane.id ? '' : undefined}
             onDragOver={dragOver}
             onDragEnter={dragOver}
             onDragLeave={(event) => {
-              if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) setOver((current) => (current === lane.column ? null : current));
+              if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) setOver((current) => (current === lane.id ? null : current));
             }}
             onDrop={(event) => {
               event.preventDefault();
+              if (laneDrag !== null) {
+                const from = board.lanes.findIndex((l) => l.id === laneDrag);
+                setLaneDrag(null);
+                setOver(null);
+                if (from >= 0 && from !== index) void reorder(from, index);
+                return;
+              }
               const card = dragging;
               setDragging(null);
               setOver(null);
-              if (card && card.column !== lane.column) onMove(card, lane.column);
+              if (card && laneOfCard(card, board).id !== lane.id) onMove(card, lane);
             }}
           >
-            <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
-              <span className="ib-lane-dot" data-col={lane.column} aria-hidden="true" />
-              <span className="ib-lane-l">{lane.label}</span>
+            <h2
+              className="ib-lane-h"
+              id={`ib-lane-${lane.id}`}
+              tabIndex={-1}
+              draggable={renaming !== lane.id}
+              onDragStart={(event) => {
+                event.dataTransfer.setData('application/x-plannotator-lane', lane.id);
+                event.dataTransfer.effectAllowed = 'move';
+                setLaneDrag(lane.id);
+              }}
+              onDragEnd={() => {
+                setLaneDrag(null);
+                setOver(null);
+              }}
+            >
+              <LaneDot column={lane.column} color={lane.color} />
+              {renaming === lane.id ? (
+                <LaneRename
+                  name={lane.label}
+                  taken={(name) => laneNameTaken(board.lanes, name, lane.id)}
+                  onDone={async (name) => {
+                    setRenaming(null);
+                    if (name !== null && name !== lane.label) setLaneError(await ops.rename(lane.id, name));
+                    requestAnimationFrame(() => document.getElementById(`ib-lane-${lane.id}`)?.focus());
+                  }}
+                />
+              ) : (
+                <span className="ib-lane-l" dir="auto" title={lane.label}>
+                  {lane.label}
+                </span>
+              )}
               <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+              {renaming !== lane.id && (
+                <LaneMenu
+                  lane={config}
+                  index={index}
+                  count={board.lanes.length}
+                  isDefault={board.default_lane === lane.id}
+                  canDelete={canRemoveLane(board.lanes, lane.id)}
+                  onRename={() => setRenaming(lane.id)}
+                  onColor={(color) => void ops.color(lane.id, color).then(setLaneError)}
+                  onMove={(delta) => void reorder(index, index + delta)}
+                  onDefault={() => void ops.makeDefault(lane.id).then(setLaneError)}
+                  onDelete={() => onDelete(lane.id)}
+                />
+              )}
             </h2>
             {lane.cards.length > 0 ? (
-              <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.column}`}>
+              <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.id}`}>
                 {lane.cards.map((card) => (
                   <BoardCard
                     key={card.id}
@@ -943,13 +1101,66 @@ function Lanes({
                 ))}
               </ul>
             ) : (
-              <p className="ib-lane-empty">{LANE_EMPTY[lane.column]}</p>
+              <p className="ib-lane-empty">{laneEmpty(config)}</p>
             )}
           </section>
         );
       })}
+      {/* The default Board is exactly as it was (its five lanes fill the page); Add column joins the end once the person has set the columns up, and Edit columns always offers a new one. */}
+      {board.rev > 0 && <AddColumn taken={(name) => laneNameTaken(board.lanes, name, null)} onAdd={(name) => ops.add(name)} />}
+      {laneError && (
+        <div className="ib-error ib-lane-err" role="alert" data-lane-error="">
+          {laneError}
+        </div>
+      )}
     </div>
   );
+}
+
+/** A heading's name field while renaming: Enter or leaving keeps it, Escape does not. An empty or taken name is not kept. */
+function LaneRename({ name, taken, onDone }: { name: string; taken: (name: string) => boolean; onDone: (name: string | null) => void }) {
+  const [draft, setDraft] = useState(name);
+  const field = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const finish = (keep: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const clean = cleanLaneName(draft);
+    onDone(keep && clean && !taken(clean) ? clean : null);
+  };
+  return (
+    <input
+      ref={field}
+      type="text"
+      className="ib-inid-in ib-lane-rename"
+      aria-label="Column name"
+      maxLength={40}
+      value={draft}
+      dir="auto"
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          finish(true);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(false);
+        }
+      }}
+      data-lane-rename=""
+    />
+  );
+}
+
+/** What an empty column says: the built-in column's own line for a built-in id, a plain line for the person's own. */
+function laneEmpty(lane: { id: string; kind: InboxCardColumn }): string {
+  return LANE_EMPTY[lane.id as InboxCardColumn] && lane.id === lane.kind ? (LANE_EMPTY[lane.kind] ?? '') : 'No cards here yet. Drag one in, or move it from its menu.';
 }
 
 const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
@@ -1255,10 +1466,11 @@ function DroppedList({ cards, onRestore, inProject = null }: { cards: readonly I
 function PhoneBoard({
   cards,
   counts,
+  board,
   onRestore,
   ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['done', 'dropped']));
+}: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; board: BoardColumns; onRestore: (card: InboxCardWire) => unknown }) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set([...board.lanes.filter((l) => l.kind === 'done').map((l) => l.id), 'dropped']));
   const [allDone, setAllDone] = useState(false);
   const toggle = (key: string) =>
     setFolded((current) => {
@@ -1277,7 +1489,6 @@ function PhoneBoard({
     ) : (
       <p className="ib-lane-empty">{empty}</p>
     );
-  const done = cards.filter((c) => c.column === 'done');
   const stackRef = useRef<HTMLDivElement | null>(null);
   // "All done" leaves the page when tapped: focus goes to the first card it shows, never to the body.
   const [focusCard, setFocusCard] = useState<string | null>(null);
@@ -1286,18 +1497,21 @@ function PhoneBoard({
     setFocusCard(null);
     stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
   }, [focusCard]);
-  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now).map((lane) => {
-    if (lane.column !== 'done') return { key: lane.column, label: lane.label, count: lane.cards.length, body: list(lane.cards, LANE_EMPTY[lane.column] ?? '') };
+  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now, board).map((lane) => {
+    const own = board.lanes.find((l) => l.id === lane.id)!;
+    if (lane.column !== 'done') return { key: lane.id, label: lane.label, count: lane.cards.length, body: list(lane.cards, laneEmpty(own)) };
+    // A Done column's last seven days, then "All done" for the older cards that are in it.
+    const done = cards.filter((c) => c.column === 'done' && laneOfCard(c, board).id === lane.id);
     const recent = new Set(lane.cards.map((card) => card.id));
     const older = done.filter((card) => !recent.has(card.id));
     const showAll = allDone && older.length > 0;
     return {
-      key: 'done',
+      key: lane.id,
       label: lane.label,
       count: showAll ? done.length : lane.cards.length,
       body: (
         <>
-          {showAll ? list(done, '') : list(lane.cards, LANE_EMPTY.done ?? '')}
+          {showAll ? list(done, '') : list(lane.cards, laneEmpty(own))}
           {older.length > 0 && !showAll && (
             <button
               type="button"

@@ -1570,7 +1570,7 @@ function Inbox() {
         onRecord: (event) => {
           // A Board card (approval "inbox-board"): only the Board reads it; it never changes the list or a thread.
           // A Board initiative (approval "board-initiatives") reaches the Board through its cards' read too.
-          if (event?.kind === 'card' || event?.kind === 'initiative') {
+          if (event?.kind === 'card' || event?.kind === 'initiative' || event?.kind === 'board_lanes') {
             if (cardsTimer) clearTimeout(cardsTimer);
             cardsTimer = setTimeout(() => void refreshCards(), 60);
             return;

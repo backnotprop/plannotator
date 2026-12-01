@@ -30,6 +30,8 @@ import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxVi
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 import type {
+  InboxBoardLanes,
+  InboxLaneKind,
   InboxCardMark,
   InboxInitiative,
   InboxDecisionsModel,
@@ -728,6 +730,14 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
 }
 
 /** A read that gives no answer in `timeoutMs` (a held connection, a stalled server) fails with this. */
+/** One column of the Board as the window sends it back (inbox-lanes.ts): no `id` is a new column. */
+export interface BoardLaneEdit {
+  id?: string;
+  name: string;
+  color?: string | null;
+  kind?: InboxLaneKind;
+}
+
 export class InboxReadTimeout extends Error {
   constructor(readonly timeoutMs: number) {
     super(`no answer in ${Math.round(timeoutMs / 1000)} s`);
@@ -1693,6 +1703,8 @@ export const inboxApi = {
     title: string;
     notes?: string | null;
     column?: 'backlog' | 'todo';
+    /** One of the Board's own columns by id (the person's default for new cards, inbox-lanes.ts). */
+    lane?: string;
     refs?: string[];
     thread_id?: string;
     idempotency_key?: string;
@@ -1702,13 +1714,22 @@ export const inboxApi = {
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
   setCardInitiative: (id: string, initiative: string | null | { name: string }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), initiative !== null && typeof initiative === 'object' ? { op: 'initiative', name: initiative.name } : { op: 'initiative', initiative }),
+  /**
+   * The Board's columns (inbox-lanes.ts): the whole list, left to right (`{id?, name, color?, kind?}`: no id makes a
+   * new column), the one a New card starts in, `if_rev` (a stale edit answers 409 board_changed) and, for a column
+   * removed with cards, where they go (`move_to`: its id to another column's id or name).
+   */
+  setBoardLanes: (body: { lanes: BoardLaneEdit[]; default_lane?: string; if_rev?: number; move_to?: Record<string, string> }) =>
+    post<{ board: InboxBoardLanes }>(inboxUrl('/board/lanes'), { op: 'set', ...body }),
+  /** Back to the built-in columns; every card goes to the first built-in column of its kind. */
+  resetBoardLanes: (if_rev?: number) => post<{ board: InboxBoardLanes }>(inboxUrl('/board/lanes'), { op: 'reset', ...(if_rev === undefined ? {} : { if_rev }) }),
   /** A new initiative, named. */
   createInitiative: (name: string) => post<{ initiative: InboxInitiative }>(inboxUrl('/initiatives'), { name }),
   /** An initiative renamed, or deleted (its cards read as in none). `machine`: a linked machine's tag, changed there. */
   changeInitiative: (id: string, change: { op: 'rename'; name: string } | { op: 'delete' } | { op: 'restore' }, machine?: string | null) =>
     post<{ initiative: InboxInitiative }>(inboxUrl(`/initiatives/${encodeURIComponent(id)}`, undefined, machine), change),
   /** The person's move: `move` to a column, `drop` (Cancel, reason optional), `restore`. */
-  moveCard: (id: string, change: { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' }) =>
+  moveCard: (id: string, change: { op: 'move'; column: InboxCardColumn; lane?: string } | { op: 'drop'; reason?: string | null } | { op: 'restore' }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), change),
   /** The opened card's edits: title, notes; a link (a thread, an issue or PR) added, or one removed (by its URL); sent to an agent (the thread just started). */
   editCard: (id: string, change: { op: 'edit'; title?: string; notes?: string | null } | { op: 'link'; thread_id?: string; ref?: string } | { op: 'unlink'; url: string } | { op: 'send'; thread_id: string }) =>
@@ -2052,6 +2073,8 @@ export type InboxEvent =
   | { seq: number; kind: 'steps'; id: string; thread_id: string }
   /** A Board initiative made, renamed or deleted (approval "board-initiatives"): silent; the Board reads its cards again. Absent from an older Inbox. */
   | { seq: number; kind: 'initiative'; id: string; initiative: InboxInitiative }
+  /** The Board's columns were set up (inbox-lanes.ts): silent; the Board reads them again. Absent from an older Inbox. */
+  | { seq: number; kind: 'board_lanes'; id: string; board: InboxBoardLanes }
   /** A thread's PRs changed (approval "inbox-pr-binding"): silent; the window reads that thread's PRs and the list again. Absent from an older Inbox. */
   | { seq: number; kind: 'thread_pull'; id: string; thread_id: string }
   /** A routine changed (scheduled/store.ts reads the list again): its id only. Absent from an older Inbox. */
