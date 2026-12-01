@@ -83,14 +83,17 @@ function ModelMenu({ choice, choices, onChoice, onClose }: { choice: InboxLaunch
   const filter = models.length >= LAUNCH_MODEL_FILTER_FROM;
   const effortWord = choices.effort_word;
 
-  // Upward from the button while it fits (or above has more room); its side list beside it, on the left when the right has no room.
+  // Upward from the button while it fits (or above has more room); its side list beside it, on the left when the right
+  // has no room: inside the window, and inside the dialog's right edge (it never hangs past the dialog).
   useLayoutEffect(() => {
     const menu = ref.current;
     const at = menu?.parentElement?.getBoundingClientRect();
     if (!menu || !at) return;
     const next = modelMenuPlace({ above: at.top - 12, below: window.innerHeight - at.bottom - 12, height: menu.scrollHeight });
     const sideList = menu.querySelector<HTMLElement>('.ib-mm-side');
-    const left = !!sideList && menu.getBoundingClientRect().right + 6 + sideList.offsetWidth > window.innerWidth - 8;
+    const dialogRight = menu.closest('dialog')?.getBoundingClientRect().right;
+    const edge = Math.min(window.innerWidth - 8, dialogRight || Infinity);
+    const left = !!sideList && menu.getBoundingClientRect().right + 6 + sideList.offsetWidth > edge;
     setPlace((was) => (was.dir === next.dir && was.max === next.max && was.left === left ? was : { ...next, left }));
   }, [side, filter, choices.reading, choices.unread]);
 

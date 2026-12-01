@@ -232,6 +232,49 @@ test.skipIf(!hasDom)('models are a list and Effort a row opening a short list be
   expectFocusOn(t.button()!, 'the model button');
 });
 
+test.skipIf(!hasDom)("the Effort list opens on the menu's left when beside it on the right it would hang past the dialog's right edge, though the window has room", () => {
+  // happy-dom draws nothing: the dialog, the menu and its button get boxes; the side list is 168 px wide. The menu ends
+  // 300 px from the window's right edge, so the window has room on the right (174 px needed) either way.
+  const W = window.innerWidth;
+  const box = (left: number, right: number, top = 100, bottom = 500) => ({ left, right, top, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) }) as DOMRect;
+  let dialogRight = 0;
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.tagName === 'DIALOG') return box(dialogRight - 736, dialogRight);
+    if (this.classList.contains('ib-mm')) return box(W - 540, W - 300, 180, 380);
+    if (this.classList.contains('ib-mm-at')) return box(W - 420, W - 300, 400, 432);
+    return rect.call(this);
+  };
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return this.classList.contains('ib-mm-side') ? 168 : 0; } });
+  try {
+    const openEffort = (right: number) => {
+      dialogRight = right;
+      host = document.createElement('dialog');
+      document.body.append(host);
+      root = createRoot(host);
+      act(() => root!.render(<Compose choices={claude} />));
+      act(() => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn')!.click());
+      act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.click());
+      expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
+      const side = host!.querySelector<HTMLElement>('[data-compose-choices]')!.getAttribute('data-side');
+      act(() => root!.unmount());
+      host!.remove();
+      root = null;
+      host = null;
+      return side;
+    };
+    // The dialog ends 200 px from the window's edge: on the right the list would end 74 px past it.
+    expect(openEffort(W - 200)).toBe('left');
+    // The dialog ends 100 px from the edge: the list fits on the right, inside it.
+    expect(openEffort(W - 100)).toBeNull();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = rect;
+    if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
+    else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
+  }
+});
+
 test.skipIf(!hasDom)('keys: ↓ walks the list, → opens the row\'s side list, Escape steps back out of it, then closes the menu, never the dialog', async () => {
   const t = mount({ ...claude, last: { model: 'opus' } });
   t.open();
