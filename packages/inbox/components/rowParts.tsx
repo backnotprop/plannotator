@@ -3,6 +3,8 @@
  * marks, its hover action. Moved out of InboxList.tsx unchanged so the Agents view's one-line row (agentsView/) draws
  * them the same.
  */
+export { UnifiedGroup } from '../parts/UnifiedGroup';
+export { MailRow } from './MailRow';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
 import { withShortcut } from '../shortcuts/hint';

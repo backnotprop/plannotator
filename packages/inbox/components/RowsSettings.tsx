@@ -13,6 +13,7 @@
  * and is saved for the person (config.json `inboxRows`), and every list in every window takes it. The page reads the
  * look and never writes it on open; only a press writes.
  */
+import { InboxLayoutSetting } from '../parts/InboxLayoutSetting';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RowMarksScope, hueOf, projectLetters } from '../letterMarks';
 import { ProjectTile, projectSeed } from '../agents/projectFace';
@@ -439,6 +440,7 @@ export function RowsSection({ phone, onGeneral, rows, projectNames, awayMachines
           </button>
         </span>
       </div>
+      <InboxLayoutSetting />
       <div className="ib-rws-grid">
         <div ref={sentinel} className="ib-rws-sentinel" aria-hidden="true" />
         <div ref={pin} className="ib-rws-pv" data-rows-pinned={phone ? '' : undefined}>

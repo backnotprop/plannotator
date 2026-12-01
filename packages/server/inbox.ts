@@ -181,6 +181,7 @@ import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
+import { INBOX_CONVERSATION_FILTERS, INBOX_CONVERSATIONS_PAGE, INBOX_CONVERSATIONS_PAGE_MAX, inboxConversationCursorParts, inboxConversationPage, type InboxConversationFilter } from "@plannotator/shared/inbox/conversations";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
 import {
@@ -2623,6 +2624,48 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       throw new InboxError("validation_error", `${name}: a whole number from ${min} to ${max}.`, { field: name });
     }
     return n;
+  };
+
+  /**
+   * The unified conversation list's rows (`GET /api/inbox/conversations`, shared's inbox/conversations.ts): the list's
+   * own decorated rows, flattened, built once per store cursor and kept two seconds, so the pages of one scroll, a
+   * filter change and the counters read the same rows without decorating every thread again.
+   */
+  let conversationCache: { key: string; at: number; rows: InboxListRow[] } | null = null;
+  const conversationRows = (merged: boolean): InboxListRow[] => {
+    const key = `${store.cursor()}|${merged ? 1 : 0}`;
+    const at = Date.now();
+    if (conversationCache && conversationCache.key === key && at - conversationCache.at < 2000) return conversationCache.rows;
+    const rows = listModel(null, "include", merged, "include", true).sections.flatMap((section) => section.threads);
+    conversationCache = { key, at, rows };
+    return rows;
+  };
+
+  /** The conversation list's page (`filter`, `limit`, `cursor`, `project`, `agent`): bounded, ordered, with the whole set's counters. */
+  const conversationsModel = (url: URL) => {
+    const merged = url.searchParams.get("machines") === "1";
+    const filterValue = url.searchParams.get("filter") ?? "all";
+    if (!(INBOX_CONVERSATION_FILTERS as readonly string[]).includes(filterValue)) throw new InboxError("validation_error", "filter: all, unread or attention.", { field: "filter" });
+    const filter = filterValue as InboxConversationFilter;
+    const limit = queryCount(url, "limit", INBOX_CONVERSATIONS_PAGE, 1, INBOX_CONVERSATIONS_PAGE_MAX);
+    const cursor = url.searchParams.get("cursor") || null;
+    if (cursor !== null && inboxConversationCursorParts(cursor) === null) throw new InboxError("validation_error", "cursor: one this list gave.", { field: "cursor" });
+    const projectFilter = projectFilterOf(url);
+    const project = projectFilter && store.project(projectFilter) ? store.canonicalProjectId(projectFilter) : projectFilter;
+    const agent = (url.searchParams.get("agent") ?? "").trim().slice(0, 80) || null;
+    const page = inboxConversationPage(conversationRows(merged), { filter, limit, cursor, project, agent });
+    return {
+      serverSession,
+      cursor: store.cursor(),
+      filter,
+      limit,
+      project,
+      agent,
+      total: page.total,
+      counts: page.counts,
+      next_cursor: page.next_cursor,
+      conversations: page.rows,
+    };
   };
 
   /**
@@ -6907,6 +6950,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's Rex showed a pane for this computer's own window: this computer's Rex app comes to the front (inbox-rex-far.ts).
         if (answer) return thisComputersWindow(req, via) ? await inboxRaiseAfterFarShow(path, answer, rex) : answer;
       }
+      // The unified conversation list (additive; the classic list above is unchanged): one page of rows, newest first, filtered and counted over the whole set.
+      if (path === "/api/inbox/conversations" && req.method === "GET") return json(conversationsModel(url));
       if (path === "/api/inbox/threads/archived" && req.method === "GET") return json(url.searchParams.get("machines") === "1" ? await mergedArchivedModel(url) : archivedModel(url));
       // Decision mode (Settings → Capabilities, on unless turned off): a read-only projection of every decision
       // waiting on the person. Turned off, the route does not exist.

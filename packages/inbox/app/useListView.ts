@@ -259,3 +259,5 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   const again = rows.find((el) => el.getClientRects().length > 0) ?? rows.find((el) => getComputedStyle(el).display !== 'none');
   (again ?? column.querySelector<HTMLElement>('[data-list-filter]'))?.focus();
 }
+
+export { useUnifiedList } from './useUnifiedList';
