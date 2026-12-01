@@ -155,6 +155,9 @@ test('the ordinary Board has no checkboxes and no bar; Select shows them; a pres
   await expect(page.locator('[data-card-panel]')).toHaveCount(0);
   await expectAligned(page);
   await shot(page, '03-three-selected-1440.png');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot(page, '10-three-selected-dark-1440.png');
+  await page.emulateMedia({ colorScheme: 'light' });
   await expectNoSidewaysScroll(page);
 });
 
@@ -209,6 +212,29 @@ test('Select, choose three cards from two columns, Move, a custom destination, c
   const seen = await page.locator('.ib-blanes .ib-bcard[data-card-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-card-id')!));
   expect(new Set(seen).size).toBe(seen.length);
   expect(seen).toHaveLength(Object.keys(ids).length);
+});
+
+test('a refused Move keeps the selection and says why; Move again after it works', async () => {
+  const { page, ids } = world;
+  await page.reload();
+  await expect(page.locator('[data-board-page]')).toBeVisible();
+  await page.locator('[data-board-select]').click();
+  await press(page, ids.t73!);
+  await press(page, ids.t75!);
+  let refuse = true;
+  await page.route('**/api/inbox/cards/move', (route) => (refuse ? route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'No card crd_x.', code: 'card_not_found' }) }) : route.continue()));
+  await page.locator('[data-select-move]').click();
+  const sheet = page.locator('[data-move-selected]');
+  await sheet.locator('[data-move-to]:not([disabled])').first().click();
+  await sheet.locator('[data-move-confirm]').click();
+  await expect(sheet.locator('[data-move-error]')).toBeVisible();
+  await expect(page.locator('[data-select-count]')).toHaveText('2 selected');
+  await shot(page, '09-move-error-1440.png');
+  refuse = false;
+  await sheet.locator('[data-move-confirm]').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('[data-select-bar]')).toHaveCount(0);
+  await page.unroute('**/api/inbox/cards/move');
 });
 
 test('desktop: dragging one of several selected cards moves them all, through the same Move route', async () => {
