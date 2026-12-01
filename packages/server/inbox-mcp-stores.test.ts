@@ -9,11 +9,14 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
+import { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { runCardCall } from "./inbox-mcp-cards";
+import { createInboxSearchStores } from "./inbox-search-stores";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
 type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result> };
@@ -102,6 +105,27 @@ test("submit_guide with reply_to lands the guide, and its blob, in the second In
     expect(guide).toBeTruthy();
     expect(existsSync(inboxBlobPath(w.work.dir, guide!.sha256))).toBe(true);
   }));
+
+test("an agent's search, read_thread and its list reach every Inbox, whichever Inbox the window shows: agents know nothing of Inboxes", async () => {
+  const w = world();
+  // Work defined, and the window showing the first Inbox (its search, Archived, Decide and Activity are the first's).
+  w.stores.first.inboxes.create("Work", "green", WORK);
+  w.stores.first.inboxes.setLastShown(INBOX_FIRST_ID);
+  const here = w.stores.first.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses_other", name: "Builder" }, subject: "Backoff cache", body: "Backoff cache: 64 or 128?" }).message;
+  const index = new InboxSearchIndex(w.stores.first);
+  const reader = createInboxSearchStores(w.stores, index);
+  (w.context as { searchIndex?: unknown }).searchIndex = reader;
+  await reader.ensureBuilt();
+  const found = await w.tools().search!.handler({ query: "backoff", all_projects: true }, {});
+  expect(found.isError).toBeUndefined();
+  expect(new Set((found.structuredContent!.results as { thread_id: string }[]).map((row) => row.thread_id))).toEqual(new Set([w.asked.id, here.id]));
+  const read = await w.tools().read_thread!.handler({ thread_id: w.asked.id, agent_session: "ses_reader" }, {});
+  expect(read.content[0]!.text).toContain("Backoff, capped at a minute.");
+  const listed = await w.tools().read_thread!.handler({ project_path: w.projectRoot, agent_session: "ses_reader", asked_by: "anyone" }, {});
+  expect((listed.structuredContent!.threads as { thread_id: string }[]).map((row) => row.thread_id).sort()).toEqual([w.asked.id, here.id].sort());
+  reader.dispose();
+  index.dispose();
+});
 
 test("read_thread's list names the project's threads in every Inbox, newest first, and the threads the session is owed there", async () => {
   const w = world();
