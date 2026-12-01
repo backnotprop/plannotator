@@ -449,6 +449,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   };
   const heldPlaceholder = (src: string, alt: string) => {
     const title = pictureHeldTitle(src);
+    // `plain`: only the picture's words, as text (nothing when it has none).
+    const resolved = title === null || !resolveImage ? null : resolveImage(src);
+    if (resolved?.kind === 'unavailable' && resolved.plain) return alt || null;
     return title === null ? null : (
       <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || 'Image'}</span>
     );

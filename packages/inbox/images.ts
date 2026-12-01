@@ -16,6 +16,8 @@
  * Remote images (`http(s)`, protocol-relative `//host/…`) are left as
  * written: the window's CSP (`img-src 'self' data: blob:`) does not load them.
  */
+import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
+import type { InboxMessage } from '@plannotator/core/inbox-types';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
@@ -54,6 +56,16 @@ export function inboxMessageImageBase(messageId: string): string {
 /** The URL an image in a message loads from. */
 export function inboxMessageImageUrl(messageId: string, src: string): string {
   return inboxUrl(`/messages/${encodeURIComponent(messageId)}/image?path=${encodeURIComponent(src)}`, undefined, machineOf(messageId));
+}
+
+/**
+ * Whether a paired cloud agent's message names this picture without having sent it: no `inline_images` entry has
+ * it as its `ref`. Nothing on this computer is read for such a picture, so the window asks for nothing and draws
+ * its alt text in its place. A remote, `data:` or `blob:` src is not a path and is never one of these.
+ */
+export function cloudPictureNotSent(message: Pick<InboxMessage, 'author' | 'inline_images'>, src: string): boolean {
+  if (!isInboxCloudAuthor(message.author) || /^(https?:|data:|blob:)/i.test(src)) return false;
+  return !(message.inline_images ?? []).some((image) => image.ref === src);
 }
 
 /**
