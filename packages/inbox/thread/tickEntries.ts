@@ -12,6 +12,7 @@ import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inb
 import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
+import { TICK_REST } from './tickBand';
 
 /**
  * An agent entry's kind and state, drawn as the Inbox's own marks in front of its first line (the owner, on the
@@ -237,7 +238,7 @@ export function mergeTicks(entries: readonly TickEntry[], slots: number): Tick[]
 }
 
 /** A tick's length: 6 px at rest; with the pointer on the rail (or focus on a tick) 16 on it, then 12, 9, 7. */
-export const TICK_REST = 6;
+export { TICK_REST };
 const GROWN = [16, 12, 9, 7];
 export function tickLength(distance: number | null, longest: number): number {
   const length = distance === null ? TICK_REST : (GROWN[distance] ?? TICK_REST);
