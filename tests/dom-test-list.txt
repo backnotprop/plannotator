@@ -1069,3 +1069,4 @@ packages/inbox/components/InlineDiagrams.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
+packages/ui/components/GlobalCommentLabels.test.tsx

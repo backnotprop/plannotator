@@ -3475,3 +3475,31 @@ imageRegionCreate?: boolean // default true
 - **Default:** absent or true, exactly as before.
 
 Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
+
+## `configurePlannotatorUI({ globalCommentLabels })`: a host's words for a global comment (next ui release after 0.70.0; additive, opt-in, no core change)
+
+The words for a whole-page ("global") comment were written into the components. A host app that names it differently, or shows another language, could not change them.
+
+```ts
+import { configurePlannotatorUI, type GlobalCommentLabels } from "@plannotator/ui/configure";
+
+interface GlobalCommentLabels { type?: string; label?: string; addTitle?: string; placeholder?: string }
+
+configurePlannotatorUI({ globalCommentLabels: { type: "Page", label: "Page note", addTitle: "Add a page note", placeholder: "Write a page note…" } });
+```
+
+| Key | Today's words | Where they show |
+| --- | --- | --- |
+| `type` | "Global" | The type word on a global comment's card: `AnnotationPanel`'s card, `AnnotationCard`, the contents rail's mark card. The start of a contents-rail mark's accessible name ("Global: …"). Rail and card use the same word. |
+| `label` | "Global comment" / "Global Comment" | The `Viewer` toolbar button's words (full label mode). The comment box's heading: the popover and dialog header ("Global Comment") and the comment card's top line ("Global comment"). The box's `aria-label` (dialog and card). One key, because these are the same words in a different case. |
+| `addTitle` | "Add global comment" | The hover `title` of the global-comment button in `Viewer` and `HtmlViewer`. |
+| `placeholder` | "Add a global comment…" (card) / "Add a global comment..." (popover, dialog) | The empty box's placeholder. |
+
+- **Strings only, shown as given.** Pass final, already-translated text. No nodes. The host's text replaces the words as they are; ui does not change its case.
+- **A missing key, an empty string or a string of spaces keeps today's words** at that place.
+- **Read at each render** (`utils/globalCommentLabels`), as the other configure options are. A mounted surface shows new words on its next render.
+- **Print.** `print.css` hides the toolbar button by today's title (`button[title="Add global comment"]`). When a host sets `addTitle`, the button also gets `data-print-hide`, which `print.css` already hides. Without `addTitle`, the button does not get the attribute.
+- **Not changed:** a comment on words, the `Viewer`'s short label ("Comment") and the `HtmlViewer` button's visible "Comment". Export text ("General feedback", "general note" in `utils/parser.ts`), share links, and every agent-facing text (`planAgentInstructions.ts`, `reviewAgentInstructions.ts`, `annotateAgentInstructions.ts`) never read these keys. A `CommentPopover` `headerText` prop still wins over `label` for the heading.
+- **Default:** none. With the option absent, the DOM is byte-identical everywhere. Plannotator's plan review, annotate, code review and the Inbox pass nothing.
+
+Pinned by `components/GlobalCommentLabels.test.tsx` (each place with the host's words and with today's; the rail and the card chip with the same `type` word; aria-labels; an empty or blank key, and `{}`, leave each surface byte-identical; a comment on words unchanged).

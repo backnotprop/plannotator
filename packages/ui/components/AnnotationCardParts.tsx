@@ -6,6 +6,7 @@
 import React from 'react';
 import { AnnotationType } from '../types';
 import { HostTitle } from './HostTitle';
+import { globalCommentLabel } from '../utils/globalCommentLabels';
 
 // Card type-word colors. Deletion uses `destructive` (reliably red on every
 // theme, matching the in-document .deletion highlight). Comment uses the
@@ -25,6 +26,12 @@ export const ANNOTATION_TYPE_LABEL: Record<AnnotationType, string> = {
   [AnnotationType.COMMENT]: 'Comment',
   [AnnotationType.GLOBAL_COMMENT]: 'Global',
 };
+
+/** A card's type word: `ANNOTATION_TYPE_LABEL`'s, or the host's `globalCommentLabels.type` on a global comment. */
+export function annotationTypeLabel(type: AnnotationType): string | undefined {
+  const word = ANNOTATION_TYPE_LABEL[type];
+  return type === AnnotationType.GLOBAL_COMMENT ? globalCommentLabel('type', word) : word;
+}
 
 /** The card's quoted text: mono, muted, two lines at most. Wrap the words in quotes. */
 export const ANNOTATION_QUOTE_CLASS =
