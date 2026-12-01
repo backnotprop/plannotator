@@ -348,21 +348,23 @@ div.sfd-r8 .pin .mk img {
    below, so the two barely overlap. A word that is neither .on nor .out rests below, hidden,
    and jumps there with no transition (that is the reset after .out, and it is invisible).
    The slot clips only top and bottom (its padding-block included), so a word may overhang
-   left and right while the width (on .fit slots) makes its one move, the same both ways. */
+   left and right while the width (on .fit slots) makes its one move, the same both ways.
+   overflow-y: clip needs Safari 16+; older Safari drops it and the words fade unclipped.
+   The hold may end before the arriving word does: by then the leaving word is at opacity 0. */
 div.sfd-r8 .sfd .pw {
   --pw-travel: 0.4em;
   --pw-out-ms: 260ms;
   --pw-out-ease: cubic-bezier(.4, 0, 1, 1);
-  --pw-in-delay: 140ms;
+  --pw-in-delay: 200ms;
   --pw-in-ms: 520ms;
   --pw-in-ease: cubic-bezier(.22, .61, .36, 1);
-  --pw-w-delay: 60ms;
-  --pw-w-ms: 300ms;
+  --pw-w-delay: 120ms;
+  --pw-w-ms: 260ms;
   --pw-w-ease: ease-in-out;
   --pw-step: 2800;
   --pw-hold: 700;
-  overflow: visible;
-  clip-path: inset(0 -3em);
+  overflow: visible; /* both axes first: where clip is unknown, y must not stay the pack's hidden (x would turn auto) */
+  overflow-y: clip;
 }
 div.sfd-r8 .sfd .pw.fit {
   transition: width var(--pw-w-ms) var(--pw-w-ease) var(--pw-w-delay);
