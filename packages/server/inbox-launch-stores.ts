@@ -29,6 +29,25 @@ export function pendingRepliesEverywhere(stores: InboxRouter, sessions: Readonly
   return out;
 }
 
+/**
+ * Whether a thread's owner can be known to have ended (store.ts `ownerCanEnd`), its waking messages read in every
+ * Inbox: a session that wrote in this thread's Inbox through MCP only may be woken by a message in another. One store:
+ * the first store's own answer.
+ */
+export function ownerCanEndEverywhere(stores: InboxRouter, threadId: string, session: string): boolean {
+  const every = stores.everywhere("clock");
+  if (every.length === 1) return stores.first.ownerCanEnd(threadId, session);
+  return every.some((one) => one.hasWakingMessage(session)) || stores.forThread(threadId).ownerCanEnd(threadId, session);
+}
+
+/** A thread's owner and whether it can be known to have ended, each read in the Inbox holding it (`takesOver`'s reads). */
+export function ownerReadsEverywhere(stores: InboxRouter): Pick<InboxStore, "threadOwner" | "ownerCanEnd"> {
+  return {
+    threadOwner: (threadId, isLive) => stores.forThread(threadId).threadOwner(threadId, isLive),
+    ownerCanEnd: (threadId, session) => ownerCanEndEverywhere(stores, threadId, session),
+  };
+}
+
 export function launchStoreOf(stores: InboxRouter): InboxStore {
   const first = stores.first;
   const all = () => stores.everywhere("clock");
@@ -72,7 +91,7 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
     scheduledRunOf: (threadId: string) => stores.forThread(threadId).scheduledRunOf(threadId),
     endSnooze: (threadId: string) => stores.forThread(threadId).endSnooze(threadId),
     threadOwner: (threadId: string, ...rest: unknown[]) => (stores.forThread(threadId).threadOwner as (id: string, ...rest: unknown[]) => unknown)(threadId, ...rest),
-    ownerCanEnd: (threadId: string, session: string) => stores.forThread(threadId).ownerCanEnd(threadId, session),
+    ownerCanEnd: (threadId: string, session: string) => ownerCanEndEverywhere(stores, threadId, session),
     sendNewMessage: (threadId: string, input: Parameters<InboxStore["sendNewMessage"]>[1]) => stores.forThread(threadId).sendNewMessage(threadId, input),
     // A session: any Inbox's message wakes it; its latest message is the newest of every Inbox's (the first's on a tie).
     hasWakingMessage: (session: string) => all().some((one) => one.hasWakingMessage(session)),

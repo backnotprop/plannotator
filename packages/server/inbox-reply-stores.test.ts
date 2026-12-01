@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
-import { createInboxLiveSessions } from "./inbox-sessions";
+import { launchStoreOf, ownerReadsEverywhere } from "./inbox-launch-stores";
+import { createInboxLiveSessions, takesOver } from "./inbox-sessions";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -44,6 +45,24 @@ test("a session's connection is handed its replies waiting in a second Inbox, an
   expect(live.actingFor("ses_a", reply.id)).toBe("ses_a");
   // ses_a reads the Inbox through MCP only (its message does not wake it): listed for tagging from that Inbox's message.
   expect(live.mcpAgents().map((agent) => agent.session)).toContain("ses_a");
+});
+
+test("an owner woken only by a message in another Inbox is known to have ended: a reply away from it takes the thread", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-owner-stores-")));
+  roots.push(root);
+  const stores = openInboxStores(join(root, "data"));
+  const box = stores.of(BOX);
+  const author = { kind: "agent", host: "claude-code", session: "ses_a", name: null } as const;
+  // In the first Inbox ses_a wrote through MCP only; in the second its connection wakes it.
+  const first = stores.first.ensureProject({ name: "ledger", root: "/work/ledger" });
+  const asked = stores.first.sendMessage({ project_id: first.id, author, body: "Retry a 409?" }).message;
+  const other = box.ensureProject({ name: "ledger", root: "/work/ledger" });
+  box.sendMessage({ project_id: other.id, author, body: "Ship it?", wakes: true });
+  expect(stores.first.ownerCanEnd(asked.thread_id, "ses_a")).toBe(false);
+  const gone = { askerLive: () => false };
+  // The reply route's reads and the launch engine's store.
+  expect(takesOver(ownerReadsEverywhere(stores), asked.thread_id, asked, "ses_a", gone)).toBe(true);
+  expect(takesOver(launchStoreOf(stores), asked.thread_id, asked, "ses_a", gone)).toBe(true);
 });
 
 test("a reply starting a new session reads the message it answers in its own Inbox", async () => {
