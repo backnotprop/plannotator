@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { BehindAnswer, BehindRow } from './behindApi';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BehindPill } = (hasDom ? await import('./BehindPill') : {}) as typeof import('./BehindPill');
@@ -291,7 +292,7 @@ test.skipIf(!hasDom)('opening a thread from its name closes the dialog and opens
 test.skipIf(!hasDom)('closing returns focus to the pill; with the pill gone after Nudge all took the count to 0, to the sidebar foot', async () => {
   const pill = await openDialog();
   await click(q('[data-dialog="fallen-behind"] [aria-label="Close"]'));
-  expect(document.activeElement).toBe(pill);
+  expectFocusOn(pill, 'the pill');
   rows = rows.filter((r) => r.action === 'nudge');
   act(() => root!.unmount());
   root = createRoot(host!.querySelector('[data-mount]')!);
@@ -299,7 +300,7 @@ test.skipIf(!hasDom)('closing returns focus to the pill; with the pill gone afte
   await click(q('[data-fb-all]'));
   expect(q('[data-fallen-behind]')).toBeNull();
   await click(q('[data-dialog="fallen-behind"] [aria-label="Close"]'));
-  expect(document.activeElement).toBe(q('[data-connect]'));
+  expectFocusOn(q('[data-connect]'), 'the Connect agent pill');
 });
 
 test.skipIf(!hasDom)("a nudge in its thread is its own quiet line with the agent's name and the words it got, never a Tidy", async () => {
@@ -422,7 +423,7 @@ test.skipIf(!hasDom)('a save that fails puts the switch back, with no new words 
   act(() => autoSwitch()!.focus());
   await click(autoSwitch());
   expect(autoSwitch()!.getAttribute('aria-checked')).toBe('false');
-  expect(document.activeElement).toBe(autoSwitch());
+  expectFocusOn(autoSwitch(), 'the Nudge on its own switch');
   expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).toBeNull();
   expect(q('[data-dialog="fallen-behind"] [role="alert"]')).toBeNull();
   expect(q('[data-fb-all]')).not.toBeNull();
@@ -436,7 +437,7 @@ test.skipIf(!hasDom)('a save whose answer is lost shows what is saved, and the f
   await click(autoSwitch());
   // The server did save it: the switch reads it again and shows it on, not back off.
   expect(autoSwitch()!.getAttribute('aria-checked')).toBe('true');
-  expect(document.activeElement).toBe(autoSwitch());
+  expectFocusOn(autoSwitch(), 'the Nudge on its own switch');
 });
 
 test.skipIf(!hasDom)('Settings → Capabilities: the row shows the saved switch, reads it again as it shows, and sets the same setting', async () => {
@@ -459,7 +460,7 @@ test.skipIf(!hasDom)('Settings → Capabilities: the row shows the saved switch,
   act(() => sw()!.focus());
   await click(sw());
   expect(sw()!.getAttribute('aria-checked')).toBe('false');
-  expect(document.activeElement).toBe(sw());
+  expectFocusOn(sw(), 'the switch');
 });
 
 test.skipIf(!hasDom)('opened with it on: only what still needs the person, the switch on, and no Nudge all', async () => {

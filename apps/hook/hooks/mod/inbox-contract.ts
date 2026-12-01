@@ -2009,6 +2009,9 @@ export function parseInboxBridgeCommands(text: string): InboxReplyCommand[] {
  */
 export const INBOX_MOVED_WAKE_INSTRUCTION = 'This is a notice from Plannotator Inbox, not a reply from the person. Nothing here needs an answer.'
 
+/** How to answer a wake in its thread: the sentence a Re-ask's and a Nudge's wake end their words with. */
+export const INBOX_ANSWER_IN_THREAD = "Answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above."
+
 /** The fixed second line of every wake: who is speaking, and how to answer. */
 export const INBOX_WAKE_INSTRUCTION =
   "This is a user reply from Plannotator Inbox. Their reply follows as they wrote it: it is their answer to you. When they need to hear back, answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above."
@@ -2018,7 +2021,7 @@ export const INBOX_WAKE_INSTRUCTION =
  * asked for the open questions again, in one message, and how to answer.
  */
 export const INBOX_REASK_INSTRUCTION =
-  "The person asked, from the Plannotator Inbox, for the open questions in this thread to be asked again, together in one new message. The questions and what to do with each follow. Answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above."
+  `The person asked, from the Plannotator Inbox, for the open questions in this thread to be asked again, together in one new message. The questions and what to do with each follow. ${INBOX_ANSWER_IN_THREAD}`
 
 /** What a Re-ask note lists: only questions (absent), only action items, or both (#2059). */
 export type InboxReaskItems = 'actions' | 'both' | undefined
@@ -2045,11 +2048,11 @@ export function inboxReaskItemsOf(ids: readonly string[] | undefined): InboxReas
 export function inboxReaskInstruction(items: InboxReaskItems, one = false): string {
   if (one && items !== 'both') {
     const what = items === 'actions' ? 'action item' : 'question'
-    return `The person asked, from the Plannotator Inbox, for the open ${what} in this thread to be asked again, in one new message. The ${what} and what to do with it follow. Answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above.`
+    return `The person asked, from the Plannotator Inbox, for the open ${what} in this thread to be asked again, in one new message. The ${what} and what to do with it follow. ${INBOX_ANSWER_IN_THREAD}`
   }
   if (items !== 'actions' && items !== 'both') return INBOX_REASK_INSTRUCTION
   const { what, they } = reaskWords(items)
-  return `The person asked, from the Plannotator Inbox, for the ${what} in this thread to be asked again, together in one new message. ${they} and what to do with each follow. Answer in the same thread: plannotator_inbox send_message with reply_to set to the id in parentheses on the line above.`
+  return `The person asked, from the Plannotator Inbox, for the ${what} in this thread to be asked again, together in one new message. ${they} and what to do with each follow. ${INBOX_ANSWER_IN_THREAD}`
 }
 
 /**
