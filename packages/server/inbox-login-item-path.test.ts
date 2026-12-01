@@ -172,7 +172,7 @@ test("macOS: the login item sets PATH when its plist's EnvironmentVariables has 
   const plist = join(home, "Library", "LaunchAgents", "ai.plannotator.inbox.plist");
   const asked: string[][] = [];
   const answering = (r: { code: number; stdout?: string }): LoginRunner => async (argv) => (asked.push(argv), r);
-  const sets = (run: LoginRunner) => loginItemSetsPath({ platform: "darwin", home, env: { PATH: LAUNCHD_PATH }, run });
+  const sets = (run: LoginRunner) => loginItemSetsPath({ platform: "darwin", home, run });
   expect(await sets(answering({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: "/d", [INBOX_LOGIN_ITEM_ENV]: "1" }) }))).toBe(false);
   expect(asked).toEqual([["/usr/bin/plutil", "-extract", "EnvironmentVariables", "json", "-o", "-", plist]]);
   expect(await sets(answering({ code: 0, stdout: JSON.stringify({ PATH: "/opt/custom/bin:/usr/bin", PLANNOTATOR_DATA_DIR: "/d" }) }))).toBe(true);
@@ -186,21 +186,60 @@ test.skipIf(process.platform !== "darwin")("macOS, real plutil: the generated pl
   await item.add();
   // The real plutil, on this test's temp files only.
   const real: LoginRunner = async (argv) => (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(home) ? execLoginCommand(argv) : { code: 1 });
-  const sets = () => loginItemSetsPath({ platform: "darwin", home, env: { PATH: LAUNCHD_PATH }, run: real });
+  const sets = () => loginItemSetsPath({ platform: "darwin", home, run: real });
   expect(await sets()).toBe(false);
   writeFileSync(item.path!, readFileSync(item.path!, "utf8").replace("<key>PLANNOTATOR_DATA_DIR</key>", "<key>PATH</key><string>/opt/custom/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key>"));
   expect(await sets()).toBe(true);
 });
 
-test("Linux: the login item sets PATH when the service's PATH differs from the user manager's", async () => {
+/** What `systemctl --user show plannotator-inbox.service -p Environment -p EnvironmentFiles` prints for a unit. */
+const UNIT_OWN = 'PLANNOTATOR_DATA_DIR=/home/bob/.plannotator PLANNOTATOR_INBOX_LOGIN_ITEM=1';
+const unitShow = (environment: string, files = "") => `Environment=${environment}\nEnvironmentFiles=${files}\n`;
+/** A scripted systemctl: the unit's own settings for `show`, and a manager env with the desktop's full PATH. */
+const systemctl = (asked: string[][], show: { code: number; stdout?: string } | Error): LoginRunner => async (argv) => {
+  asked.push(argv);
+  if (argv[2] === "show-environment") return { code: 0, stdout: "HOME=/home/bob\nPATH=/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin\n" };
+  if (show instanceof Error) throw show;
+  return show;
+};
+
+test("Linux: the login item sets PATH only when the unit's own Environment assigns it; an EnvironmentFile or no answer can't tell", async () => {
   const asked: string[][] = [];
-  const manager = (stdout: string, code = 0): LoginRunner => async (argv) => (asked.push(argv), { code, stdout });
-  const sets = (own: string | undefined, run: LoginRunner) => loginItemSetsPath({ platform: "linux", home: "/home/bob", env: { PATH: own }, run });
-  const shown = "HOME=/home/bob\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin\nLANG=C.UTF-8\n";
-  expect(await sets("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin", manager(shown))).toBe(false);
-  expect(asked).toEqual([["systemctl", "--user", "show-environment"]]);
-  expect(await sets("/opt/custom/bin:/usr/bin", manager(shown))).toBe(true);
-  expect(await sets("/usr/bin", manager("", 1))).toBeNull();
-  expect(await sets("/usr/bin", manager("HOME=/home/bob\n"))).toBeNull();
-  expect(await sets("/usr/bin", manager("PATH=$'/odd\\tdir:/usr/bin'\n"))).toBeNull();
+  const sets = (show: { code: number; stdout?: string } | Error) => loginItemSetsPath({ platform: "linux", home: "/home/bob", run: systemctl(asked, show) });
+  expect(await sets({ code: 0, stdout: unitShow(UNIT_OWN) })).toBe(false);
+  expect(asked).toEqual([["systemctl", "--user", "show", "plannotator-inbox.service", "-p", "Environment", "-p", "EnvironmentFiles"]]);
+  // A drop-in's PATH, bare or quoted, among several assignments.
+  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} PATH=/opt/custom/bin:/usr/bin`) })).toBe(true);
+  expect(await sets({ code: 0, stdout: unitShow(`"PATH=/opt/my tools/bin:/usr/bin" ${UNIT_OWN}`) })).toBe(true);
+  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} $'PATH=/odd\\tdir:/usr/bin'`) })).toBe(true);
+  // ` PATH=` inside another value's quotes, or a name that merely ends in PATH, is not a PATH assignment.
+  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} "NOTE=see PATH=/x" MANPATH=/usr/share/man`) })).toBe(false);
+  // A hand-set PATH wins over an EnvironmentFile; otherwise an EnvironmentFile can't be told.
+  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} PATH=/opt/custom/bin`, "/home/bob/.config/plannotator.env (ignore_errors=no)") })).toBe(true);
+  expect(await sets({ code: 0, stdout: unitShow(UNIT_OWN, "/home/bob/.config/plannotator.env (ignore_errors=yes)") })).toBeNull();
+  // systemctl failing, missing, empty or printing nothing of the unit's.
+  for (const r of [{ code: 1, stdout: "" }, { code: 0, stdout: "" }, { code: 0 }, { code: 0, stdout: "EnvironmentFiles=\n" }]) expect(await sets(r)).toBeNull();
+  expect(await sets(new Error("spawn systemctl ENOENT"))).toBeNull();
+  // The user manager's environment is never consulted.
+  expect(asked.some((argv) => argv.includes("show-environment"))).toBe(false);
+});
+
+test("Linux: a desktop session that uploaded its full PATH to the user manager before the check still gets the shell's PATH", async () => {
+  // GNOME (or `dbus-update-activation-environment --systemd --all`) changes the manager's PATH after the unit started:
+  // the service's own short PATH no longer matches it, and comparing the two kept the short PATH as if set by hand.
+  const SYSTEMD_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
+  const asked: string[][] = [];
+  const logs: string[] = [];
+  const env: Record<string, string | undefined> = { PATH: SYSTEMD_PATH, [INBOX_LOGIN_ITEM_ENV]: "1" };
+  const outcome = await applyLoginItemPath({
+    env,
+    platform: "linux",
+    itemSetsPath: () => loginItemSetsPath({ platform: "linux", home: "/home/bob", run: systemctl(asked, { code: 0, stdout: unitShow(UNIT_OWN) }) }),
+    readLogin: async () => ({ PATH: "/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin" }),
+    log: (line) => logs.push(line),
+  });
+  expect(outcome).toBe("applied");
+  expect(env).toEqual({ PATH: "/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin" });
+  expect(logs).toHaveLength(1);
+  expect(logs[0]).not.toContain("/");
 });
