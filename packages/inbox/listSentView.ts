@@ -24,6 +24,8 @@ import type { ListSort } from './listView';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
 let shownIn: string | null = null;
+/** How many times the view has been turned on on this page: its words are said once per turn, not per redraw. */
+let turns = 0;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of [...listeners]) listener();
@@ -40,7 +42,13 @@ export function showSentView(place: string): void {
   leaveRecentView();
   if (shownIn === place) return;
   shownIn = place;
+  turns += 1;
   emit();
+}
+
+/** This turn of the view (RecentViewBar.tsx `RecentViewSaid`: announced once per turn). */
+export function sentViewTurn(): number {
+  return turns;
 }
 
 /** Done, Escape, the list left, or Recent activity turned on: the view goes. */

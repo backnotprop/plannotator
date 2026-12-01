@@ -24,6 +24,7 @@ describe("a send", () => {
     expect(isInboxPersonSend(msg("1", { scheduled_run: { run: 3 } as never }))).toBe(false);
     expect(isInboxPersonSend(msg("1", { action_report: ["msg_a/a-1"] }))).toBe(false);
     expect(isInboxPersonSend(msg("1", { skill_reaction: { emoji: "🦃", skill: "bro" } }))).toBe(false);
+    expect(isInboxPersonSend(msg("1", { run_note: true }))).toBe(false);
   });
 
   test("the latest send wins, read past newer notes, agent messages and reactions", () => {

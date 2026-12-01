@@ -21,14 +21,15 @@ import { shortTime } from './format';
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
-const { useListShown, leaveRecentViewOnEscape } = (hasDom ? await import('./app/useListView') : {}) as typeof import('./app/useListView');
+const { useListShown, leaveRecentViewOnEscape, listPlaceOf } = (hasDom ? await import('./app/useListView') : {}) as typeof import('./app/useListView');
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { listGroups } = await import('./held');
 const { resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
-const { resetSentViewForTests } = await import('./listSentView');
+const { resetSentViewForTests, showSentView, leaveSentView } = await import('./listSentView');
+const { ROWS_COOKIE, resetListLookForTests } = await import('./listLook');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
 const { resetScheduledForTests } = await import('./scheduled/store');
@@ -97,6 +98,7 @@ beforeEach(() => {
   resetScheduledForTests();
   resetActedHereForTests();
   resetRecentActsForTests();
+  resetListLookForTests();
   latest = SENT;
 });
 
@@ -109,6 +111,7 @@ afterEach(() => {
   resetRecentViewForTests();
   resetSentViewForTests();
   resetScheduledForTests();
+  resetListLookForTests();
   if (!hasDom) return;
   for (const node of document.body.querySelectorAll('[data-base-ui-portal], [role="presentation"]')) node.remove();
   host?.remove();
@@ -119,7 +122,7 @@ afterEach(() => {
 const INBOX = { page: 'inbox', project: null, thread: null } as Route;
 
 /** The list as App draws it: `useListShown`'s sections, sort and filter source, and App's empty words. */
-function Harness({ route }: { route: Route }) {
+function Harness({ route, phone = false }: { route: Route; phone?: boolean }) {
   const s = useListShown({
     latest,
     projects: PROJECTS,
@@ -146,7 +149,7 @@ function Harness({ route }: { route: Route }) {
       sort={s.listSortShown}
       filtered={false}
       narrow={route.thread !== null}
-      phone={false}
+      phone={phone}
       selectedThreadId={route.thread}
       notice={null}
       onShowNew={() => {}}
@@ -157,7 +160,7 @@ function Harness({ route }: { route: Route }) {
   );
 }
 
-function draw(route: Route = INBOX) {
+function draw(route: Route = INBOX, phone = false) {
   if (!root) {
     host = document.createElement('div');
     host.className = 'pn-inbox';
@@ -167,7 +170,7 @@ function draw(route: Route = INBOX) {
   act(() =>
     root!.render(
       <SidebarProvider>
-        <Harness route={route} />
+        <Harness route={route} phone={phone} />
       </SidebarProvider>,
     ),
   );
@@ -219,6 +222,27 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     expect(sentBar()?.querySelector('.ib-rview-t')?.textContent).toBe('Last sent');
     expect(sentBar()?.querySelector('.ib-rview-note')?.textContent).toBe('· threads you wrote in, newest first');
     expect(sentBar()?.querySelector('[data-sent-view-done]')?.getAttribute('aria-label')).toBe('Done, leave Last sent');
+  });
+
+  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew", async () => {
+    draw();
+    expect($('[data-recent-view-said]')?.textContent).toBe('');
+    await turnOn();
+    await settle();
+    expect($('[data-recent-view-said]')?.textContent).toContain('Last sent');
+    // The list drawn again with the view still on (a full-screen file closed): nothing said again.
+    act(() => root!.unmount());
+    root = null;
+    host?.remove();
+    draw();
+    expect(sentBar()).not.toBeNull();
+    await settle();
+    expect($('[data-recent-view-said]')?.textContent).toBe('');
+    // Turned on again after Done: said again.
+    await act(async () => $('[data-sent-view-done]')!.click());
+    await turnOn();
+    await settle();
+    expect($('[data-recent-view-said]')?.textContent).toContain('Last sent');
   });
 
   test('one list, newest send first, only threads the person sent in; each row shows their last message and when they sent it', async () => {
@@ -280,6 +304,26 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     draw(INBOX);
     expect(sentBar()).toBeNull();
   });
+
+  for (const form of ['narrow', 'phone'] as const) {
+    test(`Thread name first with Preview off: a ${form} row is two lines as before, and shows the last message while the view is on`, async () => {
+      stored.set(ROWS_COOKIE, 'titleFirst,hidePreview');
+      resetListLookForTests();
+      const route = form === 'narrow' ? { ...INBOX, thread: 't-fern' } : INBOX;
+      const line3 = form === 'narrow' ? '.ib-l3' : '.ib-m3';
+      draw(route, form === 'phone');
+      expect(rowEl('t-harbor').querySelector(line3)).toBeNull();
+      expect(previewIn('t-harbor')).toBeNull();
+      if (form === 'narrow') await turnOn();
+      else act(() => showSentView(listPlaceOf(route)!));
+      expect(previewIn('t-harbor')).toBe('Rotate the read-only keys first.');
+      expect(previewIn('t-ledger')).toBe('Match the bank lines first.');
+      if (form === 'narrow') await act(async () => $('[data-sent-view-done]')!.click());
+      else act(() => leaveSentView());
+      expect(rowEl('t-harbor').querySelector(line3)).toBeNull();
+      expect(previewIn('t-harbor')).toBeNull();
+    });
+  }
 
   test('nothing ever sent: one quiet line', async () => {
     latest = NEVER;

@@ -1430,6 +1430,7 @@
       "InboxMessageWire.review_resolved",
       "InboxMessageWire.review_verdict",
       "InboxMessageWire.rows_ask",
+      "InboxMessageWire.run_note",
       "InboxMessageWire.scheduled_change",
       "InboxMessageWire.scheduled_run",
       "InboxMessageWire.sent_again_to",

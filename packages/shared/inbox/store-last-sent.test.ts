@@ -2,7 +2,8 @@
  * "Show last sent": the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
  * core inbox-last-sent.ts). Failures to catch: an agent's message, a 👍 (and the note that carries it) or a Re-ask's
  * absence moving the send; answers with no words read as nothing; the newer of two sends not winning; a taken-back
- * message still read; and `last_sent` leaking onto `store.listRow` / `store.listRows`, which agents read through
+ * message still read; the Inbox's `:::run` / `:::secret` note read as a send; a list read with nothing changed walking
+ * the messages again, or a new send not read; and `last_sent` leaking onto `store.listRow` / `store.listRows`, which agents read through
  * (only the window's and the phone's rows carry it: packages/server/inbox.ts `withActed`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -77,6 +78,60 @@ describe("the person's last send in a thread", () => {
     clock.now = START + 3 * MIN;
     const started = store.sendMessage({ project_id: project.id, author: { kind: "person" }, subject: "Receipts", body: "Ask the four vendors for their November receipts.", to: { host: "codex", session: "ses_a" } }).message;
     expect(store.personLastSent(started.thread_id)).toEqual({ at: at(START + 3 * MIN), text: "Ask the four vendors for their November receipts." });
+  });
+
+  test("a reply the person took back is not their last send: the one before it is, or none", () => {
+    const { store, clock, ask } = setup();
+    const asked = ask("The month-end close is drafted.");
+    clock.now = START + MIN;
+    const first = store.sendReply(asked.id, { idempotency_key: "r1", words: "Match the bank lines first." }).reply!;
+    clock.now = START + 2 * MIN;
+    const second = store.sendReply(asked.id, { idempotency_key: "r2", words: "Actually, cards first." }).reply!;
+    expect(store.personLastSent(asked.thread_id)?.text).toBe("Actually, cards first.");
+    store.takeBack(second.id);
+    expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Match the bank lines first." });
+    store.takeBack(first.id);
+    expect(store.personLastSent(asked.thread_id)).toBeNull();
+  });
+
+  test("the Inbox's note of a :::run's result or a saved :::secret is not a send", () => {
+    const { store, clock, ask } = setup();
+    const asked = ask("Run the migration check.");
+    clock.now = START + MIN;
+    store.sendReply(asked.id, { idempotency_key: "r1", words: "Running it now." });
+    clock.now = START + 10 * MIN;
+    const note = store.appendPersonNote(asked.id, 'Command you asked the person to run: "Check", in ~/ledger.\nIt exited with code 0.');
+    expect(note.run_note).toBe(true);
+    expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Running it now." });
+  });
+
+  test("a list read with nothing changed reads no message again; a new send in the thread is read at once", () => {
+    const { store, clock, ask } = setup();
+    const threads = [ask("One."), ask("Two."), ask("Three.")];
+    clock.now = START + MIN;
+    for (const [i, t] of threads.entries()) store.sendReply(t.id, { idempotency_key: `r${i}`, words: `Reply ${i}.` });
+    for (const t of threads) store.personLastSent(t.thread_id);
+    // Count the store's message reads from here on.
+    const messages = (store as unknown as { messages: Map<string, unknown> }).messages;
+    const get = messages.get.bind(messages);
+    let reads = 0;
+    messages.get = (id: string) => (reads++, get(id));
+    try {
+      expect(threads.map((t) => store.personLastSent(t.thread_id)?.text)).toEqual(["Reply 0.", "Reply 1.", "Reply 2."]);
+      expect(reads).toBe(0);
+      clock.now = START + 2 * MIN;
+      store.sendReply(threads[1]!.id, { idempotency_key: "again", words: "Second thoughts." });
+      reads = 0;
+      expect(threads.map((t) => store.personLastSent(t.thread_id)?.text)).toEqual(["Reply 0.", "Second thoughts.", "Reply 2."]);
+      // Only the changed thread was read again.
+      expect(reads).toBeGreaterThan(0);
+      reads = 0;
+      store.personLastSent(threads[0]!.thread_id);
+      store.personLastSent(threads[2]!.thread_id);
+      expect(reads).toBe(0);
+    } finally {
+      messages.get = get;
+    }
   });
 
   test("agents' reads never carry it: store.listRow and store.listRows have no last_sent", () => {

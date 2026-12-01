@@ -4,8 +4,9 @@
  *
  * A send is a message the person wrote: a reply or a New message, a Re-ask, a reply with answers. These are not:
  * the Inbox's own notes (`isInboxNote`: Mark read's note, the note that carries a 👍, a Tidy note, …), an action
- * item's report (`isInboxActionReport`), a routine's run divider (`isInboxRunDivider`) and a reaction (a 👍 is `ack`
- * on the agent's message, never a message; a skill emoji's reply, `skill_reaction`, is a press in the reaction tray).
+ * item's report (`isInboxActionReport`), a routine's run divider (`isInboxRunDivider`), the Inbox's report of a
+ * `:::run` or note of a saved `:::secret` (`run_note`) and a reaction (a 👍 is `ack` on the agent's message, never a
+ * message; a skill emoji's reply, `skill_reaction`, is a press in the reaction tray).
  *
  * Only the rows the window and the phone read carry it (packages/server/inbox.ts `withLastSent`), never anything an
  * agent reads. Pure, and bounded: the text is cut like the row's own preview.
@@ -20,12 +21,12 @@ export type { InboxRowLastSent };
 
 type SendFields = Pick<
   InboxMessage,
-  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report'
+  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report' | 'run_note'
 >;
 
 /** The message is a send of the person's (see the file's comment). */
 export function isInboxPersonSend(message: SendFields): boolean {
-  return message.author.kind === 'person' && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction;
+  return message.author.kind === 'person' && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction && !message.run_note;
 }
 
 /** The store's lead line on a reply with answers, skips or action items ("Answered 2 questions.", "Answered 1 question, did 1 action item."). */

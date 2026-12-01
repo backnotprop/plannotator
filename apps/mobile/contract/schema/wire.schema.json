@@ -5035,6 +5035,10 @@
             "type": "string"
           }
         },
+        "run_note": {
+          "type": "boolean",
+          "const": true
+        },
         "subject_question": {
           "anyOf": [
             {

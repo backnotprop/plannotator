@@ -9,13 +9,15 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../icons';
 import { leaveRecentView, recentViewTurn, useRecentView } from '../listRecentView';
-import { useSentView } from '../listSentView';
+import { sentViewTurn, useSentView } from '../listSentView';
 import { SENT_VIEW_NOTE, SENT_VIEW_TITLE, SentViewBar } from './SentViewBar';
 
 const TITLE = 'Recent activity';
 const NOTE = '· threads you acted in, newest first';
 /** The view's turn already said: the list drawn anew with the view still on (a full-screen file closed) says nothing. */
 let saidTurn = 0;
+/** Show last sent's, the same way. */
+let saidSentTurn = 0;
 
 /**
  * The bar's words for a screen reader: a live region always on the page, filled once the view is on (one filled as it
@@ -27,7 +29,11 @@ export function RecentViewSaid({ place }: { place: string }) {
   const sent = useSentView(place);
   const [said, setSaid] = useState('');
   useEffect(() => {
-    if (sent) return setSaid(`${SENT_VIEW_TITLE} ${SENT_VIEW_NOTE}`);
+    if (sent) {
+      if (sentViewTurn() === saidSentTurn) return;
+      saidSentTurn = sentViewTurn();
+      return setSaid(`${SENT_VIEW_TITLE} ${SENT_VIEW_NOTE}`);
+    }
     if (!on) return setSaid('');
     if (recentViewTurn() === saidTurn) return;
     saidTurn = recentViewTurn();

@@ -949,6 +949,12 @@ export interface InboxMessage {
    */
   action_report?: string[];
   /**
+   * On a person's message the Inbox wrote about a `:::run` the person ran or a `:::secret` they saved (the store's
+   * `appendPersonNote`): true. Delivered like any reply, but the words are the Inbox's, so it is never the person's
+   * "last sent" (inbox-last-sent.ts). Absent on every other message and on older records.
+   */
+  run_note?: true;
+  /**
    * On a thread's root whose subject the agent did not give: the question
    * (`<message id>/<key>`) the subject was derived from, so the thread's
    * subject follows that question's `superseded_by` chain. Null when the
