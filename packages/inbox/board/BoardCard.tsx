@@ -98,13 +98,24 @@ export function BoardCard({
     <span className="ib-bc-meta">
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
-      <Tip content={owner === 'You' ? 'Your card' : owner}>
+    </span>
+  );
+  // The card's foot: who has the card (the agent's mark and name, or you) on the left, when it was last heard on the right.
+  const foot = (
+    <span className="ib-bc-foot" data-card-foot="">
+      <span className="ib-bc-owner" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
         <span className="ib-bc-who" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
           {card.agent ? <AuthorMark author={card.agent} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
         </span>
-      </Tip>
+        <span className="ib-bc-ownern" dir="auto">
+          {owner}
+        </span>
+      </span>
       <Tip content={`Last heard ${fullTime(card.heard_at)}`}>
-        <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>
+        <span className="ib-bc-age">
+          <span className="ib-bc-upd">Updated </span>
+          {age.short}
+        </span>
       </Tip>
     </span>
   );
@@ -190,6 +201,7 @@ export function BoardCard({
           </span>
         </span>
       )}
+      {foot}
     </li>
   );
 }

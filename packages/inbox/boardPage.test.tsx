@@ -210,7 +210,11 @@ test.if(hasDom)('the lanes in order, the title row, bold while unread, no "on yo
   expect($('[data-board-link="icebox"]')).toBeNull();
   expect(cardEl('crd_price')!.querySelector('.ib-bc-line')!.textContent).toBe('You: Read the copy, then say go');
   // The marks and the age sit in the title row, in this order; a card with nothing owed or pending is that row alone.
-  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-top .ib-bc-meta > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-mark', 'ib-bc-who', 'ib-bc-age']);
+  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-top .ib-bc-meta > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-mark']);
+  // The foot: who has the card (mark and name) on the left, "Updated …" on the right.
+  expect([...cardEl('crd_vite')!.querySelectorAll('.ib-bc-foot > *')].map((el) => el.className.split(' ')[0])).toEqual(['ib-bc-owner', 'ib-bc-age']);
+  expect(cardEl('crd_vite')!.querySelector('.ib-bc-ownern')!.textContent).toBe('Codex');
+  expect(cardEl('crd_vite')!.querySelector('.ib-bc-age')!.textContent).toMatch(/^Updated \S+/);
   expect(cardEl('crd_vite')!.querySelector('.ib-bc-bot')).toBeNull();
   // Heard after the look: bold. Before it: not.
   expect(cardEl('crd_auto')!.hasAttribute('data-unread')).toBe(true);

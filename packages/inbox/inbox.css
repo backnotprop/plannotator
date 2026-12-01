@@ -13427,3 +13427,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-bdragghost { position: fixed; top: -200px; left: -200px; padding: 6px 12px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 13px/1 system-ui, sans-serif; }
 @media (max-width: 767px) { .ib-bselbar:not([data-phone]) { padding-inline: 12px; } }
 .ib-bselbar-err { font-size: var(--ib-fs-13, 13px); color: var(--destructive, oklch(0.6 0.2 25)); margin-inline-start: 12px; }
+
+/* Board card foot: who has the card, and when it was last heard (the reference card's last row). */
+.ib-bc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-top: 6px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-bc-owner { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--foreground); font-weight: 500; }
+.ib-bc-ownern { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bc-foot .ib-bc-who { width: 18px; height: 18px; background: none; }
+.ib-bc-foot .ib-bc-age { color: var(--muted-foreground); }
+.ib-bcard[data-selecting] .ib-bc-foot { padding-inline-start: 0; }
+.ib-bc-foot { container-type: inline-size; }
+.ib-bc-age { white-space: nowrap; }
+@container (max-width: 200px) { .ib-bc-upd { display: none; } }
