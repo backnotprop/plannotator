@@ -26,9 +26,9 @@
  * Pure: no DOM, no fetch.
  */
 
-import type { InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
-import { inboxDiagramRevisions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
+import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
 
@@ -128,6 +128,9 @@ function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at
  * review. An image both shown in the text and
  * attached to the same message (the same file on disk) is one artifact, the
  * one in the text, carrying the attached record's id in `alsoIds`. A file
+ * attached again by a later message (the same path), like a diagram's
+ * revisions, is one artifact: the newest send, at its message, the earlier
+ * sends in `previousEditions`. A file
  * whose message is not in the thread (it should not happen) goes last, so the
  * count always matches the records.
  */
@@ -179,14 +182,33 @@ export function threadArtifacts(
     }
   }
   const authors = new Map(messages.map((message) => [message.id, message.author]));
-  const revisions = inboxDiagramRevisions(out.flatMap((item) => item.type === 'file'
-    ? [{ attachment: item.attachment, author: authors.get(item.messageId) }] : []));
+  // A diagram's revisions and a file attached again are one artifact, the newest send (core inboxArtifactEditions).
+  const revisions = inboxArtifactEditions(out.flatMap((item) => item.type === 'file'
+    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []));
   return out.flatMap((item): Artifact[] => {
     if (item.type !== 'file') return [item];
     const family = revisions.get(item.attachment.id);
     if (!family) return [item];
     return item.attachment.id === family.at(-1) ? [{ ...item, previousEditions: family.slice(0, -1) }] : [];
   });
+}
+
+const linkAttachments = new WeakMap<readonly InboxMessageWire[], readonly InboxAttachment[]>();
+
+/**
+ * What a link in any message of a thread may open beyond its own message's files (links.ts
+ * `messageAttachmentForLink`, #4108): each file the thread's messages attached, once, as its newest send, as the
+ * Artifacts grid shows it. The same array for the same messages, so a message's body does not draw again for nothing.
+ */
+export function threadLinkAttachments(messages: readonly InboxMessageWire[]): readonly InboxAttachment[] {
+  let out = linkAttachments.get(messages);
+  if (!out) {
+    const newest = new Map<string, InboxAttachment>();
+    for (const message of messages) for (const attachment of message.attachments ?? []) newest.set(attachment.path, attachment);
+    out = [...newest.values()];
+    linkAttachments.set(messages, out);
+  }
+  return out;
 }
 
 /**
@@ -216,7 +238,8 @@ export function artifactOfFile(artifacts: readonly Artifact[], attachmentId: str
 /** From a sent message, offer the latest sent attachment only when the displayed edition is older. */
 export function latestDiagramFor(artifacts: readonly Artifact[], attachment: Pick<InboxAttachmentState, 'id' | 'sent_sha256'>): InboxAttachmentState | null {
   const latest = artifactOfFile(artifacts, attachment.id);
-  return latest?.previousEditions?.includes(attachment.id) && latest.attachment.sent_sha256 !== attachment.sent_sha256 ? latest.attachment : null;
+  // Only a diagram offers Open latest: a file attached again keeps its version chip (#4108).
+  return latest?.attachment.kind === 'plannotator-diagram' && latest.previousEditions?.includes(attachment.id) && latest.attachment.sent_sha256 !== attachment.sent_sha256 ? latest.attachment : null;
 }
 
 /** The pin key of an open file: its artifact's (the shown image's id for an attached twin), else its own id. */

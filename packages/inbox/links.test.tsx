@@ -8,7 +8,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachment, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { attachmentDeepLink, attachmentDisplayPath, attachmentForLink, normalizeLinkPath, projectFileOfLink } from './links';
+import { attachmentDeepLink, attachmentDisplayPath, attachmentForLink, messageAttachmentForLink, normalizeLinkPath, projectFileOfLink } from './links';
+import { threadLinkAttachments } from './artifacts';
 import { setComponentTooltips, resetComponentTooltips } from '@plannotator/ui/components/HostTitle';
 import { tooltipOf, unhover } from './testing/tooltip';
 
@@ -79,6 +80,34 @@ test('two attachments with one name: a bare name picks neither', () => {
   const b = attachment('att_b', `${ROOT}/b/mock.html`);
   expect(attachmentForLink('mock.html', { attachments: [a, b], root: ROOT })).toBeNull();
   expect(attachmentForLink('b/mock.html', { attachments: [a, b], root: ROOT })?.id).toBe('att_b');
+});
+
+// Issue #4108: agents re-send a plan as it changes, and a later message links it without attaching it again.
+const PLAN_V1 = attachment('att_plan_1', `${ROOT}/docs/harbor-plan.md`);
+const PLAN_V2 = attachment('att_plan_2', `${ROOT}/docs/harbor-plan.md`, { sent_at: '2026-10-10T11:00:00.000Z' });
+const PLAN_THREAD = [
+  { attachments: [PLAN_V1, MOCK] },
+  { attachments: [] },
+  { attachments: [PLAN_V2] },
+  { attachments: [] },
+] as unknown as InboxMessageWire[];
+
+test("a link to a file another message of the thread attached opens its newest send; the message's own send first", () => {
+  const thread = threadLinkAttachments(PLAN_THREAD);
+  // Each file once, its newest send, and the same array on the next read.
+  expect(thread.map((a) => a.id)).toEqual(['att_plan_2', 'att_mock']);
+  expect(threadLinkAttachments(PLAN_THREAD)).toBe(thread);
+  const resolve = (href: string, own: InboxAttachment[]) => messageAttachmentForLink(href, { attachments: own, thread, root: ROOT, base: null })?.id ?? null;
+  // A message that only links it: the newest send, by path or by its bare name (two sends of one file are not two files).
+  expect(resolve('harbor-plan.md', [])).toBe('att_plan_2');
+  expect(resolve('docs/harbor-plan.md', [])).toBe('att_plan_2');
+  expect(resolve('design/mock.html', [])).toBe('att_mock');
+  // The message that attached it opens its own send, the one it speaks of.
+  expect(resolve('harbor-plan.md', [PLAN_V1])).toBe('att_plan_1');
+  // Attached nowhere in the thread: still nothing.
+  expect(resolve('notes.md', [])).toBeNull();
+  // Without the thread's files (another host), only the message's own.
+  expect(messageAttachmentForLink('harbor-plan.md', { attachments: [], root: ROOT })).toBeNull();
 });
 
 let root: Root | null = null;
@@ -206,6 +235,27 @@ test.skipIf(!hasDom)('in a message, an attached file opens beside the thread; an
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test.skipIf(!hasDom)('in a message, a link to a plan an earlier message attached opens its newest send, not "Not attached"', async () => {
+  const opened: string[] = [];
+  await mount(
+    <MessageBody
+      message={message('The plan changed again: see [the plan](docs/harbor-plan.md).', [])}
+      projectRoot={ROOT}
+      threadAttachments={threadLinkAttachments(PLAN_THREAD)}
+      onOpenAttachment={(a) => opened.push(a.id)}
+      readOnly={false}
+      answers={new Map()}
+      onPick={() => {}}
+      footerFor={() => null}
+    />,
+  );
+  expect(host!.querySelector('[data-local-link="unavailable"]')).toBeNull();
+  const plan = host!.querySelector<HTMLAnchorElement>('a[data-local-link="open"]')!;
+  expect(plan.getAttribute('href')).toBe('#thread=msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ&file=att_plan_2');
+  await act(async () => plan.click());
+  expect(opened).toEqual(['att_plan_2']);
 });
 
 // The owner, 2026-11-11 ("why don't those URLs work"): `[the mock](mock.html?variant=2)` opens the page with that
