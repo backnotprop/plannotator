@@ -15,6 +15,7 @@ import {
   CARDS_FILE,
   INBOX_PROJECTS_DIR,
   INITIATIVES_FILE,
+  LANES_FILE,
   LEGACY_DECISIONS_FILE,
   MESSAGES_FILE,
   parseInboxLine,
@@ -37,10 +38,11 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
   thread_pull: PULLS_FILE,
   initiative: INITIATIVES_FILE,
   scheduled: SCHEDULED_FILE,
+  board_lanes: LANES_FILE,
 };
 
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
-const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled"]);
+const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "board_lanes"]);
 
 /** Every project file the store reads, in the order it always read them. */
 const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
@@ -62,6 +64,7 @@ class JsonlInboxLog implements InboxLog {
     // The Board's initiatives: one file for every project, on the same seq.
     this.readLines(join(this.dir, INITIATIVES_FILE), lines);
     this.readLines(join(this.dir, SCHEDULED_FILE), lines);
+    this.readLines(join(this.dir, LANES_FILE), lines);
     const projectsDir = join(this.dir, INBOX_PROJECTS_DIR);
     if (!existsSync(projectsDir)) return { lines, seqFloor };
     for (const key of readdirSync(projectsDir)) {

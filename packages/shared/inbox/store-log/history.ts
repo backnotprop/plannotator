@@ -80,6 +80,8 @@ export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: 
   if (card.column === "done") card = { ...card, done_prs: inboxCardDonePrs(card, card.done_prs ?? prev?.done_prs) };
   else if (card.done_prs === undefined && prev?.done_prs) card = { ...card, done_prs: prev.done_prs };
   if (raw.initiative === undefined && prev?.initiative) card = { ...card, initiative: prev.initiative };
+  // An older Inbox that wrote the card leaves `lane` out: it keeps the lane it had while the column is the one the lane follows.
+  if (raw.lane === undefined && prev?.lane && prev.column === card.column) card = { ...card, lane: prev.lane };
   return { card, heard: !prev || !isInboxCardSeenOnlyChange(prev, card) };
 }
 

@@ -332,6 +332,14 @@ export interface InboxCard {
    */
   cols?: number;
   /**
+   * The lane the card sits in once it is in a column the person made or named (inbox-lanes.ts): a lane id. Absent or
+   * null: the first lane of its `column`, which is every card written before lanes. `column` stays the kind of that
+   * lane, so an older Inbox or agent reads the card exactly as before.
+   */
+  lane?: string | null;
+  /** The lane a card left for Cancelled: restoring puts it back there when the lane still exists (else in the first lane of `aside_from`). */
+  aside_lane?: string | null;
+  /**
    * The last time the Inbox moved the card to Done by itself (every PR it
    * links through `pr` merged, none open): when, and those PR URLs. For the
    * history line only; `done_prs` is what stops a second automatic move.
@@ -659,12 +667,15 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
  * only): a linked machine's card, the `ibx_` id of that machine; absent on this Inbox's own.
  */
 export type InboxCardWire = InboxCard & { heard_seq?: number; machine?: string };
+/** On the Board's wire a card also names the lane it is drawn in (`lane`, always a lane of the Board, or null in Cancelled): see inbox-lanes.ts. */
 
 /**
  * Whether `next` differs from `prev` only in what the person saw (a drop's
  * `seen_at`): not a write to the card, so its `heard_seq` stays.
  */
 export function isInboxCardSeenOnlyChange(prev: InboxCard, next: InboxCard): boolean {
+  // The Board pinning a card to the lane it already shows in (after the person edited the columns) is no news either.
+  if ((prev.lane ?? null) !== (next.lane ?? null) && JSON.stringify({ ...next, lane: prev.lane ?? null }) === JSON.stringify({ ...prev, lane: prev.lane ?? null })) return true;
   if (!prev.dropped || !next.dropped || prev.dropped.seen_at === next.dropped.seen_at) return false;
   return JSON.stringify({ ...next, dropped: { ...next.dropped, seen_at: prev.dropped.seen_at } }) === JSON.stringify(prev);
 }
