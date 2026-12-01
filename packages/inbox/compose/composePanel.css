@@ -33,6 +33,9 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-foot { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 6px 12px 6px 8px; border-top: 1px solid var(--ib-line); flex: none; min-width: 0; overflow: hidden; }
 .ib-pnl-act { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: default; user-select: none; }
 .ib-pnl-act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The words stay whole; a long folder path beside them gives way first. */
+.ib-pnl-act > span:not(.ib-pnl-dim):not(.ib-pnl-act-lines), .ib-pnl-act-line > span:not(.ib-pnl-dim) { flex: none; }
+.ib-pnl-act .ib-pnl-dim { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-pnl-act:hover, .ib-pnl-act.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
 /* A scratch folder not trusted yet: the same item on two lines, why on the quieter second one. */
 .ib-pnl-act.ib-pnl-act2 { height: auto; min-height: 30px; padding-block: 5px; align-items: flex-start; flex: 0 1 auto; }
@@ -48,6 +51,8 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-dot { color: var(--muted-foreground); }
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
+[data-compose-panel="who"] .ib-pnl-side { width: 212px; }
+[data-compose-panel="who"] .ib-pnl-rail { width: 150px; }
 [data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
 
 /* The place a new session starts in (PlaceMark.tsx): its logo alone, "Starts in …" its tooltip; after the project on

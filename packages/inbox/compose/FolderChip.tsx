@@ -52,6 +52,8 @@ export function FolderChip({
       {start.create && <Icon name="folderPlus" size={15} />}
       {/* C13: a clone carries the git mark until the Send clones it. */}
       {start.clone && <Icon name="gitBranch" size={15} />}
+      {/* A project: the folder mark, as the approved To line draws it (a phone's line keeps its words alone). */}
+      {!start.create && !start.clone && !phone && <Icon name="folder" size={15} />}
       {start.project.exists ? <bdi>{start.project.name}</bdi> : <s>{start.project.name}</s>}
       {machineName && (
         <span className="ib-cp-on" data-compose-machine={start.machine ?? undefined}>
