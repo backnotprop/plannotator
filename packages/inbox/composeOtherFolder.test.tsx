@@ -201,7 +201,13 @@ async function twoMachinesMenu() {
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').length === 2, 'two groups');
+  await until(() => all('[data-compose-rail]').length === 2, 'the computer rail');
+}
+
+/** The where panel's rail on a computer: the list and the foot are that computer's. */
+async function onRail(railKey: string) {
+  act(() => inDialog(`[data-compose-rail="${railKey}"]`)!.click());
+  await until(() => inDialog(`[data-compose-rail="${railKey}"]`)?.getAttribute('aria-selected') === 'true', `the rail on ${railKey}`);
 }
 
 test.skipIf(!hasDom)('only this computer: "Another folder…" ends the list, reads here, offers Create for a missing name, and Send names the folder here', async () => {
@@ -263,13 +269,17 @@ test.skipIf(!hasDom)('only this computer: "Another folder…" ends the list, rea
   expect(posts[0]!.body!.to).toEqual({ launch: { agent: AGENT, folder: '~/code/notes-local' } });
 });
 
-test.skipIf(!hasDom)("two machines: each group ends with its own row; Mac mini's folders are read and started through Mac mini's route", async () => {
+test.skipIf(!hasDom)("two machines: the foot's row is the rail's computer's; Mac mini's folders are read and started through Mac mini's route", async () => {
   await twoMachinesMenu();
-  expect(all('[data-compose-folder-other]').map((r) => `${r.getAttribute('data-compose-folder-other')}=${r.textContent}`)).toEqual(['self=Another folder on MacBook…', `${MINI}=Another folder on Mac mini…`]);
-  // Each row is its group's last.
+  // The rail says which computer, so the foot's words drop "on <computer>"; its name keeps it.
+  expect(all('[data-compose-folder-other]').map((r) => `${r.getAttribute('data-compose-folder-other')}=${r.textContent}`)).toEqual(['self=Another folder…']);
+  expect(inDialog('[data-compose-folder-other="self"]')!.getAttribute('aria-label')).toBe('Another folder on MacBook');
+  await onRail(MINI);
+  expect(all('[data-compose-folder-other]').map((r) => `${r.getAttribute('data-compose-folder-other')}=${r.textContent}`)).toEqual([`${MINI}=Another folder…`]);
+  expect(inDialog(`[data-compose-folder-other="${MINI}"]`)!.getAttribute('aria-label')).toBe('Another folder on Mac mini');
+  // It is the last of the computer's places, after its projects and its scratch folder.
   const options = all('[data-compose-folder-option], [data-compose-folder-other]');
-  expect(options[options.length - 1]!.getAttribute('data-compose-folder-other')).toBe(MINI);
-  expect(options[2]!.getAttribute('data-compose-folder-other')).toBe('self');
+  expect(options.map((r) => r.getAttribute('data-compose-folder-option') ?? `other:${r.getAttribute('data-compose-folder-other')}`)).toEqual(['prj_infra', 'prj_bill_m', INBOX_SCRATCH_PICK, `other:${MINI}`]);
 
   act(() => inDialog(`[data-compose-folder-other="${MINI}"]`)!.click());
   expect(inDialog('[data-home-folders] .ib-hfb-head')!.textContent).toBe('A folder on Mac mini');
@@ -320,6 +330,7 @@ test.skipIf(!hasDom)("this computer's row in a grouped menu reads this computer'
 
 test.skipIf(!hasDom)("a folder that is one of that machine's projects already starts as that project", async () => {
   await twoMachinesMenu();
+  await onRail(MINI);
   act(() => inDialog(`[data-compose-folder-other="${MINI}"]`)!.click());
   type(pathField(), '~/code/billing-svc/');
   await until(() => inDialog('[data-home-folder-start]') !== null, 'the Start row');
@@ -347,6 +358,7 @@ test.skipIf(!hasDom)('↓ and Enter open the row; Escape goes back to the list w
 
 test.skipIf(!hasDom)('asleep: no "Another folder on Mac mini…" row; a browser open when Mac mini falls asleep says so and reads nothing more', async () => {
   await twoMachinesMenu();
+  await onRail(MINI);
   act(() => inDialog(`[data-compose-folder-other="${MINI}"]`)!.click());
   await until(() => shownFolders().join() === 'code', "Mac mini's home");
   // Mac mini falls asleep with its folder browser open: the browser follows the machine as it is now.
@@ -366,9 +378,11 @@ test.skipIf(!hasDom)('asleep: no "Another folder on Mac mini…" row; a browser 
   // Absence by count: after this test's many renders, Bun's toBeNull() was seen passing on an element.
   expect(all('[data-home-folder-start]')).toHaveLength(0);
   expect(shownFolders()).toEqual([]);
-  // Back in the list: Mac mini's group says it is asleep, and offers no folder browser; this computer's still does.
+  // Back in the list: Mac mini's rail row says it is asleep, and offers no folder browser; this computer's still does.
   act(() => inDialog('[data-home-folders-back]')!.click());
-  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  await until(() => inDialog(`[data-compose-rail="${MINI}"] .ib-pnl-sub`)?.textContent?.startsWith('asleep') ?? false, 'Mac mini asleep in the rail');
+  expect(all('[data-compose-folder-other]')).toHaveLength(0);
+  await onRail('self');
   expect(all('[data-compose-folder-other]').map((r) => r.getAttribute('data-compose-folder-other'))).toEqual(['self']);
 });
 
@@ -540,8 +554,10 @@ for (const linked of [false, true]) {
       block.projects = [...block.projects, { id: 'prj_wsl', name: 'mounted-app', root: '/mnt/c/work', exists: true }];
       block.drives = [{ path: '/mnt/c', name: 'c' }, { path: '/mnt/wslg', name: 'wslg', shortcut: false }, { path: '/mnt/data', name: 'data' }];
       tree['/mnt/c/work'] = ['src'];
-      if (linked) await twoMachinesMenu();
-      else {
+      if (linked) {
+        await twoMachinesMenu();
+        await onRail(MINI);
+      } else {
         here = block;
         await open();
         await startAndOpenMenu();

@@ -1,7 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../icons';
 import { tildePath } from '../format';
-import { Tip } from '../components/Tip';
 import { FolderPath } from './ToPicker';
 import { SCRATCH_PICK } from './model';
 import { HomeFolderBrowser } from './HomeFolderBrowser';
@@ -59,8 +58,9 @@ export function WherePanel(props: FolderMenuProps & { side?: { column: PanelColu
   // The rail moved, or the filter changed what is listed: the keys stay on a row that is there.
   useLayoutEffect(() => {
     if (col !== 'main') return;
-    const settled = panelSettle(columns, { col: 'main', key: hlId });
-    if (settled.key !== hlId) setHlId(settled.key);
+    // From the highlight as it is now (the menu's own effect may have just moved it, in this same commit). A URL back
+    // from the folder field asks for a computer's clone row before its check has drawn it (B5): kept.
+    setHlId((was) => (repo && all.some((g) => rowKey(g.machine, CLONE_PICK) === was) ? was : panelSettle(columns, { col: 'main', key: was }).key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mainKeys, col]);
   const toRail = (machine: string | null) => {
@@ -184,18 +184,32 @@ export function WherePanel(props: FolderMenuProps & { side?: { column: PanelColu
     const on2 = onName(row.group.machine);
     if (row.kind === 'scratch') {
       const s = row.scratch;
-      const item = (
-        <div key={row.key} {...common} aria-label={`${s.trusted ? `New scratch folder, ${s.folder}` : `New scratch folder in ${s.root}. ${untrustedHint(s)}`}${on2 ? `, on ${on2}` : ''}`} data-compose-folder-option={SCRATCH_PICK} data-compose-folder-machine={row.group.machine ?? undefined} data-untrusted={s.trusted ? undefined : ''} data-current={selected === SCRATCH_PICK && row.group.machine === selectedMachine ? '' : undefined}>
-          <Icon name="folderPlus" size={15} />
+      const head = (
+        <>
           <span>
             New scratch folder
             {!s.trusted && <span className="ib-cp-trust"> · trust it once</span>}
           </span>
           <span className="ib-pnl-dim">{s.trusted ? s.folder : s.root}</span>
+        </>
+      );
+      // Not trusted yet: why, on a quieter second line of the same item (one item, two lines; no extra row).
+      return (
+        <div key={row.key} {...common} className={`${common.className}${s.trusted ? '' : ' ib-pnl-act2'}`} aria-label={`${s.trusted ? `New scratch folder, ${s.folder}` : `New scratch folder in ${s.root}. ${untrustedHint(s)}`}${on2 ? `, on ${on2}` : ''}`} data-compose-folder-option={SCRATCH_PICK} data-compose-folder-machine={row.group.machine ?? undefined} data-untrusted={s.trusted ? undefined : ''} data-current={selected === SCRATCH_PICK && row.group.machine === selectedMachine ? '' : undefined}>
+          <Icon name="folderPlus" size={15} />
+          {s.trusted ? (
+            head
+          ) : (
+            <span className="ib-pnl-act-lines">
+              <span className="ib-pnl-act-line">{head}</span>
+              <span className="ib-pnl-act-hint" aria-hidden="true" data-compose-scratch-hint="">
+                {untrustedHint(s)}
+              </span>
+            </span>
+          )}
           {selected === SCRATCH_PICK && row.group.machine === selectedMachine && <Icon name="check" size={15} className="ib-cp-check" />}
         </div>
       );
-      return s.trusted ? item : <Tip key={row.key} content={untrustedHint(s)}>{item}</Tip>;
     }
     if (row.kind !== 'other') return null;
     const path = shown.find((g) => g.group === row.group)?.path ?? null;
@@ -233,6 +247,7 @@ export function WherePanel(props: FolderMenuProps & { side?: { column: PanelColu
         <>
           {railShown && (
             <div className="ib-pnl-col ib-pnl-rail" role="listbox" id={api.listId('rail')} aria-label="Computer">
+              <PanelCaption>Computer</PanelCaption>
               {all.map((group) => {
                 const m = machines?.find((x) => x.machine === group.machine);
                 const sub = m ? (m.self ? 'this computer' : machineSub(m)) : group.quiet;

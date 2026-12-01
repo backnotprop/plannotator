@@ -34,4 +34,11 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-act { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: default; user-select: none; }
 .ib-pnl-act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-pnl-act:hover, .ib-pnl-act.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
+/* A scratch folder not trusted yet: the same item on two lines, why on the quieter second one. */
+.ib-pnl-act.ib-pnl-act2 { height: auto; min-height: 30px; padding-block: 5px; align-items: flex-start; flex: 0 1 auto; }
+.ib-pnl-act2 > svg { margin-top: 2px; flex: none; }
+.ib-pnl-act-lines { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.ib-pnl-act-line { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-act-hint { font-size: var(--ib-fs-12, 12px); line-height: 1.35; color: var(--muted-foreground); white-space: normal; max-width: 52ch; }
+.ib-pnl-act.ib-hl .ib-pnl-act-hint { color: var(--muted-foreground); }
 .ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }

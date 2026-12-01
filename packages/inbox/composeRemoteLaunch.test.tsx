@@ -1,6 +1,7 @@
 /**
  * Remote launch in compose (approval "remote-launch", the picker's A): New Claude Code session on another linked
- * machine. The folder menu groups the projects by machine (none of it without a linked machine), To names the machine
+ * machine. The where panel lists one machine's projects at a time, chosen in its computer rail (no rail without a
+ * linked machine; typed words find across machines, each under its name), To names the machine
  * ("in infra · Mac mini"), and Send goes through the forward to that machine (`/api/inbox/m/<id>/messages`), never to
  * this one. An asleep machine: Send reads "Start when Mac mini is back", a line says the message waits, and a held
  * answer closes compose with a toast whose Cancel takes it back (`/outbox/<key>/cancel`). A machine where Claude Code
@@ -171,11 +172,26 @@ function write(words: string) {
 
 const machinesRead = () => requests.some((r) => r.path === `/api/inbox/m/${MINI}/sessions`);
 
+// The where panel's computer rail (compose/WherePanel.tsx): one row per computer, the list shows the one it is on.
+const railKeys = () => all('[data-compose-rail]').map((r) => r.getAttribute('data-compose-rail'));
+const railText = (key: string) => {
+  const row = inDialog(`[data-compose-rail="${key}"]`);
+  return row ? `${row.querySelector('.ib-pnl-title')?.textContent} / ${row.querySelector('.ib-pnl-sub')?.textContent ?? ''}` : null;
+};
+/** The rail on a computer: its projects, its scratch folder and "Another folder…" are what the panel lists. */
+async function onRail(key: string) {
+  await until(() => inDialog(`[data-compose-rail="${key}"]`) !== null, `the rail's ${key}`);
+  act(() => inDialog(`[data-compose-rail="${key}"]`)!.click());
+  await until(() => inDialog(`[data-compose-rail="${key}"]`)!.getAttribute('aria-selected') === 'true', `the rail on ${key}`);
+}
+const keyDown = (key: string) => act(() => inDialog('[data-compose-folders] input')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+
 test.skipIf(!hasDom)('no linked machine: the folder menu is one list with no caption, and Send starts the agent here', async () => {
   await open();
   await startAndOpenMenu();
   expect(inDialog('[data-compose-folders]')!.hasAttribute('data-grouped')).toBe(false);
   expect(all('[data-compose-folder-group]')).toHaveLength(0);
+  expect(railKeys()).toEqual([]);
   expect(all('[data-compose-folder-option]').map((r) => r.getAttribute('data-compose-folder-option'))).toEqual(['prj_web', 'prj_bill_a', INBOX_SCRATCH_PICK]);
   act(() => inDialog('[data-compose-folder-option="prj_bill_a"]')!.click());
   expect(inDialog('[data-compose-machine]')).toBeNull();
@@ -186,20 +202,33 @@ test.skipIf(!hasDom)('no linked machine: the folder menu is one list with no cap
   expect(machinesRead()).toBe(false);
 });
 
-test.skipIf(!hasDom)('two machines: one group each, the one used last on top, a project on both under each; Send goes to that machine', async () => {
+test.skipIf(!hasDom)('two machines: a rail row each, the one used last on top, a project on both under each; Send goes to that machine', async () => {
   machines = [SELF_VIEW, view(MINI, 'Mac mini')];
   await open(new Map([[MINI, { at: '2026-11-06T11:00:00.000Z', project: 'prj_bill_m' }]]));
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').length === 2, 'two groups');
-  expect(all('[data-compose-folder-group]').map((g) => g.textContent)).toEqual(['Mac mini', 'MacBook · this computer']);
-  // Mac mini's last project leads its group, with its quiet mark; billing-svc is under both machines.
+  await until(() => railKeys().length === 2, 'the computer rail');
+  expect(inDialog('[data-compose-folders]')!.hasAttribute('data-grouped')).toBe(true);
+  expect(railKeys()).toEqual([MINI, 'self']);
+  expect(railText('self')).toBe('MacBook / this computer');
+  // No words: no computer captions in the list; the rail says which computer it is.
+  expect(all('[data-compose-folder-group]')).toHaveLength(0);
+  await onRail(MINI);
+  // Mac mini's last project leads its list, with its quiet mark; its rows are Mac mini's alone.
   const rows = all('[data-compose-folder-option]').map((r) => `${r.getAttribute('data-compose-folder-machine') ?? 'here'}:${r.getAttribute('data-compose-folder-option')}`);
-  expect(rows.slice(0, 2)).toEqual([`${MINI}:prj_bill_m`, `${MINI}:prj_infra`]);
+  expect(rows).toEqual([`${MINI}:prj_bill_m`, `${MINI}:prj_infra`, `${MINI}:${INBOX_SCRATCH_PICK}`]);
   expect(all('[data-compose-folder-option]')[0]!.textContent).toContain('you started it here last');
-  expect(all('[data-compose-folder-option]').filter((r) => r.textContent?.startsWith('billing-svc'))).toHaveLength(2);
-  // The filter works across groups.
+  // billing-svc is on this computer too.
+  await onRail('self');
+  expect(all('[data-compose-folder-option]').map((r) => `${r.getAttribute('data-compose-folder-machine') ?? 'here'}:${r.getAttribute('data-compose-folder-option')}`)).toEqual(['here:prj_web', 'here:prj_bill_a', `here:${INBOX_SCRATCH_PICK}`]);
+  // The filter works across computers, each find under its computer's name.
   const find = inDialog('[data-compose-folders] input') as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(find, 'billing');
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(all('[data-compose-folder-group]').map((g) => g.getAttribute('data-compose-folder-group'))).toEqual([MINI, 'self']);
+  expect(all('[data-compose-folder-option]').filter((r) => r.textContent?.startsWith('billing-svc'))).toHaveLength(2);
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(find, 'infra');
     find.dispatchEvent(new Event('input', { bubbles: true }));
@@ -219,16 +248,33 @@ test.skipIf(!hasDom)('two machines: one group each, the one used last on top, a 
   expect(sent[0]).toMatchObject({ launched: true, machine: MINI });
 });
 
-test.skipIf(!hasDom)('↓ and Enter walk every row of every group, into the next machine', async () => {
+test.skipIf(!hasDom)("↓ walks the rail's computer's rows then its foot; ← ↓ → moves to the next computer, and Enter starts there", async () => {
   machines = [SELF_VIEW, view(MINI, 'Mac mini')];
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').length === 2, 'two groups');
-  const menu = inDialog('[data-compose-folders] input')!;
-  // This computer first (no launch yet): web-app (picked), billing-svc, scratch, "Another folder on MacBook…", then Mac mini's infra.
-  for (let i = 0; i < 4; i++) act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-  act(() => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  await until(() => railKeys().length === 2, 'the computer rail');
+  // This computer first (no launch yet): web-app (picked), billing-svc, then the foot's scratch and "Another folder…", then round again.
+  const input = inDialog('[data-compose-folders] input')!;
+  const highlighted = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.getAttribute('aria-label') ?? '';
+  expect(highlighted()).toStartWith('web-app');
+  keyDown('ArrowDown');
+  expect(highlighted()).toStartWith('billing-svc');
+  keyDown('ArrowDown');
+  expect(highlighted()).toStartWith('New scratch folder');
+  keyDown('ArrowDown');
+  expect(highlighted()).toStartWith('Another folder on MacBook');
+  keyDown('ArrowDown');
+  expect(highlighted()).toStartWith('web-app');
+  // ← into the rail, ↓ to Mac mini (the list follows), → back into its projects, Enter.
+  keyDown('ArrowLeft');
+  keyDown('ArrowDown');
+  expect(inDialog(`[data-compose-rail="${MINI}"]`)!.getAttribute('aria-selected')).toBe('true');
+  keyDown('ArrowRight');
+  expect(highlighted()).toBe('billing-svc, ~/code/billing-svc, on Mac mini');
+  keyDown('ArrowUp');
+  expect(highlighted()).toStartWith('infra');
+  keyDown('Enter');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder')).toBe('prj_infra');
   expect(inDialog('[data-compose-folder]')!.getAttribute('data-compose-folder-machine')).toBe(MINI);
 });
@@ -244,7 +290,8 @@ test.skipIf(!hasDom)("asleep: Send says it starts when that machine is back, a l
     await new Promise((r) => setTimeout(r, 30));
   });
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  await until(() => railText(MINI)?.startsWith('Mac mini / asleep') ?? false, 'Mac mini asleep in the rail');
+  await onRail(MINI);
   act(() => inDialog(`[data-compose-folder-option="prj_infra"]`)!.click());
   expect(inDialog('[data-compose-send]')!.textContent).toContain('Start when Mac mini is back');
   expect(inDialog('[data-compose-note="asleep"]')!.textContent).toContain("Mac mini is asleep (since");
@@ -267,7 +314,8 @@ test.skipIf(!hasDom)("a window opened while that machine is asleep lists its pro
   launchReads = { [MINI]: { launch: MINI_BLOCK, home: '/Users/mini' } };
   await open();
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  await until(() => railText(MINI)?.startsWith('Mac mini / asleep') ?? false, 'Mac mini asleep in the rail');
+  await onRail(MINI);
   expect(all(`[data-compose-folder-option][data-compose-folder-machine="${MINI}"]`).map((r) => r.getAttribute('data-compose-folder-option'))).toEqual(['prj_infra', 'prj_bill_m', INBOX_SCRATCH_PICK]);
   // An asleep machine is never read through the forward: its rows are the kept read alone.
   expect(machinesRead()).toBe(false);
@@ -282,6 +330,7 @@ test.skipIf(!hasDom)("while a machine is asleep, the server's kept read replaces
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
+  await onRail(MINI);
   await until(() => inDialog(`[data-compose-folder-option="prj_infra"]`) !== null, "Mac mini's own read");
   // Another window read Mac mini later, after it gained a project; then Mac mini went to sleep. This page did not
   // read it again, but the server kept that newer read.
@@ -331,6 +380,9 @@ test.skipIf(!hasDom)("Claude Code not ready on that machine: its group is one li
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
+  // At rest the notice is in the list when the rail is on that machine.
+  expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)).toBeNull();
+  await onRail(MINI);
   await until(() => inDialog(`[data-compose-folder-notice="${MINI}"]`) !== null, 'the notice');
   const notice = inDialog(`[data-compose-folder-notice="${MINI}"]`)!;
   expect(notice.textContent).toContain("Claude Code isn't ready on Mac mini");
@@ -345,6 +397,9 @@ test.skipIf(!hasDom)("Claude Code signed out on that machine: what to do there i
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
+  // At rest the notice is in the list when the rail is on that machine.
+  expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)).toBeNull();
+  await onRail(MINI);
   await until(() => inDialog(`[data-compose-folder-notice="${MINI}"]`) !== null, 'the notice');
   const notice = inDialog(`[data-compose-folder-notice="${MINI}"]`)!;
   const fix = notice.querySelector('[data-compose-folder-fix]');
@@ -362,6 +417,9 @@ test.skipIf(!hasDom)('launch off on that machine: one line says so, and none of 
   miniBlock = undefined;
   await open();
   await startAndOpenMenu();
+  // At rest the notice is in the list when the rail is on that machine.
+  expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)).toBeNull();
+  await onRail(MINI);
   await until(() => inDialog(`[data-compose-folder-notice="${MINI}"]`) !== null, 'the notice');
   expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)!.textContent).toBe('Starting agents is off on Mac mini');
   expect(all(`[data-compose-folder-option][data-compose-folder-machine="${MINI}"]`)).toHaveLength(0);
@@ -373,6 +431,7 @@ test.skipIf(!hasDom)("its switch turned on there since the link connected: its s
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
+  await onRail(MINI);
   await until(() => all(`[data-compose-folder-option][data-compose-folder-machine="${MINI}"]`).length > 0, "Mac mini's projects");
   expect(inDialog(`[data-compose-folder-notice="${MINI}"]`)).toBeNull();
 });
@@ -411,8 +470,8 @@ test.skipIf(!hasDom)('the default start is never an asleep machine\'s project wh
     await new Promise((r) => setTimeout(r, 30));
   });
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
-  expect(all('[data-compose-folder-group]').map((g) => g.textContent)).toEqual(['Mac mini · asleep', 'MacBook · this computer']);
+  await until(() => railText(MINI)?.startsWith('Mac mini / asleep') ?? false, 'Mac mini asleep in the rail');
+  expect(railKeys()).toEqual([MINI, 'self']);
   expect(inDialog('[data-compose-folder]')!.hasAttribute('data-compose-folder-machine')).toBe(false);
   expect(inDialog('[data-compose-send]')!.textContent).not.toContain('Start when');
 });
@@ -448,7 +507,8 @@ async function holdNamedStart(name: string) {
     await new Promise((r) => setTimeout(r, 30));
   });
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').some((g) => g.textContent === 'Mac mini · asleep'), 'the asleep caption');
+  await until(() => railText(MINI)?.startsWith('Mac mini / asleep') ?? false, 'Mac mini asleep in the rail');
+  await onRail(MINI);
   act(() => inDialog('[data-compose-folder-option="prj_infra"]')!.click());
   nameIt(name);
   const queued = { key: 'k1', machine: MINI, route: 'messages', state: 'queued', queued_at: '2026-11-06T23:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false };
@@ -466,6 +526,7 @@ test.skipIf(!hasDom)('a name typed for a start on Mac mini is kept on Mac mini, 
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
+  await onRail(MINI);
   await until(() => inDialog('[data-compose-folder-option="prj_infra"]') !== null, "Mac mini's infra");
   act(() => inDialog('[data-compose-folder-option="prj_infra"]')!.click());
   nameIt('Infra nightly');

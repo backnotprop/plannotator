@@ -124,6 +124,32 @@ test.skipIf(!hasDom)('linked: the rail picks the computer the list and the foot 
   expect(picked).toEqual(['self:prj_harbor']);
 });
 
+test.skipIf(!hasDom)('linked: the rail opens with its caption, "Computer", on the line the who panel\'s columns start on; one computer has no rail and no caption', () => {
+  mount({ groups: [STUDIO, LAPTOP_GROUP] });
+  const rail = document.querySelector('.ib-pnl-rail')!;
+  expect(rail.firstElementChild!.className).toBe('ib-pnl-cap');
+  expect(rail.firstElementChild!.textContent).toBe('Computer');
+  expect(rail.getAttribute('aria-label')).toBe('Computer');
+  act(() => root?.unmount());
+  mount();
+  expect(all('.ib-pnl-cap')).toHaveLength(0);
+});
+
+test.skipIf(!hasDom)('a scratch folder not trusted yet says why on a visible second line of its foot item, and in its name', () => {
+  mount({ scratch: { folder: '~/scratch/harbor-deploy-notes', root: '~/scratch', trusted: false, agentName: 'Claude Code' } });
+  const item = document.querySelector<HTMLElement>(`.ib-pnl-foot [data-compose-folder-option="${INBOX_SCRATCH_PICK}"]`)!;
+  const why = "Claude Code doesn't trust ~/scratch yet. Your first Send asks you to trust it once; after that every scratch folder there starts.";
+  // One item (the foot keeps one row of items), two lines: the second is the reason, drawn, not only a tooltip.
+  expect(all('.ib-pnl-foot > [role="option"]')).toHaveLength(2);
+  expect(item.querySelector('[data-compose-scratch-hint]')!.textContent).toBe(why);
+  expect(item.textContent).toContain('New scratch folder · trust it once');
+  expect(item.getAttribute('aria-label')).toBe(`New scratch folder in ~/scratch. ${why}`);
+  // Trusted: one line, no reason.
+  act(() => root?.unmount());
+  mount();
+  expect(all('[data-compose-scratch-hint]')).toHaveLength(0);
+});
+
 test.skipIf(!hasDom)("linked: a computer's name in the filter finds its projects, under its name, whichever the rail shows", () => {
   mount({ groups: [STUDIO, LAPTOP_GROUP] });
   type('laptop');

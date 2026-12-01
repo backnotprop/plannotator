@@ -173,7 +173,7 @@ async function twoMachinesMenu() {
   await open();
   await until(machinesRead, "Mac mini's sessions read");
   await startAndOpenMenu();
-  await until(() => all('[data-compose-folder-group]').length === 2, 'two groups');
+  await until(() => all('[data-compose-rail]').length === 2, 'the computer rail');
 }
 
 async function sendWith(words: string) {
@@ -307,6 +307,8 @@ test.skipIf(!hasDom)("C15: in this computer's clone browser, a folder that is th
 
 test.skipIf(!hasDom)("B5: a git URL typed in Another folder…'s path field goes back to the list on that machine's clone row", async () => {
   await twoMachinesMenu();
+  // Mac mini in the where panel's rail: its foot's "Another folder…".
+  act(() => inDialog(`[data-compose-rail="${MINI}"]`)!.click());
   act(() => inDialog(`[data-compose-folder-other="${MINI}"]`)!.click());
   type(pathField(), URL_HTTPS);
   expect(all('[data-home-folders]')).toHaveLength(0);
