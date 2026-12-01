@@ -61,6 +61,7 @@ import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import { readGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import { readDiffSideBytes, readGitObjectBytes } from "@plannotator/shared/review-core";
@@ -527,10 +528,14 @@ export function guidePullKey(store: InboxStore, sha256: string): string | null {
 export async function inboxGuideRoute(
   req: Request,
   path: string,
-  store: InboxStore,
+  first: InboxStore,
   serverSession: string,
   codeReviewOn: () => boolean = () => false,
+  /** Every Inbox (multiple Inboxes): the message and its guide are read in the Inbox holding it. Absent: `first`. */
+  stores?: Pick<InboxRouter, "forMessage">,
 ): Promise<Response | null> {
+  const id = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/guide(?:\/viewed|\/reviewed)?$/.exec(path)?.[1];
+  const store = id && stores ? stores.forMessage(id) : first;
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
   // The files the person ticked Viewed in a review (code review in the Inbox): only while Code review is on.
   const viewedMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/guide\/viewed$/.exec(path);

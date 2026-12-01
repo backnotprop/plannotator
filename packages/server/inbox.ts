@@ -8921,14 +8921,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const filePath = changedFilePath(url.searchParams.get("path"));
-        const message = store.message(guideFile[1]!);
+        // The message and its guide in the Inbox holding it.
+        const own = stores.forMessage(guideFile[1]!);
+        const message = own.message(guideFile[1]!);
         if (!message) return json({ error: "No such message.", code: "message_not_found" }, 404);
         if (!message.guide) return json({ error: "This message carries no guided review.", code: "guide_not_found" }, 404);
         const { sha256 } = message.guide;
-        const projectRoot = store.project(message.project_id)?.root ?? null;
-        const contents = await inboxGuideFileContents(store, sha256, filePath, projectRoot, (ids, oldPath) => {
+        const projectRoot = own.project(message.project_id)?.root ?? null;
+        const contents = await inboxGuideFileContents(own, sha256, filePath, projectRoot, (ids, oldPath) => {
           if (!codeReviewOn()) return null;
-          const pullKey = guidePullKey(store, sha256);
+          const pullKey = guidePullKey(own, sha256);
           // Only a PR of this message's own project: a guide cannot name any PR on this machine to read its files.
           return pullKey && pulls.find(pullKey)
             ? pullRoots(pullKey).then((roots) => (projectRoot && roots.includes(projectRoot) ? pulls.fileContents(pullKey, "layer", filePath, roots, ids, oldPath) : { oldContent: null, newContent: null }))
@@ -8947,12 +8949,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        const message = store.message(guideImage[1]!);
+        const own = stores.forMessage(guideImage[1]!);
+        const message = own.message(guideImage[1]!);
         if (!message) return json({ error: "No such message.", code: "message_not_found" }, 404);
         if (!message.guide) return json({ error: "This message carries no guided review.", code: "guide_not_found" }, 404);
         const { sha256 } = message.guide;
-        const projectRoot = store.project(message.project_id)?.root ?? null;
-        const pullKey = codeReviewOn() ? guidePullKey(store, sha256) : null;
+        const projectRoot = own.project(message.project_id)?.root ?? null;
+        const pullKey = codeReviewOn() ? guidePullKey(own, sha256) : null;
         const forge =
           pullKey && pulls.find(pullKey)
             ? async (side: "old" | "new", filePath: string, oldPath: string | undefined, maxBytes: number) => {
@@ -8962,7 +8965,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               }
             : undefined;
         // One read of the guide: its patch, and the commit it pins (a pure rename's sides, a file the patch does not change).
-        const review = guideReviewOf(store, sha256);
+        const review = guideReviewOf(own, sha256);
         const read = { patch: review?.patch ?? null, revision: review?.revision ?? null, root: projectRoot, ...(forge ? { forge } : {}) };
         if (guideImage[2] === "package-changes") {
           const out = await guidePackageChanges({ ...read, messageId: message.id, params: url.searchParams, cardOn: packageCardOn(loadConfig()) });
@@ -8973,7 +8976,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       // Guided reviews (step 5): the snapshot a message carries (packages/server/inbox-guides.ts).
-      const guide = await inboxGuideRoute(req, path, store, serverSession, codeReviewOn);
+      const guide = await inboxGuideRoute(req, path, store, serverSession, codeReviewOn, stores);
       if (guide) return guide;
 
       // Undo a hand-off inside its window (approval "inbox-tag-handoff"): the reply goes as an Ask instead.
@@ -8982,7 +8985,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ message: store.undoHandoff(handoffUndo[1]!) });
+        return json({ message: stores.forMessage(handoffUndo[1]!).undoHandoff(handoffUndo[1]!) });
       }
 
       /**
