@@ -60,7 +60,7 @@ export const execLaunchctl: LaunchctlRun = (args) =>
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn("/bin/launchctl", [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn("/bin/launchctl", [...args], { detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       out = error instanceof Error ? error.message : String(error);
       return finish(127);
