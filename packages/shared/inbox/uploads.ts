@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { copyFile, open, type FileHandle } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   inboxAttachmentId,
   inboxAttachmentNameRefusal,
