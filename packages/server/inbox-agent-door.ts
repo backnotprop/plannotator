@@ -17,6 +17,7 @@ import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
+import { agentStores, storeOfId } from "./inbox-mcp-route";
 
 export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
@@ -85,7 +86,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
   const farTurns = createTurns();
   const inScope = (threadId: string | null | undefined, session: string): boolean => {
     if (!threadId) return false;
-    for (const message of store.thread(threadId)?.messages ?? []) {
+    for (const message of (context.mcp.stores?.forThread(threadId) ?? store).thread(threadId)?.messages ?? []) {
       if (message.author.kind === "agent" && message.author.session === session) return true;
       if (message.author.kind !== "person") continue;
       if (message.to?.session === session) return true;
@@ -251,10 +252,19 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
    * the thread's for a create with thread_id, every project for list (as read_thread's list and search), else its home.
    */
   const cardProjectRoot = (agent: InboxCloudAgent, call: Record<string, unknown>): string => {
-    const rootOf = (projectId: string | undefined) => (projectId ? store.project(projectId)?.root : undefined);
-    if (typeof call.card_id === "string") return rootOf(store.card(call.card_id.trim())?.project_id) ?? agents.homeRoot(agent);
+    if (typeof call.card_id === "string") {
+      // The card's project in the Inbox that holds the card (multiple Inboxes); the first with one.
+      const cardId = call.card_id.trim();
+      const holding = agentStores(context.mcp).find((one) => one.card(cardId)) ?? store;
+      const card = holding.card(cardId);
+      return (card ? holding.project(card.project_id)?.root : undefined) ?? agents.homeRoot(agent);
+    }
     if (call.op === "list") return EVERY_PROJECT;
-    if (typeof call.thread_id === "string") return rootOf(store.message(call.thread_id.trim())?.project_id) ?? agents.homeRoot(agent);
+    if (typeof call.thread_id === "string") {
+      const holding = storeOfId(context.mcp, call.thread_id);
+      const projectId = holding.message(call.thread_id.trim())?.project_id;
+      return (projectId ? holding.project(projectId)?.root : undefined) ?? agents.homeRoot(agent);
+    }
     return agents.homeRoot(agent);
   };
   /** A routine with no folder and no project named: a new scratch folder (its own place is no folder to run in). */
@@ -304,9 +314,11 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const pieceResult = inboxAgentPieceAction(pieces, agent.session, tool, args);
     if (pieceResult) return pieceResult;
     // A file of a linked machine's thread: its pieces come from there, as this computer's own do (inbox-machine-agent-piece.ts).
-    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read)) : null;
+    // A message's file is read in the Inbox that holds the message (multiple Inboxes); the first with one.
+    const own = tool === INBOX_AGENT_FETCH_FILE ? storeOfId(context.mcp, args.message_id) : store;
+    const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(own, context.mcp, args, (read) => farTurns(agent.session, read)) : null;
     if (far) return far;
-    const fetched = await inboxAgentFetchAction(store, agent.session, tool, args);
+    const fetched = await inboxAgentFetchAction(own, agent.session, tool, args);
     if (fetched) return fetched;
     const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name, project: () => agents.home(agent).id }, tool, args);
     if (routed) return routed;
