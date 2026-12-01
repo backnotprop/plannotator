@@ -28,12 +28,13 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 /* A long project name (or caption) ends in "…"; what follows it ("· Idle") stays whole. */
 .ib-pnl-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-pnl-keep { flex: none; white-space: nowrap; }
-/* On a computer, To stays one line (approved v3-long): a long project name gives way, then the draft's time. */
+/* On a computer, To stays one line (approved v3-long): the draft's time gives way first, then a long project name;
+   "New OpenCode session" stays whole. */
 .ib-cp:not([data-phone]) .ib-cp-to[data-start] { flex-wrap: nowrap; }
-.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-startin { flex: 0 1 auto; }
+.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-startin { flex: 0 1000 auto; }
 .ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn { min-width: 0; }
 .ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-dsaved { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-dsaved { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-pnl-end { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .ib-pnl-row .ib-cp-check { width: 16px; }
 .ib-pnl-note { padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
