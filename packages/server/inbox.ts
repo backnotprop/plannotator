@@ -2508,11 +2508,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     const initiativeThreads = store.initiativeThreads({ limit: INITIATIVE_THREAD_ROWS, linked: (id) => linkedTo.get(id) });
     for (const read of Object.values(initiativeThreads)) for (const id of read.threads) if (!(id in threads)) threads[id] = store.listRow(id);
+    // `repos` (additive): each card's project's repository (its remote, resolved off the request path), so a card's ticket
+    // number (`#73`) links to its page on the forge. A project with none (no git, not resolved yet) is left out.
+    const cardRepos: Record<string, InboxProjectRepo> = {};
+    for (const card of cards) {
+      if (card.project_id in cardRepos) continue;
+      const root = store.project(card.project_id)?.root;
+      const repo = root ? repos.get(root) : null;
+      if (repo) cardRepos[card.project_id] = repo;
+    }
     // `initiatives` (additive, approval "board-initiatives"): every one, deleted ones too (an opened card's
     // history names them); the window offers only the live ones.
     return {
       serverSession,
       cursor: store.cursor(),
+      repos: cardRepos,
       cards,
       dropped_unseen: droppedUnseen,
       seen_seq: readInboxBoardSeen(store.dir),

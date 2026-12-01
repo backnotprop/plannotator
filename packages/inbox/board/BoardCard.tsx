@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { knownProjectName, useKnownProjects } from '../projectPictures';
-import { INBOX_CARD_COLUMN_LABELS, displayInboxSubject, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_COLUMN_LABELS, displayInboxSubject, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxProjectRepo } from '@plannotator/core/inbox-types';
 import { formatCount, fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
@@ -32,6 +32,8 @@ export interface CardCommon {
   markOf: (card: InboxCardWire) => InboxCardMark | null;
   /** The card's project for its head row, or null while the Board shows one project's cards. */
   projectOfCard: (card: InboxCardWire) => { name: string; root: string } | null;
+  /** The card's project's repository (for its ticket's link), or null when not known. */
+  repoOf: (card: InboxCardWire) => InboxProjectRepo | null;
   onOpen: (card: InboxCardWire) => void;
   /** The "You: …" line's way in: the thread where the person makes the call (`youThread`). */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
@@ -66,6 +68,7 @@ export function BoardCard({
   rowOf,
   markOf,
   projectOfCard,
+  repoOf,
   onOpen,
   onOpenThread,
   draggable = false,
@@ -95,7 +98,7 @@ export function BoardCard({
   // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.
   const oneLine = !sent && !line?.you && !waiting;
   const owner = cardOwnerName(card);
-  const ticket = cardTicket(card);
+  const ticket = cardTicket(card, repoOf(card));
   const ticketState = ticket?.ref && mark && mark.url === ticket.ref.url ? mark.state : 'unknown';
   // The card's top row: its ticket (a link to the issue or pull request), the project's name when the Board spans projects,
   // and at the right the marks and, in Select mode, the checkbox. The row has the same height whatever it holds.

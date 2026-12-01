@@ -46,6 +46,30 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(450);
   await page.screenshot({ path: join(shots, name) });
 }
+/** In every card the ticket, the title and the foot start on one left edge, and the checkbox/marks and the age end on one right edge. */
+async function expectAligned(page: Page) {
+  const bad = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const card of document.querySelectorAll<HTMLElement>('.ib-blanes .ib-bcard')) {
+      const left = (el: Element | null, range = false) => {
+        if (!el) return null;
+        if (range) {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          return r.getBoundingClientRect().left;
+        }
+        return el.getBoundingClientRect().left;
+      };
+      const edges = [left(card.querySelector('.ib-bc-ticket svg')), left(card.querySelector('.ib-bc-t'), true), left(card.querySelector('.ib-bc-foot svg, .ib-bc-foot img, .ib-bc-foot .ib-bc-yourdot')), left(card.querySelector('.ib-bc-line'), true)].filter((v): v is number => v !== null);
+      if (Math.max(...edges) - Math.min(...edges) > 2) out.push(`${card.dataset.cardId}: left edges ${edges.map((e) => Math.round(e * 10) / 10).join(', ')}`);
+      const right = (el: Element | null) => (el ? el.getBoundingClientRect().right : null);
+      const rights = [right(card.querySelector('.ib-bc-row1 .ib-pick-box') ?? card.querySelector('.ib-bc-row1 .ib-bc-meta')), right(card.querySelector('.ib-bc-age'))].filter((v): v is number => v !== null && v > 0);
+      if (rights.length === 2 && Math.abs(rights[0]! - rights[1]!) > 2) out.push(`${card.dataset.cardId}: right edges ${rights.join(', ')}`);
+    }
+    return out;
+  });
+  expect(bad).toEqual([]);
+}
 async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)).toBe(false);
 }
@@ -117,6 +141,7 @@ test('the ordinary Board has no checkboxes and no bar; Select shows them; a pres
   await expect(page.locator('[data-select-bar]')).toHaveCount(0);
   await expect(page.locator('.ib-bcard .ib-pick-box')).toHaveCount(0);
   await shot(page, '01-board-normal-1440.png');
+  await expectAligned(page);
   await page.locator('[data-board-select]').click();
   await expect(page.locator('[data-select-bar]')).toBeVisible();
   await expect(page.locator('.ib-bcard .ib-pick-box').first()).toBeVisible();
@@ -128,6 +153,7 @@ test('the ordinary Board has no checkboxes and no bar; Select shows them; a pres
   // No card opened: the Board's URL has no card.
   expect(page.url()).not.toContain('card=');
   await expect(page.locator('[data-card-panel]')).toHaveCount(0);
+  await expectAligned(page);
   await shot(page, '03-three-selected-1440.png');
   await expectNoSidewaysScroll(page);
 });

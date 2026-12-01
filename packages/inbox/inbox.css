@@ -13460,3 +13460,12 @@ a.ib-bc-ticket:focus-visible { outline: 2px solid var(--ring); outline-offset: 1
 .ib-bc-foot { margin-top: auto; padding-top: 2px; }
 .ib-blanes .ib-bc-top { height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); align-items: flex-start; }
 .ib-bpage .ib-blanes .ib-bcard .ib-bc-main { height: auto; max-height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); }
+
+/* Alignment: the ticket, the title, the "You:" line and the foot all start on the card's padding edge; the right edges (marks, the
+   checkbox, the age) end on the other. The ticket is plain text with its state icon, not a pill, so it has no inset of its own. */
+.ib-bc-ticket { padding: 0; background: none; border-radius: 4px; gap: 6px; color: var(--muted-foreground); }
+a.ib-bc-ticket:hover { background: none; color: var(--foreground); }
+.ib-bc-foot .ib-bc-who { width: auto; height: 16px; justify-content: flex-start; background: none; }
+.ib-bc-foot .ib-bc-who .ib-mk, .ib-bc-foot .ib-bc-who .ib-mk > svg, .ib-bc-foot .ib-bc-who .ib-mk > img { width: 16px; height: 16px; }
+.ib-bc-foot .ib-bc-who > .ib-bc-yourdot { margin-inline-start: 1.5px; }
+.ib-bc-row1 .ib-bc-meta { margin-inline-end: 0; }

@@ -453,7 +453,6 @@ export function BoardPage(props: BoardPageProps) {
       return cause instanceof Error ? cause.message : 'The card was not made. Try again.';
     }
   };
-
   /** Send a card nobody was asked about: a new thread to the agent (its notes the message), then the card is sent. */
   const sendExisting = async (card: InboxCardWire, input: NewCardInput): Promise<string | null> => {
     if (!input.to) return 'Choose an agent to send it to.';
@@ -538,6 +537,7 @@ export function BoardPage(props: BoardPageProps) {
       const name = names.get(card.project_id);
       return name ? { name, root: projectOf(card)?.root ?? '' } : null;
     },
+    repoOf: (card) => model?.repos?.[card.project_id] ?? null,
     onOpen: (card) => props.onOpenCard(card.id),
     onOpenThread: props.onOpenThread,
   };

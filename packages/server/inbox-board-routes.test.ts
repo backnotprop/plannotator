@@ -318,6 +318,18 @@ describe("the Board page's routes", () => {
     expect(answer.history.map((entry) => entry.kind)).toEqual(["moved", "created"]);
   });
 
+  test("the cards read carries each card's project's repository, so a ticket number links to its page", async () => {
+    const { server, base, project } = await world({ readProjectRepo: async () => ({ display: "acme/widgets", host: "github.com" }) });
+    server.store.createCard({ project_id: project.id, by: { kind: "person" }, title: "#50 Page" });
+    // The repository is resolved off the request path: the read carries it once it landed.
+    let repos: Record<string, { display: string; host: string | null }> = {};
+    for (let i = 0; i < 40 && !repos[project.id]; i++) {
+      repos = ((await (await fetch(`${base}/api/inbox/cards`)).json()) as { repos?: typeof repos }).repos ?? {};
+      if (!repos[project.id]) await new Promise((done) => setTimeout(done, 50));
+    }
+    expect(repos[project.id]).toEqual({ display: "acme/widgets", host: "github.com" });
+  });
+
   test("an opened card carries its own project's repo, so its text links #123 there", async () => {
     const { server, base, project } = await world({
       readProjectRepo: async (root) => (root.endsWith("/tui") ? { display: "backnotprop/plannotator-tui", host: "github.com" } : { display: "acme/web", host: "github.com" }),

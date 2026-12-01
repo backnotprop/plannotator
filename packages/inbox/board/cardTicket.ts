@@ -3,7 +3,7 @@
  * forge). It is the card's own issue link; a card whose title starts with its number ("#73 Redesign …") shows that number
  * (the title then reads without it); with no number there is no ticket and the card keeps the room for one.
  */
-import { inboxCardRefIsLinkOnly, inboxCardRefsOf, type InboxCardRef, type InboxCardWire } from '@plannotator/core/inbox-types';
+import { inboxCardRefIsLinkOnly, inboxCardRefsOf, type InboxCardRef, type InboxCardWire, type InboxProjectRepo } from '@plannotator/core/inbox-types';
 import { shortRef } from './model';
 
 export interface CardTicket {
@@ -26,7 +26,15 @@ export const titleWithoutNumber = (title: string): string => {
   return rest || title;
 };
 
-export function cardTicket(card: Pick<InboxCardWire, 'title' | 'refs' | 'prs'>): CardTicket | null {
+/** Where issue `number` of a repository lives on its forge (GitHub, GitLab); null for a host it does not know. `/issues/N` also reaches a GitHub pull request. */
+export function issueUrl(repo: InboxProjectRepo | null | undefined, number: string): string | null {
+  if (!repo?.host || !/^[\w.-]+\/[\w./-]+$/.test(repo.display)) return null;
+  if (repo.host === 'github.com' || repo.host.includes('github')) return `https://${repo.host}/${repo.display}/issues/${number}`;
+  if (repo.host.includes('gitlab')) return `https://${repo.host}/${repo.display}/-/issues/${number}`;
+  return null;
+}
+
+export function cardTicket(card: Pick<InboxCardWire, 'title' | 'refs' | 'prs'>, repo?: InboxProjectRepo | null): CardTicket | null {
   const refs = inboxCardRefsOf(card).filter((ref) => !inboxCardRefIsLinkOnly(ref) && (ref.kind === 'issue' || ref.kind === 'pr'));
   const lead = LEAD.exec(card.title);
   if (lead) {
@@ -35,7 +43,7 @@ export function cardTicket(card: Pick<InboxCardWire, 'title' | 'refs' | 'prs'>):
     if (same) return { label, url: same.url, kind: same.kind === 'pr' ? 'pr' : 'issue', ref: same, stripTitle: true };
     // Another ref of the same repository tells where the number lives.
     const sibling = refs.find((ref) => /\/(issues|pull)\/\d+/.test(ref.url));
-    const url = sibling ? sibling.url.replace(/\/(issues|pull)\/\d+.*$/, `/issues/${lead[1]}`) : null;
+    const url = sibling ? sibling.url.replace(/\/(issues|pull)\/\d+.*$/, `/issues/${lead[1]}`) : issueUrl(repo, lead[1]!);
     return { label, url, kind: 'issue', ref: null, stripTitle: true };
   }
   const issue = refs.find((ref) => ref.kind === 'issue');
