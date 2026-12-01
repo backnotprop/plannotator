@@ -47,6 +47,7 @@ import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { createInboxContinuations, parseInboxContinues } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
+import { launchStoreOf } from "./inbox-launch-stores";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
 
@@ -402,7 +403,7 @@ const finiteMs = (value: unknown): number | null => (typeof value === "number" &
 export function createInboxLiveSessions(options: {
   store: InboxStore;
   /** Every Inbox (multiple Inboxes): a thread's live sessions are read in the Inbox holding it. Absent: `store` alone. */
-  stores?: Pick<InboxRouter, "forThread">;
+  stores?: InboxRouter;
   serverSession: string;
   resolveRoot: (path: string) => Promise<string>;
   now?: () => number;
@@ -443,7 +444,10 @@ export function createInboxLiveSessions(options: {
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
 }) {
-  const { store, serverSession } = options;
+  const { serverSession } = options;
+  // Multiple Inboxes: an item's and a thread's reads and writes in the Inbox holding it, a session's waiting items and
+  // latest messages over every Inbox (inbox-launch-stores.ts). With one Inbox: the first store's own calls.
+  const store = options.stores ? launchStoreOf(options.stores) : options.store;
   const now = options.now ?? Date.now;
   const autoSendAfterMs = options.autoSendAfterMs ?? INBOX_AUTO_SEND_AFTER_MS;
   const startedAt = now();
@@ -1288,7 +1292,7 @@ export function createInboxLiveSessions(options: {
    */
   const presenceSignature = (): string => {
     const known = new Set([...sessions.keys(), ...mcpSeen.keys(), ...steering.keys(), ...continuations.claimed()]);
-    const there = [...known].filter((session) => options.store.hasWakingMessage(session) && askerLive(session)).sort();
+    const there = [...known].filter((session) => store.hasWakingMessage(session) && askerLive(session)).sort();
     return [now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS ? "g" : "", ...there].join("|");
   };
 

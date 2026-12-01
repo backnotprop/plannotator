@@ -59,12 +59,34 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
     sendAgain: (id: string, session: string) => stores.forMessage(id).sendAgain(id, session),
     recordDelivery: (id: string, by: Parameters<InboxStore["recordDelivery"]>[1]) => deliveryStore(id).recordDelivery(id, by),
     appendPersonNote: (id: string, body: string) => stores.forMessage(id).appendPersonNote(id, body),
+    messageCursor: (id: string) => stores.forMessage(id).messageCursor(id),
+    requestDeliverNow: (id: string, ...rest: unknown[]) => (stores.forMessage(id).requestDeliverNow as (id: string, ...rest: unknown[]) => unknown)(id, ...rest),
+    // By a message's own record: what it says about a session is read in its Inbox (its thread, the message it answers).
+    isFor: (message: InboxMessage, session: string) => stores.forMessage(message.id).isFor(message, session),
+    isOwner: (message: InboxMessage, session: string) => stores.forMessage(message.id).isOwner(message, session),
+    recipientOf: (message: InboxMessage) => stores.forMessage(message.id).recipientOf(message),
     // By thread: the Inbox holding it.
     thread: (threadId: string) => stores.forThread(threadId).thread(threadId),
     threadMessageIds: (threadId: string) => stores.forThread(threadId).threadMessageIds(threadId),
     threadVersion: (threadId: string) => stores.forThread(threadId).threadVersion(threadId),
     scheduledRunOf: (threadId: string) => stores.forThread(threadId).scheduledRunOf(threadId),
     endSnooze: (threadId: string) => stores.forThread(threadId).endSnooze(threadId),
+    threadOwner: (threadId: string, ...rest: unknown[]) => (stores.forThread(threadId).threadOwner as (id: string, ...rest: unknown[]) => unknown)(threadId, ...rest),
+    ownerCanEnd: (threadId: string, session: string) => stores.forThread(threadId).ownerCanEnd(threadId, session),
+    sendNewMessage: (threadId: string, input: Parameters<InboxStore["sendNewMessage"]>[1]) => stores.forThread(threadId).sendNewMessage(threadId, input),
+    // A session: any Inbox's message wakes it; its latest message is the newest of every Inbox's (the first's on a tie).
+    hasWakingMessage: (session: string) => all().some((one) => one.hasWakingMessage(session)),
+    latestAgentMessages: () => {
+      const [one, ...more] = all();
+      const out = one!.latestAgentMessages();
+      for (const other of more) {
+        for (const [session, message] of other.latestAgentMessages()) {
+          const had = out.get(session);
+          if (!had || message.created_at > had.created_at) out.set(session, message);
+        }
+      }
+      return out;
+    },
     // A line in a thread (a permission question, a launch note) is written in the thread's Inbox; a new thread in the first.
     sendMessage: (input: InboxSendInput) => (input.reply_to ? stores.forMessage(input.reply_to) : first).sendMessage(input),
     // A project by id: the first Inbox that holds it (a routine's or a thread's project may be another Inbox's).

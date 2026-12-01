@@ -36,6 +36,16 @@ test("a reply picked to another live session of the thread's project finds it, t
   expect(live.replyTarget(w.asked.thread_id, { session: "ses_b" })).toEqual({ host: "claude-code", session: "ses_b" });
 });
 
+test("a session's connection is handed its replies waiting in a second Inbox, and an agent that only wrote there is listed", () => {
+  const w = world();
+  const live = createInboxLiveSessions({ store: w.stores.first, stores: w.stores, serverSession: "srv", resolveRoot: async (path) => path });
+  const reply = w.box.sendReply(w.asked.id, { words: "Yes, once.", idempotency_key: "r1" }).reply;
+  expect(live.pendingOf("ses_a").map((item) => item.message.id)).toEqual([reply.id]);
+  expect(live.actingFor("ses_a", reply.id)).toBe("ses_a");
+  // ses_a reads the Inbox through MCP only (its message does not wake it): listed for tagging from that Inbox's message.
+  expect(live.mcpAgents().map((agent) => agent.session)).toContain("ses_a");
+});
+
 test("a reply starting a new session reads the message it answers in its own Inbox", async () => {
   const w = world();
   const replyLaunch = createInboxReplyLaunch({
