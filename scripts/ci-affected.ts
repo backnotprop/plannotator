@@ -303,7 +303,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   },
   'release.yml': {
     'release-eligibility': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
-    'install-script-smoke': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
+    'install-script-smoke': 'paths', 'login-session-macos': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
     'release-security': 'paths', 'npm-publish': 'tag',
   },
   'inbox-pi.yml': { 'inbox-pi': 'paths' },
