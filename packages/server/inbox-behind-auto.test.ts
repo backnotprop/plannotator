@@ -136,7 +136,7 @@ describe("the schedule", () => {
     w.tick();
     w.clock.now = T0 + 3 * H;
     // The agent wrote an hour ago: on the never-list for 2 hours. The checklist did not move, so its nudges still count
-    // from a step's last new status: the second goes 8 hours after the first, no sooner.
+    // from the last step marked done: the second goes 8 hours after the first, no sooner.
     rows[0] = row(1, { last_agent_at: new Date(T0 + 2 * H).toISOString() });
     expect(w.tick().nudged).toEqual([]);
     w.clock.now = T0 + 8 * H;

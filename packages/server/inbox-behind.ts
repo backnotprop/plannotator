@@ -96,13 +96,16 @@ const ms = (iso: string | null | undefined): number | null => {
 };
 
 /**
- * When a checklist's stuck thing last moved: the newest time a step took its status (`at`), or null with none known.
- * A note changing writes the list's `updated_at` but keeps each step's `at` (inbox-steps.ts `normalizeInboxSteps`; a
- * step whose own text changed is a new step there, and takes a new `at`).
+ * When a checklist's stuck thing last moved: the newest time a step was marked done (its `at`), or null with none done
+ * (the count then runs from the person's last message). A note changing writes the list's `updated_at` but keeps each
+ * step's `at` (inbox-steps.ts `normalizeInboxSteps`; a step whose own text changed is a new step there, and takes a new `at`).
  */
 export function stepsMovedAt(list: InboxSteps): number | null {
   let newest: number | null = null;
   for (const step of list.steps) {
+    // Only a step done is the checklist moving: a step reworded, added or set back to another status takes a new `at`
+    // too, and must not start the count over.
+    if (step.status !== "done") continue;
     const at = ms(step.at);
     if (at !== null && (newest === null || at > newest)) newest = at;
   }

@@ -43,7 +43,7 @@ export const BEHIND_NUDGED_HOLD_MS = BEHIND_IDLE_MS;
  * nudge before it each next one waits. The first goes as soon as the thread is listed (every listed thread's agent has
  * been idle 2 hours at least), the second 8 hours after the first, the third a day after the second; then none
  * ("Nudged 3×", it waits for the person, for good). Only the stuck thing really moving (a push, a new request for
- * changes, a checklist step taking a new status; never a note rewritten) starts it over; where the stuck thing has no time of its own, only the person writing in
+ * changes, a checklist step marked done; never a note, a step reworded or added, or another status) starts it over; where the stuck thing has no time of its own, only the person writing in
  * the thread does (`judge`). No time window: the count never runs out by itself.
  */
 export const BEHIND_AUTO_GAPS_MS: readonly number[] = [0, 8 * BEHIND_HOUR, BEHIND_DAY];
@@ -106,8 +106,8 @@ export interface BehindThreadIn {
   /** Anything that moved here: the agent, the person, a PR's state. */
   movedAt: number;
   /**
-   * `at`: when a step last took a new status, ms (what its nudges are counted from), or null when not known. Never the
-   * list's own change time: a note rewritten after each nudge is not the checklist moving.
+   * `at`: when a step was last marked done, ms (what its nudges are counted from), or null with none done. Never the
+   * list's own change time: a note rewritten, a step reworded or added, or another status is not the checklist moving.
    */
   steps: { done: number; total: number; at?: number | null } | null;
   pulls: readonly BehindPullIn[];
@@ -146,7 +146,7 @@ export interface BehindVerdict {
   action: BehindAction;
   /** The session ended: the row sits last, on two lines. */
   ended: boolean;
-  /** Nudges since the stuck thing last moved (a PR's push or review request, a checklist step's new status; else the person's last message, else the thread's start). */
+  /** Nudges since the stuck thing last moved (a PR's push or review request, a checklist step marked done; else the person's last message, else the thread's start). */
   nudged: number;
   /** The reason as the nudge says it (`behindReason`). */
   reason: string;
@@ -205,7 +205,7 @@ const PULL_WHY_ORDER = ["failing", "conflict", "changes", "green", "quiet"] as c
 /**
  * The one signal that makes the thread behind and when that began (what the age counts from), or null when nothing
  * does. PRs lead, then the checklist, then done-not-closed. `moved`: when the stuck thing itself last moved, which
- * nudges are counted from (a PR's last push; for changes requested, the request; a checklist step's last new status), or null
+ * nudges are counted from (a PR's last push; for changes requested, the request; the last checklist step marked done), or null
  * when it has none (`judge` then counts from the person's last message, never an agent's). So an agent that answers each
  * nudge without moving it reaches "Nudged 3×".
  */

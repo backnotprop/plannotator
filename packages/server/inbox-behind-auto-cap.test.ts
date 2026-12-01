@@ -117,13 +117,26 @@ function world(opts: { pull?: { key: string; state: InboxThreadPull["state"] }; 
     list.steps = list.steps.map((s) => (s.step === "Two" ? { ...s, note } : s));
     list.updated_at = iso(at);
   };
+  /**
+   * The agent reworks its checklist without finishing anything: rewords a step, adds one and sets another's status to
+   * doing or back to todo. Each of those steps takes a new `at`, as the store gives it.
+   */
+  const fidget = (at: number, n: number) => {
+    const when = iso(at);
+    list.steps = list.steps.map((s) => (s.status === "done" ? s : { ...s, status: s.status === "todo" ? "doing" : "todo", at: when }));
+    const last = list.steps.length - 1;
+    list.steps[last] = { ...list.steps[last]!, step: `${list.steps[last]!.step} (take ${n})`, at: when };
+    list.steps.push({ step: `Extra ${n}`, status: "todo", note: null, at: when });
+    list.updated_at = when;
+  };
   /** A step takes a new status: it, and the list, take the time. */
   const finishStep = (at: number) => {
-    list.steps = list.steps.map((s) => (s.step === "Two" ? { ...s, status: "done", at: iso(at) } : s));
+    const open = list.steps.findIndex((s) => s.status !== "done");
+    list.steps = list.steps.map((s, i) => (i === open ? { ...s, status: "done", at: iso(at) } : s));
     list.steps.push({ step: "Three", status: "todo", note: null, at: iso(at) });
     list.updated_at = iso(at);
   };
-  return { clock, notes, messages, behind, run, agentReplies, person, rewriteNote, finishStep, thread };
+  return { clock, notes, messages, behind, run, agentReplies, person, rewriteNote, fidget, finishStep, thread };
 }
 
 const GITLAB_MR = { key: "gitlab.com/harbor/fern-api#12:pull", state: "open" as const };
@@ -205,6 +218,25 @@ describe("a checklist counts from a step's status changing, not from any edit of
     expect(sent).toBe(3);
     expect(held(w)).toEqual(STUCK);
     // A step done is the checklist moving: counted again from it.
+    w.finishStep(w.clock.now);
+    w.clock.now += 2 * H;
+    expect(held(w)).toMatchObject({ action: "nudge", nudged: 0 });
+  });
+});
+
+describe("only a step done is the checklist moving", () => {
+  test("an agent that rewords a step, adds one and flips a status (never to done) after each nudge: 3, then Nudged 3×; a step done starts the count over", () => {
+    const w = world({ checklist: true });
+    let sent = 0;
+    const end = w.clock.now + 30 * D;
+    for (; w.clock.now <= end; w.clock.now += BEHIND_AUTO_TICK_MS) {
+      if (w.behind.autoNudge(false, `auto-tick-${w.clock.now}`).nudged.length === 0) continue;
+      sent++;
+      w.agentReplies(w.clock.now + 5 * MIN);
+      w.fidget(w.clock.now + 5 * MIN, sent);
+    }
+    expect(sent).toBe(3);
+    expect(held(w)).toEqual(STUCK);
     w.finishStep(w.clock.now);
     w.clock.now += 2 * H;
     expect(held(w)).toMatchObject({ action: "nudge", nudged: 0 });
