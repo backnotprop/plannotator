@@ -1,0 +1,221 @@
+/**
+ * New message's "Starts in", step 2 (approval "starts-in-places"): each runtime's own places, listed only when the
+ * person opens that list, and a message's pick of one carried on `to.launch.place`, checked on the computer that
+ * starts it before anything is written. No pick is step 1 exactly.
+ *
+ * The launch engine with Orca (tests/helpers/fake-orca.ts), T3 Code (tests/helpers/t3-launch.ts) and Rex standing in,
+ * and the Inbox's Rex code against a fake Rex server (tests/helpers/fake-rex.ts), in a scratch home and data folder.
+ * No Inbox server, no runtime and no agent run; git runs on a scratch repository only.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxLaunchAgent, InboxStartPlaces } from "@plannotator/core/inbox-types";
+import { makeFakeOrca } from "../../tests/helpers/fake-orca";
+import { startFakeRex } from "../../tests/helpers/fake-rex";
+import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+import { doorRouteOf } from "./inbox-devices";
+import { createInboxRex, type InboxRexListedSession } from "./inbox-rex";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+const SESSION_INBOX = "session:11111111-1111-4111-8111-111111111111";
+const SESSION_LEDGER = "session:22222222-2222-4222-8222-222222222222";
+
+function git(cwd: string, ...args: string[]) {
+  const run = Bun.spawnSync(["git", "-c", "user.name=Charlie Dunn", "-c", "user.email=charlie@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
+}
+
+/** The engine with nothing in Settings, Orca, T3 Code and Rex standing in, and the project's folder a git repository. */
+function setup(options: { orcaRunning?: boolean; rexSessions?: InboxRexListedSession[] | null; worktreeDelayMs?: number } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-places-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const orca = makeFakeOrca(root, { running: options.orcaRunning ?? true, repos: [] });
+  const rexAsked: string[] = [];
+  const t = t3LaunchSetup(cleanup, {
+    startIn: "inbox",
+    rex: true,
+    rexCommands: true,
+    rexKnown: true,
+    pathFirst: orca.binDir,
+    placesWaitMs: 3_000,
+    rexSessions: (key) => (rexAsked.push(key), options.rexSessions === undefined ? [] : options.rexSessions),
+  });
+  // The project in Orca, with its own workspace and one more.
+  const fix = join(root, "shop-fix-deploy");
+  mkdirSync(fix);
+  orca.set({
+    repos: [{ id: "repo-1", displayName: "shop", path: t.shop }],
+    worktrees: { "repo-1": [{ id: "wt-shop", path: t.shop, branch: "main", displayName: "shop" }, { id: "wt-fix", path: fix, branch: "fix-deploy", displayName: "fix-deploy" }] },
+    ...(options.worktreeDelayMs ? { worktreeDelayMs: options.worktreeDelayMs } : {}),
+  });
+  // The folder's branches: main, then fix-deploy (the newest).
+  git(t.shop, "init", "-q");
+  git(t.shop, "commit", "-q", "--allow-empty", "-m", "one");
+  git(t.shop, "branch", "release/2.4");
+  git(t.shop, "checkout", "-q", "-b", "fix-deploy");
+  git(t.shop, "commit", "-q", "--allow-empty", "-m", "two");
+  /** The window's read of a runtime's list (`headers`: as this computer's window sends it, unless given). */
+  const list = async (startIn: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => {
+    const at = "/api/inbox/launch/places";
+    const response = (await t.launch.route(new Request(`http://127.0.0.1:4000${at}?start_in=${startIn}&project=${t.project.id}`, { headers: { host: "127.0.0.1:4000", ...headers } }), at, "local"))!;
+    return { status: response.status, body: (await response.json()) as InboxStartPlaces & { code?: string } };
+  };
+  const target = (agent: InboxLaunchAgent, launch: Record<string, unknown>) => t.launch.target({ launch: { agent, project_id: t.project.id, ...launch } })!;
+  const prepare = (agent: InboxLaunchAgent, launch: Record<string, unknown>, body: string) => t.launch.prepare(target(agent, launch), { name: "Harbor notes", body, resolveProject: async () => t.project });
+  const send = async (agent: InboxLaunchAgent, launch: Record<string, unknown>, body: string) => {
+    const prepared = await prepare(agent, launch, body);
+    const message = t.store.startPersonThread({ project_id: t.project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: body.slice(0, 40), launch: prepared.launch }).message;
+    t.launch.begin(message);
+    return message;
+  };
+  const orcaCalls = (verb: string) => orca.calls().filter((c) => `${c.argv[0]} ${c.argv[1]}` === verb);
+  return { ...t, orca, rexAsked, list, target, prepare, send, orcaCalls };
+}
+
+describe("Starts in: a runtime's places", () => {
+  test("nothing is asked of a runtime until its list is opened: not by New message's block, nor by a Send with no pick", async () => {
+    const t = setup();
+    const block = (await t.launch.composeBlock())!;
+    expect(block.start_in?.lists).toBe(true);
+    const plain = (await t.prepare("claude-code", { start_in: "orca" }, "One.")).launch;
+    // No pick: step 1 exactly, the folder's own workspace.
+    expect(plain.orca).toEqual({});
+    expect((await t.prepare("pi", { start_in: "rex" }, "Two.")).launch.rex).toEqual({});
+    expect((await t.prepare("codex", { start_in: "t3" }, "Three.")).launch.t3).toEqual({});
+    expect(t.orcaCalls("worktree list")).toHaveLength(0);
+    expect(t.rexAsked).toHaveLength(0);
+  });
+
+  test("Orca: the project's workspaces besides its own; a pick starts the chat in that workspace by its id", async () => {
+    const t = setup();
+    const listed = await t.list("orca");
+    expect(listed.status).toBe(200);
+    expect(listed.body).toEqual({ start_in: "orca", places: [{ place: { orca_workspace: "wt-fix" }, name: "fix-deploy" }] });
+    expect(t.orcaCalls("worktree list")[0]!.argv).toEqual(["worktree", "list", "--repo", "id:repo-1", "--json"]);
+    const sent = await t.send("claude-code", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Tidy the harbor deploy notes.");
+    expect(t.store.message(sent.id)!.launch!.orca).toEqual({ workspace: "wt-fix" });
+    await until("the Orca chat", () => t.store.message(sent.id)!.launch!.session_ref);
+    const launched = t.orcaCalls("agent launch");
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.argv[launched[0]!.argv.indexOf("--worktree") + 1]).toBe("id:wt-fix");
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("Orca closed, or slower than the wait: the list says it couldn't be read, and the default still starts", async () => {
+    const closed = setup({ orcaRunning: false });
+    expect((await closed.list("orca")).body).toEqual({ start_in: "orca", places: [], unavailable: true });
+    const slow = setup({ worktreeDelayMs: 9_000 });
+    const began = Date.now();
+    expect((await slow.list("orca")).body.unavailable).toBe(true);
+    expect(Date.now() - began).toBeLessThan(6_000);
+    expect((await slow.prepare("claude-code", { start_in: "orca" }, "Four.")).launch.orca).toEqual({});
+  }, 15_000);
+
+  test("Rex: the Inbox's session for the project first, then the person's own, each said whose; a pick opens a tab there", async () => {
+    const t = setup({
+      rexSessions: [
+        { id: SESSION_LEDGER, label: "ledger-ops", inbox: false, project: false },
+        { id: SESSION_INBOX, label: "shop", inbox: true, project: true },
+      ],
+    });
+    const listed = await t.list("rex");
+    expect(listed.body.places).toEqual([
+      { place: { rex_session: SESSION_INBOX }, name: "shop", whose: "inbox", default: true },
+      { place: { rex_session: SESSION_LEDGER }, name: "ledger-ops", whose: "yours" },
+    ]);
+    expect(t.rexAsked).toEqual([t.project.id]);
+    const sent = await t.send("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Keep the Thursday window.");
+    expect(t.store.message(sent.id)!.launch!.rex).toEqual({ place: SESSION_LEDGER });
+    await until("the Rex tab", () => t.rexOpens.length > 0);
+    expect(t.rexOpens[0]).toMatchObject({ place: SESSION_LEDGER });
+  });
+
+  test("Rex: a new session needs no list; Rex not answering is said, and its default still starts", async () => {
+    const t = setup({ rexSessions: null });
+    expect((await t.list("rex")).body).toEqual({ start_in: "rex", places: [], unavailable: true });
+    const sent = await t.send("claude-code", { start_in: "rex", place: { rex_new_session: true } }, "Keep the rollback steps.");
+    expect(t.store.message(sent.id)!.launch!.rex).toEqual({ place: "new" });
+    await until("the Rex tab", () => t.rexOpens.length > 0);
+    expect(t.rexOpens[0]).toMatchObject({ place: "new" });
+  });
+
+  test("T3 Code: the folder's branches, newest first, read with T3 not asked; a pick starts a new worktree from that branch", async () => {
+    const t = setup();
+    const before = t.t3!.calls().length;
+    const listed = await t.list("t3");
+    expect(listed.body.places.map((p) => p.name)).toEqual(["fix-deploy", expect.any(String), expect.any(String)]);
+    expect(listed.body.places.map((p) => p.name).sort()).toEqual(["fix-deploy", "main", "release/2.4"]);
+    expect(listed.body.places[0]!.place).toEqual({ t3_worktree: { base: "fix-deploy" } });
+    expect(t.t3!.calls().length).toBe(before);
+    const sent = await t.send("codex", { start_in: "t3", model: "gpt-5.5", place: { t3_worktree: { base: "release/2.4" } } }, "Draft the 2.4 notes.");
+    expect(t.store.message(sent.id)!.launch!.t3).toEqual({ worktree: "release/2.4" });
+    await until("the T3 thread", () => t.starts().length > 0);
+    expect(t.starts()[0]).toContain("--worktree=release/2.4");
+    await until("the thread taken", () => t.store.message(sent.id)!.launch!.session_ref);
+  }, 20_000);
+
+  test("a pick is refused before anything is written: the wrong runtime, no runtime, a place not listed now, a bad form", async () => {
+    const t = setup();
+    expect(() => t.target("claude-code", { place: { orca_workspace: "wt-fix" } })).toThrow(expect.objectContaining({ code: "validation_error", details: { field: "to.launch.place" } }));
+    expect(() => t.target("claude-code", { start_in: "rex", place: { orca_workspace: "wt-fix" } })).toThrow(expect.objectContaining({ code: "validation_error" }));
+    expect(() => t.target("claude-code", { start_in: "inbox", place: { rex_new_session: true } })).toThrow(expect.objectContaining({ code: "validation_error" }));
+    expect(() => t.target("claude-code", { start_in: "t3", place: { t3_worktree: { base: "--upload-pack=x" } } })).toThrow(expect.objectContaining({ code: "validation_error" }));
+    expect(() => t.target("claude-code", { start_in: "rex", place: { rex_session: "harbor" } })).toThrow(expect.objectContaining({ code: "validation_error" }));
+    await expect(t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-gone" } }, "Five.")).rejects.toMatchObject({ code: "place_unavailable", message: "That workspace isn't in Orca now. Nothing was sent." });
+    await expect(t.prepare("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Six.")).rejects.toMatchObject({ code: "place_unavailable", message: "That session isn't in Rex now. Nothing was sent." });
+    await expect(t.prepare("codex", { start_in: "t3", place: { t3_worktree: { base: "no-such-branch" } } }, "Seven.")).rejects.toMatchObject({ code: "place_unavailable", message: "There's no branch no-such-branch in shop now. Nothing was sent." });
+    // Step 1's agent × runtime check still comes first.
+    await expect(t.prepare("codex", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Eight.")).rejects.toMatchObject({ code: "agent_unavailable" });
+    expect(t.store.listRows()).toHaveLength(0);
+    expect(t.orcaCalls("agent launch")).toHaveLength(0);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("the list is the person's window's only, and a linked machine's window reads it through the forward's door", async () => {
+    const t = setup();
+    const bare = await t.list("orca", {});
+    expect([bare.status, bare.body.code]).toEqual([403, "window_only"]);
+    expect(t.orcaCalls("worktree list")).toHaveLength(0);
+    expect((await t.list("herdr")).status).toBe(422);
+    // The device door takes it from a linked machine only (a phone reads it as the owner, through the tailnet).
+    expect(doorRouteOf("GET", "launch/places", true)?.windowPath).toBe("/api/inbox/launch/places");
+    expect(doorRouteOf("GET", "launch/places", false)).toBeNull();
+  });
+});
+
+describe("Starts in: Rex sessions, against a Rex server", () => {
+  test("lists every session, the person's own too, and opens a tab in the one picked, or a new session that is never kept", async () => {
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-rex-places-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const rex = createInboxRex({ socketPath: fake.socketPath, readTimeoutMs: 1_000, openTimeoutMs: 2_000, sessionsFile: join(dir, "rex-sessions.json") });
+    cleanup.push(() => rex.close());
+    const theirs = fake.addSession("ledger-ops", "zsh");
+    // The Inbox's own session for the project, made by a start with no pick.
+    const own = await rex.open({ project: "harbor", projectKey: "prj-harbor", tab: "Claude Code", command: "true" });
+    expect(own.opened).toBe(true);
+    const listed = (await rex.sessions("prj-harbor"))!;
+    expect(listed).toEqual(expect.arrayContaining([
+      { id: theirs.session, label: "ledger-ops", inbox: false, project: false },
+      { id: (own as { session: string }).session, label: "harbor", inbox: true, project: true },
+    ]));
+    // Listing joins no session: no attach, no tab, no focus.
+    expect(fake.calls.filter((c) => c.method === "session.attach" && c.payload.session_id === theirs.session)).toHaveLength(0);
+    const before = fake.sessions.find((s) => s.session_id === theirs.session)!.windows.length;
+    const tab = await rex.open({ project: "harbor", projectKey: "prj-harbor", tab: "Claude Code", command: "true", place: theirs.session });
+    expect(tab).toMatchObject({ opened: true, session: theirs.session, line: "Rex · ledger-ops / Claude Code" });
+    expect(fake.sessions.find((s) => s.session_id === theirs.session)!.windows.length).toBe(before + 1);
+    expect(fake.calls.filter((c) => c.method === "session.new_window").every((c) => c.payload.focus === false)).toBe(true);
+    // A new session for one start: made, and the project's own session stays the Inbox's.
+    const fresh = await rex.open({ project: "harbor", projectKey: "prj-harbor", tab: "Claude Code", command: "true", place: "new" });
+    expect(fresh.opened && fresh.session).not.toBe((own as { session: string }).session);
+    expect((await rex.sessions("prj-harbor"))!.find((s) => s.project)?.id).toBe((own as { session: string }).session);
+  });
+});

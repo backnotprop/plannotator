@@ -13,8 +13,10 @@
  *    `kind`: its `title` and `msg` are a program's free text and are never kept. Never another block's, never a
  *    pane's contents, never an event stream (that would carry every pane of the session).
  *  - Start in Rex (the launch backend, inbox-launch.ts). A new agent's command opens in a new tab of a Rex session the
- *    Inbox made for the project, recognised by the id it recorded when it made it (`sessionsFile`), never by its name: the Inbox never
- *    makes a tab in, or changes the active tab of, a session it did not make. The command runs through the person's
+ *    Inbox made for the project, recognised by the id it recorded when it made it (`sessionsFile`), never by its name.
+ *    The Inbox makes a tab in a session it did not make only when the person picked that session for that one message
+ *    in New message's "Starts in" (approval "starts-in-places": `sessions` lists them when the person opens that list),
+ *    and never changes the active tab of any session. The command runs through the person's
  *    login shell (Rex's own `login` option), with the Inbox's login PATH added (Rex's `path_prepend`; a real login profile puts its own first).
  *    A start never moves Rex's app: the tab is made without being selected (`focus: false`, no `session.select`).
  *  - Show in Rex. Rex's app goes to an agent's pane (`session.select`, then `session.focus_block` in a session the
@@ -30,8 +32,8 @@
  *    never through the Mac's own app, and brings no app to the front there.
  *
  * What it never does: start a Rex server (no `rex` binary: only an existing socket is connected to: this user's own,
- * or the one `REX_SERVER` names), type into a pane, read a pane's contents, list or show sessions that did not
- * connect to the Inbox themselves, write Rex's config. On a Mac, a click in this computer's own window never acts
+ * or the one `REX_SERVER` names), type into a pane, read a pane's contents, list the person's sessions other than when
+ * they open New message's list of them, write Rex's config. On a Mac, a click in this computer's own window never acts
  * through an app that is not attached over this computer's own socket. Every failure is "no Rex", silently.
  */
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -147,6 +149,8 @@ function sessionsKept(file: string | null) {
   };
   return {
     of: (project: string): KeptSession | null => memory[project] ?? null,
+    /** Every session the Inbox made, by project. */
+    all: (): Readonly<Record<string, KeptSession>> => memory,
     set(project: string, session: KeptSession) {
       memory = { ...memory, [project]: session };
       save();
@@ -226,6 +230,15 @@ export function inboxRaiseApp(pid: number, platform: NodeJS.Platform = process.p
  * would run as that account, with this person's folder, paths and thread name.
  */
 export type InboxRexOpened = { opened: true; session: string; window: string; block: string | null; line: string } | { opened: false; sent: boolean; refused?: true; shared?: true };
+
+/**
+ * One Rex session New message's "Starts in" lists (`sessions`): its id and label, `inbox` when the Inbox made it (and
+ * Rex still names it so), `project` when it is the Inbox's session for the project asked about (the default place).
+ */
+export type InboxRexListedSession = { id: string; label: string; inbox: boolean; project: boolean };
+
+/** `open`'s ask. `place`: the person's pick for this one start, a session's id (`session:<uuid>`) or `new` (a new session). */
+export type InboxRexOpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[]; place?: string };
 
 export type InboxRex = ReturnType<typeof createInboxRex>;
 
@@ -598,7 +611,7 @@ export function createInboxRex(options: InboxRexOptions) {
   };
 
   /** `open`'s work, one project at a time. */
-  const openNow = async (request: { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] }): Promise<InboxRexOpened> => {
+  const openNow = async (request: InboxRexOpenRequest): Promise<InboxRexOpened> => {
     const project = cleanName(request.project).slice(0, 128) || "Plannotator";
     const tab = cleanName(request.tab).slice(0, 128);
     let sent = false;
@@ -624,7 +637,23 @@ export function createInboxRex(options: InboxRexOptions) {
       const keptOne = kept.of(request.projectKey);
       let own: string | null = null;
       let ownLabel = project;
-      if (keptOne) {
+      // The session the person picked for this message ("Starts in"), theirs too, while Rex still has it; gone by now,
+      // the Inbox's own session as with no pick. `new`: a session of its own for this one start, never kept.
+      const picked = request.place && SESSION_ID.test(request.place) ? request.place : null;
+      if (picked) {
+        let resolved: Record<string, unknown>;
+        try {
+          resolved = await within(openTimeout, rex.call("target.resolve", { kinds: ["session"], queries: [picked] }));
+        } catch (error) {
+          return refusedBy(error);
+        }
+        const result = resultsOf(resolved)[0];
+        if (result?.status === "resolved" && result.target?.session_id === picked) {
+          own = picked;
+          ownLabel = cleanName(result.target?.label) || project;
+        }
+      }
+      if (!own && keptOne && request.place !== "new") {
         let resolved: Record<string, unknown>;
         try {
           resolved = await within(openTimeout, rex.call("target.resolve", { kinds: ["session"], queries: [keptOne.id] }));
@@ -668,7 +697,7 @@ export function createInboxRex(options: InboxRexOptions) {
         const first = (made.initial_windows as { window_id?: unknown; block_ids?: unknown }[] | undefined)?.[0];
         window = text(first?.window_id);
         block = firstBlock(first?.block_ids);
-        if (SESSION_ID.test(session)) kept.set(request.projectKey, { id: session, label: project });
+        if (SESSION_ID.test(session) && request.place !== "new") kept.set(request.projectKey, { id: session, label: project });
       }
       if (!session || !window) return { opened: false, sent: true };
       return { opened: true, session, window, block, line: inboxRexLine(ownLabel, tab) };
@@ -769,6 +798,34 @@ export function createInboxRex(options: InboxRexOptions) {
     },
 
     /**
+     * New message's "Starts in" list of sessions (approval "starts-in-places"): every Rex session, the person's own
+     * too, asked only when the person opens that list. Rex's answer to `session.attach_all` (the call every read
+     * connection makes; an older Rex without it, `session.list`), within the read deadline. Null when Rex isn't here,
+     * is another account's, or didn't answer in time.
+     */
+    async sessions(projectKey: string): Promise<InboxRexListedSession[] | null> {
+      if (socketPath() !== null && !socketOwn()) return null;
+      const answer = await read(async (rex) => {
+        try {
+          return await rex.call("session.attach_all", { event_scope: "session" });
+        } catch (error) {
+          if (!(error instanceof RexCallError)) throw error;
+          return await rex.call("session.list", {});
+        }
+      });
+      const listed = answer && Array.isArray(answer.sessions) ? (answer.sessions as { session_id?: unknown; label?: unknown }[]) : null;
+      if (!listed) return null;
+      const made = Object.values(kept.all());
+      const mine = kept.of(projectKey);
+      return listed.flatMap((one) => {
+        const id = text(one?.session_id);
+        if (!SESSION_ID.test(id)) return [];
+        const label = text(one.label);
+        return [{ id, label: cleanName(label), inbox: made.some((k) => k.id === id && k.label === label), project: !!mine && mine.id === id && mine.label === label }];
+      });
+    },
+
+    /**
      * Show in Rex may be offered: an app it would ask is attached (`showApps`, as the last read said), and has not
      * refused a Show in the last minute. `reach`: where the window asking is.
      */
@@ -824,7 +881,7 @@ export function createInboxRex(options: InboxRexOptions) {
      * with `pathPrepend` first on its PATH. Rex's app is never moved to it (no select, `focus: false`). `sent: true`
      * on a failure means the tab may exist: the caller opens nothing else; `refused`: Rex said no and made nothing.
      */
-    async open(request: { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] }): Promise<InboxRexOpened> {
+    async open(request: InboxRexOpenRequest): Promise<InboxRexOpened> {
       // One at a time per project: a second Send waits, then finds the session the first made.
       const before = opening.get(request.projectKey) ?? Promise.resolve();
       const mine = before.then(() => openNow(request));
