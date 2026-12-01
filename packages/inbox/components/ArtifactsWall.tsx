@@ -51,7 +51,7 @@ function readSize(): WallSize {
  * block: its thread at its message, where the block opens big (`openWallRow`).
  */
 export function wallRowRoute(row: InboxArtifactRow): Route {
-  if (row.attachment) return { page: 'inbox', project: null, thread: row.thread_id, file: { id: row.attachment.id, version: 'current', focus: null } };
+  if (row.attachment) return { page: 'inbox', project: null, thread: row.thread_id, file: { id: row.attachment.id, version: row.attachment.kind === 'plannotator-diagram' ? 'sent' : 'current', focus: null } };
   if (row.html) return { page: 'inbox', project: null, thread: row.thread_id, msg: row.message_id };
   return { page: 'inbox', project: null, thread: row.thread_id, guide: row.message_id };
 }

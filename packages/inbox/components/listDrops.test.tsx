@@ -26,6 +26,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import type { RowMenuAction } from '../rowMenu';
 import type { BulkWrites } from '../bulkWrites';
 import type { InboxToastModel } from './Toast';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadRowMenu } = (hasDom ? await import('./RowMenu') : {}) as typeof import('./RowMenu');
@@ -129,6 +130,7 @@ function bulk(): BulkWrites {
     warnSetAside: async () => warnGoesOn,
     restoreSnooze: async () => {},
     restorePriority: async () => {},
+    leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
     closeThread: () => {},
     openThread: () => {},
   });
@@ -560,7 +562,7 @@ describe.skipIf(!hasDom)('held on another row: Combine opens its dialog', () => 
     expect(combinePlans.at(-1)!.sort()).toEqual([RATE.thread_id, SEARCH.thread_id].sort());
     // Nothing combined by itself; Cancel has the focus.
     expect(combineStarts).toBe(0);
-    expect(document.activeElement?.hasAttribute('data-combine-cancel')).toBe(true);
+    expectFocusOn(dialog.querySelector('[data-combine-cancel]'), 'Cancel');
     expect([...document.querySelectorAll('[data-pick-bar]')].length).toBe(1);
     act(() => (document.activeElement as HTMLElement).click());
     await wait(20);

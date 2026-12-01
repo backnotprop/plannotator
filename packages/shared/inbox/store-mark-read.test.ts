@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
-import { INBOX_REOPENED_HEADING, INBOX_SET_ASIDE_HEADING } from "@plannotator/core/inbox-questions";
+import { INBOX_REOPENED_HEADING, INBOX_SET_ASIDE_HEADING, inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import type { InboxAuthor, InboxQuestion } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
@@ -246,7 +246,7 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     });
     const body = result.reply.body;
     expect(body.split("\n")[0]).toBe("Answered 1 question.");
-    expect(body).toContain("You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.");
+    expect(body.split("\n")).toContain("You have 2 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.");
     expect(body).not.toContain("treat them as skipped");
     expect(result.questions.map((q) => q.state)).toEqual(["sent", "open", "open"]);
   });
@@ -264,7 +264,7 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     const result = store.sendReply(asked.id, { words: "Redo the design.", idempotency_key: "k-1", skip_unanswered: true } as never);
     expect(result.questions.map((q) => q.state)).toEqual(["open", "open", "open"]);
     expect(result.reply.body).toBe(
-      "Redo the design.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox.",
+      `Redo the design.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(3)}`,
     );
   });
 
@@ -274,7 +274,7 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     // The words, then the line that keeps the agent from asking again
     // (approval "inbox-words-only-reply", store-words-only-reply.test.ts).
     expect(result.reply.body).toBe(
-      "Redo the design.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox.",
+      `Redo the design.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(3)}`,
     );
     expect(result.questions.map((q) => q.state)).toEqual(["open", "open", "open"]);
     expect(rowOf(store, asked.id).section).toBe("stopped");

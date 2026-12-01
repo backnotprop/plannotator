@@ -5,7 +5,7 @@
  * MCP, and a locked tool is never offered as a step.
  */
 import { expect, test } from 'bun:test';
-import { INBOX_TOOL_COST, inboxToolCostText } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, INBOX_TOOL_COST, inboxToolCostText, type InboxAgentRow } from '@plannotator/core/inbox-types';
 import { MCP_DONE_NOTE, MCP_WAKE_LINE, WAKE_LINE, blockedText, mcpWakeLine, mcpWakingHostsHere, wakeLine, connectPlan, connectRowOf, doneNote, laterNote, stepEyebrow, stepText, stepTitle } from './connectSteps';
 import { SCENARIOS, agentsModel, missing, ready, toolOff, viaMcp } from './connectSteps.fixtures';
 
@@ -188,6 +188,21 @@ test('Claude Code mod off: the plugin gives no tool, so it is not connected and 
   const plan = connectPlan(agentsModel({ 'claude-code': { ...toolOff(), tool: { on: false, locked: false, mod_off: true } } }));
   expect(plan.blocked).toBe(true);
   expect(blockedText(plan, { skipped: [], toolEnv: null }).text).toContain('mod is turned off');
+});
+
+test('Claude Code too old for the mod: not connected, not offered, and the reason is the version, never "mod turned off"', () => {
+  // The shape GET /api/inbox/agents gives a `claude` on PATH older than the mod's floor (inbox-agents-claude-floor.test.ts).
+  const reason = 'Claude Code 2.1.280 is too old (the server reason, passed through).';
+  const old: Partial<InboxAgentRow> = { ...toolOff(), reach: { kind: 'tool', on: false, state: 'not_connected', path: null, locked: false, reason }, tool: { on: false, locked: false, mod_off: true } };
+  const row = connectRowOf({ ...agentsModel({}).agents[0]!, ...old });
+  expect(row?.state).toBe('tool-off');
+  expect(row?.chosenOff).toBe(true);
+  expect(laterNote(row!, { skipped: false, toolEnv: null })).toBe(`needs Claude Code ${CLAUDE_CODE_MOD_MIN_VERSION} or newer`);
+  const plan = connectPlan(agentsModel({ 'claude-code': old }));
+  expect(plan.steps.some((step) => step.id === 'claude-code')).toBe(false);
+  const why = blockedText(plan, { skipped: [], toolEnv: null }).text;
+  expect(why).toBe(reason);
+  expect(why).not.toContain('mod is turned off');
 });
 
 test('OpenCode 1 on PATH: the step names the version, and the row carries it for the plugin line', () => {

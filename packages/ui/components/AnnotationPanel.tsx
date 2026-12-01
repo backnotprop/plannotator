@@ -17,6 +17,7 @@ import type { QuestionPanelRow } from '../utils/questionAnswers';
 import { QuestionsPanelSection } from './QuestionsPanelSection';
 import { HostTitle } from './HostTitle';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { useConfigValue } from '../config/useConfig';
 import { imageRegionNumbers } from './ImageRegions';
 import {
@@ -1070,7 +1071,7 @@ const CodeAnnotationCard: React.FC<{
           />
           <div className="mt-1.5 flex justify-end gap-1.5">
             <Button variant="ghost" size="xxs" onClick={handleCancelEdit}>Cancel</Button>
-            <Button size="xxs" disabled={!editText.trim()} onClick={handleSaveEdit}>Save</Button>
+            <Button size="xxs" disabled={!hasUnsavedCommentContent(editText, annotation.images)} onClick={handleSaveEdit}>Save</Button>
           </div>
         </div>
       ) : (

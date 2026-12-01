@@ -549,6 +549,13 @@ describe('gates', () => {
     expect(win.install_ps1 || win.diagram_engine || win.pi_runtime).toBe(false);
   });
 
+  test('the Claude Code engine harness runs for the companion plugin and the marketplace that lists both plugins', () => {
+    expect(runs('test.yml', [ch('apps/hook-run/hooks/register.ts')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('.claude-plugin/marketplace.json')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('apps/hook/hooks/mod/register.ts')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('apps/marketing/src/x.astro')]).claude_code_mod).toBe(false);
+  });
+
   test('Trivy and zizmor run for .github, Trivy also for a manifest', () => {
     expect(runs('security.yml', [ch('.github/dependabot.yml')])).toEqual({ trivy: true, zizmor: true });
     expect(runs('security.yml', [ch('apps/x/package.json')])).toEqual({ trivy: true, zizmor: false });

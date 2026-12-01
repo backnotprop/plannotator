@@ -3,7 +3,7 @@ import { inboxPullLabel, inboxReviewLinkOf, type InboxReviewChanges, type InboxR
 import { Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { plural } from '@plannotator/core/inbox-format';
-import { reviewLinkWords, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewSummary } from './reviewBox';
+import { reviewLinkWords, yourReviewWords, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewSummary } from './reviewBox';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 
@@ -203,6 +203,12 @@ export function ReviewRows(props: {
   /** The link was chosen from the search: it's what is reviewed. */
   linkChosen: boolean;
   onUseLink: () => void;
+  /** The person's own comments from the review page (Send to an agent), sent with a local review. */
+  yourReview?: number;
+  /** New review's first step (ReviewFirst.tsx): the Folder row, between what is reviewed and which changes. */
+  folder?: ReactNode;
+  /** A folder the Inbox has not seen: its work opens whole, so no Changes row. */
+  folderOnly?: boolean;
 }) {
   const { kind, pick, menu, onMenu, linkRead: read, linkChosen } = props;
   const linkPull = linkChosen && read?.ok ? read : null;
@@ -212,12 +218,22 @@ export function ReviewRows(props: {
       <Row>
         <Choices label="Review" name="kind" value={kind} onChange={props.onKind} options={[['local', 'Local'], ['pr', 'Pull request'], ['walkthrough', 'Walkthrough']]} />
       </Row>
-      {kind === 'local' ? (
+      {kind === 'local' && props.folder}
+      {kind === 'local' && !props.folderOnly ? (
         <Row>
           <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
           <SummaryLine summary={props.summary} />
         </Row>
-      ) : kind === 'walkthrough' ? null : (
+      ) : null}
+      {kind === 'local' && !!props.yourReview && (
+        <Row>
+          <span className="ib-cp-rvmine" data-review-yours={props.yourReview}>
+            <Icon name="comment" size={14} />
+            {yourReviewWords(props.yourReview)}
+          </span>
+        </Row>
+      )}
+      {kind === 'local' ? null : kind === 'walkthrough' ? null : (
         <>
           <Row>
             <button ref={button} type="button" className="ib-cp-tobtn ib-cp-rvpick" aria-haspopup="listbox" aria-expanded={menu} aria-label={`Pull request: ${linkPull ? `${linkPull.pull.repo} ${inboxPullLabel(linkPull.pull)} ${linkPull.pull.title}` : linkChosen ? props.link : pick ? `${pick.label} ${pick.title}` : 'none chosen'}`} data-review-pick={linkPull?.pull.key ?? pick?.id ?? 'choose'} onClick={() => onMenu(!menu)}>

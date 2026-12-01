@@ -33,14 +33,14 @@ const { saveFullInbox } = (hasDom ? await import('./data/actions/fullInbox') : {
 const BASE = { board: true, plans: true, grid: true, scheduled: true, reviews: true, usage: true, artifacts: true, agents: true, tags: true, phone: false } as const;
 
 describe('the sidebar', () => {
-  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message or Copy prompt; Starred, Tags, Grid and the rest stay", () => {
+  test("code review only: no Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message or Connect agent; Starred, Tags, Grid and the rest stay", () => {
     const full = drawnSidebarItems(BASE);
     const only = drawnSidebarItems({ ...BASE, reviewOnly: true });
     for (const item of ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'] as const) {
       expect([item, full.has(item)]).toEqual([item, true]);
       expect([item, only.has(item)]).toEqual([item, false]);
     }
-    for (const item of ['starred', 'tags', 'grid', 'search', 'reviews', 'drafts', 'usage', 'feedback', 'settings'] as const) expect([item, only.has(item)]).toEqual([item, full.has(item)]);
+    for (const item of ['starred', 'tags', 'grid', 'search', 'reviews', 'drafts', 'usage', 'help', 'settings'] as const) expect([item, only.has(item)]).toEqual([item, full.has(item)]);
   });
 
   test('the Inbox row comes back while something there waits on the person', () => {

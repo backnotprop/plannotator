@@ -5,7 +5,7 @@ import { inboxUrl } from '../../inboxUrl';
 declare module '../../api' {
   interface InboxLaunchSettings {
     /** Where new agents start: the Inbox (in the background), Rex or T3 Code. Absent from an older Inbox. */
-    start_in?: 'inbox' | 'rex' | 't3';
+    start_in?: 'inbox' | 'rex' | 't3' | 'orca';
     /** Rex's app is attached on this computer now (only in this computer's own Settings answer). */
     rex_here?: boolean;
     /** Rex on that computer is a server with no app beside it (Linux, FreeBSD): "not here" means its server is not running. */
@@ -20,8 +20,16 @@ declare module '../../api' {
     t3_open?: boolean;
     /** The agents that can start in T3 Code. */
     t3_agents?: string[];
+    /** Orca's command is on this computer (only in this computer's own Settings answer). */
+    orca_here?: boolean;
+    /** With `orca_here`: Orca is open now; new agents start in the background until it is. */
+    orca_open?: boolean;
+    /** With `orca_here`: this Orca is too old for the commands a reply to its chat needs (the row says to update it). */
+    orca_old?: true;
+    /** The agents that can start in Orca. */
+    orca_agents?: string[];
   }
 }
 
 /** Save the choice; the answer is the launch settings as they stand. */
-export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });
+export const launchStartIn = (startIn: 'inbox' | 'rex' | 't3' | 'orca') => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { start_in: startIn });

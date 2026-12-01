@@ -44,7 +44,8 @@ describe('the agent pages', () => {
   test('every agent with a page on the site reaches llms.txt, the Inbox page and its own page', async () => {
     const slugs = files('inbox/agents/*/index.html').map((f) => f.split('/')[2]).sort();
     expect(slugs.length).toBeGreaterThan(10);
-    expect(agentPages()).toEqual(slugs.map((slug) => `llms/agents/${slug}.md`));
+    // Sorted as paths: `claude-code-routine.md` comes before `claude-code.md`, the slugs the other way round.
+    expect(agentPages()).toEqual(slugs.map((slug) => `llms/agents/${slug}.md`).sort());
     const root = await read('llms.txt');
     const inbox = await read('llms/inbox.md');
     for (const slug of slugs) {

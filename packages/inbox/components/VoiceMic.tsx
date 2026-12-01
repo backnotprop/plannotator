@@ -9,8 +9,10 @@
  */
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ComposerMirrorPaint } from '@plannotator/ui/components/ComposerTokenTextarea';
-import type { FieldVoiceParts } from './ComposerFieldBase';
+import type { FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/reply';
 import { Icon } from '../icons';
+import { isTouchScreen } from '../phone';
+import { textareaField } from '../voiceField';
 import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
 import { voiceLine } from '../voiceLine';
 import { placeMarker, samePlace, type MarkerPlace, type MarkerRoom } from '../voiceMarker';
@@ -389,5 +391,13 @@ export function voiceHidesCaret(view: VoiceView): boolean {
   return view.phase === 'listening' || view.phase === 'sending';
 }
 
-/** What draws voice in a composer field (ComposerFieldBase's `voiceParts`). */
-export const fieldVoiceParts: FieldVoiceParts = { Note: VoiceNote, paint: voicePaint, hidesCaret: voiceHidesCaret };
+/**
+ * What attaches and draws voice in a composer field (ComposerFieldBase's `voiceParts`). The field going away ends the
+ * session's run and drops its clip; a host with a `late` keeps a take being transcribed (voiceSession.ts `attach`).
+ */
+export const fieldVoiceParts: FieldVoiceParts = {
+  attach: (voice: VoiceHandle, field: HTMLTextAreaElement) => voice.session.attach(textareaField(field, isTouchScreen)),
+  hidesCaret: (voice: VoiceHandle) => voiceHidesCaret(voice.view),
+  paint: (voice: VoiceHandle, value: string) => voicePaint(voice.view, voice.session, value),
+  Note: VoiceNote,
+};

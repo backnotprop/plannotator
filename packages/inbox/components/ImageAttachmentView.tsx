@@ -64,7 +64,8 @@ export function zoomPercent(scale: number): string {
  * (approval "inbox-markup-flow"): the drawing stays laid over the image, the
  * window's toast says so with Undo, and the comment box keeps its picture
  * (click: draw again; ×: take it out) beside "Note (optional)", whose words go
- * onto that same comment. Escape cancels a drawing. Selecting a comment with a
+ * onto that same comment, and Comment lit: pressed with no words it leaves the
+ * comment as just the drawing and clears the box. Escape cancels a drawing. Selecting a comment with a
  * drawing lays the drawing over the image in the image's own transform, so it
  * stays aligned at any zoom. The image is drawn only by `<img src>` from the
  * attachment's route.
@@ -331,8 +332,13 @@ export function ImageAttachmentView({
     const added = commentFiles.images();
     // A note: onto the drawing the ✓ added, the same comment.
     if (kept && keptNow) {
+      // Nothing to add: the ✓ already made the comment, just the drawing; the box is done with it.
+      if (!words && !markup && added.length === 0) {
+        setText('');
+        setKept(null);
+        return;
+      }
       // (A redraw whose save failed waits as `markup`: it goes with the note.)
-      if (!words && !markup && added.length === 0) return;
       setSaving(true);
       const images = markup ? [markup, ...addedToComment(keptNow)] : (keptNow.images ?? []);
       const ok = await sendRow({ ...keptNow, text: noteOnto(keptNow, words), ...(markup || added.length > 0 ? { images: [...images, ...added] } : {}) });
@@ -372,7 +378,8 @@ export function ImageAttachmentView({
   /**
    * The ✓: the drawing goes into the reply now, as its own comment (a redraw
    * replaces the picture of the comment already added). Words already typed go
-   * with it; with none, the box offers a note for the same comment.
+   * with it; with none, the box offers a note for the same comment, and its lit
+   * Comment finishes the comment as it is.
    */
   const addDrawing = async (image: ImageAttachment) => {
     const words = text.trim();
@@ -460,10 +467,11 @@ export function ImageAttachmentView({
         type="button"
         className="ib-btn ib-pri ib-csave"
         onClick={() => void submit()}
-        disabled={saving || commentFiles.uploading || (!text.trim() && !markup && commentFiles.ready === 0)}
+        // A drawing the ✓ added lights it with no words: pressed, the comment is made with just the drawing.
+        disabled={saving || commentFiles.uploading || (!kept && !text.trim() && !markup && commentFiles.ready === 0)}
         data-image-comment-save=""
       >
-        {kept ? 'Add note' : 'Comment'}
+        Comment
       </button>
       {commentFiles.drop?.cover}
     </div>

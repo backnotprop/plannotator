@@ -1846,7 +1846,7 @@
     },
     {
       "id": "window-137",
-      "title": "Soft look: rounded floating panes, 8 px gutters, tinted badges, quiet buttons; corner scale",
+      "title": "Soft look: rounded floating panes, 4 px gutters, tinted badges, quiet buttons; corner scale",
       "surface": [],
       "flows": [],
       "mobile": "rethink",
@@ -2630,7 +2630,7 @@
     },
     {
       "id": "window-198",
-      "title": "An open file covers its thread, full screen, under 920 px (944 with gutters); its toolbar leads with \"Back to the thread\"",
+      "title": "An open file covers its thread, full screen, under 920 px (932 with gutters); its toolbar leads with \"Back to the thread\"",
       "surface": [],
       "flows": [],
       "mobile": "later",
@@ -24410,6 +24410,286 @@
       "mobile": "undecided",
       "why": "",
       "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-grid-hidden",
+      "title": "door:POST grid/hidden",
+      "surface": [
+        "door:POST grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-grid-hidden",
+      "title": "window:/api/inbox/grid/hidden",
+      "surface": [
+        "window:/api/inbox/grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-grid-hidden",
+      "title": "field:InboxListRow.grid_hidden",
+      "surface": [
+        "field:InboxListRow.grid_hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-missing",
+      "title": "field:InboxLaunchOrca.missing",
+      "surface": [
+        "field:InboxLaunchOrca.missing"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-refused",
+      "title": "field:InboxLaunchOrca.refused",
+      "surface": [
+        "field:InboxLaunchOrca.refused"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-unavailable",
+      "title": "field:InboxLaunchOrca.unavailable",
+      "surface": [
+        "field:InboxLaunchOrca.unavailable"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-orca",
+      "title": "field:InboxLaunchRecord.orca",
+      "surface": [
+        "field:InboxLaunchRecord.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrun-orca",
+      "title": "field:InboxRun.orca",
+      "surface": [
+        "field:InboxRun.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-outbox-id",
+      "title": "window:/api/inbox/outbox/:id",
+      "surface": [
+        "window:/api/inbox/outbox/:id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxattachmentkind-plannotator-diagram",
+      "title": "enum:InboxAttachmentKind.plannotator-diagram",
+      "surface": [
+        "enum:InboxAttachmentKind.plannotator-diagram"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachment-diagram-file-id",
+      "title": "field:InboxAttachment.diagram_file_id",
+      "surface": [
+        "field:InboxAttachment.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachment-diagram-id",
+      "title": "field:InboxAttachment.diagram_id",
+      "surface": [
+        "field:InboxAttachment.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachmentstate-diagram-file-id",
+      "title": "field:InboxAttachmentState.diagram_file_id",
+      "surface": [
+        "field:InboxAttachmentState.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachmentstate-diagram-id",
+      "title": "field:InboxAttachmentState.diagram_id",
+      "surface": [
+        "field:InboxAttachmentState.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxinlineimage-diagram-file-id",
+      "title": "field:InboxInlineImage.diagram_file_id",
+      "surface": [
+        "field:InboxInlineImage.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxinlineimage-diagram-id",
+      "title": "field:InboxInlineImage.diagram_id",
+      "surface": [
+        "field:InboxInlineImage.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-threads-id-name",
+      "title": "door:POST threads/:id/name",
+      "surface": [
+        "door:POST threads/:id/name"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-threads-id-name",
+      "title": "window:/api/inbox/threads/:id/name",
+      "surface": [
+        "window:/api/inbox/threads/:id/name"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-reviews-local-comments",
+      "title": "window:/api/inbox/reviews/local/comments",
+      "surface": [
+        "window:/api/inbox/reviews/local/comments"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-setting-thread-ticks",
+      "title": "setting:thread_ticks",
+      "surface": [
+        "setting:thread_ticks"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
       "ios": {
         "state": "not-started"
       }

@@ -49,7 +49,7 @@
   --ib-soft-nav: ;               /* the sidebar's current page: a lifted card (today's: the accent's tint and text) */
   --ib-soft-quiet: ;             /* quiet text stepped for its surface, on the ground and on raised surfaces (today's: the palette's muted text) */
   /* Everything that is not a colour: Soft (owner, 2026-10-17). */
-  --ib-soft-panes: ;             /* rounded floating panes with 8 px gutters and a shadow, no rules between panes (today's: a flat window, ruled panes) */
+  --ib-soft-panes: ;             /* rounded floating panes with 4 px gutters and a shadow, no rules between panes (today's: a flat window, ruled panes) */
   --ib-soft-labels: ;            /* small labels in sentence case at 12 px (today's: 11 px capitals, spaced out) */
   --ib-soft-shape: ;             /* Soft's rounder corners on rows, controls, menus and surfaces (today's radii) */
   --ib-soft-float: ;             /* floating surfaces (menus, dialogs, popovers, the toast, a row's action): Soft's shadow and no outline (today's: an outline and a drop shadow) */
@@ -85,7 +85,7 @@
   --ib-ground-p: var(--ib-soft-panes) var(--ib-ground-panes);
   --ib-ground: var(--ib-ground-s, var(--ib-ground-p, var(--background)));
   /* Floating panes (--ib-soft-panes): gutters, corners, the panes' shadow, no rules between them. */
-  --ib-gutter-s: var(--ib-soft-panes) 8px;
+  --ib-gutter-s: var(--ib-soft-panes) 4px;
   --ib-gutter: var(--ib-gutter-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
@@ -1072,6 +1072,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Its focus track stays centred on the line, but only draws: it never takes the pointer from the scrollbar. */
 .ib-listedge .ib-handle-track { pointer-events: none; }
 .ib-lhead { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 22px 0 max(22px, var(--ib-controls-left, 0px)); flex: none; }
+/* The Inbox list's sidebar toggle (and the title after it) 9 px further out, so the toggle's ink starts on the band
+   labels' and the rows' left edge, as the ⋮ ends on the dates'; never into the window buttons' room (--ib-controls-left). */
+.ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: calc(max(13px, var(--ib-controls-left, 0px)) - max(22px, var(--ib-controls-left, 0px))); }
 /* One line each: a long project name and its folder are cut with "…" (the full text is their hover text), the folder first; neither wraps out of the 60 px header. */
 .ib-lhead h1 { font-size: var(--ib-fs-20, 20px); font-weight: 650; margin: 0; letter-spacing: -0.01em; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Click Inbox to refresh: the title is a button that re-reads the list it names. ↻ beside it on hover
@@ -2104,6 +2107,10 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-spg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ib-spg-h > h1 { font-size: var(--ib-fs-20, 20px); font-weight: 650; margin: 2px 0 4px; letter-spacing: -0.01em; }
 .pn-inbox .ib-spg-h > h1:focus, .pn-inbox .ib-spg-h > h1:focus-visible { outline: none; }
+/* Settings → Agents' Connect agent pill on the title row: no margin of its own, so the row is no taller than the pill (the
+   height of Accounts' title row). The row keeps 10 px below it, so the pill does not crowd the description's first line. */
+.pn-inbox .ib-spg-h > .ib-cpill { margin: 0; }
+.pn-inbox .ib-spg-h:has(> .ib-cpill) { margin-bottom: 10px; }
 .pn-inbox .ib-acct-refresh { margin-right: -10px; }
 .ib-accts {
   --ib-acct-hot: color-mix(in oklab, var(--warning) 72%, var(--foreground));
@@ -2958,7 +2965,14 @@ pre code.pn-code[data-keep-layout] {
 .ib-away > .ib-ic { flex: none; }
 /* The live stream is dead (liveStream.ts): one quiet line under the list, the away line's muted text, no colour of its
    own, gone with the stream's next frame. */
-.ib-relink { flex: none; margin: 0; padding: 8px 20px 10px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-relink { flex: none; display: flex; align-items: baseline; gap: 12px; margin: 0; padding: 8px 20px 10px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+/* Its Reload: the stale page notice's Reload word (primary, 550), at the line's end; the hit area fills the line's height. */
+.pn-inbox .ib-relink-go { position: relative; margin-left: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--primary); cursor: pointer; }
+.ib-relink-go::after { content: ""; position: absolute; inset: -8px -12px -10px; }
+.pn-inbox .ib-relink-go[aria-disabled="true"] { cursor: default; }
+.pn-inbox .ib-relink-go:focus-visible { outline-offset: 2px; border-radius: 4px; }
+/* At the thread's foot (no list beside it): above the reply box, the foot's own padding around it. */
+.ib-pfoot > .ib-relink { padding: 0 0 10px; }
 /* An answer held for another machine: the words as they will land, then its "Sending to …" line. */
 .ib-held-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-route hr { border: 0; border-top: 1px solid var(--ib-hair); margin: 6px 4px; }
@@ -3462,6 +3476,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox button.ib-phsubj-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; cursor: pointer; border-radius: 4px; }
 /* Open: the whole title, wrapped, the bar as tall as it needs up to about five lines, then the title scrolls. */
 .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 46px; }
+/* Rename… (thread/ThreadNameField.tsx): the title is the project rename field, in the bar's own height; on a phone
+   its text stays 16 px (the phone rule below) so the phone does not zoom into it. */
+.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; padding-inline: 4px; }
+.pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
@@ -3782,6 +3800,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-lhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
   .ib-lhead h1 { font-size: var(--ib-fs-22, 22px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pn-inbox .ib-sb-trigger { width: 44px; height: 44px; }
+  .ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
   .ib-sb-trigger-dot { top: 11px; right: 11px; }
   .ib-lbody { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   /* The list's pill: under the group header stuck at the top, above the bottom safe area; 44 px to hit, 32 px to see. */
@@ -4092,6 +4111,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* Settings → Accounts on a phone: rows of 44 px or more, the notes on their own line under the name, wrapping. While
      switching is on, the whole row is the tap target, with no "Switch". */
   .ib-spg-h > h1 { font-size: var(--ib-fs-24, 24px); margin-top: 4px; }
+  /* Agents' pill by the title may shrink on a narrow phone (320 px): its label ends in an ellipsis, on the one row. */
+  .pn-inbox .ib-spg-h > .ib-cpill { flex-shrink: 1; min-width: 0; }
   .pn-inbox .ib-acct-refresh { min-height: 44px; margin-block: -8px; }
   .ib-acct-use { grid-template-columns: minmax(0, 1fr) 38px; }
   .ib-acct-r { position: relative; grid-template-columns: 16px minmax(0, 1fr) 112px; min-height: 44px; }
@@ -4111,6 +4132,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-mfield .ib-fbk-contact { height: 44px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-away { padding-inline: 14px; }
   .ib-relink { padding: 8px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .ib-pfoot > .ib-relink { padding: 0 4px 10px; }
   .ib-ways { grid-template-columns: minmax(0, 1fr); }
   .ib-scan { flex-direction: column; align-items: center; }
   .ib-scan-t { width: 100%; }
@@ -4494,6 +4516,8 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-agrow .ib-aghint { flex: none; }
 .ib-agrow .ib-agsub { grid-column: 2 / 4; margin-top: -2px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; display: flex; gap: 6px; align-items: flex-start; color: var(--muted-foreground); }
 .ib-agrow .ib-agsub.ib-agwarn { color: color-mix(in oklch, var(--warning) 80%, var(--foreground)); }
+/* A state to act on under a row's explanation (Orca closed, not here, too old): its own line, a small gap above. */
+.ib-agrow .ib-agsub.ib-agstate { margin-top: 4px; }
 .pn-inbox .ib-agrow .ib-agsub svg.ib-ic { width: 13px; height: 13px; margin-top: 2px; flex: none; }
 .ib-agrow.ib-agna .ib-agk { color: var(--muted-foreground); }
 /* Settings → Agents' "Start agents from New message": its own group, first, with no agent mark to indent under. */
@@ -5026,6 +5050,19 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* To as a sentence: "New Claude Code session ▾ in <project> ▾". */
 .ib-cp-startin { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .ib-cp-in { color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+/* A new session's words are a field to name it in (compose/StartName.tsx): today's words, as they looked, are its
+   placeholder; the arrow beside it opens the list. The field is as wide as its words (the sizer after it), cut with
+   an ellipsis past 16em so the arrow and "in <project>" stay on the line. */
+.ib-cp-toname { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 34px; padding: 7px 0 7px 8px; border-radius: 7px; font-size: var(--ib-fs-14, 14px); line-height: var(--ib-cp-tdlh, 20px); }
+.ib-cp-toname:hover, .ib-cp-toname:has(> [aria-expanded="true"], > [data-launch-tip]) { background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-cp-tomark { display: inline-flex; flex: none; align-self: center; margin-right: 5px; cursor: text; }
+.ib-cp-namebox { display: inline-grid; grid-template-columns: minmax(0, max-content); flex: 0 1 auto; min-width: 5ch; max-width: 16em; }
+.ib-cp-namebox::after { content: attr(data-value); grid-area: 1 / 1; height: 0; padding: 0 2px; overflow: hidden; visibility: hidden; white-space: pre; font-weight: 650; }
+.pn-inbox .ib-cp-namein { grid-area: 1 / 1; width: 100%; min-width: 0; height: var(--ib-cp-tdlh, 20px); padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: var(--foreground); font: inherit; font-weight: 650; line-height: inherit; text-overflow: ellipsis; }
+.pn-inbox .ib-cp-namein::placeholder { color: var(--foreground); opacity: 1; }
+.pn-inbox .ib-cp-namein:focus::placeholder { color: var(--muted-foreground); }
+.pn-inbox .ib-cp-namein:focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-cp-toname > .ib-cp-tobtn { flex: none; align-self: center; margin: -7px 0; padding-left: 5px; background: transparent; }
 /* Compose's model and effort button and menu (compose/LaunchChoiceMenu.tsx). */
 .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn { align-self: center; gap: 4px; height: 30px; padding: 5px 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn:hover, .pn-inbox .ib-cp-tobtn.ib-cp-lchbtn[aria-expanded="true"] { color: var(--foreground); }
@@ -8611,7 +8648,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .pn-inbox .ib-tidytrig:hover, .pn-inbox .ib-tidytrig[data-popup-open], .pn-inbox .ib-tidytrig[data-open] { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 .pn-inbox .ib-tidytrig:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-tidytrig svg { transform: rotate(90deg); }
-.ib-lhead .ib-lhead-more { margin-left: auto; }
+/* The ⋮ dots' ink ends on the rows' content edge, above the dates' right edge (its box reaches 15 px past them); the
+   negative margin pulls every right-hand icon (filter, and Search and New message with the sidebar closed) along. */
+.ib-lhead .ib-lhead-more { margin-left: auto; margin-right: -15px; }
 .ib-lhead :is(.ib-lhead-search, .ib-lhead-compose)[data-sidebar-closed] ~ .ib-lhead-more { margin-left: 0; }
 .ib-bhead .ib-bhead-more { margin-left: 0; }
 .ib-pmi .ib-pmi-n { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
@@ -8650,6 +8689,7 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
   .pn-inbox .ib-tidytrig { width: 44px; height: 44px; border-radius: 8px; color: var(--foreground); }
   .ib-lhead .ib-lhead-compose:not(.ib-lhead-search ~ .ib-lhead-compose) { margin-left: auto; }
   .ib-lhead :is(.ib-lhead-search, .ib-lhead-compose) ~ .ib-lhead-more { margin-left: 0; }
+  .ib-lhead .ib-lhead-more { margin-right: 0; }
   .ib-tidy-pos[data-phone] { position: fixed !important; left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(8px + env(safe-area-inset-bottom)) !important; transform: none !important; width: auto !important; }
   .ib-tidy-pos[data-phone] .ib-tidy { width: auto; max-width: none; padding: 8px; border-radius: var(--ib-sheet-corner, 12px); font-size: var(--ib-fs-15, 15px); animation: ib-pm-up 200ms cubic-bezier(0.23, 1, 0.32, 1); }
   @media (prefers-reduced-motion: reduce) { .ib-tidy-pos[data-phone] .ib-tidy { animation: none; } }
@@ -9665,6 +9705,7 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 /* Ask AI (ask/): the shared chat window floats in this layer, over everything but the toast and the menus. The height
    follows the phone's keyboard (--ib-vvh, phone.ts). The layer lets the page take the clicks around the window. */
 .ib-ask-layer { position: fixed; top: 0; left: 0; right: 0; height: var(--ib-vvh, 100dvh); z-index: 41; pointer-events: none; isolation: isolate; }
+body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-ask-layer [data-chat-window] { pointer-events: auto; border-color: var(--ib-float-line-s, var(--border)); }
 /* The minimized side chat (ask/SideChatCorner.tsx; the owner, 2026-11-20, the 28 px circle): a circle in the window's
    bottom-right corner on the ground, the pane beside it cut inward around it (scoop.ts). The pocket's radius is the
@@ -9895,6 +9936,8 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 .pn-inbox .ib-rto-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 23px; min-width: 0; max-width: 100%; padding: 0 6px 0 7px; border: 0; border-radius: 7px; background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .pn-inbox .ib-rto-chip:hover, .pn-inbox .ib-rto-chip[aria-expanded="true"] { background: color-mix(in oklch, var(--foreground) 11%, transparent); color: var(--foreground); }
 .pn-inbox .ib-rto-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The one recipient there is, with nothing else to pick (a host's box; the Inbox never draws it): words, not a control. */
+.pn-inbox .ib-rto-chip[data-recipient-plain], .pn-inbox .ib-rto-chip[data-recipient-plain]:hover { background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); cursor: default; }
 .ib-rto-chip .ib-atile { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); background: transparent; }
 .ib-rto-chip .ib-tg-stack .ib-mk { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); box-shadow: 0 0 0 1.5px var(--card); }
 .ib-rto-chip .ib-tg-stack .ib-mk > svg, .ib-rto-chip .ib-tg-stack .ib-mk > img { width: var(--ib-mark-16-g); height: var(--ib-mark-16-g); }
@@ -9914,6 +9957,11 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 @media (hover: hover) { .ib-rpick-row:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); } }
 .pn-inbox .ib-rpick-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .ib-rpick-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* Two titles alike read apart by the bracket the list adds (RecipientRowName.tsx), on the computer's list and the
+   phone's sheet: the title before it gives way first. An inline box, so the name keeps the row's alignment. */
+.ib-rpick-cut { display: inline-flex; max-width: 100%; vertical-align: top; }
+.ib-rpick-h { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-rpick-sfx { flex: 0 1 auto; min-width: 0; margin-inline-start: 0.28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rpick-q { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-rpick-ol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
 .pn-inbox .ib-rpick-name:has(.ib-rpick-ol) { height: 44px; }
@@ -9927,14 +9975,37 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
-   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. */
+   cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
+   hover, while the row's ⋯ menu is open (`[data-menu]`, Rename… below) it stays shown: the pointer or focus has left
+   the row for the menu, and the ⋯ before it, and the menu under that, must not slide over by its width. A screen that
+   cannot hover never showed it there, so a tap on the ⋯ must not make it appear and push the ⋯ out from under the
+   finger. */
 .pn-inbox .ib-rpick-rm { flex: none; max-width: 0; height: 30px; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; white-space: nowrap; opacity: 0; cursor: pointer; }
 .pn-inbox .ib-rpick-row:focus-within .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
 @media (hover: hover) {
-  .pn-inbox .ib-rpick-row:hover .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
+  .pn-inbox .ib-rpick-row:is(:hover, [data-menu]) .ib-rpick-rm { max-width: 96px; padding: 0 8px; opacity: 1; }
   .pn-inbox .ib-rpick-rm:hover { color: var(--foreground); }
 }
 .pn-inbox .ib-rpick-rm:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* Rename… on an agent's row (the owner's pick "Rename in the thread", 2026-11-30; RecipientRowMenu.tsx): its ⋯ sits
+   before Remove and shows as Remove does (hover, focus), and while its menu is open; hidden it takes no room. Rename…
+   puts the sidebar's agent name field in the name's place, at the row's own height. A screen that cannot hover (an
+   iPad with the computer's layout) shows the ⋯ always, muted, as the sidebar's rows do: a tap on the name picks the
+   row and closes the list, so a ⋯ shown on hover could never be reached. */
+.pn-inbox .ib-rpick-dots { flex: none; display: grid; place-items: center; width: 0; height: 30px; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); opacity: 0; cursor: pointer; }
+.ib-rpick-dots .ib-ic { width: 16px; height: 16px; stroke-width: 2.2; }
+.pn-inbox .ib-rpick-row:is(:focus-within, [data-menu]) .ib-rpick-dots { width: 30px; opacity: 1; }
+@media (hover: none) { .pn-inbox .ib-rpick-dots { width: 30px; opacity: 1; } }
+@media (hover: hover) {
+  .pn-inbox .ib-rpick-row:hover .ib-rpick-dots { width: 30px; opacity: 1; }
+  .pn-inbox .ib-rpick-dots:hover { color: var(--foreground); }
+}
+.pn-inbox .ib-rpick-row[data-menu] .ib-rpick-dots { color: var(--foreground); }
+.pn-inbox .ib-rpick-dots:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* Its menu over the list (`.ib-tg-menu` is 110). */
+.ib-pm-pos.ib-rpick-pm { z-index: 120; }
+.ib-rpick-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 4px 0 8px; }
+.ib-rpick-field > div { flex: 1; min-width: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* The Draft line is above the box, at the right, once something is saved (the owner, 2026-11-03): the foot is held
      at the bottom, so the line grows it upward and the box, its row, the mic and Send stay where they are. Nothing is
@@ -10836,8 +10907,6 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
   .ib-pr-bar[data-subject-off] [data-fit-subject] { visibility: hidden; }
   /* A row's local diff (LocalDiffPane.tsx): its work's name wraps to a second line, the rest of it in its title. */
   .ib-local-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
-  /* Its Review with an agent: the words on two short lines, so the name keeps its room at 320. */
-  .pn-inbox .ib-lp-bar .ib-pr-ext.ib-lp-review { line-height: 1.2; text-align: start; }
   /* "N more" and the group's words where the rows' names start (16px padding, the mark and its 10px). */
   .pn-inbox .ib-agmore.ib-local-more { width: calc(100% - 33px); margin-left: 33px; }
   .ib-local-none { padding: 0 16px 0 41px; font-size: var(--ib-fs-14, 14px); }
@@ -11385,7 +11454,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
   .ib-wn { --ib-wn-bar-h: 46px; }
   .ib-dpage { padding-top: 0; }
   /* The tour's bar is at the window's top, with no gutter: twice the line, and its 1 px rule, put its content on it. */
-  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(2 * var(--pn-window-controls-center-y, 31px) + 1px); }
+  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(2 * var(--pn-window-controls-center-y, 27px) + 1px); }
   /* In the tour the buttons sit in its bar, so what starts below the bar has nothing to clear. Its viewer covers the bar: it keeps its room. */
   .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
   .pn-inbox[data-tour] .ib-view.ib-full { border-top-width: 0; }

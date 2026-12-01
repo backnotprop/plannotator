@@ -28,6 +28,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -359,11 +360,11 @@ test.skipIf(!hasDom)('the arrows move between the halves and between the tiles, 
   // The tabs: Right / Left / Home / End select and focus.
   press(half(el, 'dark'), 'ArrowRight');
   expect(half(el, 'light').getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(half(el, 'light'));
+  expectFocusOn(half(el, 'light'), 'the Light tab');
   expect(tileList(el).getAttribute('data-palette-half')).toBe('light');
   press(half(el, 'light'), 'End');
   expect(half(el, 'dark').getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(half(el, 'dark'));
+  expectFocusOn(half(el, 'dark'), 'the Dark tab');
 
   // The tiles, in the list's order.
   const ids = [...tileList(el).querySelectorAll<HTMLInputElement>('input')].map((input) => input.value);
@@ -371,7 +372,7 @@ test.skipIf(!hasDom)('the arrows move between the halves and between the tiles, 
   const start = ids.indexOf('plannotator');
   press(tile(el, 'plannotator')!, 'ArrowDown');
   expect(checkedTile(el)).toBe(ids[start + 1]);
-  expect(document.activeElement).toBe(tile(el, ids[start + 1]!));
+  expectFocusOn(tile(el, ids[start + 1]!), 'the next palette');
   expect(shownPalette()).toBe(ids[start + 1]);
   press(tile(el, ids[start + 1]!)!, 'ArrowLeft');
   expect(checkedTile(el)).toBe('plannotator');

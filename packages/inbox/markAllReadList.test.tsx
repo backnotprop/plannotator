@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxTidyPlan } from '@plannotator/core/inbox-types';
 import type { BulkWrites } from './bulkWrites';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import type { TidyController } from './components/Tidy';
 
 const hasDom = typeof document !== 'undefined';
@@ -111,7 +112,7 @@ function draw(narrow = false, sections: InboxListSection[] = SECTIONS, phone = f
 }
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
-const band = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-section-id="${id}"] > button.ib-band`)!;
+const band = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-section-id="${id}"] button.ib-band`)!;
 const bandMenu = () => document.querySelector<HTMLElement>('[data-band-menu]');
 const bandItems = () => [...(bandMenu()?.querySelectorAll('[role="menuitem"]') ?? [])].map((el) => el.textContent);
 async function rightClick(el: Element): Promise<MouseEvent> {
@@ -185,7 +186,7 @@ test.skipIf(!hasDom)('Shift+F10 on the focused band opens its menu; Escape puts 
   expect(bandMenu()?.getAttribute('data-band-menu')).toBe('new');
   await closeMenu();
   expect(bandMenu()).toBeNull();
-  expect(document.activeElement).toBe(band('new'));
+  expectFocusOn(band('new'), 'the New band');
 });
 
 test.skipIf(!hasDom)('a finger held on a band opens its menu as a sheet on a phone; the lift neither toggles the band nor picks an item', async () => {

@@ -92,7 +92,9 @@ const KNOWN_EXT = new Set([
   'sh', 'ps1', 'cmd', 'py', 'sql', 'qnt', 'patch', 'xml', 'lock', 'bin', 'tgz', 'mmd',
 ]);
 // Package.resolved: a Swift lockfile (the native app's), data no Bun test reads; it plans like any data file.
-const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|Package\.resolved|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir)$/;
+const KNOWN_BARE = /^(LICENSE[-\w]*|NOTICE|README|Dockerfile|_headers|xdg-open|open-in-vscode|Package\.resolved|\.gitignore|\.gitattributes|\.vscodeignore|\.semgrepignore|\.npmignore|\.adr-dir|\.plannotator-installed)$/;
+// .plannotator-installed: the empty marker of a skill the installers own (apps/skills/core/diagram); it reaches the
+// code that names it (the installers, uninstall.ts, inbox-skills.ts) like any data file.
 
 /**
  * The native app's own file kinds (apps/mobile/ios, apps/mobile/android):
@@ -218,7 +220,7 @@ export const GATES: Record<string, Gate[]> = {
     },
     {
       key: 'claude_code_mod', title: 'Claude Code mod (engine harness)',
-      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'scripts/test-claude-code-mod.sh'],
+      paths: ['apps/hook/hooks/**', 'apps/hook/tests/**', 'apps/hook-run/**', '.claude-plugin/marketplace.json', 'scripts/test-claude-code-mod.sh'],
     },
   ],
   'browser-smoke.yml': [

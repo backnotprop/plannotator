@@ -81,7 +81,8 @@ test("each agent's reach, reminder and note, read without running an agent CLI; 
 });
 
 test("the first-run screen's plugin field: Claude Code found on PATH without the plugin is left to the person; with the plugin it is the tool; Pi and OpenCode say whether theirs is installed", async () => {
-  // A `claude` on PATH that is never run (reading the model runs no agent CLI).
+  // A `claude` on PATH, written by hand (not the call recorder). Once the plugin is enabled below, reading the model
+  // asks it `--version` (Claude Code's floor); it prints nothing, an unknown version, so Claude Code stays connected.
   writeFileSync(join(fake.bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   fake.install("pi", "opencode");
   mkdirSync(join(fake.home, ".pi", "agent"), { recursive: true });

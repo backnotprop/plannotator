@@ -13,6 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxToolCostText, type InboxAgentRow, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import type { InboxLaunchSettings } from './api';
+import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 
 const hasDom = typeof document !== 'undefined';
@@ -292,6 +293,36 @@ test.skipIf(!hasDom)('"Start new agents in" T3 Code: offered while T3 Code is on
   // T3 Code chosen, then closed: the choice stays, and the row says what happens meanwhile.
   const away = mount(model(), { ...base, t3_here: true, t3_open: false, start_in: 't3' });
   expect(away.querySelector('[data-launch-t3-away]')!.textContent).toBe(INBOX_T3_NOT_HERE_SETTINGS);
+});
+
+// The prep report: an Orca too old for a reply to its chat (the read says `orca_old`, inbox-launch-orca.ts `here`).
+test.skipIf(!hasDom)('"Start new agents in" Orca, with an Orca too old for replies: the row says to update it, only while Orca is chosen', () => {
+  const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: [], orca_agents: ['claude-code'], orca_here: true, orca_open: true };
+  const old = mount(model(), { ...base, orca_old: true, start_in: 'orca' });
+  expect(old.querySelector('[data-launch-orca-old]')!.textContent).toBe(INBOX_ORCA_TOO_OLD);
+  act(() => root?.unmount());
+  host?.remove();
+  const elsewhere = mount(model(), { ...base, orca_old: true, start_in: 'inbox' });
+  expect(elsewhere.querySelector('[data-launch-orca-old]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  const current = mount(model(), { ...base, start_in: 'orca' });
+  expect(current.querySelector('[data-launch-orca-old]')).toBeNull();
+});
+
+// Orca the saved choice, but its command is not on this computer (`orca_here: false`): Orca stays offered and chosen,
+// and the row says new agents start in the background; never the closed line, which needs `orca_open: false`.
+test.skipIf(!hasDom)('"Start new agents in" Orca, with no Orca on this computer: still chosen, and the row says why agents start in the background', () => {
+  const base: InboxLaunchSettings = { enabled: true, full_permissions: false, rex_agents: [], orca_agents: ['claude-code'], orca_here: false };
+  const missing = mount(model(), { ...base, start_in: 'orca' });
+  expect(missing.querySelector('[data-launch-start-in="orca"]')!.getAttribute('aria-pressed')).toBe('true');
+  expect(missing.querySelector('[data-launch-orca-missing]')!.textContent).toBe(INBOX_ORCA_MISSING_SETTINGS);
+  expect(missing.querySelector('[data-launch-orca-away]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+  const here = mount(model(), { ...base, orca_here: true, orca_open: false, start_in: 'orca' });
+  expect(here.querySelector('[data-launch-orca-missing]')).toBeNull();
+  expect(here.querySelector('[data-launch-orca-away]')!.textContent).toBe(INBOX_ORCA_NOT_HERE_SETTINGS);
 });
 
 test.skipIf(!hasDom)('"Start new agents in", Rex chosen and not here: the reason the read gives (a shared server is running, so never "isn\'t running"), kept across a save', async () => {

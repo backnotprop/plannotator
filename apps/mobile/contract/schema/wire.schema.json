@@ -1786,6 +1786,10 @@
               "type": "boolean",
               "const": true
             },
+            "orca": {
+              "type": "boolean",
+              "const": true
+            },
             "adopted": {
               "type": "boolean",
               "const": true
@@ -2257,6 +2261,12 @@
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
         },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
+        },
         "sent_sha256": {
           "type": "string"
         },
@@ -2308,6 +2318,7 @@
         "markdown",
         "mermaid",
         "pdf",
+        "plannotator-diagram",
         "text",
         "video"
       ],
@@ -2425,6 +2436,12 @@
         },
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
+        },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
         },
         "sent_sha256": {
           "type": "string"
@@ -3540,6 +3557,12 @@
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
         },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
+        },
         "sent_sha256": {
           "type": "string"
         },
@@ -3716,6 +3739,25 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchOrca": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "missing": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3808,6 +3850,9 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "orca": {
+          "$ref": "#/$defs/InboxLaunchOrca"
         }
       },
       "required": [
@@ -4044,6 +4089,10 @@
             "at"
           ],
           "additionalProperties": true
+        },
+        "grid_hidden": {
+          "type": "boolean",
+          "const": true
         },
         "steps_progress": {
           "type": "object",
@@ -7065,6 +7114,28 @@
             },
             "declined_effort": {
               "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "orca": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "missing": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": true

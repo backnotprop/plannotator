@@ -25,6 +25,7 @@ import { codexAccountLine } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
+import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
 /** The agents New message starts, as Settings names them in "Start new agents in". */
 const REX_LAUNCH_AGENTS = ['claude-code', 'pi', 'codex', 'opencode'];
@@ -349,6 +350,7 @@ export function Row({
   na,
   off,
   data,
+  states,
 }: {
   k: string;
   v: ReactNode;
@@ -359,6 +361,8 @@ export function Row({
   /** The off line: what this switch being off means, shown only while it is off. */
   off?: { kind: OffKind; text: string } | null;
   data?: Record<`data-${string}`, string>;
+  /** States to act on, each a warning line of its own under `sub` (the data attribute is on its words). */
+  states?: { text: ReactNode; data: Record<`data-${string}`, string> }[];
 }) {
   return (
     <div className={`ib-agrow${na ? ' ib-agna' : ''}`} {...data}>
@@ -377,6 +381,12 @@ export function Row({
           <span>{sub}</span>
         </span>
       )}
+      {states?.map((state) => (
+        <span key={Object.keys(state.data)[0]} className="ib-agsub ib-agwarn ib-agstate">
+          <Icon name="warn" />
+          <span {...state.data}>{state.text}</span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -671,7 +681,7 @@ export function AgentsSettings({
   const [launchBusy, setLaunchBusy] = useState(false);
   // `rex_here` (and `rex_shared` with it), and T3 Code's `t3_here` and `t3_open`, come only from this pane's own read (the
   // window's settings model never asks): kept across the model's changes.
-  useEffect(() => setLaunchState((was) => (launch ? { ...launch, rex_here: was?.rex_here, rex_shared: was?.rex_shared, t3_here: was?.t3_here, t3_open: was?.t3_open } : null)), [launch?.enabled, launch?.full_permissions, launch?.follows, launch?.needs_consent, launch?.bypass_off, launch?.own_mode, launch?.scratch_dir, launch?.settings_file]);
+  useEffect(() => setLaunchState((was) => (launch ? { ...launch, rex_here: was?.rex_here, rex_shared: was?.rex_shared, t3_here: was?.t3_here, t3_open: was?.t3_open, orca_here: was?.orca_here, orca_open: was?.orca_open, orca_old: was?.orca_old } : null)), [launch?.enabled, launch?.full_permissions, launch?.follows, launch?.needs_consent, launch?.bypass_off, launch?.own_mode, launch?.scratch_dir, launch?.settings_file]);
   // Shown: the switches as they stand now (full permissions never set: it follows the login shell, read again here).
   useEffect(() => {
     if (!launch) return;
@@ -690,6 +700,7 @@ export function AgentsSettings({
       ...next,
       ...(next.rex_here !== undefined ? {} : { rex_here: was?.rex_here, rex_shared: was?.rex_shared }),
       ...(next.t3_here !== undefined ? {} : { t3_here: was?.t3_here, t3_open: was?.t3_open }),
+      ...(next.orca_here !== undefined ? {} : { orca_here: was?.orca_here, orca_open: was?.orca_open, orca_old: was?.orca_old }),
     }));
   // "Start agents from New message": config.json `inboxLaunch.enabled`, read live (New message's New session rows follow).
   const toggleEnabled = async () => {
@@ -716,7 +727,7 @@ export function AgentsSettings({
   // computer (`rex_here`: a Mac's app attached there; on Linux or FreeBSD, `rex_headless`, this account's own Rex
   // server answering), T3 Code while its `t3` is (`t3_here`), each also while it is the choice (so it can be turned
   // back); the agents that can't run there say so.
-  const pickStartIn = async (next: 'inbox' | 'rex' | 't3') => {
+  const pickStartIn = async (next: 'inbox' | 'rex' | 't3' | 'orca') => {
     if (!launchState || launchBusy || launchState.start_in === next) return;
     setLaunchBusy(true);
     setError(null);
@@ -736,10 +747,15 @@ export function AgentsSettings({
   const notT3Names = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.t3_agents ?? []).includes(id)).map(hostLabel);
   const offersRex = rexNames.length > 0 && (!!launchState?.rex_here || inRex);
   const offersT3 = t3Names.length > 0 && (!!launchState?.t3_here || inT3);
-  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : [])];
-  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code' } as const;
+  // Orca, as T3 Code: while its command is on this computer (`orca_here`) or while it is the choice.
+  const inOrca = launchState?.start_in === 'orca';
+  const orcaNames = (launchState?.orca_agents ?? []).map(hostLabel);
+  const notOrcaNames = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.orca_agents ?? []).includes(id)).map(hostLabel);
+  const offersOrca = orcaNames.length > 0 && (!!launchState?.orca_here || inOrca);
+  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : [])];
+  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca' } as const;
   const startInRow =
-    launchState?.enabled && (offersRex || offersT3) ? (
+    launchState?.enabled && (offersRex || offersT3 || offersOrca) ? (
       <Row
         k="Start new agents in"
         v={
@@ -753,13 +769,13 @@ export function AgentsSettings({
         }
         sub={
           <>
-            {offersRex && !inT3 && (
+            {offersRex && !inT3 && !inOrca && (
               <span className="block" data-launch-start-in-rex="">
                 In Rex, each new agent runs in its own tab of a Rex session for its project, and keeps running there after the Inbox closes. {listWords(rexNames)} can start in Rex
                 {notRexNames.length > 0 ? `; ${listWords(notRexNames)} always ${notRexNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
               </span>
             )}
-            {offersT3 && !inRex && (
+            {offersT3 && !inRex && !inOrca && (
               <span className="block" data-launch-start-in-t3="">
                 In T3 Code, each new agent runs as a thread of T3 Code for its project, and keeps running there after the Inbox closes. {listWords(t3Names)} can start in T3 Code
                 {notT3Names.length > 0 ? `; ${listWords(notT3Names)} always ${notT3Names.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
@@ -775,8 +791,20 @@ export function AgentsSettings({
                 {INBOX_T3_NOT_HERE_SETTINGS}
               </span>
             )}
+            {offersOrca && !inRex && !inT3 && (
+              <span className="block" data-launch-start-in-orca="">
+                In Orca, each new agent runs as a chat of Orca for its project, and keeps running there after the Inbox closes. {listWords(orcaNames)} can start in Orca
+                {notOrcaNames.length > 0 ? `; ${listWords(notOrcaNames)} always ${notOrcaNames.length === 1 ? 'starts' : 'start'} in the background.` : '.'}
+              </span>
+            )}
           </>
         }
+        // Orca's states to act on: each its own warning line (closed, not on this computer, too old).
+        states={[
+          ...(inOrca && launchState.orca_open === false ? [{ text: INBOX_ORCA_NOT_HERE_SETTINGS, data: { 'data-launch-orca-away': '' } }] : []),
+          ...(inOrca && launchState.orca_here === false ? [{ text: INBOX_ORCA_MISSING_SETTINGS, data: { 'data-launch-orca-missing': '' } }] : []),
+          ...(inOrca && launchState.orca_old ? [{ text: INBOX_ORCA_TOO_OLD, data: { 'data-launch-orca-old': '' } }] : []),
+        ]}
         data={{ 'data-launch-start-in-row': launchState.start_in ?? 'inbox' }}
       />
     ) : null;
