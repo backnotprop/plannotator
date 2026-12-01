@@ -13,8 +13,9 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 .ib-pnl-side { flex: none; width: 236px; }
 .ib-pnl-cap { padding: 10px 10px 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; flex: none; }
 .ib-pnl-cap b { color: var(--foreground); font-weight: 600; }
-/* A long column scrolls under its caption ("Running sessions" stays, as the approved many-sessions shot keeps it); -4px is the column's top padding, so no row shows above it. */
-.ib-pnl-col > .ib-pnl-cap { position: sticky; top: -4px; z-index: 1; background: var(--popover); }
+/* A long column scrolls under its caption ("Running sessions" stays, as the approved many-sessions shot keeps it). It takes the column's 4px top padding into its own, so it sticks where it
+   rests and no row shows above it. */
+.ib-pnl-col > .ib-pnl-cap:first-child { position: sticky; top: 0; z-index: 1; margin-top: -4px; padding-top: 14px; background: var(--popover); }
 
 /* A row: two lines beside an 18 px mark, something quiet at the right, the check slot at the end. The keys' highlight
    is a fill (never a border or an outline); the check marks the row To names now. */
