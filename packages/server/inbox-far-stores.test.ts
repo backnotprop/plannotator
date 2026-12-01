@@ -8,6 +8,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
@@ -71,6 +72,44 @@ test("a person's reply in a second Inbox's thread wakes the agent tagged on a li
   expect(wakes.map((h) => [h.machine, h.body.reply_id, h.body.session])).toEqual([[LAPTOP, reply.id, FAR]]);
   expect(far.delivered(LAPTOP, { reply_id: reply.id, session: FAR })).toEqual({ ok: true, delivered: true, reply_id: reply.id });
   expect(w.stores.first.changesSince(0)).toEqual([]);
+});
+
+test("mid-move, what a far-tagged agent is owed is its holder's: a reply delivered there is not woken again from the stale copy", async () => {
+  const w = world();
+  const laptop = { id: LAPTOP, state: "online", list: { marks: [TAG_ACROSS_MARK] }, request: async () => Response.json({ sessions: [laptopAgent] }) } as unknown as PeerLink;
+  const held: Record<string, unknown>[] = [];
+  const keys = new Set<string>();
+  const far = createInboxFarTags({
+    store: w.stores.first,
+    stores: w.stores,
+    selfId: () => STUDIO,
+    selfName: () => "Studio",
+    peers: () => [laptop],
+    nameOf: () => "Laptop",
+    holdWrite: (_machine, route, body) => {
+      if (route === FAR_WAKE_ROUTE) held.push(body);
+      keys.add(String(body.idempotency_key));
+      return Promise.resolve(null);
+    },
+    heldWrite: (key) => (keys.has(key) ? ({ key } as never) : null),
+    commandFor: (reply) => ({ type: "reply", id: reply.id, thread_id: reply.thread_id, reply_to: reply.reply_to, subject: "Retry queue", body: reply.body, url: "http://studio/#thread" }),
+    sendAs: async () => ({ text: "", structured: {} }),
+    ownSession: () => false,
+  });
+  await far.rows(w.asked.thread_id, null, new Set());
+  const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
+  // The thread moved to the first Inbox, then back to the second with a crash right after the copy: in both stores, held by the second.
+  w.stores.moveThread(w.asked.thread_id, INBOX_FIRST_ID);
+  const first = w.stores.first.sendReply(w.asked.id, { idempotency_key: "k1", words: "Laptop agent: check the order.", tags: [tag] }).reply;
+  expect(() => w.stores.moveThread(w.asked.thread_id, BOX, { fault: (stage) => { if (stage === "copied") throw new Error("crash"); } })).toThrow("crash");
+  expect(w.stores.forThread(w.asked.thread_id)).toBe(w.box);
+  // The agent took the first reply where it is held now; the first Inbox's stale copy still reads it owed.
+  expect(far.delivered(LAPTOP, { reply_id: first.id, session: FAR })).toEqual({ ok: true, delivered: true, reply_id: first.id });
+  expect(w.stores.first.pendingReplies(FAR, { tags: true }).map((m) => m.id)).toEqual([first.id]);
+  const next = w.box.sendReply(w.asked.id, { idempotency_key: "k2", words: "And keep the log.", tags: [tag] }).reply;
+  far.onPersonMessage(next);
+  // The new reply's wake goes out once; the delivered one is neither woken again nor said twice.
+  expect(held.map((body) => body.reply_id)).toEqual([next.id]);
 });
 
 test("a linked computer's read of a second Inbox's thread answers that thread", async () => {
