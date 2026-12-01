@@ -24945,6 +24945,34 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxgridnudge-from-list",
+      "title": "enum:InboxGridNudge.from.list",
+      "surface": [
+        "enum:InboxGridNudge.from.list"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxgridnudge-from",
+      "title": "field:InboxGridNudge.from",
+      "surface": [
+        "field:InboxGridNudge.from"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

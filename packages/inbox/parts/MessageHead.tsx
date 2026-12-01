@@ -97,9 +97,9 @@ export function drawMessageHead(d: MessageHeadData) {
                   </span>
                 )}
                 {!isAgent && message.nudge && (
-                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4).
+                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
                   <span className="ib-m-nudge" data-grid-nudge-mark="">
-                    <span className="ib-to-sep">·</span> Nudge from Grid
+                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
                   </span>
                 )}
                 {!isAgent && message.board_request === true && (

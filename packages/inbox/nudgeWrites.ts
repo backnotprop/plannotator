@@ -1,0 +1,94 @@
+/**
+ * Nudge on several threads at once: Grid's picks (grid/gridPicks.tsx) and the Inbox list's picks (PickBar.tsx), the
+ * owner's ask 2026-12-01 ("multi-select ... make one of the actions nudge ... nudge should work within the thread list
+ * as well"). Each nudge is Grid's own (gridNudge.ts `sendGridNudge`): the person's reply in that thread through the
+ * reply route, so a linked computer's thread goes through its forward (held while it is away, written once by its
+ * key). bulkWrites.ts sends them six at a time with one toast and one Undo; Undo takes back each nudge that still can
+ * be (the thread's own Take back), and cancels each one still held in the outbox.
+ *
+ * Which rows of the list take one is `rowNudgeOf` (shared/inbox/grid-nudge-row.ts); here, the facts it needs from the
+ * window: the Agents data (is the agent live, is it at work), the outbox (a nudge already held) and the clocks.
+ */
+import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { gridNudgeWords } from '../shared/inbox/grid-nudge';
+import { gridNudgeKeyRead } from '../shared/inbox/grid-nudge-key';
+import { rowNudgeOf, type GridNudgePress } from '../shared/inbox/grid-nudge-row';
+import { apiPost, inboxApi, InboxHeldError, type OutboxView } from './api';
+import { inboxUrl } from './inboxUrl';
+import { inboxAgentsNow } from './agentsList';
+import { outboxPending, rowMachine, type MachinesModel } from './machines';
+import { titleOf } from './components/rowParts';
+import { gridClockOf, nudgeAgents, nudgeMachine } from './grid/gridInput';
+import { sendGridNudge } from './grid/gridNudge';
+
+/** One thread's nudge: its press, its words, and where it goes (`machine`, null for this computer's own thread). */
+export interface NudgeItem {
+  thread_id: string;
+  machine: string | null;
+  action: GridNudgePress;
+  words: string;
+  /** The thread's computer's clock against this one's (ms ahead). */
+  clock: number;
+  /** "list": the Inbox list's picks (the thread says "Nudge"); absent from Grid. */
+  from?: 'list';
+}
+
+/** What a nudge left to take back: the reply written (null for a replay of an earlier press). */
+export interface NudgeSent {
+  reply: string | null;
+}
+
+/**
+ * One batch's writes and their Undo. A held nudge (the thread's computer away) is answered by the outbox: its key is
+ * kept here, so Undo cancels it there.
+ */
+export function nudgeWriter() {
+  const held = new Map<string, string>();
+  const write = async (item: NudgeItem): Promise<NudgeSent> => {
+    try {
+      const answer = await sendGridNudge({ machine: item.machine }, item.action, item.words, item.clock, item.from);
+      return { reply: answer?.replayed ? null : (answer?.reply?.id ?? null) };
+    } catch (cause) {
+      if (cause instanceof InboxHeldError) held.set(item.thread_id, cause.outbox.key);
+      throw cause;
+    }
+  };
+  const back = async (item: NudgeItem, sent: NudgeSent | undefined): Promise<unknown> => {
+    const key = held.get(item.thread_id);
+    if (key) return inboxApi.cancelOutbox(key);
+    if (!sent?.reply) return undefined;
+    return apiPost(inboxUrl(`/messages/${encodeURIComponent(sent.reply)}/take-back`, undefined, item.machine), {});
+  };
+  return { write, back };
+}
+
+/** The threads with a nudge waiting in this Inbox's outbox for their computer (Grid's own reading, gridInput.ts). */
+export function heldNudgeThreads(outbox: ReadonlyMap<string, OutboxView> | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const entry of outbox?.values() ?? []) {
+    const press = gridNudgeKeyRead(entry.key);
+    if (press && outboxPending(entry)) out.add(press.thread);
+  }
+  return out;
+}
+
+/**
+ * The nudge each list row takes now (`rowNudgeOf`, the agents as they are now), or null: Grid's words with the
+ * thread's name and how long since its agent last wrote, sent with `from: "list"`.
+ */
+export function listNudgeRule(machines: MachinesModel | undefined, outbox: ReadonlyMap<string, OutboxView> | undefined, now = Date.now()): (row: InboxListRow) => NudgeItem | null {
+  const model = machines ?? { self: null, all: [], linked: [], names: new Map(), away: new Set() };
+  const agentOf = nudgeAgents(inboxAgentsNow(), model);
+  const held = heldNudgeThreads(outbox);
+  const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return (row) => {
+    const session = row.grid_nudge?.agent?.session;
+    const agent = session ? agentOf(nudgeMachine(row, model), session) : null;
+    const machine = rowMachine(row, model);
+    const clock = gridClockOf(machine, model);
+    const action = rowNudgeOf(row, { agent, held: held.has(row.thread_id), clock, now });
+    if (!action) return null;
+    const words = gridNudgeWords({ name: titleOf(row), staleFrom: action.quietFrom, planned: null, detail: null }, now, at);
+    return { thread_id: row.thread_id, machine, action, words, clock, from: 'list' };
+  };
+}

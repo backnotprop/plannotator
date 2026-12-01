@@ -2252,7 +2252,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return summary ? { ...row, pulls: summary } : row;
     };
     // Grid (approval "inbox-agent-grid", inbox-grid-row.ts): the thread's last look on Grid and its checklist's progress.
-    const withGrid = grid ? gridRowDecorator(gridSeen, stepsOn() ? store.allSteps() : null, gridHidden, gridNudgeOf) : (row: InboxListRow) => row;
+    // Nudge (`grid_nudge`) on every read, Grid on or off: the Inbox list's picks nudge too.
+    const withGrid = grid ? gridRowDecorator(gridSeen, stepsOn() ? store.allSteps() : null, gridHidden, gridNudgeOf) : gridRowDecorator({ get: () => undefined }, null, undefined, gridNudgeOf);
     // `tags` (additive, approval "inbox-thread-tags"): the live tags a thread is in, on the window's and the phone's rows only.
     const tagsOf = store.allThreadTags();
     const withTags = (row: InboxListRow): InboxListRow => {

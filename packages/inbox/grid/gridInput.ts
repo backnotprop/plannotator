@@ -72,14 +72,15 @@ export interface GridInputs {
 
 /**
  * The agent a nudge goes to, by its session on the thread's computer, as the Agents sidebar knows it: its name and
- * whether its session is live. Null when the list does not name it there (its computer's agents not known, or not
- * listed): its liveness is not known, so no Nudge is offered.
+ * whether its session is live (and working: the list's Nudge skips an agent at work, listNudge.ts). Null when the list
+ * does not name it there (its computer's agents not known, or not listed): its liveness is not known, so no Nudge is
+ * offered.
  */
-function nudgeAgents(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel): (machine: string | null, session: string) => { name: string; live: boolean } | null {
-  const found = new Map<string, { name: string; live: boolean }>();
+export function nudgeAgents(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel): (machine: string | null, session: string) => { name: string; live: boolean; working: boolean } | null {
+  const found = new Map<string, { name: string; live: boolean; working: boolean }>();
   for (const { machine, agents } of namedAgents(groups, machines)) {
     for (const agent of agents) {
-      const view = { name: agentRowName(agent), live: agent.live && agent.state !== 'ended' };
+      const view = { name: agentRowName(agent), live: agent.live && agent.state !== 'ended', working: agent.state === 'working' };
       for (const session of agentSessions(agent)) if (!found.has(`${machine ?? ''}\u0000${session}`)) found.set(`${machine ?? ''}\u0000${session}`, view);
     }
   }
@@ -92,7 +93,7 @@ function nudgeAgents(groups: readonly InboxAgentsGroup[] | null, machines: Machi
  * when it got there (the outbox's words, and the quiet stretch's start on the thread's clock). Every window of this
  * Inbox holds the same outbox, kept over a reload.
  */
-function outboxNudges(outbox: ReadonlyMap<string, OutboxView> | undefined, machines: MachinesModel): Map<string, { held?: OutboxView; refused?: OutboxView; words: (entry: OutboxView) => string }> {
+export function outboxNudges(outbox: ReadonlyMap<string, OutboxView> | undefined, machines: MachinesModel): Map<string, { held?: OutboxView; refused?: OutboxView; words: (entry: OutboxView) => string }> {
   const out = new Map<string, { held?: OutboxView; refused?: OutboxView; words: (entry: OutboxView) => string }>();
   for (const entry of outbox?.values() ?? []) {
     const press = gridNudgeKeyRead(entry.key);
@@ -140,9 +141,8 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, s
     const lastNudge = nudge?.last;
     const held = outboxOf.get(row.thread_id);
     const refusedKey = held?.refused ? gridNudgeKeyRead(held.refused.key) : null;
-    // A machine's agents are listed under its id once any is linked (agentFinder's rule).
-    const agentMachine = machines.all.length === 0 ? null : (row.machine ?? machines.self ?? null);
-    const to = nudge?.agent ? nudgeAgentOf(agentMachine, nudge.agent.session) : null;
+    const found = nudge?.agent ? nudgeAgentOf(nudgeMachine(row, machines), nudge.agent.session) : null;
+    const to = found ? { name: found.name, live: found.live } : null;
     return [
       {
         id: row.thread_id,
@@ -183,6 +183,11 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, s
       },
     ];
   });
+}
+
+/** The machine a row's agents are listed under: its id once any is linked (agentFinder's rule), else null. */
+export function nudgeMachine(row: Pick<InboxListRow, 'machine'>, machines: MachinesModel): string | null {
+  return machines.all.length === 0 ? null : (row.machine ?? machines.self ?? null);
 }
 
 /** A linked computer's clock against this one's (ms ahead; 0 for this computer's own threads). */

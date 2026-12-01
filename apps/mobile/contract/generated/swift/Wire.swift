@@ -4845,27 +4845,56 @@ public struct InboxDraftTo: Codable, Hashable, Sendable {
 /// From `packages/core/inbox-types.ts`.
 public struct InboxGridNudge: Codable, Hashable, Sendable {
   public var quietFrom: String
+  public var from: InboxGridNudgeFrom?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["quiet_from"]
+  static let knownKeys: Set<String> = ["quiet_from", "from"]
 
-  public init(quietFrom: String, unknownFields: [String: JSONValue] = [:]) {
+  public init(quietFrom: String, from: InboxGridNudgeFrom? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.quietFrom = quietFrom
+    self.from = from
     self.unknownFields = unknownFields
   }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: WireKey.self)
     self.quietFrom = try c.decode(String.self, forKey: WireKey("quiet_from"))
+    self.from = try c.decodeIfPresent(InboxGridNudgeFrom.self, forKey: WireKey("from"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
   public func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: WireKey.self)
     try c.encode(self.quietFrom, forKey: WireKey("quiet_from"))
+    try c.encodeIfPresent(self.from, forKey: WireKey("from"))
     try WireKey.write(unknownFields, to: &c)
   }
+}
+
+public enum InboxGridNudgeFrom: Codable, Hashable, Sendable, RawRepresentable {
+  case list
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxGridNudgeFrom] = [.list]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "list": self = .list
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .list: return "list"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
 
 /// From `packages/core/inbox-types.ts`.

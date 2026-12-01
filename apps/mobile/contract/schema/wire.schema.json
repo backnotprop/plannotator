@@ -3272,6 +3272,13 @@
       "properties": {
         "quiet_from": {
           "type": "string"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "list"
+          ],
+          "x-open": true
         }
       },
       "required": [

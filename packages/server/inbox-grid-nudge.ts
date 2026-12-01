@@ -1,8 +1,8 @@
 /**
- * What a list row carries for Grid's Nudge (approval "inbox-agent-grid", round 4), on this Inbox's own rows of a read
- * that asks for Grid (`InboxListRow.grid_nudge`, core `InboxGridNudgeRow`). A linked computer's rows carry their own,
- * from there, so a nudge from here goes into that computer's thread through the reply route's usual forward (held
- * while that computer is away, written once by its idempotency key).
+ * What a list row carries for Nudge (approval "inbox-agent-grid", round 4; Grid's and the Inbox list's picks'), on this
+ * Inbox's own rows of every list read, Grid on or off (`InboxListRow.grid_nudge`, core `InboxGridNudgeRow`). A
+ * linked computer's rows carry their own, from there, so a nudge from here goes into that computer's thread through
+ * the reply route's usual forward (held while that computer is away, written once by its idempotency key).
  *
  * The nudge is an ordinary reply from the person (the reply route, its wake), its words the window's. Its reply target
  * is the message a reply typed in the thread would answer, by one rule with the window (core `inboxWordsMessage`: a
@@ -18,6 +18,7 @@
 import { inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { gridNudgeKeyRead } from "@plannotator/shared/inbox/grid-nudge-key";
+import { gridNudgeNeverStale } from "@plannotator/shared/inbox/grid-nudge-row";
 
 export interface GridNudgeStore {
   threadMessageIds(threadId: string): readonly string[];
@@ -26,10 +27,8 @@ export interface GridNudgeStore {
   threadVersion(threadId: string): string;
 }
 
-/** A row that can never be stale: something of it waits on the person (Grid's Needs you). */
-export function gridNudgeNeverStale(row: Pick<InboxListRow, "waiting_since" | "section" | "questions">): boolean {
-  return !!row.waiting_since || (row.questions?.open ?? 0) > 0 || row.section === "stopped" || row.section === "holding";
-}
+// A row that can never be stale (Grid's Needs you): shared with the window's list Nudge (grid-nudge-row.ts).
+export { gridNudgeNeverStale };
 
 /** One thread's `grid_nudge`, read from all its messages. */
 export function gridNudgeOfThread(store: Pick<GridNudgeStore, "threadMessageIds" | "message" | "messageCursor">, threadId: string): InboxGridNudgeRow | undefined {

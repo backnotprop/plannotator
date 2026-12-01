@@ -78,7 +78,7 @@ describe("a nudge on the store", () => {
     expect(store.thread(opened.thread_id)!.messages.filter((m) => m.nudge).length).toBe(1);
   });
 
-  test("the row says where a nudge goes, to whom, and the last one; the agent's answer is its end; a read without Grid has none of it", () => {
+  test("the row says where a nudge goes, to whom, and the last one; the agent's answer is its end; a read without Grid keeps it (the list nudges too)", () => {
     const { store, clock, project } = setup();
     // A plan: a thread the person started that no agent answered. A nudge goes on the person's first message (to its session).
     const plan = store.startPersonThread({ project_id: project.id, body: "Add receipts by email.", to: { host: "claude-code", session: "ses_harbor" }, idempotency_key: "plan-1" }).message;
@@ -102,7 +102,25 @@ describe("a nudge on the store", () => {
 
     const decorated = gridRowDecorator({ get: () => undefined }, null, { hidden: () => false }, read)(rowOf());
     expect(decorated.grid_nudge?.to).toBe(answer.id);
-    expect("grid_nudge" in gridRowStripped(decorated)).toBe(false);
+    // The Inbox list's picks nudge whether or not Grid is on: a linked row read without Grid keeps where its nudge goes.
+    expect(gridRowStripped(decorated).grid_nudge?.to).toBe(answer.id);
+    // A read that does not ask for Grid gets the decorator with no looks, lists or hides (inbox.ts): the nudge and nothing else of Grid.
+    const off = gridRowDecorator({ get: () => undefined }, null, undefined, read)(rowOf());
+    expect(Object.keys(off).filter((key) => key.startsWith("grid_") || key === "steps_progress")).toEqual(["grid_nudge"]);
+  });
+
+  test("a nudge from the list's picks is marked so (the thread says \"Nudge\"), and an agent reads only its words", () => {
+    const { store, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Receipts by email", body: "Drafted the template." }).message;
+    const sent = store.sendReply(asked.id, { ...nudgeReply("grid-nudge-list-1", asked.created_at), nudge: { quiet_from: asked.created_at, from: "list" } }).reply;
+    expect(sent.nudge).toEqual({ quiet_from: asked.created_at, from: "list" });
+    const agentView = store.agentThread(asked.thread_id)!.messages.at(-1)!;
+    expect(agentView.body).toBe(WORDS);
+    expect("nudge" in agentView).toBe(false);
+    expect(JSON.stringify(store.agentThread(asked.thread_id))).not.toContain("\"list\"");
+    // Any other source is not a nudge's: refused, nothing written.
+    expect(refused(() => store.sendReply(asked.id, { ...nudgeReply("grid-nudge-list-2", asked.created_at), nudge: { quiet_from: asked.created_at, from: "grid" } }))).toBe("validation_error");
+    expect(store.thread(asked.thread_id)!.messages.filter((m) => m.nudge).length).toBe(1);
   });
 
   test("goes where a typed reply's words go: a hand-off's new owner, a takeover's session, never a removed agent however far back", () => {

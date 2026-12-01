@@ -9,6 +9,10 @@
  * Round 4: a stale line offers Nudge right after its name on pointing or focus (in what a tap opens, beside Open
  * thread), and says "Nudged just now" under the name once it went (gridNudge.ts).
  *
+ * Picking (gridPicks.tsx): a box at the line's left on pointing or focus, and on every line while picking, when a click
+ * or tap picks the line instead of opening it; a phone draws the list's mark in its place. Nudge and Hide stand down
+ * while picking (the bar has them).
+ *
  * Nothing here measures.
  */
 import { memo, useId, useRef, type ReactNode } from 'react';
@@ -19,6 +23,9 @@ import { PullsMarkIcon } from '../threadPulls/ThreadPulls';
 import { pullsMarkWords } from '../threadPulls/model';
 import { gridBreakable } from './gridBreak';
 import { gridNudgeOf, gridNudgePress, type GridNudgeSent } from './gridNudge';
+import { PickBox, PickMark } from '../components/PickBar';
+import type { PickPress } from '../rowPicks';
+import { useGridHold } from './gridPicks';
 
 export interface GridClock {
   now: number;
@@ -140,6 +147,13 @@ export interface GridLineProps {
   /** The nudge this window sent on the line (gridNudge.ts), and the press. */
   sent?: GridNudgeSent | null;
   onNudge?: (line: Line) => void;
+  /** Picking (gridPicks.tsx): every line shows its box, and a click or tap picks. */
+  picking?: boolean;
+  picked?: boolean;
+  /** A press that picks (a box, a click while picking, ⌘ / Ctrl / Shift and a click); absent: the line is not picked (Hidden). */
+  onPick?: (line: Line, how: PickPress) => void;
+  /** A finger held on the line: picking starts with it. */
+  onHold?: (line: Line) => void;
 }
 
 /** A click this soon after a press of Nudge is the press's second (a double click or tap), never Open thread. */
@@ -158,14 +172,17 @@ export function gridLineSpoken(line: Line, clock: GridClock): string {
   return [line.name, w.word === group ? null : group, pull, state, line.ask].filter(Boolean).join('. ');
 }
 
-export const GridLineView = memo(function GridLineView({ line, clock, phone, tap, computer, open, onOpen, onTap, onHide, observe, sent = null, onNudge }: GridLineProps) {
+export const GridLineView = memo(function GridLineView({ line, clock, phone, tap, computer, open: tapped, onOpen, onTap, onHide, observe, sent = null, onNudge, picking = false, picked = false, onPick, onHold }: GridLineProps) {
+  // While picking, a tap picks: no readout opens.
+  const open = tapped && !picking;
+  const hold = useGridHold(() => onHold?.(line));
   const readoutId = useId();
   const thread = line.actions.find((a) => a.kind === 'open')?.thread ?? line.id;
   // Nudge (round 4): offered on a stale line until this window's press of the same stretch went (a held nudge, in any
   // window, is the line's own `nudged`: no Nudge is offered then either).
   const action = gridNudgeOf(line);
   const went = sent && !sent.failed ? sent : null;
-  const canNudge = !!action && !!onNudge && !(went && went.press === gridNudgePress(action));
+  const canNudge = !picking && !!action && !!onNudge && !(went && went.press === gridNudgePress(action));
   // This window's press shows at once; a held one and the thread's own nudge as the line carries them. Once the press's
   // computer refused it (`line.refused`: a refusal in this stretch, after which no Nudge is offered in it), the line
   // says the refusal, not "Nudged": the outbox's verdict wins over what this window heard when it pressed.
@@ -209,11 +226,17 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
       type="button"
       className="ib-grid-name"
       onClick={(event) => {
-        if (justPressed(event)) return;
+        // The click a finger's hold ends with (picking started), or a Nudge press's second click: nothing more.
+        if (hold.swallow() || justPressed(event)) return;
+        if (onPick && (picking || event.metaKey || event.ctrlKey || event.shiftKey)) {
+          onPick(line, event.shiftKey ? 'range' : 'toggle');
+          return;
+        }
         if (tap) onTap(line.id);
         else onOpen(thread);
       }}
-      aria-expanded={tap ? open : undefined}
+      aria-expanded={tap && !picking ? open : undefined}
+      aria-pressed={picking && onPick ? picked : undefined}
       aria-label={gridLineSpoken(line, clock)}
       aria-describedby={tap ? (open ? readoutId : undefined) : readoutId}
       title={described === null ? undefined : [line.name, described].filter(Boolean).join('\n')}
@@ -239,7 +262,18 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
     </button>
   );
   return (
-    <div role="listitem" ref={observe} className="ib-grid-ln" data-grid-line={line.id} data-group={line.group} data-fresh={line.fresh ? '' : undefined} data-open={open ? '' : undefined}>
+    <div
+      role="listitem"
+      ref={observe}
+      className="ib-grid-ln"
+      data-grid-line={line.id}
+      data-group={line.group}
+      data-fresh={line.fresh ? '' : undefined}
+      data-open={open ? '' : undefined}
+      data-picked={picking && picked ? '' : undefined}
+      {...(onHold ? { onPointerDown: hold.onPointerDown, onPointerMove: hold.onPointerMove, onPointerUp: hold.onPointerUp, onPointerCancel: hold.onPointerCancel } : {})}
+    >
+      {onPick && (phone ? picking && <PickMark on={picked} /> : <PickBox state={picked && picking ? 'all' : 'none'} label={`Select ${line.name}`} onPick={(event) => onPick(line, event.shiftKey ? 'range' : 'toggle')} />)}
       {/* Its name says the states in words; the readout (every piece with its time) describes it. */}
       {tap ? name : (
         // Nudge sits right after the name, shown on pointing or focus (CSS); its room is kept while hidden, so pointing
@@ -310,7 +344,7 @@ export const GridLineView = memo(function GridLineView({ line, clock, phone, tap
           <span id={readoutId} hidden>
             {described}
           </span>
-          {hideButton('ib-ract ib-grid-hide')}
+          {!picking && hideButton('ib-ract ib-grid-hide')}
         </>
       )}
     </div>
