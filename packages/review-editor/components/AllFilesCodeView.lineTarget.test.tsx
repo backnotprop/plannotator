@@ -146,7 +146,11 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
     mock.module('@pierre/diffs/react', () => realPierreDiffsReact);
   });
 
-  const view = (files: DiffFile[], lineTarget: React.ComponentProps<typeof AllFilesCodeView>['lineTarget']) => (
+  const view = (
+    files: DiffFile[],
+    lineTarget: React.ComponentProps<typeof AllFilesCodeView>['lineTarget'],
+    fileScrollTarget: React.ComponentProps<typeof AllFilesCodeView>['fileScrollTarget'] = null,
+  ) => (
     <AllFilesCodeView
       files={files}
       diffStyle="unified"
@@ -156,6 +160,7 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
       pendingSelection={null}
       isActive
       lineTarget={lineTarget}
+      fileScrollTarget={fileScrollTarget}
       onLineSelection={() => {}}
       onAddAnnotationForFile={() => {}}
       onEditAnnotation={() => {}}
@@ -163,6 +168,24 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
       onDeleteAnnotation={() => {}}
     />
   );
+
+  const waitForRangeScroll = async () => {
+    for (let turn = 0; turn < 20 && rangeScrolls.length === 0; turn += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+  };
+
+  test("a guide file reveal with lines (a `code:` link's #L) scrolls to the lines, not the file's top", async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(view(FILES, null)));
+    act(() => root!.render(view(FILES, null, { filePath: 'users.ts', token: 1, lines: { start: 2, end: 2 } })));
+    await waitForRangeScroll();
+    expect(rangeScrolls).toEqual(['users.ts']);
+  });
 
   test('the files changing before its frame does not lose the jump', async () => {
     host = document.createElement('div');
@@ -172,11 +195,7 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
     const target = { path: 'users.ts', range: { start: 2, end: 2, side: 'additions' as const }, token: 1 };
     act(() => root!.render(view(FILES, target)));
     act(() => root!.render(view([...FILES], target)));
-    for (let turn = 0; turn < 20 && rangeScrolls.length === 0; turn += 1) {
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
-    }
+    await waitForRangeScroll();
     expect(rangeScrolls).toEqual(['users.ts']);
   });
 });
