@@ -100,6 +100,7 @@ import {
   inboxSavedResume,
   inboxPersonAnsweredSince,
   isInboxActionReport,
+  isInboxRunDivider,
   inboxActionInDraft,
   inboxAgentName,
   INBOX_HOST_NAMES,
@@ -134,7 +135,7 @@ import { inboxActivity, type InboxActivitySource } from "./activity";
 import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
-import { inboxTakeBackRefusal, type InboxHolder } from "./take-back";
+import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
 import { inboxWakeQuote } from "./wake-quote";
 import { planSkillReaction } from "./skill-reaction";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
@@ -938,6 +939,8 @@ export class InboxStore {
    */
   private readonly readdressed = new Set<string>();
   private readonly questions = new Map<string, InboxQuestionRecord>();
+  /** Each question's link before each reply that sent it, for a take-back of that reply (take-back.ts `InboxSentBefore`). */
+  private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
   private readonly messageQuestions = new Map<string, Set<string>>();
   /** Each thread's message ids in seq order. */
@@ -1158,8 +1161,11 @@ export class InboxStore {
    */
   private repairUnsentAnswers(): void {
     for (const record of this.questions.values()) {
-      if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id)) continue;
-      this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
+      if (record.sent_reply_id === null) continue;
+      const reply = this.messages.get(record.sent_reply_id);
+      // A take-back writes the reply's line first, then its answers unsent: a start between the two reads them unsent.
+      if (reply?.taken_back_at) this.restoreQuestion(this.unsentByTakeBack(record));
+      else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
     // Annotations a Send marked before its reply line landed wait again.
     for (const record of this.annotations.values()) {
@@ -1294,6 +1300,7 @@ export class InboxStore {
         this.projectGroups = null;
         break;
       case "question": {
+        inboxNoteSentBefore(this.sentBefore, this.questions.get(line.record.id), line.record);
         this.questions.set(line.record.id, line.record);
         this.notePersonAct(this.messages.get(line.record.message_id)?.thread_id, personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
@@ -2583,8 +2590,9 @@ export class InboxStore {
       if (message.author.kind === "agent") lastAgent = message;
       // The person's reply is a look; the Inbox's own notes (Mark read's
       // set-aside note, a late Undo's reopened note) are not.
-      // An action item's report (written by the Inbox after the Undo window) is not a look either.
-      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message)) lastPersonSeq = seqOf(message);
+      // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
+      // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new).
+      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPersonSeq = seqOf(message);
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -2741,8 +2749,9 @@ export class InboxStore {
       ...(waits.length > 0 ? { waits } : {}),
     };
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
-    // (New), not Sent; `sent` stays on the row for its delivery tick.
-    const section = inboxSectionOf(isInboxActionReport(lastReal) && unseen > 0 ? { ...facts, sent: null } : facts);
+    // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
+    // or one that didn't start) after an earlier run's result the person has not opened.
+    const section = inboxSectionOf((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts);
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, guideUnanswered);
     return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
@@ -3389,7 +3398,7 @@ export class InboxStore {
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
       if (message.author.kind === "agent") latestAgent = Math.max(latestAgent, seq);
-      else if (!isInboxNote(message) && !isInboxActionReport(message)) lastPerson = Math.max(lastPerson, seq);
+      else if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPerson = Math.max(lastPerson, seq);
     }
     const wrote = latestAgent > 0 && lastPerson < latestAgent && (root.person_seen_seq ?? 0) >= latestAgent;
     // Every agent message but the latest stays looked at.
@@ -4186,15 +4195,20 @@ export class InboxStore {
    * A thread as an agent reads it (read_thread): an ack shows only once it
    * settled, as `{ label, at, reaction }` (`reaction` always, 👍 Looks good
    * for an ack without a tray emoji); one still inside its Undo window (or taken back) is not
-   * there.
+   * there. `heldBack` (a linked computer's read, which marks nothing): an answer whose reply can still be taken back
+   * reads as that take-back would leave it, not sent yet (`recordsHeldBack`, as an agent's export reads it).
    */
-  agentThread(threadId: string, caller: string | null = null): InboxThread | null {
+  agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
     const thread = this.thread(threadId);
     if (!thread) return null;
     return {
       ...thread,
       messages: thread.messages.map((message) => {
         let out: InboxMessageWire = message;
+        const stored = heldBack && message.questions?.length ? this.messages.get(message.id) : undefined;
+        if (stored) out = { ...out, questions: this.recordsHeldBack(this.questionRecords(stored.id)).map((r) => toInboxQuestion(r, this.closedByArchive(stored))) };
+        const held = heldBack ? this.heldReplyBody(message.id) : null;
+        if (held !== null) out = { ...out, body: held };
         // The writer's own folder, by name only: an agent never reads another folder's absolute path.
         if (message.from_project) out = { ...out, from_project: { name: message.from_project.name } } as unknown as InboxMessageWire;
         // A skill emoji's reply reads as its body to an agent (the `/<skill>` reply it is); the emoji is the window's.
@@ -4272,7 +4286,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
-      } else if (message && !isInboxNote(message) && !isInboxActionReport(message)) seen = Math.max(seen, seq);
+      } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) seen = Math.max(seen, seq);
     }
     if (latestAgent > seen) {
       const at = this.stamp();
@@ -4418,6 +4432,7 @@ export class InboxStore {
       const session = asked.author.session ?? reader ?? "";
       const readBy = this.readByAnother(message, reader);
       this.appendMessage({ ...withoutFailedResume(message), delivery: { state: "delivered", host: asked.author.host ?? "agent", session, at, ...(readBy ? { read_by: readBy } : {}) } }, at);
+      this.recordAgentRead(this.repliesRepeatedBy(message), reader);
     }
   }
 
@@ -7372,19 +7387,24 @@ export class InboxStore {
 
   /**
    * What a thread's decision export reads (decision-export.ts), from memory: its messages and the newest record of
-   * each of their questions, with the rules Decision data reads them by. Null for no such thread.
+   * each of their questions, with the rules Decision data reads them by. Null for no such thread. `agent`: an agent
+   * asks (export-decisions), so a reply whose answers can still be taken back reads as taken back (`recordsHeldBack`).
    */
-  decisionExportInput(threadId: string): DecisionExportInput | null {
+  decisionExportInput(threadId: string, agent = false): DecisionExportInput | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
-    const messages = this.threadMessages(threadId);
+    const all = this.threadMessages(threadId);
+    const records = all.flatMap((message) => this.questionRecords(message.id));
+    const questions = agent ? this.recordsHeldBack(records) : records;
+    // The replies those records left read as taken back: gone, as `threadMessages` leaves a taken-back one out.
+    const held = new Set(records.flatMap((record, i) => (record !== questions[i] && record.sent_reply_id ? [record.sent_reply_id] : [])));
     return {
       thread: { id: threadId, subject: this.threadSubject(threadId), project: this.decisionProjectLabel(root.project_id) },
-      messages,
+      messages: held.size > 0 ? all.filter((message) => !held.has(message.id)) : all,
       byId: this.messages,
       headOf: (id) => (this.projectsById.has(id) ? this.canonicalProjectId(id) : id),
       closedByArchive: (message) => this.closedByArchive(message),
-      questions: messages.flatMap((message) => this.questionRecords(message.id)),
+      questions,
     };
   }
 
@@ -7424,6 +7444,7 @@ export class InboxStore {
     this.unarchivedSeq.clear();
     this.readdressed.clear();
     this.questions.clear();
+    this.sentBefore.clear();
     this.messageQuestions.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
@@ -7655,6 +7676,7 @@ export class InboxStore {
         ),
       };
       this.appendMessage(delivered, at);
+      this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
       return delivered;
     }
     if (reply.delivery) return reply;
@@ -7662,6 +7684,8 @@ export class InboxStore {
     const { t3_wait: _t3Wait, ...kept } = withoutFailedResume(reply);
     const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn) } };
     this.appendMessage(delivered, at);
+    // The answers it repeated from an earlier reply reached the agent with it.
+    this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
     // Up to it, but never past a reply still owed to another session.
     this.markAgentChecked(reply.thread_id, Math.min(this.messageSeq.get(reply.id) ?? 0, by.markThrough ?? Number.POSITIVE_INFINITY), at, by.session);
     // A 👍 that reached the agent was seen.
@@ -7963,28 +7987,114 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) return message;
-    const refusal = inboxTakeBackRefusal(message, { carries: this.carriesRecords(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
-    if (refusal) throw new InboxError("cannot_take_back", refusal);
-    const holder = this.heldBy(message) ?? this.handover.holder(message);
-    if (holder) throw new InboxError("agent_has_it", "The agent already has this message.", { ...holder });
+    const blocked = this.takeBackBlock(message);
+    if (blocked) throw blocked;
     const at = this.stamp();
     // A saved reply's Resume not taken yet goes with it: the resume, starting or failed, never delivers it now.
     const { launch, ...rest } = message;
     const kept = launch && !inboxSavedResume(launch) ? { launch } : {};
     const taken: InboxMessage = { ...rest, ...kept, taken_back_at: at, deliver_now_at: null, ...(message.tags ? { tags: message.tags.map((t) => ({ ...t, deliver_now_at: null })) } : {}) };
+    // The answers and action item marks it carried are the person's unsent picks again. The reply's line goes first:
+    // a start between the two writes reads them unsent too (repairUnsentAnswers).
+    const carried = [...this.questions.values()].filter((record) => record.sent_reply_id === message.id);
     this.appendMessage(taken, at);
+    // Once the reply's line landed it is taken back: a record whose line failed reads now as the next start reads
+    // it (repairUnsentAnswers), so the take-back goes on and its words come back to the box.
+    try {
+      for (const record of carried) this.appendQuestion(this.unsentByTakeBack(record), at);
+    } catch (error) {
+      process.stderr.write(`Inbox: a taken-back reply's answers were not all written (they read unsent all the same):${error instanceof Error ? error.message : String(error)}\n`);
+      for (const record of carried) {
+        const live = this.questions.get(record.id);
+        if (live?.sent_reply_id === message.id) this.restoreQuestion(this.unsentByTakeBack(live));
+      }
+    }
     return taken;
   }
 
+  /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
+  private takeBackBlock(message: InboxMessage): InboxError | null {
+    const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
+    if (refusal) return new InboxError("cannot_take_back", refusal);
+    const holder = this.heldBy(message) ?? this.handover.holder(message);
+    return holder ? new InboxError("agent_has_it", "The agent already has this message.", { ...holder }) : null;
+  }
+
+  /** Whether `takeBack(messageId)` would take it back now. */
+  takeBackable(messageId: string): boolean {
+    const message = this.messages.get(messageId);
+    if (!message || message.taken_back_at || message.author.kind !== "person") return false;
+    // An agent has most replies: that answer first, before the refusal's reads (agent search asks per hit).
+    if (this.heldBy(message) ?? this.handover.holder(message)) return false;
+    return this.takeBackBlock(message) === null;
+  }
+
+  /**
+   * The records as an agent other than by its own read of the reply may see them: one whose answer rides on a reply
+   * that can still be taken back reads as that take-back would leave it (take-back.ts `inboxAnswerStillHeld`).
+   */
+  recordsHeldBack(records: readonly InboxQuestionRecord[]): InboxQuestionRecord[] {
+    const able = new Map<string, boolean>();
+    const takeBackable = (id: string) => able.get(id) ?? able.set(id, this.takeBackable(id)).get(id)!;
+    return records.map((record) => (inboxAnswerStillHeld(record, takeBackable) ? this.unsentByTakeBack(record) : record));
+  }
+
+  /**
+   * A person's reply whose answers or action item marks can still be taken back, as a reader that marks nothing reads
+   * it (a linked computer's read, an agent's search): its words alone (`inboxHeldReplyBody`). Null for any other.
+   */
+  heldReplyBody(messageId: string): string | null {
+    const message = this.messages.get(messageId);
+    if (message?.author.kind !== "person" || !this.takeBackable(messageId) || !this.carriesAnswers(messageId)) return null;
+    return inboxHeldReplyBody(message.body);
+  }
+
+  /** Whether a reply sent answers or action item marks that stand on their cards now (each record's `sent_reply_id`). */
+  carriesAnswers(messageId: string): boolean {
+    for (const record of this.questions.values()) if (record.sent_reply_id === messageId) return true;
+    return false;
+  }
+
   recordAgentRead(ids: Iterable<string>, reader: string | null): void {
-    for (const id of ids) {
+    // The replies read, and each earlier reply whose answers one of them repeats (`repliesRepeatedBy`), each visited
+    // and marked once.
+    const queue = [...ids];
+    const visited = new Set<string>();
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i]!;
+      if (visited.has(id)) continue;
+      visited.add(id);
       const message = this.messages.get(id);
       if (message?.author.kind !== "person" || isInboxNote(message) || message.taken_back_at) continue;
+      for (const earlier of this.repliesRepeatedBy(message)) if (!visited.has(earlier)) queue.push(earlier);
       const owner = reader !== null && this.isOwner(message, reader);
       if (owner ? !!message.delivery || message.read_by_agent?.session === reader : !!message.read_by_agent || !!this.heldBy(message)) continue;
       const at = this.stamp();
       this.appendMessage({ ...message, read_by_agent: { session: reader, at } }, at);
     }
+  }
+
+  /**
+   * The earlier replies whose sent answers `reply`'s answers section repeats (a Send writes the answers already sent
+   * on each message it answers on: `earlier`). Whoever reads or gets `reply` has those answers, so each such reply is
+   * read too (`recordAgentRead`), and Take back is not offered on it. Read from the thread's records: a question
+   * `reply` sent (`sentBefore` keeps that after a later Send), and on its message, every other answer an earlier
+   * reply sent that still stood when `reply` was sent.
+   */
+  private repliesRepeatedBy(reply: InboxMessage): string[] {
+    const seq = this.messageSeq.get(reply.id) ?? 0;
+    const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
+    const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
+    if (touched.size === 0) return [];
+    const out = new Set<string>();
+    for (const r of records) {
+      const by = r.sent_reply_id;
+      if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
+      // Picked again before `reply` and not sent with it: `reply` left that answer out.
+      if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
+      out.add(by);
+    }
+    return [...out];
   }
 
   heldBy(message: InboxMessage): InboxHolder | null {
@@ -7997,8 +8107,17 @@ export class InboxStore {
     return null;
   }
 
-  private carriesRecords(messageId: string): boolean {
-    for (const record of this.questions.values()) if (record.sent_reply_id === messageId) return true;
+  /** A record the taken-back reply it names carried: unsent, naming the Send before that one again (take-back.ts). */
+  private unsentByTakeBack(record: InboxQuestionRecord): InboxQuestionRecord {
+    const live = (replyId: string) => {
+      const reply = this.messages.get(replyId);
+      return !!reply && !reply.taken_back_at;
+    };
+    return inboxUnsentRecord(record, inboxSentLinkBefore(this.sentBefore, record, live));
+  }
+
+  /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */
+  private carriesComments(messageId: string): boolean {
     for (const record of this.annotations.values()) if (record.sent_reply_id === messageId) return true;
     return false;
   }
