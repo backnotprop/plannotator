@@ -3579,9 +3579,10 @@ export class InboxStore {
       this.appendMessage(note, at);
       notes.push(note);
     }
-    // Nothing owed any more: the hold is dropped. An archived thread keeps it, for its Unarchive.
+    // Nothing owed any more, due or not (a clock stepped back leaves the hold in the future): the hold is dropped. An
+    // archived thread keeps it, for its Unarchive.
     const held = this.messages.get(threadId)!;
-    if (held.reopen_held_at != null && held.resolved_at === null && this.heldReopened(threadId, 0).length === 0) {
+    if (held.reopen_held_at != null && held.resolved_at === null && this.heldReopened(threadId, null).length === 0) {
       this.appendMessage({ ...held, reopen_held_at: undefined }, this.stamp());
     }
     return notes;
@@ -3595,10 +3596,11 @@ export class InboxStore {
   /**
    * The questions Mark unread reopened that the agent was told were set aside, still waiting on the person (open, or
    * picked and not sent: not answered since, not closed again by its Undo or a new Mark read, not replaced) once
-   * `afterMs` has passed since: each is owed a reopened note.
+   * `afterMs` has passed since (null: whether due or not): each is owed a reopened note.
    */
-  private heldReopened(threadId: string, afterMs: number): { message: InboxMessage; records: InboxQuestionRecord[] }[] {
-    if (!this.reopenHeldDue(this.messages.get(threadId)!, afterMs)) return [];
+  private heldReopened(threadId: string, afterMs: number | null): { message: InboxMessage; records: InboxQuestionRecord[] }[] {
+    const root = this.messages.get(threadId)!;
+    if (afterMs === null ? root.reopen_held_at == null || root.resolved_at !== null : !this.reopenHeldDue(root, afterMs)) return [];
     const members = this.threadMessages(threadId);
     const told = this.toldSetAside(members);
     const out: { message: InboxMessage; records: InboxQuestionRecord[] }[] = [];

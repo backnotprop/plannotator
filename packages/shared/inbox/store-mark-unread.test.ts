@@ -221,6 +221,47 @@ describe("Mark unread", () => {
       expect(reopenedNotes(answeredLater, answered.asked.id)).toHaveLength(0);
     });
 
+    test("a clock stepped back inside the window: the hold stays and its note goes once the window has passed", () => {
+      const { store, asked, clock } = toldThenUnread();
+      clock.now -= 60_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      expect(store.message(asked.id)!.reopen_held_at).toBeDefined();
+      clock.now += 60_000 + 10_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(1);
+      expect(reopenedNotes(store, asked.id)).toHaveLength(1);
+    });
+
+    test("Mark read again inside the window: the agent is told nothing at all, and the hold is dropped", () => {
+      const { store, asked, clock } = toldThenUnread();
+      const messages = store.thread(asked.id)!.messages.length;
+      clock.now += 3_000;
+      store.markRead(asked.id, true);
+      clock.now += 10_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      expect(store.message(asked.id)!.reopen_held_at).toBeUndefined();
+      clock.now += 60_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      expect(store.thread(asked.id)!.messages).toHaveLength(messages);
+      expect(questionStates(store, asked.id)).toEqual(["closed"]);
+    });
+
+    test("Mark unread, Mark read, Mark unread again: one reopened note at most, once the last window has passed", () => {
+      const { store, asked, clock } = toldThenUnread();
+      clock.now += 3_000;
+      store.markRead(asked.id, true);
+      clock.now += 3_000;
+      store.markUnread(asked.id);
+      // The first Mark unread's window has passed, the second's has not.
+      clock.now += 5_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      clock.now += 5_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(1);
+      clock.now += 60_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      expect(reopenedNotes(store, asked.id)).toHaveLength(1);
+      expect(setAsideNotes(store, asked.id)).toHaveLength(1);
+    });
+
     test("archived inside the window: nothing while archived; Unarchive sends what is still owed", () => {
       const { store, asked, clock } = toldThenUnread();
       clock.now += 3_000;
