@@ -9,10 +9,14 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
+import { writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxFarTags, FAR_WAKE_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
-import { agentReadDoorAnswer } from "./inbox-far-read";
+import { agentFileDoorAnswer, agentReadDoorAnswer } from "./inbox-far-read";
 import type { PeerLink } from "./inbox-peer-link";
+
+// A 1x1 PNG: a drawing must be an image by its bytes.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 const roots: string[] = [];
 afterEach(() => {
@@ -74,4 +78,18 @@ test("a linked computer's read of a second Inbox's thread answers that thread", 
   const response = agentReadDoorAnswer({ store: w.stores.first, stores: w.stores, stepsOn: () => false } as never, url);
   expect(response.status).toBe(200);
   expect(((await response.json()) as { thread_id: string }).thread_id).toBe(w.asked.thread_id);
+});
+
+test("a person's drawing in a second Inbox's thread is listed by a linked computer's read and its bytes fetched", async () => {
+  const w = world();
+  // A drawing is written in the first Inbox's folder whichever Inbox holds the thread (/api/inbox/markups).
+  const drawing = writeInboxMarkup(w.stores.first.dir, PNG);
+  const reply = w.box.sendReply(w.asked.id, { idempotency_key: "d1", words: "See my drawing.", feedback: `**Attached images:**\n- [demo-markup] \`${drawing.path}\`\n` }).reply;
+  const host = { store: w.stores.first, stores: w.stores, stepsOn: () => false } as never;
+  const read = await agentReadDoorAnswer(host, new URL(`http://studio/agent-read?thread_id=${w.asked.thread_id}`)).json();
+  const message = read.result.thread.messages.find((m: { id: string }) => m.id === reply.id);
+  expect((message.files ?? []).map((f: { name: string; path: string }) => [f.name, f.path])).toEqual([[drawing.name, drawing.path]]);
+  const file = await agentFileDoorAnswer(w.stores.first, new URL(`http://studio/agent-file?message_id=${reply.id}&file=${drawing.name}`), host);
+  expect(file.status).toBe(200);
+  expect(Buffer.from(await file.arrayBuffer()).equals(PNG)).toBe(true);
 });

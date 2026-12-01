@@ -46,7 +46,7 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
-import { agentStores, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
+import { agentStores, firstInboxDir, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf } from "./inbox-agent-files";
@@ -1638,7 +1638,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
           // Through the agent door each file is listed with its path here and the command that fetches its bytes.
-          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message) : undefined;
+          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, firstInboxDir(context)) : undefined;
           const { result, order, shown, readThrough } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
           if (!guest) {
             store.markAgentChecked(threadId, readThrough, undefined, reader);

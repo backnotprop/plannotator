@@ -29,7 +29,7 @@ import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type Age
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
-import { onStoreOf, storeOfId, type InboxRoutedContext } from "./inbox-mcp-route";
+import { firstInboxDir, onStoreOf, storeOfId, type InboxRoutedContext } from "./inbox-mcp-route";
 import { threadStepsText } from "./inbox-mcp-steps";
 
 /** The door's own route names (inbox-devices.ts `DOOR_OWN_ROUTES`). */
@@ -162,7 +162,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
       // With the store's cursor as it was read: a Combine's archive there is skipped after an Unarchive since (inbox-combine-guard.ts).
       return Response.json({ thread_id: threadId, full, cursor: store.cursor() } satisfies FarReadAnswer, { headers: { "Cache-Control": "no-store" } });
     }
-    const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
+    const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message, firstInboxDir(host));
     const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(on, threadId, null);
@@ -233,7 +233,8 @@ function pieceAsk(url: URL, size: number, name: string): { offset: number; lengt
 export async function agentFileDoorAnswer(store: InboxStore, url: URL, host?: InboxRoutedContext): Promise<Response> {
   try {
     const args = { message_id: url.searchParams.get("message_id") ?? "", file: url.searchParams.get("file") ?? "" };
-    const opened = await openInboxAgentFile(host ? storeOfId(host, args.message_id) : store, null, args, "an agent on another computer");
+    // A person's drawing is in the first Inbox's folder, whichever Inbox holds the message.
+    const opened = await openInboxAgentFile(host ? storeOfId(host, args.message_id) : store, null, args, "an agent on another computer", host ? firstInboxDir(host) : store.dir);
     let piece: { offset: number; length: number } | null;
     try {
       piece = pieceAsk(url, opened.size, opened.name);

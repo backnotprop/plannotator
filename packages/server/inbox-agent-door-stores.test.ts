@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
+import { writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxAgentDoor } from "./inbox-agent-door";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
@@ -17,6 +18,8 @@ import type { InboxMcpContext } from "./inbox-mcp";
 
 const TOKEN = `tok_${"A".repeat(43)}`;
 const WORK = `box_01KWRK${"0".repeat(20)}`;
+// A 1x1 PNG: a drawing must be an image by its bytes.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, any> };
 
 const roots: string[] = [];
@@ -76,4 +79,18 @@ test("a file the agent sends as bytes in a reply to a second Inbox's thread is k
 test("the door counts a second Inbox's thread in scope for the agent that wrote in it", async () => {
   const w = await world();
   expect(w.door.inScopeOf(w.asked.thread_id, "dev_1")).toBe(true);
+});
+
+test("a person's drawing on a reply in a second Inbox's thread is listed by read_thread and fetched", async () => {
+  const w = await world();
+  // A drawing is written in the first Inbox's folder whichever Inbox holds the thread (/api/inbox/markups).
+  const drawing = writeInboxMarkup(w.stores.first.dir, PNG);
+  const reply = w.work.sendReply(w.asked.id, { idempotency_key: "d1", words: "See my drawing.", feedback: `**Attached images:**\n- [demo-markup] \`${drawing.path}\`\n` }).reply;
+  const read = await w.call("read_thread", { thread_id: w.asked.thread_id });
+  expect(read.isError).toBeFalsy();
+  const shown = read.structuredContent?.thread.messages.find((m: { id: string }) => m.id === reply.id);
+  expect((shown?.files ?? []).map((f: { name: string }) => f.name)).toEqual([drawing.name]);
+  const fetched = await w.call("fetch_file", { message_id: reply.id, file: drawing.name });
+  expect(fetched.isError).toBeFalsy();
+  expect(Buffer.from(fetched.structuredContent?.data, "base64").equals(PNG)).toBe(true);
 });

@@ -17,7 +17,7 @@ import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { createTurns } from "./inbox-machine-agent-piece";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { fail, ok, okComplete, type ToolResult } from "./inbox-mcp-result";
-import { agentStores, storeOfId } from "./inbox-mcp-route";
+import { agentStores, firstInboxDir, storeOfId } from "./inbox-mcp-route";
 
 export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
@@ -320,7 +320,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const own = tool === INBOX_AGENT_FETCH_FILE ? storeOfId(context.mcp, args.message_id) : store;
     const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(own, context.mcp, args, (read) => farTurns(agent.session, read)) : null;
     if (far) return far;
-    const fetched = await inboxAgentFetchAction(own, agent.session, tool, args);
+    const fetched = await inboxAgentFetchAction(own, agent.session, tool, args, firstInboxDir(context.mcp));
     if (fetched) return fetched;
     const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name, project: () => agents.home(agent).id }, tool, args);
     if (routed) return routed;

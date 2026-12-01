@@ -28,6 +28,14 @@ export function storeOfId(context: InboxRoutedContext, id: unknown): InboxStore 
   return context.stores.ofMessage(own) ?? context.stores.ofMessage(trimmed) ?? context.store;
 }
 
+/**
+ * The first Inbox's folder: where the person's drawings (markups) are, whichever Inbox holds the thread. With no
+ * `stores`, `store`'s own.
+ */
+export function firstInboxDir(context: InboxRoutedContext): string {
+  return (context.stores?.first ?? context.store).dir;
+}
+
 /** `context` with `store` set to `store`: the same object when it already is. */
 export function onStore<C extends InboxRoutedContext>(context: C, store: InboxStore): C {
   return store === context.store ? context : { ...context, store };
