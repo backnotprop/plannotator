@@ -2,9 +2,10 @@
  * The Help menu's dot goes once What's new was looked at (whatsNewSeen.ts; the owner, 2026-11-30: "a persistent like
  * little dot that I can't get rid of ... I clicked and clicked on the new version and it's still just a purple little
  * dot"). After an update, "?" and the What's new row carry the dot; once the What's new page has shown that release
- * (opened from the menu's row or from the "What's new in X" notice) both go, they stay gone when the window is drawn
- * again (a reload, another window), and a newer release brings them back. The notice itself stays, a plain link.
- * The menu's rows and the dot's first rule: helpMenu.test.tsx.
+ * (opened from the menu's row or from the "What's new in X" notice) both go, and a newer release brings them back. The
+ * Inbox keeps the stamp, so a look on one device clears the dot in every window of it: the list read and `event: status`
+ * carry `whats_new_seen`. Against an older Inbox (no such field, no such route) this browser's copy still clears it.
+ * The notice itself stays, a plain link. The menu's rows and the dot's first rule: helpMenu.test.tsx.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -16,6 +17,9 @@ const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { WhatsNewPage } = (hasDom ? await import('./components/Updates') : {}) as typeof import('./components/Updates');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { inboxApi, resetListReads } = (hasDom ? await import('./api') : {}) as typeof import('./api');
+const { dispatchInboxFrame } = (hasDom ? await import('./eventFrames') : {}) as typeof import('./eventFrames');
+const { resetWhatsNewSeenForTests } = await import('./whatsNewSeen');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
 let root: Root | null = null;
@@ -23,16 +27,42 @@ let host: HTMLElement | null = null;
 /** The browser's storage: kept across draws in a test, as cookies are across reloads and windows. */
 let stored = new Map<string, string>();
 
+/** The Inbox as the window meets it: a newer one keeps the stamp and answers the write; an older one has neither. */
+let inbox: { newer: boolean; seen: string | null } = { newer: true, seen: null };
+let posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+let savedFetch: typeof fetch;
+
 beforeEach(() => {
   if (!hasDom) return;
   stored = new Map();
   setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
+  resetWhatsNewSeenForTests();
+  resetListReads();
+  inbox = { newer: true, seen: null };
+  posted = [];
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+      posted.push({ path, body });
+      if (!inbox.newer || !path.startsWith('/api/inbox/whats-new/seen')) return json({ error: 'Not found.', code: 'not_found' }, 404);
+      inbox.seen = String(body.version);
+      return json({ whats_new_seen: inbox.seen });
+    }
+    if (path.startsWith('/api/inbox/threads')) {
+      return json({ serverSession: 's', version: '0.29.8', cursor: 0, update: null, updated: '0.29.8', ...(inbox.newer ? { whats_new_seen: inbox.seen } : {}), notice: null, projects: [], project: null, sections: [] });
+    }
+    return json({ error: 'Not found.', code: 'not_found' }, 404);
+  }) as typeof fetch;
 });
 afterEach(() => {
   if (!hasDom) return;
   unmount();
   document.body.innerHTML = '';
   resetStorageBackend();
+  globalThis.fetch = savedFetch;
 });
 
 function unmount() {
@@ -42,7 +72,9 @@ function unmount() {
   host = null;
 }
 
-/** The sidebar beside the page it opens: What's new for the release picked, as the window shows it. */
+const notes = (version: string) => ({ version, current: version, published_at: null, release_url: `https://example.invalid/v${version}`, notes: 'Faster lists.', skipped: [] });
+
+/** The sidebar beside the page it opens: What's new for the release picked, its notes loaded, as the window shows it. */
 function Window({ updated }: { updated: string }) {
   const [page, setPage] = useState<string | null>(null);
   return (
@@ -66,7 +98,7 @@ function Window({ updated }: { updated: string }) {
         onTour={() => {}}
         onFeedback={() => {}}
       />
-      {page && <WhatsNewPage version={page} model={null} error={null} update={null} onBack={() => setPage(null)} onUpdate={() => {}} />}
+      {page && <WhatsNewPage version={page} model={notes(page)} error={null} update={null} onBack={() => setPage(null)} onUpdate={() => {}} />}
     </SidebarProvider>
   );
 }
@@ -81,6 +113,13 @@ function draw(updated: string) {
   act(() => root!.render(<Window updated={updated} />));
 }
 
+/** Another device's window: this browser's storage is not its, and it has heard nothing from the Inbox yet. */
+function anotherDevice() {
+  stored = new Map();
+  resetWhatsNewSeenForTests();
+  resetListReads();
+}
+
 const one = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const settle = () => act(async () => await new Promise((done) => setTimeout(done, 50)));
 const dots = async () => {
@@ -92,24 +131,31 @@ const dots = async () => {
   await settle();
   return { onButton, onRow, name };
 };
-
-test.skipIf(!hasDom)('What\'s new opened from the menu\'s row: both dots go, and stay gone in a new window; a newer release brings them back', async () => {
-  draw('0.29.8');
-  expect(await dots()).toEqual({ onButton: true, onRow: true, name: "Help, what's new in 0.29.8" });
-
+const lit = { onButton: true, onRow: true, name: "Help, what's new in 0.29.8" };
+const gone = { onButton: false, onRow: false, name: 'Help' };
+const openFromRow = async () => {
   await act(async () => one<HTMLButtonElement>('[data-help-button]')!.click());
   await act(async () => one<HTMLElement>('[data-help-menu] [data-help-item="whats-new"]')!.click());
   await settle();
+};
+
+test.skipIf(!hasDom)('What\'s new opened from the menu\'s row: both dots go, the Inbox is told, they stay gone after a reload; a newer release brings them back', async () => {
+  await inboxApi.list();
+  draw('0.29.8');
+  expect(await dots()).toEqual(lit);
+
+  await openFromRow();
   expect(one('[data-whats-new-page="0.29.8"]')).not.toBeNull();
-  expect(await dots()).toEqual({ onButton: false, onRow: false, name: 'Help' });
+  expect(await dots()).toEqual(gone);
+  expect(posted.filter((p) => p.path.startsWith('/api/inbox/whats-new/seen')).map((p) => p.body.version)).toEqual(['0.29.8']);
   // The notice above the row stays for the run, a plain link.
   expect(one('[data-whats-new-link="0.29.8"]')).not.toBeNull();
 
   draw('0.29.8');
-  expect(await dots()).toEqual({ onButton: false, onRow: false, name: 'Help' });
+  expect(await dots()).toEqual(gone);
 
   draw('0.29.9');
-  expect(await dots()).toEqual({ onButton: true, onRow: true, name: "Help, what's new in 0.29.9" });
+  expect(await dots()).toEqual({ ...lit, name: "Help, what's new in 0.29.9" });
 });
 
 test.skipIf(!hasDom)('What\'s new opened from the "What\'s new in X" notice clears the dots too', async () => {
@@ -118,5 +164,46 @@ test.skipIf(!hasDom)('What\'s new opened from the "What\'s new in X" notice clea
   await act(async () => one<HTMLButtonElement>('[data-whats-new-link="0.29.8"]')!.click());
   await settle();
   expect(one('[data-whats-new-page="0.29.8"]')).not.toBeNull();
-  expect(await dots()).toEqual({ onButton: false, onRow: false, name: 'Help' });
+  expect(await dots()).toEqual(gone);
+});
+
+test.skipIf(!hasDom)('looked at on another device: a window whose Inbox says so shows no dot, with nothing in this browser', async () => {
+  inbox.seen = '0.29.8';
+  anotherDevice();
+  await inboxApi.list();
+  draw('0.29.8');
+  expect(stored.size).toBe(0);
+  expect(await dots()).toEqual(gone);
+  // A newer release than the one looked at: the dot is back.
+  draw('0.29.9');
+  expect((await dots()).onButton).toBe(true);
+});
+
+test.skipIf(!hasDom)('an open window loses its dot without a reload when another window looks (event: status)', async () => {
+  await inboxApi.list();
+  draw('0.29.8');
+  expect(await dots()).toEqual(lit);
+  const handlers = { onRecord: () => {}, onStatus: () => {} } as unknown as Parameters<typeof dispatchInboxFrame>[1];
+  await act(async () => dispatchInboxFrame({ name: 'status', id: null, data: JSON.stringify({ update: null, updated: '0.29.8', whats_new_seen: '0.29.8' }) }, handlers));
+  expect(await dots()).toEqual(gone);
+});
+
+test.skipIf(!hasDom)('an older Inbox (no whats_new_seen, no route): opening What\'s new still clears the dot in this browser, without an error', async () => {
+  inbox.newer = false;
+  const unhandled: unknown[] = [];
+  const onUnhandled = (event: PromiseRejectionEvent) => unhandled.push(event.reason);
+  window.addEventListener('unhandledrejection', onUnhandled);
+  try {
+    await inboxApi.list();
+    draw('0.29.8');
+    expect(await dots()).toEqual(lit);
+    await openFromRow();
+    expect(posted.some((p) => p.path.startsWith('/api/inbox/whats-new/seen'))).toBe(true);
+    expect(await dots()).toEqual(gone);
+    draw('0.29.8');
+    expect(await dots()).toEqual(gone);
+    expect(unhandled).toEqual([]);
+  } finally {
+    window.removeEventListener('unhandledrejection', onUnhandled);
+  }
 });

@@ -11,8 +11,8 @@
  *
  * While the "What's new in X" notice above the row shows (this run updated; it stays for the run), the sidebar toggle's
  * 7 px dot is on "?" and on the What's new row until that release's What's new page has been looked at, from anywhere
- * (whatsNewSeen.ts: kept in this browser, so it stays gone after a reload and in other windows; a newer release brings
- * it back). Both go when the notice goes too. The row's name never claims the notes are unread. No shortcut opens the menu (the
+ * (whatsNewSeen.ts: kept by the Inbox, so it goes in every window of it, the phone's too, and stays gone after a reload;
+ * a newer release brings it back). Both go when the notice goes too. The row's name never claims the notes are unread. No shortcut opens the menu (the
  * owner's rule for the Inbox); `?` still opens the shortcut map, whether or not the menu is shown. The product's menu
  * (`.ib-pm`, Base UI): the arrows, Home/End and type-ahead move in it, Enter or Space picks, Escape and Tab close it
  * and focus goes back to "?".
