@@ -105,7 +105,8 @@ const type = (words: string) =>
   });
 const startRows = () => [...host!.querySelectorAll<HTMLElement>('[data-compose-start]')];
 const filled = () => [...host!.querySelectorAll('.ib-pnl-row.ib-hl')].map((r) => r.getAttribute('aria-label'));
-const caps = () => [...host!.querySelectorAll('.ib-pnl-cap')].map((c) => c.textContent);
+/** The captions on show (the new-session column's sizer, never seen, holds every computer's). */
+const caps = () => [...host!.querySelectorAll('.ib-pnl-cap')].filter((c) => !c.closest('[data-compose-who-sizer]')).map((c) => c.textContent);
 
 test.skipIf(!hasDom)('two columns, newest first; only the current start row filled and checked; Enter on open changes nothing', () => {
   mount([studio], toStartKey(null, 'claude-code', 'prj_harbor'));
@@ -147,6 +148,33 @@ test.skipIf(!hasDom)("linked: a Computer rail; on Laptop, nothing running there 
   expect([...codex.querySelectorAll('.ib-pnl-sub code')].map((c) => c.textContent)).toEqual(['codex login', 'plannotator inbox restart']);
   act(() => codex.click());
   expect(did).toEqual([]);
+});
+
+test.skipIf(!hasDom)("the new-session column holds every computer's rows in a hidden sizer, the same whichever computer is picked, so it keeps one width and the running titles never reflow", () => {
+  const busyLaptop: ToMachine = {
+    ...laptop,
+    groups: composeGroups([{ project: { id: 'prj_l', name: 'ledger', root: '/Users/ada/ledger' }, sessions: [s('claude-code', 'ses_l', 'Release prep', '2026-12-01T09:30:00.000Z')] }] as never, null),
+    launch: { ...laptop.launch!, agents: [{ agent: 'claude-code', name: 'Claude Code' }, { agent: 'opencode', name: 'OpenCode Enterprise' }] },
+    notReady: [],
+  };
+  mount([studio, busyLaptop], null);
+  const sizer = () => host!.querySelector<HTMLElement>('.ib-pnl-side > [data-compose-who-sizer]')!;
+  const names = () => [...sizer().querySelectorAll('.ib-pnl-title')].map((t) => t.textContent);
+  const caps = () => [...sizer().querySelectorAll('.ib-pnl-cap')].map((c) => c.textContent);
+  // On Studio: Laptop's longest agent name and project are in the column too, though Studio shows its own rows.
+  expect(names()).toEqual(['Claude Code', 'Codex', 'Claude Code', 'OpenCode Enterprise']);
+  expect(caps()).toEqual(['New session in harbor', 'New session in ledger']);
+  const onStudio = sizer().innerHTML;
+  expect([...host!.querySelectorAll('.ib-pnl-side [data-compose-start]')].map((r) => r.getAttribute('data-compose-start'))).toEqual(['claude-code', 'codex']);
+  // Never seen, never read, never picked: no options, ids or row data, and the keys walk only the real rows.
+  expect(sizer().getAttribute('aria-hidden')).toBe('true');
+  expect(sizer().querySelector('[role], [id], [data-compose-start]')).toBeNull();
+  // On Laptop the sizer is the same, so the column's width does not change.
+  act(() => host!.querySelector<HTMLElement>(`[data-compose-rail="${LAPTOP}"]`)!.click());
+  expect([...host!.querySelectorAll('.ib-pnl-side [data-compose-start]')].map((r) => r.getAttribute('data-compose-start'))).toEqual(['claude-code', 'opencode']);
+  expect(sizer().innerHTML).toBe(onStudio);
+  // The rail lists every computer whichever is picked: its width never changes either.
+  expect([...host!.querySelectorAll('.ib-pnl-rail [data-compose-rail]')].map((r) => r.getAttribute('data-compose-rail'))).toEqual([HERE, LAPTOP]);
 });
 
 test.skipIf(!hasDom)("beside running sessions, an agent that can't start says why under the columns, across the panel, its commands as code, never a row to pick", () => {

@@ -7,7 +7,7 @@ import { busyWord, hostLabel, type ComposeStart, type ComposeTarget } from './mo
 import { ComposePanel, PanelCaption, PanelRow } from './ComposePanel';
 import { panelSettle, type PanelColumn, type PanelCursor } from './panelKeys';
 import { HERE, machineSub, type ToMachine } from './toMachines';
-import { whoItems, whoOn, whoTwins, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
+import { whoItems, whoOn, whoTwins, type WhoItems, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
 import { knownPlace, PlaceMark } from './PlaceMark';
 
 /**
@@ -65,6 +65,9 @@ export function WhoPanel({
   const isOn = (key: string, item: WhoSession | WhoStart) => whoOn(key, item, selected, typing);
   const currentOf = (keys: readonly string[]) => keys.find((key) => isOn(key, byKey.get(key)!)) ?? null;
   const twins = useMemo(() => whoTwins(items.sessions), [items.sessions]);
+  // Every computer's new-session column, browsing: the column is as wide as the widest of them, so it keeps one width
+  // while the panel is open and picking another computer never reflows the running sessions' titles.
+  const sizeAll = useMemo(() => machines.map((m) => whoItems({ machines, chosen: m.key, query: '', current, last })), [machines, current, last]);
   const many = machines.length > 1;
   // The not-ready strip describes the new-session list, so a screen reader hears why an agent isn't there.
   const notReadyId = `ib-who-nr-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
@@ -237,6 +240,7 @@ export function WhoPanel({
                 {g.starts.map((s) => startRow(s, col))}
               </Fragment>
             ))}
+            {!one && <SideSizer all={sizeAll} />}
           </div>
         );
         return (
@@ -308,6 +312,59 @@ export function WhoPanel({
         );
       }}
     </ComposePanel>
+  );
+}
+
+/**
+ * The new-session column's width, never seen: every computer's captions, notice and new-session rows as the column
+ * draws them, in no height. The column's `max-content` width is then the widest computer's, whichever one the rail shows.
+ */
+function SideSizer({ all }: { all: readonly WhoItems[] }) {
+  return (
+    <div className="ib-pnl-sizer" aria-hidden="true" data-compose-who-sizer="">
+      {all.map((items, i) => (
+        <Fragment key={i}>
+          {items.notice && <div className="ib-pnl-note">{items.notice}</div>}
+          {items.groups.map((g) => (
+            <Fragment key={g.key}>
+              <div className="ib-pnl-cap ib-pnl-capwrap">
+                <span>{g.project ? 'New session in' : 'New session'}</span>
+                {g.project && (
+                  <>
+                    {' '}
+                    <span className="ib-pnl-capend">
+                      <span className="ib-pnl-cut">{g.project}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+              {g.starts.map((s) =>
+                s.type === 'start' ? (
+                  <div key={s.key} className="ib-pnl-row">
+                    <span className="ib-pnl-mark">
+                      <HostMark host={s.start.agent} />
+                    </span>
+                    <span className="ib-pnl-text">
+                      <span className="ib-pnl-title">{s.start.name}</span>
+                    </span>
+                    {s.machine.asleep ? (
+                      <span className="ib-pnl-end">
+                        <span className="ib-cp-stend">starts when it's back</span>
+                      </span>
+                    ) : knownPlace(s.place) ? (
+                      <span className="ib-pnl-end">
+                        <PlaceMark place={s.place} phone={false} />
+                      </span>
+                    ) : null}
+                    <span className="ib-cp-check" />
+                  </div>
+                ) : null,
+              )}
+            </Fragment>
+          ))}
+        </Fragment>
+      ))}
+    </div>
   );
 }
 

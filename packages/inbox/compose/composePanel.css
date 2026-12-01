@@ -100,7 +100,11 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 .ib-pnl-capend { display: inline-flex; max-width: 100%; vertical-align: top; white-space: nowrap; }
 .ib-pnl-capend > .ib-pnl-cut + .ib-pnl-keep { margin-left: 0.3em; }
 /* The who panel's side columns take only what their content needs (the new-session column its longest agent name, the
-   rail its computers), up to today's widths; "Running sessions" takes the rest, so its titles show whole. */
+   rail its computers), up to today's widths; "Running sessions" takes the rest, so its titles show whole. The rail lists
+   every computer, and the new-session column holds every computer's rows in a sizer of no height (WhoPanel.tsx
+   SideSizer): both keep one width while the panel is open, whichever computer is picked. */
+.ib-pnl-sizer { flex: none; height: 0; margin: 0; padding: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.ib-pnl-sizer > .ib-pnl-row { min-height: 0; }
 [data-compose-panel="who"] .ib-pnl-side { width: max-content; min-width: 140px; max-width: 212px; }
 [data-compose-panel="who"] .ib-pnl-rail { width: max-content; max-width: 150px; }
 /* Nothing follows a rail row's words, so they take its right padding and a little of the gap: a linked computer's
