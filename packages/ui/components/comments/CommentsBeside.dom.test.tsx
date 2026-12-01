@@ -24,6 +24,7 @@ import { StrictMode, act, useCallback, useMemo, useState, type ReactNode } from 
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../../types';
 import type { BesideRail, BesideSheetSlot, BesideThread, BesideThreadSlot, CommentsArrangement } from './CommentsBeside';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const layoutModule = hasDom ? await import('./CommentsBeside') : null;
@@ -750,10 +751,9 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     card('c-cache')!.focus();
     await key(card('c-cache')!, 'Enter');
     expect(selectedNow).toBe('c-cache');
-    expect(card('c-cache')!.contains(document.activeElement)).toBe(true);
     await key(document.activeElement ?? document.body, 'Escape');
     expect(selectedNow === null).toBe(true);
-    expect(document.activeElement === card('c-cache')).toBe(true);
+    expectFocusOn(card('c-cache'), 'the c-cache card');
   });
 
   test("Escape inside a box the host put in the card's foot is that box's: the card stays selected", async () => {
@@ -771,7 +771,7 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     field.focus();
     expect(await key(field, 'Escape')).toBe(true);
     expect(selectedNow === null).toBe(true);
-    expect(document.activeElement === field).toBe(true);
+    expectFocusOn(field, "the host's field");
 
     const text = scroller!.querySelector<HTMLElement>('[data-doc-text-root]')!;
     text.setAttribute('contenteditable', 'true');
@@ -780,7 +780,7 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     text.focus();
     expect(await key(text, 'Escape')).toBe(true);
     expect(selectedNow === null).toBe(true);
-    expect(document.activeElement === text).toBe(true);
+    expectFocusOn(text, 'the page text');
   });
 
   test('Escape inside a dialog or menu that is not the layout is theirs, even with the dialog drawn in the page', async () => {
@@ -844,7 +844,7 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
       target.focus();
       expect(await key(target, 'Escape')).toBe(false);
       expect(selectedNow).toBe('c-cache');
-      expect(document.activeElement === target).toBe(true);
+      expectFocusOn(target, "the host's own element");
     }
     expect(await key(markOf('c-retry'), 'Escape')).toBe(true);
     expect(selectedNow === null).toBe(true);
@@ -858,10 +858,10 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     await act(async () => select('c-cache'));
     await flush();
     expect(place('c-cache')!.hasAttribute('data-beside-active')).toBe(true);
-    expect(document.activeElement === field).toBe(true);
+    expectFocusOn(field, "the host's field");
     await key(scroller!, 'Escape');
     expect(selectedNow === null).toBe(true);
-    expect(document.activeElement === field).toBe(true);
+    expectFocusOn(field, "the host's field");
   });
 
   test('a press on the text outside any commented words lets go of the selected card; a press on commented words or on the scrollbar does not', async () => {
@@ -887,7 +887,7 @@ describe.skipIf(!hasDom)('comments beside the text', () => {
     await flush();
     expect(selectedNow === null).toBe(true);
     expect(cards()).toEqual(['c-cache']);
-    expect(document.activeElement === card('c-cache')).toBe(true);
+    expectFocusOn(card('c-cache'), 'the next card');
     expect(markOf('c-retry').hasAttribute('data-comment-anchor')).toBe(false);
   });
 

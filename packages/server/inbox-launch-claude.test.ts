@@ -6,7 +6,7 @@ import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxLaunchRecord } from "@plannotato
 import { resolveInboxLaunch } from "@plannotator/shared/config";
 import { CLAUDE_PROJECT_SETTINGS_MAX_BYTES, claudePluginStateFromScopes, createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchHostContext } from "./inbox-launch-host";
-import { agentByShort, CLAUDE_AUTH_SIGNED_OUT_TTL_MS, CLAUDE_OTHER_SIGN_IN_ENV, claudeAttachCommand, claudeAuthState, createClaudeHost, createClaudeLaunchHost, parseAgentsJson, parseBackgrounded, refusedForMode, startFailureOf, versionAtLeast, type ClaudeLaunchMode } from "./inbox-launch-claude";
+import { agentByShort, CLAUDE_AUTH_SIGNED_OUT_TTL_MS, CLAUDE_LAUNCH_MIN_VERSION, CLAUDE_OTHER_SIGN_IN_ENV, claudeAttachCommand, claudeAuthState, createClaudeHost, createClaudeLaunchHost, parseAgentsJson, parseBackgrounded, refusedForMode, startFailureOf, versionAtLeast, type ClaudeLaunchMode } from "./inbox-launch-claude";
 
 describe("parseBackgrounded", () => {
   test("reads the short id and name from the line Claude Code 2.1.314 prints (bg-test RESULTS)", () => {
@@ -243,6 +243,10 @@ test("a session --bg started but the supervisor never lists is stopped and remov
 });
 
 describe("Claude Code as a launch host", () => {
+  /** Past the mod's floor (2.1.287) and launch's own (2.1.314). */
+  const NEW_ENOUGH = "2.1.326";
+  /** Below both: no hooks modules, so the plugin's mod never loads. */
+  const TOO_OLD = "2.1.280";
   const dirs: string[] = [];
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -266,8 +270,8 @@ describe("Claude Code as a launch host", () => {
         "#!/bin/sh",
         `echo "$1 FROM_LOGIN=$FROM_LOGIN PATH=$PATH" >> ${JSON.stringify(calls)}`,
         'case "$1" in',
-        // `--version`: what the test wrote in version.out, else the first Claude Code its plugin's mod loads in.
-        `  --version) cat ${JSON.stringify(join(root, "version.out"))} 2>/dev/null || echo "${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)" ;;`,
+        // `--version`: what the test wrote in version.out, else a Claude Code past both floors (the mod's and launch's).
+        `  --version) cat ${JSON.stringify(join(root, "version.out"))} 2>/dev/null || echo "${NEW_ENOUGH} (Claude Code)" ;;`,
         '  --bg) echo "backgrounded · 844d238d · Inbox" ;;',
         `  agents) echo '[{"id":"844d238d","sessionId":"844d238d-0000-4000-8000-000000000001"}]' ;;`,
         // `auth status`: what the test wrote in auth.out (nothing: an answer it can't read), its exit in auth.exit.
@@ -359,16 +363,17 @@ describe("Claude Code as a launch host", () => {
     const w = world();
     expect(await w.host.available()).toMatchObject({ ok: false, missing: false, reason: expect.stringContaining("plugin") });
     w.pluginOn(join(w.home, ".claude"));
-    expect(await w.host.available()).toMatchObject({ ok: true, version: CLAUDE_CODE_MOD_MIN_VERSION });
+    expect(await w.host.available()).toMatchObject({ ok: true, version: NEW_ENOUGH });
   });
 
-  test("Claude Code too old for the plugin's mod: held, with its version and the floor, from the one --version launch already asks", async () => {
+  test("Claude Code too old for the plugin's mod: held, with its version and the floor that makes Start work, from the one --version launch already asks", async () => {
     const w = world();
-    w.versionSays("2.1.320 (Claude Code)\n");
+    w.versionSays(`${TOO_OLD} (Claude Code)\n`);
     w.pluginOn(join(w.home, ".claude"));
     const answers = await Promise.all([w.host.available(), w.host.available()]);
+    // The mod's floor is below launch's: updating to it alone would not make Start work, so `needs` names launch's.
     for (const answer of [...answers, await w.host.available()]) {
-      expect(answer).toEqual({ ok: false, missing: false, code: "too_old", reason: `Claude Code 2.1.320 is older than ${CLAUDE_CODE_MOD_MIN_VERSION}`, held: { version: "2.1.320", needs: CLAUDE_CODE_MOD_MIN_VERSION } });
+      expect(answer).toEqual({ ok: false, missing: false, code: "too_old", reason: `Claude Code ${TOO_OLD} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, held: { version: TOO_OLD, needs: CLAUDE_LAUNCH_MIN_VERSION } });
     }
     // Three checks, one `claude --version` (the answer launch keeps), and held before any `auth status`.
     expect(w.calls().filter((line) => line.startsWith("--version ")).length).toBe(1);
@@ -387,10 +392,16 @@ describe("Claude Code as a launch host", () => {
     expect(refused).toEqual({ ok: false, missing: false, code: "too_old", reason: "Claude Code 2.1.200 is older than 2.1.314" });
   });
 
-  test("at the floor, unknown, or the mod off: never held, exactly as before", async () => {
+  test("new enough for the mod, unknown, or the mod off: never held, exactly as before", async () => {
     const at = world();
     at.pluginOn(join(at.home, ".claude"));
-    expect(await at.host.available()).toMatchObject({ ok: true, version: CLAUDE_CODE_MOD_MIN_VERSION });
+    expect(await at.host.available()).toMatchObject({ ok: true, version: NEW_ENOUGH });
+    // At the mod's floor but below launch's (2.1.287-2.1.313): the mod loads, but there is no `--bg` to start it with,
+    // so launch's own refusal, with no `held`.
+    const between = world();
+    between.versionSays(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)\n`);
+    between.pluginOn(join(between.home, ".claude"));
+    expect(await between.host.available()).toEqual({ ok: false, missing: false, code: "too_old", reason: `Claude Code ${CLAUDE_CODE_MOD_MIN_VERSION} is older than 2.1.314` });
     // Another program named claude (no " (Claude Code)"), past launch's floor: offered as before.
     const other = world();
     other.versionSays("2.1.320\n");
@@ -403,10 +414,10 @@ describe("Claude Code as a launch host", () => {
     expect(await unreadable.host.available()).toEqual({ ok: false, missing: false, code: "too_old", reason: "Claude Code ? is older than 2.1.314" });
     // The mod off: no session started from here could reach the Inbox anyway (no Inbox tool), so it is not offered, as before.
     const modOff = world();
-    modOff.versionSays("2.1.320 (Claude Code)\n");
+    modOff.versionSays(`${TOO_OLD} (Claude Code)\n`);
     modOff.pluginOn(join(modOff.home, ".claude"), { PLANNOTATOR_CLAUDE_MOD: "0" });
     const off = await modOff.host.available();
-    expect(off).toMatchObject({ ok: false, code: "tool_off" });
+    expect(off).toMatchObject({ ok: false, code: "too_old" });
     expect("held" in off).toBe(false);
   });
 

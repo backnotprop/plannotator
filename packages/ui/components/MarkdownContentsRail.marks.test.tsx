@@ -13,6 +13,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { AnnotationType, type Annotation } from '../types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { MarkdownContentsRail, buildMarkdownContentsModel } = (hasDom
@@ -279,13 +280,13 @@ describe.if(hasDom)('contents rail annotation marks', () => {
       '2 more annotations in Risks',
     ]);
     key(document.activeElement!, { key: 'Home' });
-    expect(document.activeElement).toBe(ticks()[0]!);
+    expectFocusOn(ticks()[0], 'the first tick');
     key(document.activeElement!, { key: 'End' });
-    expect(document.activeElement).toBe(ticks()[4]!);
+    expectFocusOn(ticks()[4], 'the last tick');
     key(document.activeElement!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(ticks()[3]!);
+    expectFocusOn(ticks()[3], 'the Review tick');
     key(document.activeElement!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(more(2));
+    expectFocusOn(more(2), "the Risks row's more");
     // Only the current tick is a tab stop, as before.
     expect([...nav()!.querySelectorAll('[tabindex="0"]')]).toEqual([ticks()[0]!]);
     act(() => fixture.root.unmount());

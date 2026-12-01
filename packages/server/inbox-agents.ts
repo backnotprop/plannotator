@@ -9,7 +9,7 @@
  * `<this CLI> inbox mcp`:
  *
  *  - through the agent's own `mcp add` command where it has one (Codex,
- *    Gemini CLI, Windsurf/Devin, Amp, Cline, Pi without Plannotator's
+ *    Gemini CLI, Devin Desktop and Devin CLI, Amp, Cline, Pi without Plannotator's
  *    extension), so Plannotator never edits TOML or JSONC itself;
  *  - else as one key in a plain-JSON file, after a strict parse (Cursor,
  *    Kiro, the Claude desktop app);
@@ -542,6 +542,29 @@ export function geminiDir(e: AgentEnvironment): string {
 export function qwenDir(e: AgentEnvironment): string {
   return qwenHome(e.env, e.homeDir, e.homeDir);
 }
+/**
+ * Devin's settings folder, read by the Devin CLI and by Devin Desktop's Devin Local agent alike:
+ * `$XDG_CONFIG_HOME/devin` (macOS too), `%APPDATA%\devin` on Windows, where XDG is not read.
+ */
+export function devinDir(e: AgentEnvironment): string {
+  if (e.platform === "win32") return join(envDir(e, "APPDATA") ?? join(e.homeDir, "AppData", "Roaming"), "devin");
+  return join(xdgConfigHome(e), "devin");
+}
+
+/**
+ * Devin's `plannotator-inbox`: in `mcp_config.json` from Devin CLI 3000.3 (which moves any entry left in
+ * `config.json` there when it starts), in `config.json`'s `mcpServers` before it. The file that holds it, else
+ * `mcp_config.json`.
+ */
+function devinEntry(e: AgentEnvironment, read?: RawReadOptions): { file: string; raw: RawEntry } {
+  const file = join(devinDir(e), "mcp_config.json");
+  const raw = rawJsonEntry(file, ["mcpServers"], true, read);
+  if (raw.kind !== "absent") return { file, raw };
+  const legacy = join(devinDir(e), "config.json");
+  const old = rawJsonEntry(legacy, ["mcpServers"], true, read);
+  return old.kind === "value" ? { file: legacy, raw: old } : { file, raw };
+}
+
 /** The Claude desktop app's settings folder on this platform. */
 export function claudeAppDir(e: AgentEnvironment): string {
   if (e.platform === "darwin") return join(e.homeDir, "Library", "Application Support", "Claude");
@@ -1521,8 +1544,8 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
     id: "windsurf",
     detect: (e) => !!e.which("devin"),
     way: (e, probe) => cliWay(e, "devin", (cmd) => ["mcp", "add", "-s", "user", NAME, "--", ...cmd], ["mcp", "remove", "-s", "user", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
-    file: (e) => join(xdgConfigHome(e), "devin", "config.json"),
-    raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "devin", "config.json"), ["mcpServers"], true, read),
+    file: (e) => devinEntry(e).file,
+    raw: (e, read) => devinEntry(e, read).raw,
     remove: { bin: "devin", args: ["mcp", "remove", "-s", "user", NAME] },
   },
   {
@@ -2619,7 +2642,7 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
     const locked = parseInboxToolEnv(e.env as NodeJS.ProcessEnv) !== undefined;
     // Claude Code's tool comes from the plugin's mod: with the mod off it has none, whatever inboxTool says.
     const modOff = way.host === "claude-code" && !claudeCodeModOn(e);
-    // A Claude Code that refuses the mod's module has none either, and nothing here can turn it on: not connected, and why.
+    // A Claude Code too old to load the mod's module has none either, and nothing here can turn it on: not connected, and why.
     if (tooOld) return { kind: "tool", on: false, state: "not_connected", path: null, locked, reason: claudeCodeTooOldReason(tooOld) };
     // Oh My Pi without Plannotator's extension (or with one too old to have the tool on): not connected yet; turning
     // it on installs it. One the person turned off by name stays off.
@@ -2692,7 +2715,7 @@ const claudeFloorAnswers = new Map<string, { at: number; answer: Promise<string 
 
 /**
  * The version of the `claude` New message would start (`claudeCodeVersionEnvironment`, else `environment`) when it
- * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which refuses the mod's module, so Claude Code has no
+ * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which has no hooks modules, so Claude Code has no
  * Inbox tool and no reply wake; else null: no `claude`, no readable Claude Code version (a timeout, a failure, another
  * program named `claude`), new enough, or a Claude Code session has polled this Inbox since it started
  * (`claudeCodeSeen`: the mod loads in the person's Claude Code, so the one found here is not the whole story).

@@ -47,6 +47,7 @@ import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
 import { HERMES_PLUGIN_REMOVE } from "@plannotator/core/inbox-hermes";
 import { planInboxNoteRemoval } from "./inbox-agent-notes";
+import { CLAUDE_RUN_COMPANION_ID, forgetRunCompanion } from "./claude-run-companion";
 import { INBOX_AGENT_LABELS, type InboxAgentId } from "@plannotator/core/inbox-types";
 import {
   applyEdits,
@@ -849,6 +850,18 @@ async function removeHostPlugins(
       references: () => pluginReferences(paths.claudeDir, pluginId),
     },
     {
+      // The companion Plannotator adds by itself on Claude Code 2.1.326+ (installers, Inbox update, the daily
+      // check: claude-run-companion.ts), so it goes with the main plugin. Older installs never had it: optional.
+      // Only the user-scope install Plannotator makes is removed; another scope is never named.
+      label: `Claude Code plugin ${CLAUDE_RUN_COMPANION_ID}`,
+      owner: "Claude Code",
+      command: "claude",
+      args: ["plugin", "uninstall", CLAUDE_RUN_COMPANION_ID, "--scope", "user", ...(request.purge ? [] : ["--keep-data"]), "--yes"],
+      optional: true,
+      // An unreadable settings.json is already reported for the main plugin.
+      references: () => ({ ...pluginReferences(paths.claudeDir, CLAUDE_RUN_COMPANION_ID), otherScopes: [], unreadable: [] }),
+    },
+    {
       // Copilot CLI keeps one install per user: nothing in another scope to leave.
       label: "GitHub Copilot CLI plugin plannotator-copilot@plannotator",
       owner: "GitHub Copilot CLI",
@@ -1306,6 +1319,9 @@ function removeInstallerData(
   // still make it. Every uninstall removes it, purge or not. config.json keys
   // that command wrote (`usageCounts`) stay with the config and are ignored.
   removePath(join(state.dataDir, "usage-counts"), request, state);
+  // The daily check's memory that it saw Claude Code's companion plugin (claude-run-companion.ts): a later install
+  // adds it again. Silent: a field in a marker, not a file the person put there.
+  if (!request.dryRun) forgetRunCompanion(state.dataDir);
   // The installers keep the Qwen Code extension's source here (Qwen reads it
   // only to install or update); the extension itself goes with `qwen
   // extensions uninstall` above.

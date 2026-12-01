@@ -9,6 +9,7 @@ import { formatBytes, formatCount, plural, tildePath } from '../format';
 import { HARNESSES, type ConnectContext } from '../harnesses';
 import { HostMark, Icon, type IconName } from '../icons';
 import { ConnectPicker } from './ConnectPicker';
+import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
@@ -1426,13 +1427,14 @@ export function SettingsPage(props: SettingsPageProps) {
             </h1>
             <CloudHowButton />
           </div>
-        ) : section === 'accounts' && settings ? (
-          // Accounts' Refresh reads every machine, so it sits by the page's title (approval "accounts-page").
+        ) : (section === 'accounts' || (section === 'agents' && !reviewOnlyOf(settings))) && settings ? (
+          // Accounts' Refresh reads every machine, so it sits by the page's title (approval "accounts-page"). Agents always has the
+          // sidebar's Connect agent pill there, the way back to it once the sidebar's is off; code review only draws neither.
           <div className="ib-spg-h">
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            <AccountsRefresh />
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>

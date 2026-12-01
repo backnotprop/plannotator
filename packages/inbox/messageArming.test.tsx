@@ -17,6 +17,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { ARM_MARGIN, DISARM_MARGIN } from './messageArming';
+import { expectFocusOn, expectFocusWithin } from '../../tests/helpers/focus';
 import { threadLink } from './rowMenu';
 
 const hasDom = typeof document !== 'undefined';
@@ -239,7 +240,7 @@ test.skipIf(!hasDom)('a message that goes far from the view is disarmed, but nev
   await report(left, false, false);
   expect(armed(left)).toBe(false);
   expect(armed(kept)).toBe(true);
-  expect(document.activeElement?.closest('[data-message-article]')?.getAttribute('data-message-article')).toBe(kept);
+  expectFocusWithin(document.querySelector(`[data-message-article="${kept}"]`), 'the first message');
 });
 
 test.skipIf(!hasDom)('a thread hidden behind a full view keeps its controls: the same elements when it shows again', async () => {
@@ -263,9 +264,6 @@ test.skipIf(!hasDom)('focus that lands in a far message stays on the same contro
   await act(async () => more(id).focus());
   await settle();
   expect(armed(id)).toBe(true);
-  // A new ⋯ was mounted for the real menu; focus is on it, not lost to the page. (Compared as a boolean: bun's diff
-  // of two happy-dom elements never ends.)
-  expect(document.activeElement?.isConnected).toBe(true);
-  expect(document.activeElement?.getAttribute('data-message-more')).toBe(id);
-  expect(document.activeElement === more(id)).toBe(true);
+  // A new ⋯ was mounted for the real menu; focus is on it, not lost to the page.
+  expectFocusOn(more(id), 'the message ⋯ button');
 });

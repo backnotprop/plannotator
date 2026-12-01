@@ -82,11 +82,11 @@ const field = async (saved: OldClaudeCodeSaved | undefined) => (await fields(sav
 
 test("too old and never shown: due with the version found, and one claim gets it, ever", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   const s = store();
-  expect(await field(s.saved)).toEqual({ version: "2.1.300" });
+  expect(await field(s.saved)).toEqual({ version: "2.1.280" });
   expect(await claimOldClaudeCode(s, "window-one-key")).toBe(true);
-  expect(s.saved).toMatchObject({ key: "window-one-key", version: "2.1.300" });
+  expect(s.saved).toMatchObject({ key: "window-one-key", version: "2.1.280" });
   expect(typeof s.saved?.shownAt).toBe("string");
   // A second window, or a reload (a new key): no.
   expect(await claimOldClaudeCode(s, "window-two-key")).toBe(false);
@@ -100,7 +100,7 @@ test("too old and never shown: due with the version found, and one claim gets it
 
 test("right after a start (an update, a restart): not due and not claimable inside the grace; the read says when it ends", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   const s = store();
   // 0.3 s after the restarted Inbox answers: the running sessions are still in their reconnect backoff.
   upMs = 300;
@@ -112,13 +112,13 @@ test("right after a start (an update, a restart): not due and not claimable insi
   expect(await claimOldClaudeCode(s, "window-one-key")).toBe(false);
   // The grace over with no Claude Code poll: due, no hint, and the claim gets it.
   upMs = OLD_CLAUDE_CODE_GRACE_MS;
-  expect(await fields(s.saved)).toEqual({ old_claude_code: { version: "2.1.300" }, old_claude_code_in_ms: null });
+  expect(await fields(s.saved)).toEqual({ old_claude_code: { version: "2.1.280" }, old_claude_code_in_ms: null });
   expect(await claimOldClaudeCode(s, "window-one-key")).toBe(true);
 });
 
 test("a session polls inside the grace: no hint, never due after it", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   upMs = 30_000;
   polled = true;
   expect(await fields(undefined)).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
@@ -131,12 +131,12 @@ test("no signal, or already shown: no hint inside the grace either (the page rea
   upMs = 1_000;
   claudeAnswers("2.1.326 (Claude Code)");
   expect(await fields(undefined)).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
-  claudeAnswers("2.1.300 (Claude Code)");
-  expect(await fields({ shownAt: "2026-11-30T10:00:00.000Z", key: "k", version: "2.1.300" })).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
+  claudeAnswers("2.1.280 (Claude Code)");
+  expect(await fields({ shownAt: "2026-11-30T10:00:00.000Z", key: "k", version: "2.1.280" })).toEqual({ old_claude_code: null, old_claude_code_in_ms: null });
 });
 
 test("a window on another device: the agents answer carries neither field; this computer's keeps them", () => {
-  const model: { agents: never[]; old_claude_code: { version: string } | null; old_claude_code_in_ms: number | null } = { agents: [], old_claude_code: { version: "2.1.300" }, old_claude_code_in_ms: null };
+  const model: { agents: never[]; old_claude_code: { version: string } | null; old_claude_code_in_ms: number | null } = { agents: [], old_claude_code: { version: "2.1.280" }, old_claude_code_in_ms: null };
   expect(oldClaudeCodeHere(model, false)).toEqual({ agents: [], old_claude_code: null, old_claude_code_in_ms: null });
   expect(oldClaudeCodeHere(model, true)).toBe(model);
   // An answer with no agents model (an error) is left alone.
@@ -146,7 +146,7 @@ test("a window on another device: the agents answer carries neither field; this 
 
 test("two windows claiming at once: only one is shown it", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   const s = store();
   const answers = await Promise.all([claimOldClaudeCode(s, "window-one-key"), claimOldClaudeCode(s, "window-two-key")]);
   expect(answers.filter(Boolean)).toHaveLength(1);
@@ -155,8 +155,8 @@ test("two windows claiming at once: only one is shown it", async () => {
 
 test("a newer too-old version found after it was shown: never again (once means once)", async () => {
   pluginOn();
-  claudeAnswers("2.1.310 (Claude Code)");
-  const s = store({ shownAt: "2026-11-30T10:00:00.000Z", key: "window-one-key", version: "2.1.300" });
+  claudeAnswers("2.1.285 (Claude Code)");
+  const s = store({ shownAt: "2026-11-30T10:00:00.000Z", key: "window-one-key", version: "2.1.280" });
   expect(await field(s.saved)).toBeNull();
   expect(await claimOldClaudeCode(s, "window-two-key")).toBe(false);
   expect(s.writes).toBe(0);
@@ -165,7 +165,7 @@ test("a newer too-old version found after it was shown: never again (once means 
 test("nothing known to be too old: never due, never claimed", async () => {
   pluginOn();
   const cases: Array<[string, () => void]> = [
-    ["the floor or newer", () => claudeAnswers("2.1.326 (Claude Code)")],
+    ["the floor or newer", () => claudeAnswers("2.1.287 (Claude Code)")],
     ["another program named claude", () => claudeAnswers("claude 1.0.0")],
     ["no claude on PATH", () => (path = fake.env.PATH)],
   ];
@@ -180,7 +180,7 @@ test("nothing known to be too old: never due, never claimed", async () => {
 
 test("a Claude Code session polled this Inbox: an old claude on PATH says nothing", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   polled = true;
   const s = store();
   expect(await field(s.saved)).toBeNull();
@@ -188,7 +188,7 @@ test("a Claude Code session polled this Inbox: an old claude on PATH says nothin
 });
 
 test("the plugin off, or Claude Code connected by hand through MCP: no dialog", async () => {
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   expect(await field(undefined)).toBeNull();
   expect(await claimOldClaudeCode(store(), "window-one-key")).toBe(false);
   pluginOn();
@@ -199,7 +199,7 @@ test("the plugin off, or Claude Code connected by hand through MCP: no dialog", 
 
 test("a stamp that cannot be written: not shown (or it would show on every load)", async () => {
   pluginOn();
-  claudeAnswers("2.1.300 (Claude Code)");
+  claudeAnswers("2.1.280 (Claude Code)");
   const s = store();
   s.save = () => {};
   expect(await claimOldClaudeCode(s, "window-one-key")).toBe(false);
