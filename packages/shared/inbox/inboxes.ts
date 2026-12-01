@@ -161,11 +161,12 @@ function readSessionInboxes(inboxDirPath: string): { lastShown: string | null; s
  * side file at once. The store holds one (`store.inboxes`), so every reader asks the same thing.
  */
 export class InboxInboxes {
-  private stored: Map<string, InboxStored>;
-  private order: InboxStamp<string[]> | null;
-  private readonly threads: Map<string, string>;
-  private readonly sessions: Map<string, string>;
-  private shown: string | null;
+  /** The three side files, each read the first time it is asked for: a store with one Inbox opens without reading them. */
+  private defs: ReturnType<typeof readInboxesFile> | null = null;
+  private placed: Map<string, string> | null = null;
+  private placement: ReturnType<typeof readSessionInboxes> | null = null;
+  /** The store's test for a thread that exists, from its last load (`prune`): applied when the entries are read. */
+  private exists: ((threadId: string) => boolean) | null = null;
   private readonly listeners = new Set<(change: InboxesChange) => void>();
   /** The computer's own `ibx_` id for stamps (set by the server); null in a bare store. */
   private stamper: () => string | null = () => null;
@@ -175,14 +176,37 @@ export class InboxInboxes {
   constructor(
     private readonly dir: string,
     private readonly now: () => number = () => Date.now(),
-  ) {
-    const file = readInboxesFile(dir);
-    this.stored = file.inboxes;
-    this.order = file.order;
-    this.threads = readThreadInboxes(dir);
-    const placement = readSessionInboxes(dir);
-    this.sessions = placement.sessions;
-    this.shown = placement.lastShown;
+  ) {}
+
+  private get stored(): Map<string, InboxStored> {
+    return (this.defs ??= readInboxesFile(this.dir)).inboxes;
+  }
+
+  private get order(): InboxStamp<string[]> | null {
+    return (this.defs ??= readInboxesFile(this.dir)).order;
+  }
+
+  private set order(value: InboxStamp<string[]> | null) {
+    (this.defs ??= readInboxesFile(this.dir)).order = value;
+  }
+
+  private get threads(): Map<string, string> {
+    if (this.placed) return this.placed;
+    this.placed = readThreadInboxes(this.dir);
+    this.dropGone();
+    return this.placed;
+  }
+
+  private get sessions(): Map<string, string> {
+    return (this.placement ??= readSessionInboxes(this.dir)).sessions;
+  }
+
+  private get shown(): string | null {
+    return (this.placement ??= readSessionInboxes(this.dir)).lastShown;
+  }
+
+  private set shown(value: string | null) {
+    (this.placement ??= readSessionInboxes(this.dir)).lastShown = value;
   }
 
   stampAs(by: () => string | null): void {
@@ -359,12 +383,19 @@ export class InboxInboxes {
     if (!quiet && from !== to) this.changed({ kind: "move", thread_id: threadId, from, to });
   }
 
-  /** Drop the entries of threads that no longer exist (every store load). */
+  /** Drop the entries of threads that no longer exist (every store load; entries not read yet: when they are). */
   prune(exists: (threadId: string) => boolean): void {
+    this.exists = exists;
+    if (this.placed) this.dropGone();
+  }
+
+  private dropGone(): void {
+    const { exists, placed } = this;
+    if (!exists || !placed) return;
     let dropped = false;
-    for (const thread of [...this.threads.keys()]) {
+    for (const thread of [...placed.keys()]) {
       if (exists(thread)) continue;
-      this.threads.delete(thread);
+      placed.delete(thread);
       dropped = true;
     }
     if (!dropped) return;

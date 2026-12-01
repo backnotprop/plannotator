@@ -92,15 +92,31 @@ describe("a thread's Inbox in the store", () => {
     expect(store.rowsIn({ inbox: HOME, projectId: project.id }).map((row) => row.thread_id)).toEqual([b.id]);
   });
 
-  test("a deleted thread leaves thread-inboxes.json at the next load", () => {
+  test("a deleted thread leaves thread-inboxes.json after the next load", () => {
     const { root, store, project } = open();
     const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "A.", thread: "A" }).message;
     store.inboxes.create("Home lab", "teal", HOME);
     store.inboxes.setThread(a.id, HOME);
     store.inboxes.setThread("msg_01KZZZZZZZZZZZZZZZZZZZZZZZ", HOME);
     const again = InboxStore.open(root);
-    expect(JSON.parse(readFileSync(join(inboxDir(root), "thread-inboxes.json"), "utf8")).threads).toEqual({ [a.id]: HOME });
     expect(again.inboxes.inboxOf(a.id)).toBe(HOME);
+    expect(again.inboxes.placedThreads()).toEqual([[a.id, HOME]]);
+    expect(JSON.parse(readFileSync(join(inboxDir(root), "thread-inboxes.json"), "utf8")).threads).toEqual({ [a.id]: HOME });
+  });
+
+  test("a store opened with one Inbox reads none of the Inboxes' side files until one is asked for", () => {
+    const { root, store, project } = open();
+    const thread = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "A.", thread: "A" }).message;
+    // Written after the store opened (as another Inbox object would): what the store answers comes from these files.
+    const writer = new InboxInboxes(inboxDir(root));
+    writer.create("Home lab", "teal", HOME);
+    writer.setThread(thread.id, HOME);
+    writer.bindSession("ses_a", HOME);
+    writer.setLastShown(HOME);
+    expect(store.inboxes.list().map((def) => def.name)).toEqual(["Inbox", "Home lab"]);
+    expect(store.inboxes.inboxOf(thread.id)).toBe(HOME);
+    expect(store.inboxes.sessionInbox("ses_a")).toBe(HOME);
+    expect(store.inboxes.lastShown()).toBe(HOME);
   });
 });
 
