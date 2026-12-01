@@ -223,4 +223,72 @@ describe("Move to Inbox… on a running Inbox (switch on)", () => {
     expect(work.waiting + work.new).toBeGreaterThan(0);
     expect(first.waiting + first.new).toBe(0);
   });
+
+  test("a moved review thread and its card show in Work's Reviews and Board, not the first's, and once with no Inbox named", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-move-board-server-")));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    // Two review threads with a card each in the first Inbox, and a second Inbox named Work, before the start.
+    const before = openInboxStores(dataDir);
+    before.first.inboxes.create("Work", "green", BOX);
+    const harbor = before.first.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const review = (subject: string) => {
+      const opened = before.first.sendMessage({ project_id: harbor.id, author: AGENT, subject, body: "Please look." }).message;
+      const sha256 = "c".repeat(64);
+      before.first.sendMessage({
+        project_id: harbor.id,
+        author: AGENT,
+        reply_to: opened.id,
+        body: "The review.",
+        guide: { sha256, input_sha256: sha256, bytes: 1, title: subject, sections: 1, files: 1, additions: 1, deletions: 0, review: true, chapters: ["One"] },
+      });
+      const card = before.first.createCard({ project_id: harbor.id, by: AGENT, threads: [opened.thread_id], title: subject }).card;
+      return { thread: opened.thread_id, card: card.id };
+    };
+    const moving = review("Retry jitter");
+    const staying = review("Export order");
+    // Code review on; no forge signed in (nothing listed, nothing run), so Reviews' rows are the review threads.
+    const server = await startInboxServer({
+      dataDir,
+      phones: false,
+      multipleInboxes: true,
+      codeReview: true,
+      refRunner: async () => ({ stdout: "", stderr: "not signed in", exitCode: 1 }),
+      readProjectRepo: async () => null,
+    });
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.port}`;
+    const read = async (path: string) => {
+      const res = await fetch(`${base}${path}`);
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, any>;
+    };
+    const reviewRows = async (query: string, thread: string) => ((await read(`/api/inbox/reviews${query}`)).rows as { thread_id: string | null }[]).filter((row) => row.thread_id === thread).length;
+    const boardCards = async (query: string, card: string) => ((await read(`/api/inbox/cards${query}`)).cards as { id: string }[]).filter((one) => one.id === card).length;
+    // Before the move both are the first Inbox's.
+    expect(await reviewRows(`?inbox=${INBOX_FIRST_ID}`, moving.thread)).toBe(1);
+    expect(await reviewRows(`?inbox=${BOX}`, moving.thread)).toBe(0);
+    expect(await boardCards(`?inbox=${BOX}`, moving.card)).toBe(0);
+    const moved = await fetch(`${base}/api/inbox/threads/${moving.thread}/inbox`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ inbox: BOX }) });
+    expect(moved.status).toBe(200);
+    // Reviews: the moved thread's row is Work's only; the other stays the first's; with no Inbox named, each once.
+    expect(await reviewRows(`?inbox=${BOX}`, moving.thread)).toBe(1);
+    expect(await reviewRows(`?inbox=${INBOX_FIRST_ID}`, moving.thread)).toBe(0);
+    expect(await reviewRows(`?inbox=${BOX}`, staying.thread)).toBe(0);
+    expect(await reviewRows(`?inbox=${INBOX_FIRST_ID}`, staying.thread)).toBe(1);
+    expect(await reviewRows("", moving.thread)).toBe(1);
+    expect(await reviewRows("", staying.thread)).toBe(1);
+    // The Board: the card whose only thread moved went with it; the other card stays; with no Inbox named, each once.
+    expect(await boardCards(`?inbox=${BOX}`, moving.card)).toBe(1);
+    expect(await boardCards(`?inbox=${INBOX_FIRST_ID}`, moving.card)).toBe(0);
+    expect(await boardCards(`?inbox=${BOX}`, staying.card)).toBe(0);
+    expect(await boardCards(`?inbox=${INBOX_FIRST_ID}`, staying.card)).toBe(1);
+    expect(await boardCards("", moving.card)).toBe(1);
+    expect(await boardCards("", staying.card)).toBe(1);
+    // The opened card reads its thread's row from Work's store.
+    const board = await read(`/api/inbox/cards?inbox=${BOX}`);
+    expect(board.threads[moving.thread]?.thread_id).toBe(moving.thread);
+  });
 });
