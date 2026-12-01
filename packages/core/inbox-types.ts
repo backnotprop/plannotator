@@ -2383,7 +2383,7 @@ export interface InboxListRow extends InboxThreadSummary {
    * The thread's latest guided review (an agent's message with `guide`: plain, review or walkthrough) has no answer
    * from the person: no reply or verdict after it, no Mark read after it, and the archive did not close it. It keeps
    * the row in New, not bold and counted nowhere, where it would otherwise be Quiet (shared/inbox/list.ts
-   * `inboxSectionOf`), and Mark read is offered on it there (packages/inbox/markRead.ts `guideHeldInNew`). Absent
+   * `inboxSectionOf`), and Mark read is offered on it there (`guideHeldInNew` below). Absent
    * otherwise, and from an older Inbox.
    */
   guide_unanswered?: true;
@@ -2564,6 +2564,19 @@ export function inboxRowOffersMarkRead(
   row: Pick<InboxListRow, "section" | "unseen" | "answered_not_sent" | "resolved_at" | "back_from_archive"> & { read_at?: string | null },
 ): boolean {
   return (row.resolved_at === null || row.back_from_archive === true) && ((row.read_at ?? null) === null || row.unseen > 0) && inboxRowWaitsOnPerson(row);
+}
+
+/**
+ * A thread the server keeps in New for a guided review the person has not answered (`guide_unanswered`, shared/inbox/
+ * list.ts `inboxSectionOf`): not bold and counted nowhere, so `inboxRowWaitsOnPerson` leaves it out, but Mark read is
+ * offered on it (the row menu, `E`, a phone's ⋯ sheet, and every Mark all as read: the list's, a group's and a
+ * project's), as on a seen update held in New, and writes: it sends the thread to Quiet. Not an archived one, nor one
+ * whose Mark read stands.
+ */
+export function guideHeldInNew(
+  row: Pick<InboxListRow, "section" | "unseen" | "resolved_at" | "guide_unanswered"> & { read_at?: string | null },
+): boolean {
+  return row.guide_unanswered === true && row.section === "new" && row.unseen === 0 && row.resolved_at === null && (row.read_at ?? null) === null;
 }
 
 export interface InboxThread {

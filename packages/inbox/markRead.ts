@@ -9,7 +9,7 @@
  */
 
 import { summarizeInboxQuestions } from '@plannotator/core/inbox-questions';
-import { inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
+import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
 import { plural, shortAgentName } from './format';
 import { rowAgentName } from './scriptAuthor';
 
@@ -55,15 +55,8 @@ export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>
   return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
 
-/**
- * A thread the server keeps in New for a guided review the person has not answered (`guide_unanswered`, shared/inbox/
- * list.ts `inboxSectionOf`): not bold and counted nowhere, so `waitsOnPerson` leaves it out, but Mark read is offered
- * on it (the row menu, `E`, a phone's ⋯ sheet), as on a seen update held in New, and writes: it sends the thread to
- * Quiet. Not an archived one, nor one whose Mark read stands.
- */
-export function guideHeldInNew(row: Pick<InboxListRow, 'section' | 'unseen' | 'resolved_at' | 'guide_unanswered'> & { read_at?: string | null }): boolean {
-  return row.guide_unanswered === true && row.section === 'new' && row.unseen === 0 && row.resolved_at === null && (row.read_at ?? null) === null;
-}
+/** A thread held in New for an unanswered guided review: Mark read is offered on it (core `guideHeldInNew`). */
+export { guideHeldInNew };
 
 /**
  * A plain update the person opened, which the list still draws in New
