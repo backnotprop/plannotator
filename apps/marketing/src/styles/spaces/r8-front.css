@@ -352,7 +352,8 @@ div.sfd-r8 .pin .mk img {
    overflow-y: clip needs Safari 16+; older Safari drops it and the words fade unclipped.
    The hold may end before the arriving word does: by then the leaving word is at opacity 0. */
 div.sfd-r8 .sfd .pw {
-  --pw-travel: 0.4em;
+  --pw-leave-rise: 0.4em; /* the leaving word rises this far */
+  --pw-arrive-from: 0.2em; /* the arriving word starts this far below (less, so its descenders stay inside the bottom clip) */
   --pw-out-ms: 260ms;
   --pw-out-ease: cubic-bezier(.4, 0, 1, 1);
   --pw-in-delay: 200ms;
@@ -377,7 +378,7 @@ div.sfd-r8 .sfd .pw.fit {
 }
 div.sfd-r8 .sfd .pw > span {
   opacity: 0;
-  transform: translateY(var(--pw-travel));
+  transform: translateY(var(--pw-arrive-from));
   transition: none;
 }
 div.sfd-r8 .sfd .pw > span.on {
@@ -388,7 +389,7 @@ div.sfd-r8 .sfd .pw > span.on {
 }
 div.sfd-r8 .sfd .pw > span.out {
   opacity: 0;
-  transform: translateY(calc(-1 * var(--pw-travel)));
+  transform: translateY(calc(-1 * var(--pw-leave-rise)));
   transition: opacity var(--pw-out-ms) var(--pw-out-ease), transform var(--pw-out-ms) var(--pw-out-ease);
 }
 /* Still mode and reduced motion stay without motion (the pack's own rules, at a weight above the ones above). */
