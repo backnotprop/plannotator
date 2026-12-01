@@ -80,6 +80,18 @@ export const CORE_GUARDS = [
   'scripts/ci-affected-map.test.ts',
 ];
 
+/**
+ * The guards that scan every test file (apps/marketing's included) for a live
+ * endpoint. A website-only plan leaves the tree-scanning tests out, so the
+ * Website job and the site lane run these with the site's own tests: a site
+ * test that reaches the live daily ping, feedback URL or a Spaces host fails there.
+ */
+export const SITE_GUARDS = [
+  'tests/daily-ping-live-guard.test.ts',
+  'tests/feedback-live-url.test.ts',
+  'tests/spaces-host-pin.test.ts',
+];
+
 /** Top-level entries the picker knows. A change under any other one runs everything. */
 export const KNOWN_TOP = [
   'apps', 'packages', 'scripts', 'tests', 'build', 'docs', 'adr', 'spec', 'bin', 'patches', 'vendor', '.github', '.agents',
@@ -904,7 +916,7 @@ export function plan(g: Graph, input: PlanInput): Plan {
 
   // A website-only change runs the site's own checks, not the app's suites: every
   // test under the site and the tests the change reaches (the tree-scanning ones
-  // left out), with the core guards. A change that reaches a heavy lane or a
+  // left out), with the live-endpoint guards (SITE_GUARDS) and the core guards. A change that reaches a heavy lane or a
   // gated job keeps the ordinary plan.
   let site: Plan['site'] = { unit: [], dom: [] };
   if (mode === 'subset' && websiteOnly(changes)) {
@@ -916,7 +928,7 @@ export function plan(g: Graph, input: PlanInput): Plan {
       const list = new Set(domList());
       const files = [...new Set([...affected, ...all.filter((t) => t.startsWith(SITE_DIR))])].sort();
       tests = files.map((t) => (affected.has(t) ? picked.get(t)! : { path: t, why: 'site' as const }));
-      site = { unit: [...files.filter((t) => !CORE_GUARDS.includes(t)), ...CORE_GUARDS], dom: files.filter((t) => list.has(t)) };
+      site = { unit: [...files.filter((t) => !CORE_GUARDS.includes(t) && !SITE_GUARDS.includes(t)), ...SITE_GUARDS, ...CORE_GUARDS], dom: files.filter((t) => list.has(t)) };
       gates = decideGates('test.yml', mode, reasons, changes, affected, g);
     }
   }
@@ -1081,9 +1093,11 @@ export const PUSH_LIGHT = ['apps/marketing/**', 'docs/**', 'adr/**', '.github/as
  * the decision post's banner (DECISION_POST_BANNER), the hand-uploaded hosted
  * files (PERSONAL_AGENTS_BANNER_BASE), the announcement dialogs' footage and
  * posters (MEDIA_BASE_URL), and the pages a cloud agent is told to follow
- * (INBOX_CLOUD_SETUP_PAGE, INBOX_CLOUD_MUSE_PAGE) with their sources.
+ * (INBOX_CLOUD_SETUP_PAGE, INBOX_CLOUD_MUSE_PAGE) with their sources, and the
+ * launch switch with its art (LAUNCH_SWITCH_URL: public/launch.json, public/launch/).
  */
 export const PUSH_RUNTIME_SITE: RegExp[] = [
+  /^apps\/marketing\/public\/(launch\.json$|launch\/)/,
   /^apps\/marketing\/public\/assets\/(icon-sets|decisions|hosted)\//,
   /^apps\/marketing\/public\/assets\/(ask-this-session|inbox-film|tui-herdr)[^/]*$/,
   /^apps\/marketing\/src\/lib\/inbox-(cloud-agent|muse)\.md$/,
@@ -1183,7 +1197,7 @@ export function report(p: Plan, extra: Decision[] = []): string {
   } else if (p.mode === 'all') {
     lines.push(`Test files: all ${p.total}`);
   } else if (p.mode === 'site') {
-    lines.push(`Test files: ${p.tests.length} of ${p.total} (every site test, and ${changedTests.length + reached.length} changed by the PR or reached by the change), plus ${CORE_GUARDS.length} guards`);
+    lines.push(`Test files: ${p.tests.length} of ${p.total} (every site test, and ${changedTests.length + reached.length} changed by the PR or reached by the change), plus ${SITE_GUARDS.length + CORE_GUARDS.length} guards`);
   }
   lines.push('');
   lines.push('Jobs:');
@@ -1229,7 +1243,7 @@ function notice(p: Plan): string {
   ];
   const head = p.mode === 'all' ? `Every test runs (${p.reasons[0]}).`
     : p.mode === 'docs' ? 'Docs only: no tests run.'
-    : p.mode === 'site' ? `Website only: the Website job builds the site and runs ${p.site.unit.length} test files (the site's own, ${direct.length} changed or reached, the core guards); no app test suite.`
+    : p.mode === 'site' ? `Website only: the Website job builds the site and runs ${p.site.unit.length} test files (the site's own, ${direct.length} changed or reached, the live-endpoint and core guards); no app test suite.`
     : `${direct.length} test files changed or reached by the change: ${direct.slice(0, 40).join(', ')}${direct.length > 40 ? `, and ${direct.length - 40} more (job log)` : ''}. Plus ${p.tests.length - direct.length} tree-scanning tests.`;
   return `${head} Skipped: ${skipped.length ? skipped.join(', ') : 'nothing'}.`;
 }

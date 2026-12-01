@@ -39,7 +39,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
-  CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
+  CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
   knownKind, lastPassedSha, listsCheckout, nativeAppFile, pathReasons, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
@@ -338,7 +338,7 @@ describe('a website-only change', () => {
   test('only apps/marketing changed: the website plan, with every site test, the tests the change reaches and the guards; no app suite', () => {
     const p = run([ch('apps/marketing/src/pages/index.astro')]);
     expect(p.mode).toBe('site');
-    expect(p.site.unit).toEqual(['apps/marketing/site.test.ts', 'packages/a/reads-site.test.ts', ...CORE_GUARDS]);
+    expect(p.site.unit).toEqual(['apps/marketing/site.test.ts', 'packages/a/reads-site.test.ts', ...SITE_GUARDS, ...CORE_GUARDS]);
     expect(p.site.dom).toEqual([]);
     // No Checks (the workflow reads the mode), no lane, no gated job; the tree-scanning tests stay out.
     expect([...p.unit.lanes, ...p.dom.lanes, ...p.unit.files, ...p.dom.files]).toEqual([]);
@@ -372,6 +372,21 @@ describe('a website-only change', () => {
     const heavy = plan(g, { changes: [ch('apps/marketing/src/pages/index.astro')], docsOnly: false });
     expect(heavy.mode).toBe('subset');
     expect(heavy.notes.join(' ')).toContain('a website-only change, but it reaches');
+    // A site change whose reached test starts a test.yml gated job keeps the ordinary plan, with that job.
+    const gated = graph();
+    gated.graph['packages/ui/hooks/useFileBrowser.test.tsx'] = N([], { refs: ['apps/marketing/src/pages/index.astro'] });
+    gated.files.push('packages/ui/hooks/useFileBrowser.test.tsx');
+    const viaGate = plan(gated, { changes: [ch('apps/marketing/src/pages/index.astro')], docsOnly: false });
+    expect(viaGate.mode).not.toBe('site');
+    expect(viaGate.gates.find((d) => d.key === 'file_browser')!.run).toBe(true);
+    expect(viaGate.notes.join(' ')).toContain('a website-only change, but it reaches file-browser DOM test');
+  });
+
+  test('the Website job and the site lane run the guards that scan every test file for a live endpoint', () => {
+    expect(SITE_GUARDS).toEqual(['tests/daily-ping-live-guard.test.ts', 'tests/feedback-live-url.test.ts', 'tests/spaces-host-pin.test.ts']);
+    for (const f of SITE_GUARDS) expect(existsSync(join(repoRoot, f)), f).toBe(true);
+    expect(SITE_GUARDS.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
+    expect(run([ch('apps/marketing/src/pages/index.astro')]).site.unit).toEqual(expect.arrayContaining(SITE_GUARDS));
   });
 
   test('test.yml: the Website job builds the site, then runs the plan\'s list in one lane, the DOM ones again', () => {

@@ -16,7 +16,9 @@
  *  - a site file the product fetches at runtime (PUSH_RUNTIME_SITE: those wait
  *    for Test), or a site file that is not light;
  *  - outside apps/marketing, what installs or publishes the site (the lockfile,
- *    any manifest, a bunfig, patches, deploy.yml, scripts/site-deploy.ts), or a
+ *    any manifest, a bunfig, patches, deploy.yml, scripts/site-deploy.ts, and the
+ *    lane's own code: this file, scripts/ci-affected.ts, scripts/ci-test-lane.ts,
+ *    apps/pi-extension/vendor.sh), or a
  *    file the site's build reads (siteReads: the shared packages and skills it
  *    imports, and what those import). Those wait for Test.
  * Anything else outside apps/marketing (docs, and app code the site does not
@@ -31,8 +33,8 @@
  * (website-only: not everything, no heavy lane, no gated job), the push is not
  * site-only after all. Otherwise the lane runs that plan's tests (every test
  * file under apps/marketing/, security-build.test.ts among them, and the tests
- * the change reaches), with the site's build; the core guards are left to
- * Test, which still runs on the push. scripts/site-lane.test.ts guards this file.
+ * the change reaches, and the live-endpoint guards SITE_GUARDS), with the site's
+ * build; the core guards are left to Test, which still runs on the push. scripts/site-lane.test.ts guards this file.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -75,9 +77,16 @@ export function siteReads(g: Graph, repo = repoRoot): Set<string> {
   return new Set([...seen].filter((f) => tracked.has(f) && !f.startsWith(SITE)));
 }
 
-/** Outside apps/marketing, what installs or publishes the site: SITE_INPUTS but the shared folders (siteReads narrows those), any manifest, the publish guard. */
+/**
+ * The code the lane runs to decide, to test and to publish: this file, the
+ * picker and the test lane it runs, the vendoring before the tests, the publish
+ * guard. An untested change to one would decide or check its own push, so it waits for Test.
+ */
+const LANE_CODE = ['scripts/site-lane.ts', 'scripts/ci-affected.ts', 'scripts/ci-test-lane.ts', 'apps/pi-extension/vendor.sh', 'scripts/site-deploy.ts'];
+
+/** Outside apps/marketing, what installs or publishes the site: SITE_INPUTS but the shared folders (siteReads narrows those), any manifest, the lane's own code. */
 const installsOrPublishes = (path: string) =>
-  (siteInput(path) && !/^(packages|apps\/skills)\//.test(path)) || /(^|\/)package\.json$/.test(path) || path === 'scripts/site-deploy.ts';
+  (siteInput(path) && !/^(packages|apps\/skills)\//.test(path)) || /(^|\/)package\.json$/.test(path) || LANE_CODE.includes(path);
 
 /**
  * Why this path keeps a range off the site lane, or null when the lane may take

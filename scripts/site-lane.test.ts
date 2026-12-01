@@ -25,7 +25,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { CORE_GUARDS, PASSED_MAIN_RUNS, buildGraph, plan, repoRoot, testFiles, type Change, type Plan, type RepoApi } from './ci-affected';
+import { CORE_GUARDS, PASSED_MAIN_RUNS, SITE_GUARDS, buildGraph, plan, repoRoot, testFiles, type Change, type Plan, type RepoApi } from './ci-affected';
 import { LIVE_FILE, LIVE_PREFIX, SITE_INPUTS, guard, isManual, liveCommits, runGuard, siteChangedSince, siteInput, staleKeys } from './site-deploy';
 import { ciTests, cli, decideRange, lanePart, laneRange, laneTests, offLane, siteReads } from './site-lane';
 
@@ -86,15 +86,25 @@ describe('what the lane takes', () => {
   });
 
   test("(e) app code the site does not read is Test's to check: the site does not wait for it, and the lane does not plan it", () => {
-    const app = ['packages/server/inbox.ts', 'packages/inbox/components/Settings.tsx', 'apps/hook/server/index.ts', 'scripts/site-lane.ts', '.github/workflows/test.yml', 'tests/dom-test-list.txt'];
+    const app = ['packages/server/inbox.ts', 'packages/inbox/components/Settings.tsx', 'apps/hook/server/index.ts', '.github/workflows/test.yml', 'tests/dom-test-list.txt'];
     for (const p of app) expect(laneRange([ch('apps/marketing/src/styles/spaces/page.css'), ch(p)], READS), p).toEqual({ eligible: true });
     expect(lanePart([ch('apps/marketing/src/x.css'), ch('docs/a.md'), ...app.map((p) => ch(p))]).map((c) => c.path)).toEqual(['apps/marketing/src/x.css', 'docs/a.md']);
+  });
+
+  test("the lane's own code (what decides, tests and publishes) not yet passed by Test keeps the site waiting for Test", () => {
+    for (const p of ['scripts/site-lane.ts', 'scripts/ci-affected.ts', 'scripts/ci-test-lane.ts', 'apps/pi-extension/vendor.sh', 'scripts/site-deploy.ts']) {
+      const r = laneRange([ch('apps/marketing/src/styles/spaces/page.css'), ch(p)], READS);
+      expect(r.eligible, p).toBe(false);
+      expect(!r.eligible && r.why, p).toContain(p);
+      expect(offLane(p, READS, () => true), p).toContain('installs or publishes');
+    }
   });
 
   test('(c) a site file the product fetches at runtime waits for Test', () => {
     for (const p of [
       'apps/marketing/public/assets/icon-sets/v1/index.json', 'apps/marketing/public/assets/decisions/v1/banner-dark.png',
       'apps/marketing/public/assets/inbox-film-poster.jpg', 'apps/marketing/src/lib/inbox-cloud-agent.md', 'apps/marketing/src/pages/[inbox]/muse.md.ts',
+      'apps/marketing/public/launch.json', 'apps/marketing/public/launch/product-hunt-2026.webp',
     ]) {
       const r = laneRange([ch(p)], READS);
       expect(!r.eligible && r.why, p).toContain('PUSH_RUNTIME_SITE');
@@ -249,6 +259,8 @@ describe("the lane's checks", () => {
     expect(r.eligible).toBe(true);
     if (r.eligible) {
       expect(r.unit).toEqual(expect.arrayContaining(site));
+      // The guards that scan every test file for a live endpoint check the site's tests here too.
+      expect(r.unit).toEqual(expect.arrayContaining(SITE_GUARDS));
       expect(r.unit.length).toBeLessThan(40);
       expect(r.unit.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
     }
