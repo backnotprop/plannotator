@@ -129,7 +129,7 @@ test("unread on the merged Board: a linked machine's card by that machine's look
   expect(cardShowsUnread(fresh, boardLookOf(fresh, 10, looks), new Set())).toBe(true);
 });
 
-test("the Board's project names: one name on two machines is told apart by machine, not by folder; a name only one project has reads bare", () => {
+test("the Board's project names: a linked machine's carry its name; one name on two machines is told apart by machine, not by folder; Computer names on projects off, a name only one project has reads bare", () => {
   const projects = [
     { id: 'prj_a', name: 'web', root: '/work/web' },
     { id: 'prj_b', name: 'web', root: '/srv/web', machine: 'ibx_mini' },
@@ -137,6 +137,11 @@ test("the Board's project names: one name on two machines is told apart by machi
   ];
   const names = boardProjectNames(projects, new Map([['ibx_mini', 'Mac-mini']]));
   expect([...names]).toEqual([
+    ['prj_a', 'web'],
+    ['prj_b', 'web · Mac-mini'],
+    ['prj_c', 'api · Mac-mini'],
+  ]);
+  expect([...boardProjectNames(projects, new Map([['ibx_mini', 'Mac-mini']]), true)]).toEqual([
     ['prj_a', 'web'],
     ['prj_b', 'web · Mac-mini'],
     ['prj_c', 'api'],

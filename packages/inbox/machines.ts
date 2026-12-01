@@ -190,14 +190,15 @@ type NamedProject = { id: string; root: string; name: string; display_name?: unk
 /**
  * The window's one name per project (`windowProjectNames`), told apart within each machine only: the same folder
  * on two machines is not a clash of names, it is two machines. A project of another machine carries that
- * machine's name the way a clash carries its parent folder ("billing-svc · MacBook") only while another project
- * reads the same name (`projectMachineLabels`). `label` false (one machine's list is shown): no machine name, as
- * one project's list drops the project.
+ * machine's name the way a clash carries its parent folder ("billing-svc · MacBook"); with `short` (Settings → Rows
+ * "Computer names on projects" off) only while another project reads the same name (`projectMachineLabels`).
+ * `label` false (one machine's list is shown): no machine name, as one project's list drops the project.
  */
 export function machineProjectNames(
   input: Parameters<typeof windowProjectNames>[0] & { projects: readonly NamedProject[] },
   model: MachinesModel,
   label: boolean,
+  short = false,
 ): Map<string, string> {
   if (model.linked.length === 0) return windowProjectNames(input);
   const groups = new Map<string, NamedProject[]>();
@@ -208,7 +209,7 @@ export function machineProjectNames(
   return projectMachineLabels([...groups].map(([owner, projects]) => ({
     names: windowProjectNames({ ...input, projects }),
     machine: label ? model.names.get(owner) : undefined,
-  })));
+  })), short);
 }
 
 /** A held write's thread-scoped id: the message (`messages/<id>/…`) or the thread (`threads/<id>/…`) it is for. */
