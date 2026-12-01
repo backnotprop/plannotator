@@ -1425,6 +1425,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     moveThread: (threadId, to) => stores.moveThread(threadId, to),
     holderOf: (threadId) => stores.forThread(threadId),
+    heldIn: (threadId) => {
+      const held = stores.ofThread(threadId);
+      return held ? stores.boxOf(held) : null;
+    },
     serverSession,
     readBody: (req) => readBody(req),
     json,

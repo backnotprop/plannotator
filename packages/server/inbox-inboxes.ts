@@ -58,11 +58,33 @@ export function createInboxInboxes(options: {
   moveThread?: (threadId: string, to: string) => unknown;
   /** The store holding a thread (`InboxStores.forThread`); none: `store`. */
   holderOf?: (threadId: string) => Pick<InboxesStore, "message">;
+  /** The Inbox whose store holds a thread, or null (`InboxStores`); with `moveThread`, the one source of a moved thread's Inbox. */
+  heldIn?: (threadId: string) => string | null;
 }) {
   const { store, serverSession, json } = options;
   const on = options.on ?? (() => false);
   const state = store.inboxes;
   state.switchedBy(on);
+  if (options.moveThread && options.heldIn) {
+    state.heldBy = options.heldIn;
+    // Once at start: a thread the side file places in another Inbox while the first store holds it (a tester's data from
+    // before the move, or a new thread placed since the last start) moves into that Inbox's store, so its store says
+    // where it is. An Inbox not known here yet keeps its entry (it reads as the first until that Inbox arrives).
+    if (on()) {
+      const live = state.live();
+      for (const [threadId, inbox] of state.placedThreads()) {
+        if (inbox === INBOX_FIRST_ID || !live.has(inbox)) continue;
+        try {
+          // The Inbox the windows showed it in (its entry): after the fold its store says the same, so no change is told.
+          const shown = state.inboxOf(threadId, live);
+          if ((options.heldIn(threadId) ?? INBOX_FIRST_ID) === INBOX_FIRST_ID) options.moveThread(threadId, inbox);
+          state.threadMoved(threadId, shown);
+        } catch (error) {
+          process.stderr.write(`plannotator inbox: thread ${threadId} stays where it is for now: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
+    }
+  }
   const known = (): Set<string> => state.live();
   /** The one rule for a thread's Inbox (far rows of a linked computer: the first). */
   const inboxOfThread = (threadId: string, ids: ReadonlySet<string> = known()): string => state.inboxOf(threadId, ids);
@@ -171,15 +193,20 @@ export function createInboxInboxes(options: {
       const to = body.inbox;
       // By form only: an id not known here yet is kept (see the head of this file).
       if (!isInboxBoxId(to)) throw new InboxError("validation_error", "inbox: the id of an Inbox.", { field: "inbox" });
-      if (options.moveThread) {
-        // The thread's records move into that Inbox's store (shared/inbox/move.ts; `thread_not_found` when none holds it).
+      if (options.moveThread && options.heldIn) {
+        // The thread's records move into that Inbox's store (shared/inbox/move.ts; `thread_not_found` when none holds
+        // it): its store is then where its Inbox is read. The change tells the windows (`event: inboxes`).
+        const from = inboxOfThread(threadId);
         options.moveThread(threadId, to);
-      } else {
+        state.threadMoved(threadId, from);
+        return json({ thread_id: threadId, inbox: inboxOfThread(threadId) });
+      }
+      if (options.moveThread) options.moveThread(threadId, to);
+      else {
         const root = store.message(threadId);
         if (!root || root.id !== root.thread_id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       }
-      // The window's lists still read a thread's Inbox from the side file (until each Inbox's view reads its store), and
-      // its change is what tells the windows (`event: inboxes`).
+      // No stores: the side file says where the thread is, and its change tells the windows.
       state.setThread(threadId, to);
       return json({ thread_id: threadId, inbox: inboxOfThread(threadId) });
     }

@@ -236,9 +236,30 @@ export class InboxInboxes {
     return sorted.map((def, at) => ({ ...def, order: at }));
   }
 
-  /** THE rule for a thread's Inbox: its entry when that Inbox exists here, else the first. */
+  /**
+   * Multiple Inboxes (set by the server over its stores): the Inbox whose store holds thread `threadId`, or null. The
+   * store is the one source for a thread another Inbox holds; the entries below still place a new thread that the
+   * first store holds (until placement writes it there), and are folded into its store at the next start.
+   */
+  heldBy: ((threadId: string) => string | null) | null = null;
+
+  /** THE rule for a thread's Inbox: the Inbox holding it, else its entry, when that Inbox exists here; else the first. */
   inboxOf(threadId: string, live: ReadonlySet<string> = this.live()): string {
+    const held = this.heldBy?.(threadId) ?? null;
+    if (held !== null && held !== INBOX_FIRST_ID) return inboxOf(held, live);
     return inboxOf(this.threads.get(threadId), live);
+  }
+
+  /** Every thread's placement entry ([thread id, Inbox id]): what the fold at start moves into its Inbox's store. */
+  placedThreads(): [string, string][] {
+    return [...this.threads];
+  }
+
+  /** A thread's records moved between Inbox stores (move.ts): its placement entry goes, and the windows are told. */
+  threadMoved(threadId: string, from: string): void {
+    if (this.threads.delete(threadId)) this.saveThreads();
+    const to = this.inboxOf(threadId);
+    if (from !== to) this.changed({ kind: "move", thread_id: threadId, from, to });
   }
 
   private saveDefs(): void {

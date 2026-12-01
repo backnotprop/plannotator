@@ -43,7 +43,16 @@ function setup(dir?: string, routed = false) {
     // The feature's switch on (config.json `inboxMultipleInboxes`); off is inbox-inboxes-off.test.ts.
     on: () => true,
     store,
-    ...(stores ? { moveThread: (threadId: string, to: string) => stores.moveThread(threadId, to), holderOf: (threadId: string) => stores.forThread(threadId) } : {}),
+    ...(stores
+      ? {
+          moveThread: (threadId: string, to: string) => stores.moveThread(threadId, to),
+          holderOf: (threadId: string) => stores.forThread(threadId),
+          heldIn: (threadId: string) => {
+            const held = stores.ofThread(threadId);
+            return held ? stores.boxOf(held) : null;
+          },
+        }
+      : {}),
     serverSession: SESSION,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
@@ -134,6 +143,43 @@ describe("the Inboxes' routes", () => {
     expect(again.opened(lab.id)!.isThreadRoot(a.id)).toBe(true);
     expect(again.first.isThreadRoot(a.id)).toBe(false);
     await expect(t.call("POST", "/api/inbox/threads/msg_01KZZZZZZZZZZZZZZZZZZZZZZZ/inbox", { inbox: lab.id })).rejects.toMatchObject({ code: "thread_not_found" });
+  });
+
+  test("a moved thread's Inbox is read from its store alone: no side-file entry, a re-read of the first keeps it, the windows told once per move", async () => {
+    const t = setup(undefined, true);
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    const b = t.send("ses_b", "Invoice rounding", "Invoices");
+    const told: unknown[] = [];
+    t.store.inboxes.onChange((change) => void told.push(change));
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    expect(told).toEqual([{ kind: "move", thread_id: a.id, from: INBOX_FIRST_ID, to: lab.id }]);
+    const side = join(t.store.dir, INBOX_THREAD_INBOXES_FILE);
+    expect(existsSync(side) ? JSON.parse(readFileSync(side, "utf8")).threads[a.id] : undefined).toBeUndefined();
+    // A delete in the first Inbox re-reads its store (which prunes side entries of threads it does not hold).
+    t.store.deleteThread(b.id);
+    expect(t.inboxes.inboxOfThread(a.id)).toBe(lab.id);
+    expect((await t.call("GET", `/api/inbox/inboxes?thread=${a.id}`)).body.thread_inbox).toBe(lab.id);
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: INBOX_FIRST_ID });
+    expect(told.at(-1)).toEqual({ kind: "move", thread_id: a.id, from: lab.id, to: INBOX_FIRST_ID });
+    expect(t.inboxes.inboxOfThread(a.id)).toBe(INBOX_FIRST_ID);
+  });
+
+  test("at start, a thread the old side file put in another Inbox moves into that Inbox's store, once", async () => {
+    const t = setup(undefined, true);
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    // A tester's data from before the move: the side file alone said where the thread was.
+    t.store.inboxes.setThread(a.id, lab.id);
+    const again = setup(t.root, true);
+    expect(again.stores!.opened(lab.id)?.isThreadRoot(a.id)).toBe(true);
+    expect(again.store.isThreadRoot(a.id)).toBe(false);
+    expect(again.inboxes.inboxOfThread(a.id)).toBe(lab.id);
+    expect(again.store.inboxes.placedThreads()).toEqual([]);
+    // Another start moves nothing again.
+    const third = setup(t.root, true);
+    expect(third.stores!.opened(lab.id)?.isThreadRoot(a.id)).toBe(true);
+    expect(third.inboxes.inboxOfThread(a.id)).toBe(lab.id);
   });
 
   test("Move to Inbox… checks the id's form only: a well-formed id not known here is kept (a forwarded write must not get a 4xx)", async () => {
