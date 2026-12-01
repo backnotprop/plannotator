@@ -76,8 +76,10 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 /* A computer in the rail is never checked: its row gives the check's room to "this computer". */
 .ib-pnl-rail .ib-pnl-row .ib-cp-check { display: none; }
 [data-compose-panel="who"] .ib-pnl-side { width: 212px; }
-/* 158px: a linked computer's "Nothing running" stays whole beside its laptop mark. */
-[data-compose-panel="who"] .ib-pnl-rail { width: 158px; }
+[data-compose-panel="who"] .ib-pnl-rail { width: 150px; }
+/* Nothing follows a rail row's words, so they take its right padding and a little of the gap: a linked computer's
+   "Nothing running" stays whole in the who panel's 150px rail, and the sessions keep their room. */
+.ib-pnl-rail .ib-pnl-row { gap: 8px; padding-right: 4px; }
 [data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
 
 /* The place a new session starts in (PlaceMark.tsx): its logo alone, "Starts in …" its tooltip; after the project on
