@@ -156,6 +156,7 @@ packages/inbox/inboxes/newInbox.test.tsx
 packages/inbox/inboxes/settingsFirst.test.tsx
 packages/inbox/inboxes/switchOff.test.tsx
 packages/inbox/inboxes/switchRereads.test.tsx
+packages/inbox/inboxes/threadLink.test.tsx
 packages/inbox/snoozeBackLine.test.tsx
 packages/inbox/launchMenuTailnet.test.tsx
 packages/inbox/remoteLaunchThread.test.tsx

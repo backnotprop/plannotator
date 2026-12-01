@@ -33,11 +33,10 @@ export function useInboxWindow(refreshList: (adopt: boolean) => unknown, openThr
     });
     return () => registerInboxListReader(null);
   }, [refreshList]);
-  // The thread a link opened: in its own Inbox (one small read per thread opened).
-  const asked = useRef<string | null>(null);
+  // The thread a link opened: in its own Inbox (one small read per thread opened). Every time it is opened again (the
+  // person switched away in between, which closes it), not only the first.
   useEffect(() => {
-    if (!shown || !openThread || asked.current === openThread) return;
-    asked.current = openThread;
+    if (!shown || !openThread) return;
     let live = true;
     get<{ thread_inbox?: string }>(inboxUrl(`/inboxes?thread=${encodeURIComponent(openThread)}`))
       .then((answer) => {
