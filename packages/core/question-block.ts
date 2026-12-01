@@ -60,13 +60,12 @@
  *   name set off by punctuation (`- **Name:** prose`, `**` only) is its
  *   label, unless two bullets would then share a label.
  * - Numbered choices (#4132): with no task-list items, when the
- *   `Recommended:` line names no plain bullet by its label (at most by the
- *   start of one) but names by its label an item of exactly one numbered
+ *   `Recommended:` line names by its label an item of exactly one numbered
  *   list at the block's indent (two items or more, `1.` or `1)`, only blank
  *   lines between items), that list's items are the choices, read as plain
  *   bullets are (`1. **Name**: prose`); each item's indented lines are its
- *   text, and the plain bullets stay context. Every other block parses as
- *   if this rule did not exist.
+ *   text, and the plain bullets stay context, also when a bullet has the
+ *   same label. Every other block parses as if this rule did not exist.
  * - Recommendation: `Recommended: <text>` (aliases `Recommendation:`,
  *   `➡️`, `->`, `=>`, `→`). Text that names a choice label (normalized,
  *   case-insensitive; a `label — reason` tail is allowed) marks that choice
@@ -1218,12 +1217,13 @@ export const parseQuestionBlock = (
   const found = { numberedLists: 0, taskChoices: 0 };
   const parsed = parseQuestionBlockWith(directiveKind, body, options, -1, found);
   // Numbered choices (issue #4132): a pick block with no task-list choices
-  // whose `Recommended:` line names none of its plain bullets by its label
-  // (at most by the start of one), but names by its label an item of exactly
-  // one numbered list (`1. **Jobs queue**: …`), takes that list's items as
-  // its choices. Every other block is the parse above, unchanged.
+  // whose `Recommended:` line names by its label an item of exactly one
+  // numbered list (`1. **Jobs queue**: …`) takes that list's items as its
+  // choices, also when a plain bullet carries the same label (a glossary
+  // that defines each choice). Every other block is the parse above,
+  // unchanged.
   if (!parsed || directiveKind === 'question-text' || found.taskChoices > 0 || found.numberedLists === 0) return parsed;
-  if (!parsed.recommendation || recommendationNamesByLabel(parsed)) return parsed;
+  if (!parsed.recommendation) return parsed;
   let numbered: ParsedQuestion | null = null;
   for (let list = 0; list < found.numberedLists; list++) {
     const candidate = parseQuestionBlockWith(directiveKind, body, options, list);
