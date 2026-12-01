@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { copyFile, open, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   inboxAttachmentId,
   inboxAttachmentNameRefusal,
@@ -554,6 +554,21 @@ export function removeInboxUploads(inboxDirPath: string, ids: readonly string[])
       // Already gone.
     }
   }
+}
+
+/**
+ * Multiple Inboxes: a sent file's stored path read through the store that holds its message now (store folder `dir`).
+ * A moved record keeps its bytes, so its path still names the folder it was sent in (`…/inbox/uploads/<id>/<name>` or
+ * `…/inboxes/<box>/uploads/…`); the move copied the file, so the same tail under `dir` is where it is. A path in this
+ * store's own folder, or not in any store's (an agent's own file), is returned as it is.
+ */
+export function inboxStorePath(dir: string, recorded: string): string {
+  const at = recorded.lastIndexOf(`/${INBOX_UPLOADS_DIR}/`);
+  if (at <= 0) return recorded;
+  const folder = basename(recorded.slice(0, at));
+  const isStore = folder === "inbox" || /^box_[0-9A-HJKMNP-TV-Z]{26}$/.test(folder);
+  if (!isStore || folder === basename(dir)) return recorded;
+  return join(dir, recorded.slice(at + 1));
 }
 
 /**

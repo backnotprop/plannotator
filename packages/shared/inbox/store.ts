@@ -178,7 +178,7 @@ import type { InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
-import { INBOX_VIEWING_TIME, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
+import { INBOX_VIEWING_TIME, inboxStorePath, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
 import type { DecisionExportInput } from "./decision-export";
 import { inboxDraftsBytes } from "./drafts";
@@ -2235,6 +2235,10 @@ export class InboxStore {
     const { supersede_skipped: _skipped, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
+    // A message moved here from another Inbox names its sent files where they were sent: read them here.
+    if (message.attachments?.some((file) => inboxStorePath(this.dir, file.path) !== file.path)) {
+      shown.attachments = message.attachments.map((file) => ({ ...file, path: inboxStorePath(this.dir, file.path) }));
+    }
     return questions.length > 0 ? { ...shown, questions } : shown;
   }
 

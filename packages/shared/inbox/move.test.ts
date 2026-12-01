@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor, InboxLine } from "@plannotator/core/inbox-types";
 import { addInboxAskTurn, inboxAskFiles } from "./ask";
+import { inboxBlobPath } from "./attachments";
+import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 import { INBOX_MOVES_FILE, readMoveLines, type InboxMoveStage } from "./move";
 import type { InboxStore } from "./store";
 import { openInboxStores, type InboxStores } from "./stores";
@@ -185,6 +187,30 @@ describe("moving a thread to another Inbox", () => {
     const again = openInboxStores(dataDir);
     expect(holders(again, thread)).toHaveLength(1);
     expect(linesOf(again.opened(holders(again, thread)[0]!)!, thread)).toEqual(before);
+  });
+
+  test("a sent file moves with its message: the record keeps its bytes, the file is read in the new Inbox, the old copy goes", async () => {
+    const { stores } = world();
+    const first = stores.first;
+    const project = first.ensureProject({ name: "repo", root: "/work/repo" });
+    const sent = await receiveInboxUpload(first.dir, "notes.txt", new Blob(["the notes"]).stream(), { at: new Date().toISOString() });
+    const attachments = await inboxUploadAttachments(first.dir, [sent.upload_id], new Date().toISOString());
+    const { message } = first.startPersonThread({ project_id: project.id, body: "files", to: { host: "pi", session: "s" }, idempotency_key: "k", attachments });
+    const recorded = attachments[0]!.path;
+    stores.moveThread(message.thread_id, WORK);
+    const work = stores.opened(WORK)!;
+    // The stored record is the same bytes: its path still names where it was sent.
+    expect(work.message(message.id)?.attachments?.[0]?.path).toBe(recorded);
+    // Read here, it names this Inbox's copy, which is there; the first Inbox's copy went with the thread.
+    const shown = work.messageWire(message.id)!.attachments![0]!.path;
+    expect(shown.startsWith(work.dir)).toBe(true);
+    expect(readFileSync(shown, "utf8")).toBe("the notes");
+    expect(existsSync(recorded)).toBe(false);
+    expect(existsSync(inboxBlobPath(work.dir, sent.sha256))).toBe(true);
+    // Moved back, it reads its first-Inbox path as recorded.
+    stores.moveThread(message.thread_id, INBOX_FIRST_ID);
+    expect(first.messageWire(message.id)!.attachments![0]!.path).toBe(recorded);
+    expect(readFileSync(recorded, "utf8")).toBe("the notes");
   });
 
   test("the first Inbox's floor stays at or above every seq the move wrote, and is never lowered", () => {
