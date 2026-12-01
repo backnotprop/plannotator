@@ -81,7 +81,7 @@ afterEach(() => {
   while (restorers.length > 0) restorers.pop()!();
 });
 
-function draw() {
+function draw(project: string | null = null) {
   const host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -99,7 +99,7 @@ function draw() {
     home: '/Users/ada',
     phone: false,
     openCard: null,
-    project: null,
+    project,
     onOpenCard: () => {},
     rowOf: () => null as InboxListRow | null,
     onView: () => {},
@@ -170,4 +170,11 @@ test.if(hasDom)('New card with No project makes a card that lists with no projec
   expect($('[data-board-filter-button]')!.getAttribute('aria-label')).toBe('Filter: No project');
   expect(row('crd_made')).not.toBeNull();
   expect(row('crd_dock')).toBeNull();
+});
+
+test.if(hasDom)('the No project filter with nothing in it says the plain empty Board, not a sentence about No project', async () => {
+  draw('none');
+  await settle();
+  expect($('[data-board-empty="project"]')).toBeNull();
+  expect($('[data-board-empty=""]')!.textContent).toContain('No cards yet');
 });

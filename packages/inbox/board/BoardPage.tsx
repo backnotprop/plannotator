@@ -568,7 +568,7 @@ export function BoardPage(props: BoardPageProps) {
   };
   const filter = showFilter ? <BoardFilter {...filterProps} tokens={!phone && !narrowHead} /> : null;
   const tokenRow = showFilter && (phone || narrowHead) && filtered ? <BoardFilterTokens {...filterProps} /> : null;
-  // What the filter shows, in words: "Shape", "plannotator", "Shape in plannotator".
+  const named = filtered && project !== INBOX_NO_PROJECT;
   const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
   const inProject = <b dir="auto">{scope}</b>;
   const showAll = (
@@ -599,7 +599,7 @@ export function BoardPage(props: BoardPageProps) {
 
   let body: ReactNode;
   if (!model) body = props.error ? <div className="ib-error">{props.error}</div> : <div className="ib-bload" aria-busy="true" />;
-  else if (phone && filtered && cards.length === 0)
+  else if (phone && named && cards.length === 0)
     body = (
       <div className="ib-bempty ib-bempty-in" data-board-empty="project">
         <span>No cards in {inProject}</span>
@@ -611,13 +611,13 @@ export function BoardPage(props: BoardPageProps) {
     body = (
       <CardList
         title="Done"
-        empty={filtered ? <>Nothing done in {inProject} yet.</> : 'Nothing done yet. A card goes here when its work is merged, live or finished.'}
+        empty={named ? <>Nothing done in {inProject} yet.</> : 'Nothing done yet. A card goes here when its work is merged, live or finished.'}
         cards={cards.filter((c) => c.column === 'done')}
         {...common}
       />
     );
   else if (view === 'cancelled')
-    body = <CancelledPage cards={cards} inProject={filtered ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
+    body = <CancelledPage cards={cards} inProject={named ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
   else if (listed)
     body = (
       <BoardList
@@ -743,13 +743,13 @@ export function BoardPage(props: BoardPageProps) {
       >
         {body}
         {panel}
-        {model && view === 'lanes' && !phone && liveCount === 0 && !open && filtered && (
+        {model && view === 'lanes' && !phone && liveCount === 0 && !open && named && (
           <div className="ib-bempty" data-board-empty="project">
             <span>Nothing in flight in {inProject}</span>
             {showAll}
           </div>
         )}
-        {model && view === 'lanes' && !phone && liveCount === 0 && !open && !filtered && (
+        {model && view === 'lanes' && !phone && liveCount === 0 && !open && !named && (
           <div className="ib-bempty" data-board-empty="">
             No cards yet
             <button type="button" className="ib-btn ib-sm" onClick={() => void promptCopy.copy()} data-board-empty-copy="">
