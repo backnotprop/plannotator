@@ -410,5 +410,21 @@ describe("PR authors' pictures", () => {
       expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "third_party" });
       expect(s.fetched).toEqual([]);
     });
+
+    test("a Gravatar picture kept on disk is not served when the forge's own picture fails to load", async () => {
+      const dir = tempDir();
+      mkdirSync(dir, { recursive: true });
+      const base = join(dir, createHash("sha256").update("gitlab.com\njun").digest("hex").slice(0, 32));
+      writeFileSync(`${base}.img`, png(64, 7));
+      writeFileSync(`${base}.json`, JSON.stringify({ type: "image/png", at: Date.now(), url: GRAVATAR }));
+      const own = "https://gitlab.com/uploads/-/system/user/avatar/7/a.png";
+      const s = scripted(() => new Response("busy", { status: 503 }));
+      const avatars = createPullAvatars({ ...s.options, dir });
+      avatars.allow("gitlab.com", { jun: own });
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "status" });
+      // Within the miss's hour too: still the initial, never the old bytes.
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "status" });
+      expect(s.fetched).toEqual([own]);
+    });
   });
 });

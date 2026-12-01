@@ -311,7 +311,10 @@ export function createPullAvatars(options: PullAvatarOptions): PullAvatars {
       const parsed = URL.canParse(url) ? new URL(url) : null;
       if (!parsed || !fetchable(parsed)) return { ok: false, miss: "not_https" };
       if (!ownForge(parsed, host)) return { ok: false, miss: "third_party" };
-      const disk = readDisk(key);
+      // A kept picture counts only when it came from the forge's own hosts too: one an older Inbox fetched elsewhere is
+      // treated as absent (left on disk; the next good fetch replaces it).
+      const kept = readDisk(key);
+      const disk = kept && URL.canParse(kept.url) && ownForge(new URL(kept.url), host) ? kept : null;
       // The same picture, read within the day: no fetch.
       if (disk && disk.url === url && now() - disk.at < freshMs) return { ok: true, type: disk.type, body: disk.body };
       const missed = misses.get(key);
