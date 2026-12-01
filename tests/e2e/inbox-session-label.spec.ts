@@ -428,6 +428,15 @@ test("a desktop window: the who panel's rows, the label cut on one line, the tim
     expect(by('ses-cjk').title).toBe(`Pi · ${CJK}`);
     // The cut label is whole in the row's accessible name.
     expect(by('ses-long').name).toContain(LONG);
+    // The cut title's whole text is a tooltip (the app's); one that fits has none.
+    await dialog.locator('[data-compose-session="ses-long"] .ib-pnl-title').hover();
+    await expect(page.locator('[data-pn-tooltip]')).toHaveText(`Claude Code · ${LONG}`);
+    await page.mouse.move(0, 0);
+    await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
+    await dialog.locator('[data-compose-session="ses-login"] .ib-pnl-title').hover();
+    await page.waitForTimeout(700);
+    await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);
+    await page.mouse.move(0, 0);
 
     // The filter finds a label, in either script.
     const filter = dialog.getByRole('combobox', { name: 'Find an agent or project' });
