@@ -21,6 +21,7 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import type { ListModel, ProjectFolder } from './api';
 import type { MachinesModel } from './machines';
 import type { Route } from './app/route';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -264,7 +265,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     await act(async () => $('[data-recent-view-done]')!.click());
     expect(bar()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
     // The list as it was: its groups, every thread.
     expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
@@ -404,7 +405,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     done.focus();
     await escape(done);
     expect(bar()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test("from a row (where closing a thread puts focus): focus stays on that thread's row where the groups draw it; a row they fold away hands it to the funnel, never to the page", async () => {
@@ -422,7 +423,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     await escape(ledger);
     expect(bar()).toBeNull();
     expect(rowIds()).not.toContain('t-ledger');
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('an open layer keeps its Escape (the Customize sidebar panel, any dialog), and a held Escape never runs on to the view', async () => {

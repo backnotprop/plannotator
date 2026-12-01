@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxListRow, InboxStepStatus, InboxStepsWire } from '@plannotator/core/inbox-types';
 import type { BoardMove, BoardPageProps } from './board/BoardPage';
 import { sized, tooltipOf, unhover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -456,8 +457,7 @@ test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end
   act(() => ($('[data-board-done-all]') as HTMLButtonElement).click());
   expect(shown()).toBe('shown');
   expect($('[data-board-done-all]')).toBeNull();
-  // Compared with ===: toBe on DOM nodes did not fail here with focus on <body> (review of #2524, D4).
-  expect(document.activeElement === cardEl('crd_tab')!.querySelector('[data-card-open]')).toBe(true);
+  expectFocusOn(cardEl('crd_tab')!.querySelector('[data-card-open]'), 'the card All done showed');
 });
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();

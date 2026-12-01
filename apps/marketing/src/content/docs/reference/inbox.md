@@ -6,7 +6,7 @@ sidebar:
 section: "Reference"
 ---
 
-The Plannotator Inbox is one local window per machine. Agents leave messages for you there: questions you answer with a click, files to read and annotate, and guided reviews of their changes. You answer when you can, and nothing holds an agent session open while you do. When you press **Send**, the reply goes back to the session that asked. With Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw and Hermes Agent (through Plannotator's plugins), Codex 0.149 or later, Qwen Code 0.24 or later on macOS and Linux, and Claude threads in T3 Code, it arrives as a new turn once the session is idle. Any other agent reads it later with `read_thread`.
+The Plannotator Inbox is one local window per machine. Agents leave messages for you there: questions you answer with a click, files to read and annotate, and guided reviews of their changes. You answer when you can, and nothing holds an agent session open while you do. When you press **Send**, the reply goes back to the session that asked. With Claude Code, Pi, OpenCode 2, DeepSeek Harness, Cline, OpenClaw and Hermes Agent (through Plannotator's plugins), Codex 0.149 or later, Qwen Code 0.24 or later on macOS and Linux, Claude threads in T3 Code, and Antigravity, it arrives as a new turn once the session is idle. Any other agent reads it later with `read_thread`.
 
 The Inbox runs on your computer. It binds `127.0.0.1` and keeps everything under your Plannotator data directory. To open it from your other devices, publish it [over your tailnet](#over-your-tailnet).
 
@@ -79,7 +79,7 @@ Agents use it from their next session. PLANNOTATOR_INBOX_CONNECT=0 skips this st
 | Codex | `codex` 0.35 or later on your `PATH` (older Codex has no `codex mcp add`, and a `~/.codex` or `$CODEX_HOME` folder without the CLI: connect it by hand) | `codex mcp add plannotator-inbox` (the Codex app and IDE extension share it) |
 | Gemini CLI | `gemini` 0.1.19 or later on your `PATH` (older has no `gemini mcp add`: connect it by hand; `$GEMINI_CLI_HOME` honored) | `gemini mcp add -s user plannotator-inbox` |
 | Qwen Code | `qwen` on your `PATH`, or a `~/.qwen` or `$QWEN_HOME` folder | one `plannotator-inbox` key in Qwen's `settings.json` |
-| Windsurf / Devin, Amp | `devin` or `amp` on your `PATH` | the agent's own `mcp add plannotator-inbox` |
+| Devin Desktop and Devin CLI, Amp | `devin` or `amp` on your `PATH` | the agent's own `mcp add plannotator-inbox` |
 | Cursor, Kiro | `~/.cursor` exists or `cursor` / `cursor-agent` is on your `PATH`; `~/.kiro` exists or `kiro-cli` is on your `PATH` | one `plannotator-inbox` key in `~/.cursor/mcp.json` or `~/.kiro/settings/mcp.json` |
 | Muse Code | `muse` on your `PATH`, or a `~/.config/muse` folder (`$XDG_CONFIG_HOME/muse`); Plannotator never runs `muse` | one `plannotator-inbox` key under `mcpServers` in Muse's `settings.json` (what `muse mcp add` writes), marked optional so Muse still starts when Plannotator is missing. Muse starts it only in folders it trusts. Muse Code reads your replies when it next checks the Inbox: they don't wake it. |
 | The Claude app | its settings folder exists | one key in `claude_desktop_config.json` (restart the Claude app) |
@@ -366,7 +366,7 @@ The Inbox also answers MCP over Streamable HTTP at `http://127.0.0.1:<port>/mcp`
 
 `plannotator inbox --help` prints a full guide for agents in markdown: when to use the Inbox, each tool and its arguments, how threads and replies work, the question syntax, and the setup line for each client above with your binary's path. An agent with no Plannotator skill can read it once and use the Inbox.
 
-The stdio command fills in the project (its working folder) and a session id for the agent. When a Claude Code or Pi session runs it (a script or command the agent starts), that id is the session's own, so your reply reaches that session as with its tool. In Codex the id is the Codex thread, which Codex names on every tool call, so your reply goes back into that thread (see below). Otherwise the id lasts as long as the command's process; an agent that passes its own `agent_session` keeps its threads across restarts. Without a Plannotator plugin's tool, or Codex, Qwen Code or a T3 Code thread, nothing wakes the agent when you reply. Your reply stays in the Inbox until the agent calls `read_thread`, and a thread list marks a thread you wrote in as `unread`.
+The stdio command fills in the project (its working folder) and a session id for the agent. When a Claude Code or Pi session runs it (a script or command the agent starts), that id is the session's own, so your reply reaches that session as with its tool. In Codex the id is the Codex thread, which Codex names on every tool call, so your reply goes back into that thread (see below). Otherwise the id lasts as long as the command's process; an agent that passes its own `agent_session` keeps its threads across restarts. Without a Plannotator plugin's tool, or Codex, Qwen Code, Antigravity or a T3 Code thread, nothing wakes the agent when you reply. Your reply stays in the Inbox until the agent calls `read_thread`, and a thread list marks a thread you wrote in as `unread`.
 
 ### The tools
 
@@ -382,6 +382,18 @@ The stdio command fills in the project (its working folder) and a session id for
 | `card` | Only while the Board is on (see [The Board](#the-board)). Make, move and keep its cards current: `create`, `move`, `say` (its last word, and what you owe in In review), `link` (a thread, a pull request or an issue), `ship` (to Done), `drop` (cancel, with a reason) and `list`. Columns: `backlog`, `todo`, `in_progress`, `in_review`, `done`, `dropped`; the names agents used before (`shipped` among them) still work. An agent cannot move a card you put in Backlog, and only you restore a card you cancelled |
 
 No tool answers, approves or sends anything for you.
+
+## Cloud agents
+
+An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
+
+To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets three short pieces for its settings instead.
+
+- **Messages pass through a locked mailbox.** Your computer and the agent each call out to the relay, so your computer opens no door to the internet. Only they hold the keys: the relay cannot read a word.
+- **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
+- **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
+
+Grok Bot and Muse by Meta have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/).
 
 ## Over your tailnet
 
@@ -545,7 +557,7 @@ The Pi or OpenCode connection could not find a `plannotator` binary to start a s
 - A reply waits until the session is idle, and the line under it says "Queued" while the agent works. Press **Send now** to put it into the running turn instead: the agent reads it at its next step. Nothing is ever stopped or interrupted.
 - No **Send now** for a Claude Code session that runs a Plannotator plugin from before Send now, while a newer one is installed: the line says so, and **How to reload** gives the steps. Type `/reload-plugins` in that Claude Code: it loads the new plugin and keeps the session, and nothing is interrupted. If the note is still there after that, type `/exit` in it (this stops the turn it is working on; wait for it to finish to keep it), then run the command it shows (`cd <folder> && claude --resume <session id>`, with **Copy**) to start the same session again. Your reply waits in the Inbox until then. If the installed plugin itself is older than the Inbox, the line says to update the plugin first and shows that command.
 - If the agent already read your reply with `read_thread`, the session is not woken again. A message you addressed to a Claude Code, Pi or OpenCode 2 session, or a reply that tags one, still arrives there.
-- On OpenCode 1, and for agents connected through MCP alone (except Codex 0.149 or later, Qwen Code 0.24 or later, Claude threads in T3 Code and Codex threads in T3 Code on the same computer), nothing wakes the session. The agent has to read the reply.
+- On OpenCode 1, and for agents connected through MCP alone (except Codex 0.149 or later, Qwen Code 0.24 or later, Claude threads in T3 Code, Codex threads in T3 Code on the same computer, and Antigravity), nothing wakes the session. The agent has to read the reply.
 - In T3 Code, a reply arrives in a Claude thread while T3 keeps that Claude running. T3 stops an idle Claude after about 30 minutes; after that the reply needs a T3 sign-in (`plannotator t3 login --url <T3 MCP URL>`), and the line under it says **Waiting for T3 Code** and what to do. A Codex thread in T3 gets the reply as a new turn when T3 runs on the same computer as the Inbox, with no sign-in; with T3 on another computer, or on Windows, the agent reads the reply.
 - Codex gets your reply as its next turn, after the turn it is in ends, so there is no **Send now** for it. With an older Codex, or no `codex` the Inbox can find (its `PATH`, or the ChatGPT app), the reply is not queued: the agent reads it.
 - The reply stays in the thread. You can always read it there, and the agent can read it with `read_thread`.

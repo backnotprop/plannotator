@@ -109,6 +109,8 @@ const args = process.argv.slice(3);
 // Every fake process (and its grandchild) leaves its pid, so the test can prove none outlives it.
 if (process.env.FAKE_AGENT_PIDS) fs.writeFileSync(path.join(process.env.FAKE_AGENT_PIDS, String(process.pid)), JSON.stringify({ name, args }) + "\n");
 const list = (v) => (v || "").split(",").filter(Boolean);
+// Each real CLI's --version line.
+const versionOf = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 3000.15.14 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1", code: "1.106.2\n1e3c50d64110be466c0b4a45222e81d2c9352888\narm64" };
 // The grandchild: a daemon an agent CLI leaves behind, holding the output it inherited.
 if (args[0] === "--fake-grandchild") setTimeout(() => {}, 30000);
 else start();
@@ -121,9 +123,8 @@ function start() {
       setInterval(() => {}, 1000);
       return;
     }
-    const versions = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 2026.7.16 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1", code: "1.106.2\n1e3c50d64110be466c0b4a45222e81d2c9352888\narm64" };
     const override = process.env["FAKE_" + name.toUpperCase().replace(/-/g, "_") + "_VERSION"];
-    process.stdout.write((override !== undefined ? override : versions[name] || "1.0.0") + "\n");
+    process.stdout.write((override !== undefined ? override : versionOf[name] || "1.0.0") + "\n");
     process.exit(0);
   }
   fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ name, args }) + "\n");
@@ -320,9 +321,27 @@ function main() {
       }
       break;
     }
-    case "devin":
-      jsonAgent(path.join(xdg, "devin", "config.json"), "mcpServers", 4, 5);
+    case "devin": {
+      // Devin CLI 3000.3 and later keeps MCP servers in mcp_config.json and, on startup, moves any mcpServers
+      // left in config.json there; older ones keep them in config.json (FAKE_DEVIN_VERSION picks which).
+      const dir = path.join(xdg, "devin");
+      const version = (process.env.FAKE_DEVIN_VERSION || versionOf.devin).match(/(\d+)\.(\d+)/);
+      const dedicated = !!version && (Number(version[1]) > 3000 || (Number(version[1]) === 3000 && Number(version[2]) >= 3));
+      if (!dedicated) {
+        jsonAgent(path.join(dir, "config.json"), "mcpServers", 4, 5);
+        break;
+      }
+      const main = readJson(path.join(dir, "config.json"));
+      if (main.mcpServers) {
+        const moved = readJson(path.join(dir, "mcp_config.json"));
+        moved.mcpServers = Object.assign({}, main.mcpServers, moved.mcpServers);
+        delete main.mcpServers;
+        writeJson(path.join(dir, "mcp_config.json"), moved);
+        writeJson(path.join(dir, "config.json"), main);
+      }
+      jsonAgent(path.join(dir, "mcp_config.json"), "mcpServers", 4, 5);
       break;
+    }
     case "amp":
       jsonAgent(path.join(xdg, "amp", "settings.json"), "amp.mcpServers", 2, 3);
       break;

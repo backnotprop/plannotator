@@ -15,6 +15,7 @@ import { imageCommentAnnotation } from './attachments';
 import { clearFileDrafts } from './fileCommentDrafts';
 import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 import type { InboxToastModel } from './components/Toast';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -326,7 +327,7 @@ test.skipIf(!hasDom)('the paperclip after the pencil; a pick, a paste and a drop
   // × takes the pasted one out, focus back in the field.
   await act(async () => tiles()[1]!.querySelector<HTMLButtonElement>('button')!.click());
   expect(tiles()).toHaveLength(2);
-  expect(document.activeElement).toBe($('[data-image-composer] textarea'));
+  expectFocusOn($('[data-image-composer] textarea'), "the comment's field");
 
   await typeInto($<HTMLTextAreaElement>('[data-image-composer] textarea')!, 'The legend is cut off.');
   await act(async () => save().click());
@@ -602,7 +603,7 @@ test.skipIf(!hasDom)('a pasted text put back goes into the comment’s field wit
   expect(tiles()).toHaveLength(0);
   // Back where it was pasted (before the words typed since), the caret after it.
   expect(area.value).toBe(`${LOG}See:`);
-  expect(document.activeElement === area).toBe(true);
+  expectFocusOn(area, 'the reply box');
   expect(area.selectionStart).toBe(LOG.length);
   expect(document.querySelector('[data-drag-live]')?.textContent).toBe('The pasted text is back in your reply.');
 });

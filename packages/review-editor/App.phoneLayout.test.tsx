@@ -7,6 +7,7 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { expectFocusOn } from "../../tests/helpers/focus";
 
 // Vite-only virtual module (`?worker&inline`), stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -222,7 +223,7 @@ describe.if(hasDom)("phone width: one thing on screen at a time", () => {
     await mount();
     await waitFor(sheetOpen, "the file sheet to open on first load");
     expect(sheet()!.getAttribute("aria-label")).toBe("Review navigation");
-    expect(document.activeElement).toBe(sheet());
+    expectFocusOn(sheet(), "the file sheet");
     expect(document.querySelector('[data-header-branch]')?.textContent).not.toContain("payments-service");
     const ledgerRow = () => [...(document.querySelector("[data-changes-tree]")?.shadowRoot?.querySelectorAll<HTMLElement>('[data-type="item"][data-item-type="file"]') ?? [])].find((el) => el.getAttribute("aria-selected") !== "true");
     await waitFor(() => ledgerRow() !== undefined, "a file row that is not the open file");

@@ -19,6 +19,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
@@ -298,7 +299,7 @@ describe.skipIf(!hasDom)('the "themes" dialog', () => {
     // In use and following the system already: nothing to change.
     expect(pickButton('plannotator').textContent).toBe('Keep Original');
     expect(pickButton('plannotator-modern').textContent).toBe('Use Modern, dark');
-    expect(document.activeElement).toBe(pickButton('plannotator'));
+    expectFocusOn(pickButton('plannotator'), 'Keep Original');
   });
 
   test('picking without a shuffle keeps following the system: the theme on both halves, applied at once, saved as Settings saves it', async () => {
@@ -333,7 +334,7 @@ describe.skipIf(!hasDom)('the "themes" dialog', () => {
     await finishMotion();
     expect(sheetInFront('plannotator')).toBe('dark');
     // Focus stays on the corner, which now names the other mode.
-    expect(document.activeElement).toBe(corner('plannotator', 'light'));
+    expectFocusOn(corner('plannotator', 'light'), "Original's light corner");
     expect(corner('plannotator', 'light').tabIndex).toBe(0);
     await press(pickButton('plannotator'));
     expect(rootTheme()).toEqual(['theme-plannotator']);
@@ -393,7 +394,7 @@ describe.skipIf(!hasDom)('the "themes" dialog', () => {
   test('the arrow keys move the fan card by card; "Open Settings" closes the dialog, opens Settings and saves nothing', async () => {
     await opened();
     await key(pickButton('plannotator'), 'ArrowRight');
-    expect(document.activeElement).toBe(pickButton('plannotator-modern'));
+    expectFocusOn(pickButton('plannotator-modern'), "Modern's button");
     expect(stage().dataset.themeFront).toBe('plannotator-modern');
     // The card coming forward takes 600 ms; the others go back a beat later each.
     expect(card('plannotator-modern').style.getPropertyValue('--thc-d')).toBe('600ms');
@@ -402,7 +403,7 @@ describe.skipIf(!hasDom)('the "themes" dialog', () => {
     expect(card('plannotator').style.getPropertyValue('--thc-dl')).toBe('60ms');
     await key(pickButton('plannotator-modern'), 'ArrowRight');
     const settings = card('own').querySelector<HTMLButtonElement>('[data-theme-main]')!;
-    expect(document.activeElement).toBe(settings);
+    expectFocusOn(settings, 'Open Settings');
     expect(stage().dataset.themeFront).toBe('own');
     await key(settings, 'ArrowLeft');
     expect(stage().dataset.themeFront).toBe('plannotator-modern');

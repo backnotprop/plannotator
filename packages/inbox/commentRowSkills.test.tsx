@@ -20,6 +20,7 @@ import type { Annotation } from '@plannotator/ui/types';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import type { FullScreenComposerValue } from './components/FullScreenComposer';
 import { inboxSkillFilter } from './skills';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ImageAttachmentView } = (hasDom ? await import('./components/ImageAttachmentView') : {}) as typeof import('./components/ImageAttachmentView');
@@ -239,9 +240,9 @@ describe.if(hasDom)('an image comment row', () => {
     const first = await press(el, 'Escape');
     expect(first.defaultPrevented).toBe(true);
     expect(skillList()).toBeNull();
-    expect(document.activeElement).toBe(el);
+    expectFocusOn(el, 'the comment field, list closed');
     await press(el, 'Escape');
-    expect(document.activeElement).toBe(document.querySelector(`[data-attachment-pane="${picture.id}"]`));
+    expectFocusOn(document.querySelector(`[data-attachment-pane="${picture.id}"]`), 'the pane');
     // The words stay.
     expect(el.value).toBe('/');
   });

@@ -23,6 +23,7 @@ import { renderDecisionExportHtml } from "@plannotator/shared/inbox/decision-exp
 import { renderDecisionExportMarkdown } from "@plannotator/shared/inbox/decision-export-md";
 import { readInboxMessageImageAsync } from "@plannotator/shared/inbox/message-images";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxImageScales, scaleInboxImage } from "./inbox-image-scale";
 import { contentDisposition } from "./inbox-message-images";
 
@@ -60,9 +61,12 @@ async function withPictures(doc: DecisionExportV1, pictures: readonly DecisionEx
   }
 }
 
-/** A thread's export as the download and Post decisions build it, or null for no such thread. */
-export function threadDecisionExport(store: InboxStore, threadId: string, options: { tz: string; version: string; now?: () => Date }): ReturnType<typeof buildDecisionExport> | null {
-  const input = store.decisionExportInput(threadId);
+/**
+ * A thread's export as the download and Post decisions build it, or null for no such thread. `agent`: an agent's
+ * `plannotator inbox export-decisions` asks (`inboxAgentReads`): answers it could still take back read as taken back.
+ */
+export function threadDecisionExport(store: InboxStore, threadId: string, options: { tz: string; version: string; now?: () => Date; agent?: boolean }): ReturnType<typeof buildDecisionExport> | null {
+  const input = store.decisionExportInput(threadId, options.agent === true);
   if (!input) return null;
   const pulls = store.threadPulls(threadId).map((pull) => {
     const wire = inboxThreadPullWire(pull);
@@ -77,6 +81,19 @@ export function threadDecisionExport(store: InboxStore, threadId: string, option
   });
 }
 
+/**
+ * Whether a request reads as an agent's. The person's view is only for what the server knows is the person's: the
+ * window's own request (`Sec-Fetch-Site: same-origin`, the browser's mark, which no script or command sets; as
+ * inbox-ask.ts reads it) or the device door's (`viaDeviceDoor`: a phone or a linked computer's window, after its
+ * token). Any other caller (a command, an older one without the header, curl) is read as an agent's, which withholds
+ * only an answer the person can still take back. The header the agents' commands and the agent door send
+ * (agent-pairing.ts) says so outright.
+ */
+export function inboxAgentReads(req: Request, viaDeviceDoor = false): boolean {
+  if (req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER) return true;
+  return !(viaDeviceDoor || req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin");
+}
+
 /** The zone of the person's computer (this one), for a request that names none: a paired agent's, sent from a machine in another zone. */
 export function inboxDecisionsZone(): string {
   try {
@@ -87,14 +104,14 @@ export function inboxDecisionsZone(): string {
 }
 
 /** The download, or null when the path is not this route. */
-export async function inboxDecisionExportRoute(url: URL, store: InboxStore, options: { version: string; now?: () => Date }): Promise<Response | null> {
+export async function inboxDecisionExportRoute(url: URL, store: InboxStore, options: { version: string; now?: () => Date; agent?: boolean }): Promise<Response | null> {
   const match = INBOX_DECISION_EXPORT_ROUTE.exec(url.pathname);
   if (!match) return null;
   const threadId = match[1]!;
   const raw = url.searchParams.get("format") ?? "md";
   if (!(raw in FORMATS)) return Response.json({ error: "format: md, html or json.", code: "validation_error" }, { status: 422 });
   const format = raw as DecisionExportFormat;
-  const built = threadDecisionExport(store, threadId, { tz: url.searchParams.get("tz") || inboxDecisionsZone(), version: options.version, now: options.now });
+  const built = threadDecisionExport(store, threadId, { tz: url.searchParams.get("tz") || inboxDecisionsZone(), version: options.version, now: options.now, agent: options.agent });
   if (!built) return Response.json({ error: "No such thread.", code: "thread_not_found" }, { status: 404 });
   const { doc, pictures } = built;
   if (format !== "md") await withPictures(doc, pictures, store);

@@ -6,10 +6,11 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { StalePageNotice } from './StalePageNotice';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -42,5 +43,5 @@ test.skipIf(!hasDom)("the × at a thread's top moves focus to the thread's title
   const x = host.querySelector<HTMLElement>('.ib-stale-x')!;
   x.focus();
   act(() => x.click());
-  expect(document.activeElement).toBe(host.querySelector('h2.ib-subject'));
+  expectFocusOn(host.querySelector('h2.ib-subject'), "the thread's subject");
 });

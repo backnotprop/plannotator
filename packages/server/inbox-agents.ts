@@ -9,7 +9,7 @@
  * `<this CLI> inbox mcp`:
  *
  *  - through the agent's own `mcp add` command where it has one (Codex,
- *    Gemini CLI, Windsurf/Devin, Amp, Cline, Pi without Plannotator's
+ *    Gemini CLI, Devin Desktop and Devin CLI, Amp, Cline, Pi without Plannotator's
  *    extension), so Plannotator never edits TOML or JSONC itself;
  *  - else as one key in a plain-JSON file, after a strict parse (Cursor,
  *    Kiro, the Claude desktop app);
@@ -543,6 +543,29 @@ export function geminiDir(e: AgentEnvironment): string {
 export function qwenDir(e: AgentEnvironment): string {
   return qwenHome(e.env, e.homeDir, e.homeDir);
 }
+/**
+ * Devin's settings folder, read by the Devin CLI and by Devin Desktop's Devin Local agent alike:
+ * `$XDG_CONFIG_HOME/devin` (macOS too), `%APPDATA%\devin` on Windows, where XDG is not read.
+ */
+export function devinDir(e: AgentEnvironment): string {
+  if (e.platform === "win32") return join(envDir(e, "APPDATA") ?? join(e.homeDir, "AppData", "Roaming"), "devin");
+  return join(xdgConfigHome(e), "devin");
+}
+
+/**
+ * Devin's `plannotator-inbox`: in `mcp_config.json` from Devin CLI 3000.3 (which moves any entry left in
+ * `config.json` there when it starts), in `config.json`'s `mcpServers` before it. The file that holds it, else
+ * `mcp_config.json`.
+ */
+function devinEntry(e: AgentEnvironment, read?: RawReadOptions): { file: string; raw: RawEntry } {
+  const file = join(devinDir(e), "mcp_config.json");
+  const raw = rawJsonEntry(file, ["mcpServers"], true, read);
+  if (raw.kind !== "absent") return { file, raw };
+  const legacy = join(devinDir(e), "config.json");
+  const old = rawJsonEntry(legacy, ["mcpServers"], true, read);
+  return old.kind === "value" ? { file: legacy, raw: old } : { file, raw };
+}
+
 /** The Claude desktop app's settings folder on this platform. */
 export function claudeAppDir(e: AgentEnvironment): string {
   if (e.platform === "darwin") return join(e.homeDir, "Library", "Application Support", "Claude");
@@ -1568,8 +1591,8 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
     id: "windsurf",
     detect: (e) => !!e.which("devin"),
     way: (e, probe) => cliWay(e, "devin", (cmd) => ["mcp", "add", "-s", "user", NAME, "--", ...cmd], ["mcp", "remove", "-s", "user", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
-    file: (e) => join(xdgConfigHome(e), "devin", "config.json"),
-    raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "devin", "config.json"), ["mcpServers"], true, read),
+    file: (e) => devinEntry(e).file,
+    raw: (e, read) => devinEntry(e, read).raw,
     remove: { bin: "devin", args: ["mcp", "remove", "-s", "user", NAME] },
   },
   {

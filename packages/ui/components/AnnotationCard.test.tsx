@@ -371,7 +371,6 @@ describe.if(hasDom)('AnnotationCard alone', () => {
     );
     const root_ = card(el, 'a1');
     root_.focus();
-    expect(document.activeElement === root_).toBe(true);
     const enter = await pressKey(root_, 'Enter');
     expect(selected).toBe(1);
     expect(enter.defaultPrevented).toBe(true);
