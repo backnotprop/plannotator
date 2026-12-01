@@ -84,7 +84,6 @@ import {
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
   INBOX_WAKING_HOSTS,
-  INBOX_HOST_NAMES,
   codexThreadOfCall,
   codexTurnStartedAt,
   isCodexThreadId,
@@ -178,6 +177,7 @@ import {
   scheduledEverMadeAnywhere,
   scheduledRunLaunchesEverywhere,
 } from "./inbox-bridge-stores";
+import { couplePullsWhereHeld, createShipInstruction, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -410,8 +410,8 @@ import { pullMediaResponse, pullMediaSizesResponse } from "./inbox-pull-media";
 import { createProjectPictures, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
 import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOpen, inboxPullItems, inboxPullSafeBranch, inboxPullStacks, inboxReviewLandingChanges, inboxReviewLinkOf, inboxReviewRows, inboxReviewStartOf, type InboxPullReason, type InboxReviewStart, inboxPullRepoKey } from "@plannotator/core/inbox-types";
 import { createInboxPullStates, createInboxReviewIndex, readInboxReviewLink } from "./inbox-reviews";
-import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, inboxPullUrlOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
-import { inboxThreadPullsSummary, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
+import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
+import { inboxThreadPullsSummary, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { readInboxReviewChanges } from "./inbox-review-changes";
 import { BranchDiffTooLarge, createInboxLocalWork, localBranchInPull } from "./inbox-local-work";
 import { createInboxLocalReviews, localReviewCommentsRoute } from "./inbox-local-review";
@@ -5675,30 +5675,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // No login-shell read at start: the launch module reads it the first time New message asks (`warmLogin`).
 
   // Compose: a new thread the person starts with a live agent, drafts and uploads (packages/server/inbox-compose.ts).
-  /**
-   * A hand-off from the PR page (Hand to an agent, Launch an agent, a review started for a PR) also couples its PRs to
-   * the thread it starts, added by the person (approval "inbox-pr-binding"), so that thread shows them. Never refuses
-   * the hand-off: a PR past the thread's 20 is left out.
-   */
-  const couplePulls = (keys: readonly string[], threadId: string) => {
-    try {
-      const refs = keys.flatMap((key) => {
-        const url = inboxPullUrlOfKey(key);
-        const ref = url ? parseInboxThreadPullRef(url) : null;
-        return ref && !("error" in ref) ? [ref] : [];
-      });
-      if (refs.length > 0) store.changeThreadPulls({ thread_id: threadId, add: refs, by: { kind: "person" } });
-    } catch {
-      // The hand-off stands without the coupling.
-    }
-  };
+  // A hand-off from the PR page couples its PRs to the thread it starts, in the Inbox holding it (inbox-ship-stores.ts).
+  const couplePulls = (keys: readonly string[], threadId: string) => couplePullsWhereHeld(stores, keys, threadId);
   const pullRepoProjects = async (pull: Pick<InboxPull, "host" | "repo">) => (await pullProjects()).projectsByRepo.get(`${pull.host}/${pull.repo}`.toLowerCase()) ?? [];
   // Ship (inbox-ship-*.ts): the records, the watch that wakes the shipping agent, and the routes.
   const ships = createInboxShipStore(dataDir);
   // Who ships it: the session Ship was given (a new session: the one its launch started), never the thread's latest agent.
+  const shipReads = shipThreadReads(stores);
   const shipAgentDeps: InboxShipAgentDeps = {
-    message: (id) => store.message(id),
-    threadMessageIds: (threadId) => store.threadMessageIds(threadId),
+    message: shipReads.message,
+    threadMessageIds: shipReads.threadMessageIds,
     sessionLive: (session) => live.isSessionLive(session),
     launchDead: (threadId) => launch.didNotStart(threadId),
   };
@@ -5725,9 +5711,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Only ever to the shipping session: with none known, nobody is told (never the thread's latest agent).
       const to = shipShipper(shipAgentDeps, ship);
       if (!to) return void process.stderr.write(`Inbox: Ship's note for ${ship.url} has nobody to go to.\n`);
-      store.tellShip(ship.thread_id, { body, to, ship_note: { ship: ship.id, kind } });
+      tellShipWhereHeld(stores, ship.thread_id, { body, to, ship_note: { ship: ship.id, kind } });
     },
-    endedWaiting: (ship) => shipEndedWaiting(store, ship, (one) => shipSessionEnded(shipAgentDeps, one)),
+    endedWaiting: (ship) => shipEndedWaiting(shipReads, ship, (one) => shipSessionEnded(shipAgentDeps, one)),
     // One ship per PR across computers: each linked computer hears of this one, now or when it is back (the outbox),
     // and stops an older ship of it there; `to`: the one computer whose older ship's word this one answers.
     onStart: (ship, to) => {
@@ -5771,35 +5757,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (write && body && checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       return null;
     },
-    // The person's reply to the chosen agent in the thread, as the reply route sends one: a live session it names, or
-    // a new session started for it (Ship is the person's own choice, so a live agent already there never refuses it).
-    sendInstruction: async ({ threadId, to, words, idempotencyKey }) => {
-      const ids = store.threadMessageIds(threadId);
-      const answered = [...ids].reverse().map((id) => store.message(id)).find((m) => m?.author.kind === "agent") ?? store.message(threadId);
-      if (!answered) throw new InboxError("thread_not_found", "That thread isn't in this Inbox.");
-      if ("launch" in to) {
-        if (!launch.enabled()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
-        const target = launch.target(to);
-        if (!target) throw new InboxError("launch_off", "That agent can't be started here.");
-        const prepared = await launch.prepare(target, { name: null, body: words, resolveProject });
-        let result: ReturnType<typeof store.sendReply>;
-        try {
-          result = store.sendReply(answered.id, { words, to: prepared.to, launch: prepared.launch, took_over: true, questions: [], idempotency_key: idempotencyKey } as never);
-        } catch (error) {
-          launch.abandon(prepared.launch, prepared.project);
-          throw error;
-        }
-        if (result.replayed) launch.abandon(prepared.launch, prepared.project);
-        else launch.begin(result.reply);
-        // The new session's placeholder: the session its launch starts is read from the reply (inbox-ship-agent.ts).
-        return { agent: { host: prepared.to.host, session: prepared.to.session, name: INBOX_HOST_NAMES[to.launch.agent] ?? to.launch.agent }, message_id: result.reply.id };
-      }
-      const target = live.replyTarget(threadId, to);
-      if (!target) throw new InboxError("session_not_live", "That agent isn't running any more. Pick another.");
-      const sent = store.sendReply(answered.id, { words, to: target, questions: [], idempotency_key: idempotencyKey } as never);
-      const agent = threadAgent(pullLinkStore, threadId);
-      return { agent: { host: target.host, session: target.session, name: agent?.session === target.session ? agent.name : (INBOX_HOST_NAMES[target.host] ?? target.host) }, message_id: sent.reply.id };
-    },
+    // The person's reply to the chosen agent in the thread, in the Inbox holding it (inbox-ship-stores.ts).
+    sendInstruction: createShipInstruction({
+      stores,
+      launch,
+      replyTarget: (threadId, to) => live.replyTarget(threadId, to),
+      resolveProject,
+      agentOf: (threadId) => threadAgent(pullLinkStore, threadId),
+    }),
     fromMachine: (req) => {
       const door = fromDeviceDoor.get(req);
       const from = door?.platform === MACHINE_PLATFORM ? machines?.machineOfDevice(door.device_id) : null;
