@@ -35,6 +35,7 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
    "New OpenCode session" stays whole. */
 .ib-cp:not([data-phone]) .ib-cp-to[data-start] { flex-wrap: nowrap; }
 .ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-startin { flex: 0 1000 auto; }
+.ib-cp:not([data-phone]) .ib-cp-to[data-start] > .ib-cp-toname { flex-shrink: 0; }
 .ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn { min-width: 0; }
 .ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-dsaved { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
