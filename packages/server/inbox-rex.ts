@@ -49,7 +49,7 @@ export const INBOX_REX_OPEN_TIMEOUT_MS = 10_000;
 export const INBOX_REX_SHOW_TIMEOUT_MS = 3_000;
 /** After a Rex that did not answer in time, how long nothing asks it again (what it last said stands meanwhile, until stale). */
 export const INBOX_REX_SLOW_BACKOFF_MS = 5_000;
-/** How old the last read may be before a list starts another (it still answers from the last one at once). */
+/** How old the last read may be before a list starts another (it still answers from the last one at once); also how long a read's "not here" stands for New message (`attachedKnown`). */
 export const INBOX_REX_FRESH_MS = 2_000;
 /** A status read longer ago than this draws no mark on an icon (stale: today's icon until the next read). */
 export const INBOX_REX_MARK_STALE_MS = 15_000;
@@ -303,6 +303,8 @@ export function createInboxRex(options: InboxRexOptions) {
   let lastRead = 0;
   /** A read has come back since the Inbox started (`attachedKnown`: before it, whether Rex is here is not known). */
   let everRead = false;
+  /** When the last read that said something came back (a slow one says nothing): how fresh its "not here" is. */
+  let heardAt = 0;
   let lastKey = "";
   let lastHints: ReadonlyMap<string, InboxPlace> = new Map();
   let reading: Promise<void> | null = null;
@@ -536,7 +538,10 @@ export function createInboxRex(options: InboxRexOptions) {
     const at = now();
     lastRead = at;
     // A slow read (over its deadline) says nothing either way: not known yet if it is the first.
-    if (found || !lastLate) everRead = true;
+    if (found || !lastLate) {
+      everRead = true;
+      heardAt = at;
+    }
     let moved = false;
     if (!found && lastLate) {
       // A slow Rex (one read over its deadline): what it said last stands until it is stale, so one slow answer
@@ -736,11 +741,16 @@ export function createInboxRex(options: InboxRexOptions) {
 
     /**
      * Rex is here as the last read said, starting no read: New message's "Starts in" (the launch block), so opening
-     * New message never contacts Rex; Settings → Agents' read and the watches keep it current. null: no read has come
-     * back since the Inbox started, so it is not known (a Send in Rex then tries Rex, as the setting does).
+     * New message never contacts Rex; Settings → Agents' read and the watches keep it current. null: not known (a Send
+     * in Rex then tries Rex, as the setting does): no read has come back since the Inbox started, or the last one said
+     * "not here" longer ago than INBOX_REX_FRESH_MS (Rex's app may have been opened since, and nothing read it again).
+     * A "here" stays true however old: a Send in Rex tries Rex either way (and falls back if it is gone), so Rex is
+     * never shown as not on this computer on an old read.
      */
     attachedKnown(): boolean | null {
-      return everRead ? rexHere() : null;
+      if (!everRead) return null;
+      if (rexHere()) return true;
+      return now() - heardAt < INBOX_REX_FRESH_MS ? false : null;
     },
 
     /**

@@ -29,7 +29,7 @@ const view = (id: string, name: string, over: Partial<MachineView> = {}): Machin
   ({ id, name, self: false, state: 'online', since: TODAY, reason: null, version: '0.30.0', address: null, both_ways: true, waiting: 0, list_cursor: 1, snoozes: true, launch: true, ...over }) as MachineView;
 
 const AGENTS: InboxComposeLaunch['agents'] = [{ agent: 'claude-code', name: 'Claude Code' }];
-const places = (here: { orca: boolean; rex: boolean; t3: boolean }): InboxComposeStartIn['places'] => [
+const places = (here: { orca: boolean | null; rex: boolean | null; t3: boolean | null }): InboxComposeStartIn['places'] => [
   { id: 'orca', agents: ['claude-code'], here: here.orca },
   { id: 'rex', agents: ['claude-code'], here: here.rex },
   { id: 't3', agents: ['claude-code'], here: here.t3 },
@@ -172,6 +172,25 @@ test.skipIf(!hasDom)("Laptop's own setting that is not on Laptop says so and can
   expect(inDialog('[data-compose-starts-in-value="t3"]')!.getAttribute('aria-disabled')).toBe('true');
   click(inDialog('[data-compose-starts-in-value="t3"]'));
   expect(text(BUTTON)).toBe('Starts in the background');
+});
+
+test.skipIf(!hasDom)("Laptop's Rex not known (null through the forward): as its setting it is where it starts and can be picked; otherwise not listed", async () => {
+  laptopStartIn = { default: 'rex', places: places({ orca: true, rex: null, t3: null }) };
+  await open();
+  await startOn(LAPTOP);
+  await until(() => text(BUTTON) === 'Starts in Rex', "Laptop's setting, Rex");
+  click(inDialog(BUTTON));
+  // T3 Code not known and not the setting: not offered. Rex not known but the setting: offered, never "Not on Laptop".
+  expect([...document.querySelectorAll('dialog[data-compose] [data-compose-starts-in-value]')].map((r) => r.getAttribute('data-compose-starts-in-value'))).toEqual(['inbox', 'orca', 'rex']);
+  expect(text('[data-compose-starts-in-value="rex"]')).toBe('Rex default');
+  expect(inDialog('[data-compose-starts-in-value="rex"]')!.getAttribute('aria-disabled')).not.toBe('true');
+  click(inDialog(BUTTON));
+  write('Bump the fern-api client.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => posts.length === 1, 'the Send');
+  expect(posts[0]!.path).toBe(`/api/inbox/m/${LAPTOP}/messages`);
+  // No pick: Laptop's own setting (Rex) decides there.
+  expect((posts[0]!.body.to as { launch: Record<string, unknown> }).launch).not.toHaveProperty('start_in');
 });
 
 test.skipIf(!hasDom)('an older linked Inbox (no start_in in its block): no control, and the Send carries no field it would not know', async () => {

@@ -12,7 +12,10 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
+import { startInDefault, startInRows } from "../inbox/compose/startIn";
 import { makeFakeOrca } from "../../tests/helpers/fake-orca";
+import { startFakeRex } from "../../tests/helpers/fake-rex";
+import { createInboxRex, INBOX_REX_FRESH_MS } from "./inbox-rex";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -21,7 +24,7 @@ afterEach(async () => {
 });
 
 /** The engine with "Start new agents in" `startIn`, Orca and T3 Code on this computer, and Rex standing in. */
-function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean | null } = {}) {
+function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean | null | (() => boolean | null) } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
@@ -140,6 +143,37 @@ describe("New message's Starts in", () => {
     expect(t.store.message(sent.id)!.launch!.rex).toBeDefined();
     await until("the Rex tab", () => t.rexOpens.length > 0);
     expect(t.rexOpens).toHaveLength(1);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("Rex as the setting, read absent and opened since: once that read is old the block says not known, so New message offers Rex as the default", async () => {
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    let clock = 1_000_000;
+    const rex = createInboxRex({ socketPath: fake.socketPath, readTimeoutMs: 1_000, now: () => clock });
+    cleanup.push(() => rex.close());
+    // Settings → Agents is opened while Rex's app is closed: its read says absent.
+    fake.setApp(false);
+    expect(await rex.appAttachedNow()).toBe(false);
+    const t = setup("rex", { rexKnown: () => rex.attachedKnown() });
+    const rexHere = async () => {
+      const block = (await t.launch.composeBlock())!.start_in!;
+      return { block, here: block.places.find((p) => p.id === "rex")?.here };
+    };
+    expect((await rexHere()).here).toBe(false);
+    // Rex's app is opened; nothing reads it again.
+    fake.setApp(true);
+    const opened = fake.connections().opened;
+    clock += INBOX_REX_FRESH_MS;
+    const { block, here } = await rexHere();
+    expect(here).toBeNull();
+    expect(fake.connections().opened).toBe(opened);
+    // What the dialog shows from that block: Rex is where it starts, and its row is the default and can be picked.
+    expect(startInDefault(block, "claude-code")).toBe("rex");
+    expect(startInRows(block, "claude-code", null).find((r) => r.id === "rex")).toMatchObject({ note: "default", off: false });
+    // And a Send with no pick does open it in Rex.
+    await t.send("claude-code", undefined, "Tidy the harbor deploy notes.");
+    await until("the Rex tab", () => t.rexOpens.length > 0);
     expect(t.background).toHaveLength(0);
   });
 
