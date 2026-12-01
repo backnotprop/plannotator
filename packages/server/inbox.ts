@@ -2566,7 +2566,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /** The answers of the last 100 Select, then Move operations by `operation_id`, so a retry moves nothing twice. */
-  const bulkMoves = new Map<string, Record<string, unknown>>();
+  const bulkMoves = new Map<string, { fingerprint: string; answer: Record<string, unknown> }>();
 
   /**
    * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
@@ -8491,8 +8491,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.column === undefined && body.lane === undefined) throw new InboxError("validation_error", "column or lane: where the cards go.", { field: "column" });
         const operation = body.operation_id;
         if (operation !== undefined && (typeof operation !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(operation))) throw new InboxError("validation_error", "operation_id: 8 to 64 letters, digits, - or _.", { field: "operation_id" });
+        // The same operation id asks for the same cards and column; another request under it is a mistake, not a replay.
+        const fingerprint = JSON.stringify([[...new Set(ids as string[])].sort(), body.column ?? null, body.lane ?? null]);
         const known = typeof operation === "string" ? bulkMoves.get(operation) : undefined;
-        if (known) return json({ ...known, replayed: true });
+        if (known && known.fingerprint !== fingerprint) throw new InboxError("validation_error", "operation_id: already used for a different move.", { field: "operation_id" });
+        if (known) return json({ ...known.answer, replayed: true });
         const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
         const done = store.moveCards(ids as string[], { by: { kind: "person" }, column: body.column, lane: body.lane, reason: body.column === "dropped" ? reason : undefined });
         const answer = {
@@ -8505,7 +8508,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           cards: done.moved.map(({ card }) => store.cardWire(card)),
         };
         if (typeof operation === "string") {
-          bulkMoves.set(operation, answer);
+          bulkMoves.set(operation, { fingerprint, answer });
           if (bulkMoves.size > 100) bulkMoves.delete(bulkMoves.keys().next().value as string);
         }
         return json(answer);

@@ -54,6 +54,8 @@ export function useBoardSelect(options: {
   const [on, setOn] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  /** What a drop of the group could not do (the sheet shows its own): shown in the bar until the next try. */
+  const [error, setError] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const operation = useRef<{ key: string; id: string } | null>(null);
   const drawnIds = useMemo(() => drawn.map((card) => card.id), [drawn]);
@@ -73,10 +75,16 @@ export function useBoardSelect(options: {
     async (lane: BoardLane, cards: readonly InboxCardWire[]): Promise<MoveOutcome> => {
       if (busy) return { ok: false, error: null };
       const todo = cards.filter((card) => laneOfCard(card, board).id !== lane.id);
-      if (todo.length === 0) return { ok: false, error: 'Those cards are already in that column.' };
+      // All there already (an earlier Move whose answer was lost): nothing to do, and nothing wrong.
+      if (todo.length === 0) {
+        clear();
+        setOn(false);
+        return { ok: true, error: null };
+      }
       if (todo.filter((card) => farMachine(card) === null).length > BULK_MAX) return { ok: false, error: `Move at most ${BULK_MAX} cards at once. Clear some and move the rest next.` };
       setBusy(true);
-      const to = { column: lane.column, ...(lane.id !== lane.column ? { lane: lane.id } : {}) };
+      // The column by its id, built-in ones too: a card in a custom column of the same kind still moves to the built-in one.
+      const to = { column: lane.column, lane: lane.id };
       const own = todo.filter((card) => farMachine(card) === null);
       const far = todo.filter((card) => farMachine(card) !== null);
       // The same cards and column are the same operation: a retry after a lost answer is replayed, not done twice.
@@ -91,7 +99,8 @@ export function useBoardSelect(options: {
       }
       for (const card of far) {
         const result = await moveOne(card, { op: 'move', column: lane.column });
-        if (!result || result === 'held') failed.push(card.id);
+        // A linked machine's columns are its own: a card that did not change column there is not counted as moved.
+        if (!result || result === 'held' || (result.column === card.column && (result.lane ?? null) === (card.lane ?? null))) failed.push(card.id);
       }
       setBusy(false);
       operation.current = null;
@@ -123,7 +132,10 @@ export function useBoardSelect(options: {
       toggleColumn: (columnIds) => setSelected((current) => toggleMany(current, columnIds, columnState(current, columnIds) !== 'all')),
       dropGroup: (card, lane) => {
         if (!on || !selected.has(card.id) || ids.length < 2) return false;
-        void moveTo(lane, chosen);
+        setError(null);
+        void moveTo(lane, chosen).then((outcome) => {
+          if (!outcome.ok && outcome.error) setError(outcome.error);
+        });
         return true;
       },
       groupNeeds: (card, laneId) => on && selected.has(card.id) && ids.length > 1 && chosen.some((c) => laneOfCard(c, board).id !== laneId),
@@ -131,5 +143,5 @@ export function useBoardSelect(options: {
     [on, selected, ids, chosen, board, moveTo],
   );
 
-  return { on, enter: () => setOn(true), exit, clear, count: ids.length, chosen, busy, select, moveTo };
+  return { on, enter: () => setOn(true), exit, clear, count: ids.length, chosen, busy, error, select, moveTo };
 }

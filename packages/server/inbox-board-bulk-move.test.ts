@@ -119,3 +119,19 @@ test("a bulk move is the person's: an agent cannot move a card the person put in
   expect(() => server.store.moveCards([cards[0]!.id], { by: { kind: "agent", host: "claude-code" } as never, lane: staging.id })).toThrow();
   expect(server.store.card(cards[0]!.id)!.column).toBe("backlog");
 });
+
+test("an operation_id reused for a different move is refused, not replayed", async () => {
+  const { post, cards, staging } = await world();
+  await post("/api/inbox/cards/move", { cards: [cards[0]!.id], lane: staging.id, operation_id: "op_mismatch_1" });
+  const other = await post("/api/inbox/cards/move", { cards: [cards[1]!.id], lane: staging.id, operation_id: "op_mismatch_1" });
+  expect(other.status).toBe(422);
+});
+
+test("a card in a custom column of one kind moves to the built-in column of that kind when asked by its id", async () => {
+  const { server, post, cards, staging } = await world();
+  await post("/api/inbox/cards/move", { cards: [cards[0]!.id], lane: staging.id });
+  expect(server.store.card(cards[0]!.id)!.lane).toBe(staging.id);
+  const back = (await (await post("/api/inbox/cards/move", { cards: [cards[0]!.id], column: "in_progress", lane: "in_progress" })).json()) as { results: { status: string }[] };
+  expect(back.results[0]!.status).toBe("moved");
+  expect(server.store.card(cards[0]!.id)!.lane ?? "in_progress").toBe("in_progress");
+});

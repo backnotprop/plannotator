@@ -13313,3 +13313,4 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-bmovesel-q { width: 100%; box-sizing: border-box; }
 .ib-bdragghost { position: fixed; top: -200px; left: -200px; padding: 6px 12px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 13px/1 system-ui, sans-serif; }
 @media (max-width: 767px) { .ib-bselbar:not([data-phone]) { padding-inline: 12px; } }
+.ib-bselbar-err { font-size: var(--ib-fs-13, 13px); color: var(--destructive, oklch(0.6 0.2 25)); margin-inline-start: 12px; }

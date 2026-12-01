@@ -53,7 +53,7 @@ export function useSelectLayer(options: {
       </button>
     </Tip>
   ) : null;
-  const bar = on ? <SelectBar count={state.count} phone={phone} busy={state.busy} onMove={() => setChoosing(true)} onClear={state.clear} onCancel={state.exit} /> : null;
+  const bar = on ? <SelectBar count={state.count} phone={phone} busy={state.busy} error={state.error} onMove={() => setChoosing(true)} onClear={state.clear} onCancel={state.exit} /> : null;
   const lanes = boardLanes(drawn, now, board);
   const sheet =
     on && choosing && state.chosen.length > 0 ? (

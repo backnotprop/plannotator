@@ -181,6 +181,21 @@ test('Select, choose three cards from two columns, Move, a custom destination, c
   expect(seen).toHaveLength(Object.keys(ids).length);
 });
 
+test('desktop: dragging one of several selected cards moves them all, through the same Move route', async () => {
+  const { page, ids } = world;
+  await page.reload();
+  await expect(page.locator('[data-board-page]')).toBeVisible();
+  await page.locator('[data-board-select]').click();
+  await press(page, ids.build!);
+  await press(page, ids.build2!);
+  const move = page.waitForResponse((response) => response.url().includes('/api/inbox/cards/move') && response.request().method() === 'POST');
+  await cardEl(page, ids.build!).dragTo(lane(page, 'done'));
+  const body = (await (await move).json()) as { results: { id: string }[] };
+  expect(body.results.map((r) => r.id).sort()).toEqual([ids.build!, ids.build2!].sort());
+  await expect(lane(page, 'done').locator('.ib-bcard')).toHaveCount(2);
+  await expect(page.locator('[data-select-bar]')).toHaveCount(0);
+});
+
 test('a retry of the same operation moves nothing twice; a refused move changes nothing', async () => {
   const { ids } = world;
   const first = await api('/cards/move', { cards: [ids.build!, ids.build2!], column: 'in_review', operation_id: 'op_e2e_retry_1' });
