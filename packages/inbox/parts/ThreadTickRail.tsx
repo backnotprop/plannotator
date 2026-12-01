@@ -2,8 +2,9 @@
  * The thread's tick rail: one short tick per entry (thread/tickEntries.ts) in the white band between the messages
  * and the thread pane's right edge, centred in it. The pointer on the rail (or focus on a tick) grows the ticks
  * inward toward the messages, the one under it longest, and shows ONE small card beside it for that entry. A click
- * (or Enter, Space) jumps to the message, unfolding it first (Thread's jumpTo). The tick in the accent colour is
- * where the person is: the last entry whose top passed the reading line, or the one they jumped to.
+ * (or Enter, Space) jumps to the message, unfolding it first (Thread's jumpTo). A tick whose message still asks an
+ * open question is drawn in the waiting colour (the card's open mark, `--ib-wait-fg`); no tick marks where the person
+ * is. The rail's one Tab stop starts at the tick nearest where they read (tickEntries.ts `readingEntry`).
  *
  * Computers only: Thread mounts it with no file open beside or over the thread, not on a phone, not in Artifacts,
  * and it draws nothing for fewer than two entries. One Tab stop: plain Up and Down arrows move between the ticks
@@ -24,11 +25,11 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { atEnd } from '../seenOnSight';
 import { drawnMessages } from '../thread/drawnMessages';
-import { carriedWords, mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, TICK_REST, type Tick } from '../thread/tickEntries';
+import { carriedWords, holdsOpenQuestion, mergeTicks, mergedWords, OPEN_QUESTION, railLayout, readingEntry, threadTickEntries, tickLength, TICK_REST, type Tick } from '../thread/tickEntries';
 import { CarriedLine, MarkIcon } from './TickCardMarks';
 import { useTickRailLayer } from './TickRailLayer';
 
-/** The reading line, under the thread's top: an entry whose top passed it is where the person is. */
+/** The reading line, under the thread's top: an entry whose top passed it is where the person reads. */
 const READ_LINE = 80;
 /** Kept clear above and below the ticks, and between a grown tick and the text. */
 const RAIL_EDGE = 16;
@@ -68,7 +69,6 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   const { pitch, slots } = railLayout(entries.length, Math.max(0, (box?.height ?? 0) - 2 * RAIL_EDGE));
   const ticks = useMemo(() => mergeTicks(entries, slots), [entries, slots]);
   const [spied, setSpied] = useState<string | null>(null);
-  const [jumped, setJumped] = useState<string | null>(null);
   const [pointer, setPointer] = useState<number | null>(null);
   const [focused, setFocused] = useState<number | null>(null);
   const [stop, setStop] = useState<number | null>(null);
@@ -92,8 +92,8 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
     return () => { resized?.disconnect(); window.removeEventListener('resize', update); };
   }, [bodyRef]);
 
-  // Where the person is: the entries whose tops are above the reading line (an observer, no reads on a scroll),
-  // the last one at the end of the thread.
+  // Where the person reads (the Tab stop's start): the entries whose tops are above the reading line (an observer, no
+  // reads on a scroll) and the drawn ones watched (`seen`), the last one at the end of the thread.
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const watchRef = useRef<{ io: IntersectionObserver; seen: Map<string, Element> } | null>(null);
@@ -102,11 +102,10 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
     const body = bodyRef.current;
     if (!body || height <= 0 || typeof IntersectionObserver !== 'function') return;
     const above = new Set<string>();
+    const seen = new Map<string, Element>();
     const decide = () => {
       const list = entriesRef.current;
-      let last = atEnd(body) ? list.length - 1 : -1;
-      for (let i = list.length - 1; last < 0 && i >= 0; i--) if (above.has(list[i]!.id)) last = i;
-      setSpied(list[Math.max(0, last)]?.id ?? null);
+      setSpied(list[readingEntry(list.map((e) => e.id), atEnd(body), above, seen)]?.id ?? null);
     };
     const io = new IntersectionObserver((records) => {
       for (const r of records) {
@@ -116,7 +115,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
       }
       decide();
     }, { root: body, rootMargin: `100000px 0px ${-Math.max(0, height - READ_LINE)}px 0px`, threshold: 0 });
-    watchRef.current = { io, seen: new Map() };
+    watchRef.current = { io, seen };
     let wasEnd = atEnd(body);
     const scrolled = () => { const end = atEnd(body); if (end !== wasEnd) { wasEnd = end; decide(); } };
     body.addEventListener('scroll', scrolled, { passive: true });
@@ -136,16 +135,6 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
     for (const [id, el] of watch.seen) if (drawn.get(id) !== el) { watch.io.unobserve(el); watch.seen.delete(id); }
     for (const [id, el] of drawn) if (!watch.seen.has(id)) { watch.io.observe(el); watch.seen.set(id, el); }
   });
-  // A jump's tick stays the accent one until the person moves the thread themselves.
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (!body || jumped === null) return;
-    const release = () => setJumped(null);
-    const kinds = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    for (const kind of kinds) body.addEventListener(kind, release, { passive: true });
-    return () => { for (const kind of kinds) body.removeEventListener(kind, release); };
-  }, [bodyRef, jumped]);
-
   // Each entry's tick (merged ticks hold several), read in one pass.
   const tickOf = useMemo(() => {
     const map = new Map<string, number>();
@@ -155,8 +144,8 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   const active = pointer ?? (dismissed ? null : focused);
   const shownTick = active === null ? null : (ticks[active] ?? null);
   const at = (id: string | null) => (id === null ? -1 : (tickOf.get(id) ?? -1));
-  const current = at(jumped ?? spied);
-  const tabStop = Math.min(stop ?? Math.max(0, current), ticks.length - 1);
+  // Until focus or a jump moves it, the Tab stop is the tick nearest where the person reads.
+  const tabStop = Math.min(stop ?? Math.max(0, at(spied)), ticks.length - 1);
   const railHeight = ticks.length * pitch;
   // In the strip (its left edge `shift` past the text): the tick's outer end at the strip's middle plus half a resting
   // tick, and grown inward up to TEXT_GAP from the strip's left edge.
@@ -191,9 +180,11 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
   if (!box || ticks.length < 2 || !extras.shown) return null;
   const describe = (tick: Tick) => {
     const first = tick.entries[0]!;
-    // In full words: the mark's state, the muted words, what the message carried, how many more the tick stands for.
+    // In full words: the mark's state, the muted words, what the message carried, how many more the tick stands for,
+    // and on a merged tick whose open question is not its first entry's, that it holds one (its colour says so).
     const said = first.said && first.sub && !first.said.toLowerCase().endsWith(first.sub.toLowerCase()) ? `${first.said}. ${first.sub}` : (first.said ?? first.sub);
-    const lines = [said, first.carried ? carriedWords(first.carried) : null, tick.entries.length > 1 ? mergedWords(tick.entries.length) : null].filter((line): line is string => !!line);
+    const asks = holdsOpenQuestion(tick) && !holdsOpenQuestion({ entries: [first] }) ? OPEN_QUESTION : null;
+    const lines = [said, first.carried ? carriedWords(first.carried) : null, tick.entries.length > 1 ? mergedWords(tick.entries.length) : null, asks].filter((line): line is string => !!line);
     // One description, its lines as sentences: a line that ends without a stop gets one.
     return lines.map((line, i) => (i < lines.length - 1 && !/[.!?…”"]$/.test(line) ? `${line}.` : line)).join(' ');
   };
@@ -223,7 +214,6 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
     if (!id) return;
     setPointer(null);
     setStop(index);
-    setJumped(id);
     onJump({ kind: 'message', messageId: id });
   };
   const first = shownTick?.entries[0] ?? null;
@@ -268,8 +258,7 @@ export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn =
             tabIndex={index === tabStop ? 0 : -1}
             aria-label={tick.entries[0]!.title}
             aria-describedby={`${uid}-d${index}`}
-            aria-current={index === current ? 'location' : undefined}
-            data-current={index === current ? '' : undefined}
+            data-q={holdsOpenQuestion(tick) ? 'open' : undefined}
             data-shown={index === active ? '' : undefined}
             style={{ height: pitch, paddingRight: HIT_PAST }}
             onPointerEnter={() => { setPointer(index); setDismissed(false); }}

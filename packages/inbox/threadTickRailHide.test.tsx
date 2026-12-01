@@ -352,6 +352,22 @@ test.skipIf(!hasDom)('a keyboard press on the tip puts focus somewhere: Keep it 
   expect(rail()).toBeNull();
 });
 
+test.skipIf(!hasDom)('Keep it with nowhere to go back to puts focus on the rail’s Tab stop, not its first tick', async () => {
+  await render(railed(), settingsWith(true, true), true);
+  await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip');
+  // The person moved the rail's Tab stop to the second tick, then clicked away.
+  const ticks = () => [...rail()!.querySelectorAll<HTMLButtonElement>(':scope > button')];
+  act(() => ticks()[0]!.focus());
+  act(() => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+  expect(ticks().findIndex((t) => t.tabIndex === 0)).toBe(1);
+  act(() => (document.activeElement as HTMLElement).blur());
+  // A Tab from nowhere into the card, then Enter on Keep it.
+  const keep = document.querySelector<HTMLButtonElement>('[data-thread-ticks-tip-keep]')!;
+  act(() => keep.focus());
+  await act(async () => keep.click());
+  expectFocusOn(ticks()[1]!, 'the rail’s Tab stop');
+});
+
 test.skipIf(!hasDom)('a yes that lands after the person left the thread is not lost: the next rail asks again with the same key and shows it', async () => {
   let open!: () => void;
   claimGate = new Promise<void>((resolve) => (open = resolve));
