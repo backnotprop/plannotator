@@ -55,7 +55,7 @@ import {
 } from "@plannotator/shared/source-save-node";
 import type { AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
 import { preloadFile } from "@pierre/diffs/ssr";
-import { FILE_LONG_LINE_OPTIONS } from "@plannotator/core/pierre-long-lines";
+import { PIERRE_LONG_LINE_OPTIONS } from "@plannotator/core/pierre-long-lines";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -267,8 +267,8 @@ async function readCodeFile(path: string, input: string, parsed: ParsedCodePath)
 		try {
 			const result = await preloadFile({
 				file: { name: displayName, contents },
-				// Long lines drawn whole, as before Pierre 1.7.2, the same as the page's File.
-				options: { disableFileHeader: true, ...FILE_LONG_LINE_OPTIONS },
+				// Long lines drawn whole, never cut, the same as the page's File (pierre-long-lines.ts).
+				options: { disableFileHeader: true, ...PIERRE_LONG_LINE_OPTIONS },
 			});
 			prerenderedHTML = result.prerenderedHTML;
 		} catch {

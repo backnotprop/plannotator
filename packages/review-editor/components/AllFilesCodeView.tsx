@@ -32,8 +32,8 @@ import type {
 import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
 import { usePierreTheme } from '../hooks/usePierreTheme';
 import { useIsWorkerPoolReadyOrDisabled, useWorkerPoolThemeSync } from '../workerPool';
-import { EXPAND_COLOUR_WAIT_MS } from '../utils/diffChromeMetrics';
-import { DIFF_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
+import { EXPAND_COLOUR_WAIT_MS, MAX_LINE_DIFF_LENGTH } from '../utils/diffChromeMetrics';
+import { PIERRE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import { useConfigValue } from '@plannotator/ui/config';
 import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import type { PowerUpConfig, PowerUpFileState, PowerUpStatus } from '../semDiff/powerUp';
@@ -4430,7 +4430,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       overflow: diffOverflow,
       diffIndicators,
       lineDiffType,
-      ...DIFF_LONG_LINE_OPTIONS,
+      maxLineDiffLength: MAX_LINE_DIFF_LENGTH,
+      // Long lines drawn whole, never cut (pierre-long-lines.ts).
+      ...PIERRE_LONG_LINE_OPTIONS,
       expandColourWaitMs: EXPAND_COLOUR_WAIT_MS,
       disableLineNumbers,
       disableBackground,

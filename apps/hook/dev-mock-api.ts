@@ -31,7 +31,7 @@ import { existsSync, readFileSync, statSync } from 'fs';
 import { resolve } from 'path';
 import { isCodeFilePath } from '../../packages/shared/code-file';
 import { preloadFile } from '@pierre/diffs/ssr';
-import { FILE_LONG_LINE_OPTIONS } from '../../packages/core/pierre-long-lines';
+import { PIERRE_LONG_LINE_OPTIONS } from '../../packages/core/pierre-long-lines';
 
 // ─── Default plans (Real-time Collaboration) ─────────────────────────────
 // What every dev sees when running `bun run dev:hook` without any flag.
@@ -844,7 +844,7 @@ export function devMockApi(): Plugin {
             try {
               const result = await preloadFile({
                 file: { name: displayName, contents },
-                options: { disableFileHeader: true, ...FILE_LONG_LINE_OPTIONS },
+                options: { disableFileHeader: true, ...PIERRE_LONG_LINE_OPTIONS },
               });
               prerenderedHTML = result.prerenderedHTML;
             } catch { /* fall back to client-side rendering */ }

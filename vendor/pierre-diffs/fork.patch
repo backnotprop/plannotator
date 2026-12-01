@@ -1,20 +1,29 @@
 diff --git a/packages/diffs/package.json b/packages/diffs/package.json
-index 6dd91728..1ca0b445 100644
+index 6dd91728..39c849be 100644
 --- a/packages/diffs/package.json
 +++ b/packages/diffs/package.json
 @@ -1,6 +1,6 @@
  {
    "name": "@pierre/diffs",
 -  "version": "1.7.2",
-+  "version": "1.7.2-sem.10",
++  "version": "1.7.2-sem.11",
    "license": "apache-2.0",
    "files": [
      "dist",
 diff --git a/packages/diffs/src/components/CodeView.ts b/packages/diffs/src/components/CodeView.ts
-index 1eb508e5..c53a591c 100644
+index 1eb508e5..80458641 100644
 --- a/packages/diffs/src/components/CodeView.ts
 +++ b/packages/diffs/src/components/CodeView.ts
-@@ -382,6 +382,7 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
+@@ -370,6 +370,8 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
+   'useCSSClasses',
+   'useTokenTransformer',
+   'tokenizeMaxLineLength',
++  // Plannotator: the switch for cutting long lines (types.ts).
++  'cutLongLines',
+   'tokenizeMaxLength',
+   'unsafeCSS',
+   'diffStyle',
+@@ -382,6 +384,7 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
    'lineDiffType',
    'maxLineDiffLength',
    'expansionLineCount',
@@ -22,6 +31,15 @@ index 1eb508e5..c53a591c 100644
    'lineHoverHighlight',
    'enableTokenInteractionsOnWhitespace',
    'enableGutterUtility',
+@@ -405,6 +408,8 @@ export const CODE_VIEW_FILE_OPTION_KEYS = [
+   'useCSSClasses',
+   'useTokenTransformer',
+   'tokenizeMaxLineLength',
++  // Plannotator: the switch for cutting long lines (types.ts).
++  'cutLongLines',
+   'tokenizeMaxLength',
+   'unsafeCSS',
+   'lineHoverHighlight',
 diff --git a/packages/diffs/src/components/File.ts b/packages/diffs/src/components/File.ts
 index 441d3ebd..d5dc4deb 100644
 --- a/packages/diffs/src/components/File.ts
@@ -783,7 +801,7 @@ index b87aecf8..e88612ec 100644
          this.observedNodes.set(codeElement, item);
          observedNodes.delete(codeElement);
 diff --git a/packages/diffs/src/renderers/DiffHunksRenderer.ts b/packages/diffs/src/renderers/DiffHunksRenderer.ts
-index 5c88ce9a..d57b5891 100644
+index 5c88ce9a..33c2a7b8 100644
 --- a/packages/diffs/src/renderers/DiffHunksRenderer.ts
 +++ b/packages/diffs/src/renderers/DiffHunksRenderer.ts
 @@ -822,13 +822,22 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
@@ -809,7 +827,37 @@ index 5c88ce9a..d57b5891 100644
 +      },
      };
    }
- 
+
+@@ -1078,6 +1087,12 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
+     if (this.editSessionActive) {
+       return Infinity;
+     }
++    // Plannotator: `cutLongLines: false` turns the cut off on its own;
++    // `tokenizeMaxLineLength` (the pool's when there is one) still decides
++    // colouring.
++    if (options.cutLongLines === false) {
++      return Infinity;
++    }
+     const { tokenizeMaxLineLength = 1000 } =
+       this.getEffectiveCodeOptions(options);
+     return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
+diff --git a/packages/diffs/src/renderers/FileRenderer.ts b/packages/diffs/src/renderers/FileRenderer.ts
+index b56c4e1e..0b0e2123 100644
+--- a/packages/diffs/src/renderers/FileRenderer.ts
++++ b/packages/diffs/src/renderers/FileRenderer.ts
+@@ -557,6 +557,12 @@ export class FileRenderer<LAnnotation = undefined> {
+     if (this.editSessionActive) {
+       return Infinity;
+     }
++    // Plannotator: `cutLongLines: false` turns the cut off on its own;
++    // `tokenizeMaxLineLength` (the pool's when there is one) still decides
++    // colouring.
++    if (options.cutLongLines === false) {
++      return Infinity;
++    }
+     const { tokenizeMaxLineLength = 1000 } =
+       this.getEffectiveCodeOptions(options);
+     return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
 diff --git a/packages/diffs/src/style.css b/packages/diffs/src/style.css
 index 1a2509b6..5172ee05 100644
 --- a/packages/diffs/src/style.css
@@ -866,11 +914,26 @@ index 1a2509b6..5172ee05 100644
    }
  
 diff --git a/packages/diffs/src/types.ts b/packages/diffs/src/types.ts
-index 4ff9c509..5d371711 100644
+index 4ff9c509..98c017e6 100644
 --- a/packages/diffs/src/types.ts
 +++ b/packages/diffs/src/types.ts
-@@ -730,6 +730,9 @@ export interface BaseDiffOptions extends BaseCodeOptions {
- 
+@@ -701,6 +701,14 @@ export interface BaseCodeOptions {
+   useCSSClasses?: boolean;
+   useTokenTransformer?: boolean;
+   tokenizeMaxLineLength?: number;
++  /**
++   * Plannotator: false draws every line whole, with no "Show full line"
++   * button, whatever `tokenizeMaxLineLength` is; that limit then only decides
++   * which lines are syntax-coloured. Read from the viewer's own options, even
++   * with a worker pool. true is default (lines longer than
++   * `tokenizeMaxLineLength` are cut there).
++   */
++  cutLongLines?: boolean;
+   tokenizeMaxLength?: number;
+
+   // Custom CSS injection
+@@ -730,6 +738,9 @@ export interface BaseDiffOptions extends BaseCodeOptions {
+
    // How many lines to expand per click
    expansionLineCount?: number; // 100 is default
 +  // How long newly loaded or expanded lines wait for their highlighting
@@ -879,11 +942,12 @@ index 4ff9c509..5d371711 100644
  
    /**
     * Parser options used when computing diffs from file contents
-@@ -766,6 +769,7 @@ export type BaseDiffOptionsWithDefaults = Required<
+@@ -766,6 +777,8 @@ export type BaseDiffOptionsWithDefaults = Required<
      | 'deferHydrationHighlight'
      | 'parseDiffOptions'
      | 'loadDiffFiles'
 +    | 'expandColourWaitMs'
++    | 'cutLongLines'
    >
  >;
  
@@ -923,6 +987,32 @@ index 00000000..4d1723fd
 +  }
 +  return gutter == null || content == null ? undefined : { gutter, content };
 +}
+diff --git a/packages/diffs/src/utils/getDiffHunksRendererOptions.ts b/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
+index 0abd7c67..b800562d 100644
+--- a/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
++++ b/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
+@@ -20,6 +20,8 @@ export function getDiffHunksRendererOptions<LAnnotation, Caret>(
+     useCSSClasses: options?.useCSSClasses,
+     useTokenTransformer: shouldUseTokenTransformer<'diff'>(options),
+     tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++    // Plannotator: the switch for cutting long lines (types.ts).
++    cutLongLines: options?.cutLongLines,
+     tokenizeMaxLength: options?.tokenizeMaxLength,
+     diffStyle: options?.diffStyle,
+     diffIndicators: options?.diffIndicators,
+diff --git a/packages/diffs/src/utils/getFileRendererOptions.ts b/packages/diffs/src/utils/getFileRendererOptions.ts
+index 8208b8de..58bc3b66 100644
+--- a/packages/diffs/src/utils/getFileRendererOptions.ts
++++ b/packages/diffs/src/utils/getFileRendererOptions.ts
+@@ -21,6 +21,8 @@ export function getFileRendererOptions<LAnnotation, Caret>(
+     useCSSClasses: options?.useCSSClasses,
+     useTokenTransformer: shouldUseTokenTransformer(options),
+     tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++    // Plannotator: the switch for cutting long lines (types.ts).
++    cutLongLines: options?.cutLongLines,
+     tokenizeMaxLength: options?.tokenizeMaxLength,
+     unsafeCSS: options?.unsafeCSS,
+     headerRenderMode:
 diff --git a/packages/diffs/src/utils/measureSemanticDiffConnectors.ts b/packages/diffs/src/utils/measureSemanticDiffConnectors.ts
 index 5fd4d338..06b4c243 100644
 --- a/packages/diffs/src/utils/measureSemanticDiffConnectors.ts

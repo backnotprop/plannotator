@@ -1,4 +1,4 @@
-import { DIFF_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
+import { MAX_LINE_DIFF_LENGTH } from './utils/diffChromeMetrics';
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { WorkerPoolContextProvider, useWorkerPool } from '@pierre/diffs/react';
 import type { WorkerInitializationRenderOptions, WorkerPoolOptions } from '@pierre/diffs/react';
@@ -32,8 +32,7 @@ const highlighterOptions: WorkerInitializationRenderOptions = {
   // options — decide whether the token transformer runs. Without this, tokens
   // render highlighted but un-interactable and code-nav silently no-ops.
   useTokenTransformer: true,
-  // Long lines drawn whole and their changes marked; the pool's value wins over the viewers'.
-  ...DIFF_LONG_LINE_OPTIONS,
+  maxLineDiffLength: MAX_LINE_DIFF_LENGTH,
   // Preload the common languages; anything else resolves on demand.
   langs: ['typescript', 'tsx', 'javascript', 'json', 'css', 'html', 'python', 'go', 'rust', 'sh', 'yaml', 'markdown'],
 };

@@ -446,7 +446,7 @@ describe('review entry assets', () => {
   // roughly the whole bundle (~17 MB review, ~30 MB plan), far past these; the
   // budget also fails when the first load itself gets heavier. A library update
   // that grows the first load must raise its budget knowingly.
-  // Measured with @pierre/diffs 1.7.2: review 5,846,098, plan 5,180,601.
+  // Measured with @pierre/diffs 1.7.2 (patched, sem.11): review 5,846,272, plan 5,180,682.
   const packedBundles: Record<string, number> = {
     'apps/review/dist/index.html': 6_000_000,
     'apps/hook/dist/index.html': 5_400_000,
