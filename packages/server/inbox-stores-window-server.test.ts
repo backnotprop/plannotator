@@ -164,6 +164,20 @@ describe("Move to Inbox… on a running Inbox (switch on)", () => {
     const listOf = async (inbox: string) => JSON.stringify((await answer("GET", `/api/inbox/threads?archived=exclude&snoozed=exclude&inbox=${inbox}`)).body);
     expect(await listOf(INBOX_FIRST_ID)).not.toContain(id);
     expect(await listOf(BOX)).toContain(id);
+    // Its folder is counted in Work's list (the sidebar), not the first's; the unscoped read (the phone) lists it once.
+    const folderOf = async (inbox: string) => ((await answer("GET", `/api/inbox/threads?inbox=${inbox}`)).body.projects as { name: string; threads: number }[]).find((one) => one.name === "harbor")?.threads ?? 0;
+    expect(await folderOf(BOX)).toBe(1);
+    expect(await folderOf(INBOX_FIRST_ID)).toBe(0);
+    const unscoped = (await answer("GET", "/api/inbox/threads")).body.sections as { threads: { thread_id: string }[] }[];
+    expect(unscoped.flatMap((section) => section.threads).filter((row) => row.thread_id === id)).toHaveLength(1);
+    // Search finds it (the index of Work's store), once.
+    let found: Record<string, any> = {};
+    for (let tries = 0; tries < 40; tries++) {
+      found = (await answer("GET", "/api/inbox/search?q=renewal")).body;
+      if (!found.indexing) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect((found.groups.threads as { id: string }[]).filter((row) => row.id === id)).toHaveLength(1);
     // Its agent reads it: told once, in the approved words.
     const client = new Client({ name: "inbox-move-test", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
@@ -172,5 +186,41 @@ describe("Move to Inbox… on a running Inbox (switch on)", () => {
     expect((await readThread()).split(told).length - 1).toBe(1);
     expect(await readThread()).not.toContain("The person moved");
     await client.close();
+    // After a restart it is still Work's (its store says so), and still not the first's.
+    server.stop();
+    servers.splice(servers.indexOf(server), 1);
+    const again = await startInboxServer({ dataDir, phones: false, multipleInboxes: true });
+    servers.push(again);
+    const listAgain = async (inbox: string) => JSON.stringify((await (await fetch(`http://127.0.0.1:${again.port}/api/inbox/threads?archived=exclude&snoozed=exclude&inbox=${inbox}`)).json()) as unknown);
+    expect(await listAgain(BOX)).toContain(id);
+    expect(await listAgain(INBOX_FIRST_ID)).not.toContain(id);
+  });
+
+  test("a new thread placed in Work before a start is folded into Work's store at the start and listed there", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-fold-server-")));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    // Stored in the first Inbox, placed in Work by the side file (a session bound to Work started it).
+    const before = openInboxStores(dataDir);
+    before.first.inboxes.create("Work", "green", BOX);
+    const project = before.first.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const thread = before.first.sendMessage({ project_id: project.id, author: AGENT, body: "Charlie Dunn: rotate the signing keys." }).message;
+    before.first.inboxes.setThread(thread.thread_id, BOX);
+    const server = await startInboxServer({ dataDir, phones: false, multipleInboxes: true });
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.port}`;
+    const list = async (inbox: string) => (await (await fetch(`${base}/api/inbox/threads?archived=exclude&snoozed=exclude&inbox=${inbox}`)).json()) as Record<string, any>;
+    // The fold moved it: the first store no longer holds it, Work's list does, the first's does not.
+    expect(server.store.isThreadRoot(thread.thread_id)).toBe(false);
+    expect(JSON.stringify(await list(BOX))).toContain(thread.thread_id);
+    expect(JSON.stringify(await list(INBOX_FIRST_ID))).not.toContain(thread.thread_id);
+    // The switcher counts it under Work: an agent's unread thread is new there, and nothing waits in the first.
+    const waits = (await list(INBOX_FIRST_ID)).inboxes.list as { id: string; waiting: number; new: number }[];
+    const work = waits.find((one) => one.id === BOX)!;
+    const first = waits.find((one) => one.id === INBOX_FIRST_ID)!;
+    expect(work.waiting + work.new).toBeGreaterThan(0);
+    expect(first.waiting + first.new).toBe(0);
   });
 });
