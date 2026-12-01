@@ -257,6 +257,8 @@ function mountRail(): { render: (annotations: Annotation[]) => Promise<void>; di
         );
       });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
+      // The closed rail draws no marks (its ticks only): open it as a person does, a click on its first tick.
+      act(() => target.querySelector<HTMLButtonElement>('.pn-contents-rail-marker')!.click());
     },
     dispose: async () => {
       await act(async () => railRoot.unmount());
