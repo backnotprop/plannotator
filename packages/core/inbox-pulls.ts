@@ -155,8 +155,9 @@ export interface InboxPullHost {
    * The reads found more open PRs than they take: `shown`, the host's open PRs in this list; `total`, how many there
    * are. Null `total`: not known (the person's own searches were not limited to the projects' repositories, or Others
    * searched only the most active ones). `of: "others"`: only Others left PRs out; the person's own lists are whole.
+   * `url`: the forge's own page of the search (or repository) that stopped at its ceiling; absent from an older Inbox.
    */
-  capped?: { shown: number; total: number | null; of?: "others" };
+  capped?: { shown: number; total: number | null; of?: "others"; url?: string };
 }
 
 /** A CLI as the Inbox found it: not installed, installed and signed in to no host, or signed in to at least one. */

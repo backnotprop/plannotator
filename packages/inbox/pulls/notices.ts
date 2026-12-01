@@ -82,7 +82,9 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
     const ofOthers = h.capped.of === 'others';
     if (ofOthers && !othersShown) continue;
     const forge = h.cli === 'glab' ? 'GitLab' : 'GitHub';
-    const link = { href: forgeListUrl(h.host, h.cli), label: `Open on ${forge}` };
+    // The server's page of the search that stopped (an older Inbox sends none: the forge's own list then).
+    const href = h.capped.url && /^https:\/\//.test(h.capped.url) ? h.capped.url : forgeListUrl(h.host, h.cli);
+    const link = { href, label: `Open on ${forge}` };
     if (typeof h.capped.total === 'number') {
       if (h.capped.total <= h.capped.shown) continue;
       out.push({ key: `capped:${h.host}`, head: `Showing ${h.capped.shown} of ${h.capped.total}`, line: `Showing ${h.capped.shown} of ${h.capped.total} from ${h.host}`, link });
