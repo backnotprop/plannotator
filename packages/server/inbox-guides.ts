@@ -69,6 +69,7 @@ import { gitBlobId, INBOX_PULL_FILE_MAX_BYTES, textOfBytes } from "./inbox-pulls
 import { buildAuthoredGuideSnapshot } from "./guide/guide-cli";
 import { mediaNotShownText } from "./inbox-media-not-shown";
 import { linksNotFoundText } from "./inbox-links-not-found";
+import { onStoreOf } from "./inbox-mcp-route";
 import { pagesNotShownText, questionMediaNotShownText } from "./inbox-send-warnings";
 import { composeGuideMethodology } from "./guide/guide-review";
 import { SEND_ROUTING_FIELDS, antigravityHandsOver, replyNextStepText, senderWakes, t3WokenOnlyWhileRunning, guarded, imagesNotShownText, noStakesText, recommendedInLabelText,
@@ -638,7 +639,8 @@ function guideSchemaWithOverview(diagrams = true): Record<string, unknown> {
 }
 
 /** get_guide_brief and submit_guide, on the Inbox's MCP server. */
-export function registerInboxGuideTools(server: McpServer, context: InboxMcpContext): void {
+export function registerInboxGuideTools(server: McpServer, outer: InboxMcpContext): void {
+  const context = outer;
   server.registerTool(
     "get_guide_brief",
     {
@@ -697,6 +699,8 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
     },
     async (input, ctx) =>
       guarded(async () => {
+        // A reply goes to its thread's Inbox (multiple Inboxes); a new thread to the first until placement.
+        const context = onStoreOf(outer, input.reply_to);
         const project = await sendProject(context, input);
         // A walkthrough: asked for here, or any guide in a thread the New review box started as one, so a real agent's
         // own patch (or an empty one) can't turn it back into a diff, and the verdict stays away. Only while Code review

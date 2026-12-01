@@ -6,10 +6,12 @@
  * leaving the first Inbox before placement exists.
  */
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
@@ -36,7 +38,7 @@ function world() {
   // A thread the agent started that the person moved into Work (written there directly: there is no move yet).
   const asked = work.sendMessage({ project_id: workProject.id, author: { kind: "agent", host: "claude-code", session: "ses_harbor", name: "Builder" }, subject: "Retry order", body: "Backoff or fixed?" }).message;
   work.sendReply(asked.id, { words: "Backoff, capped at a minute.", idempotency_key: "r1" });
-  return { stores, work, project, projectRoot, tools, asked };
+  return { stores, work, project, projectRoot, tools, asked, context };
 }
 
 test("read_thread, a reply_to and resolve_message reach a thread in a second Inbox and write only there", async () => {
@@ -58,6 +60,45 @@ test("read_thread, a reply_to and resolve_message reach a thread in a second Inb
   // Nothing of it was written in the first Inbox.
   expect(w.stores.first.changesSince(0).length).toBe(firstBefore);
 });
+
+/** `act` on the world, then: nothing of it in the first Inbox. */
+async function onlyInWork(act: (w: ReturnType<typeof world>) => Promise<void>) {
+  const w = world();
+  const firstBefore = w.stores.first.changesSince(0).length;
+  await act(w);
+  expect(w.stores.first.changesSince(0).length).toBe(firstBefore);
+}
+
+test("snooze_thread snoozes a thread in a second Inbox there", () =>
+  onlyInWork(async (w) => {
+    const snoozed = await w.tools().snooze_thread!.handler({ thread_id: w.asked.id, until: new Date(Date.now() + 86_400_000).toISOString() }, {});
+    expect(snoozed.isError).toBeUndefined();
+    expect(w.work.snoozedThreads().has(w.asked.id)).toBe(true);
+  }));
+
+test("steps keeps a session's list in a second Inbox's thread there", () =>
+  onlyInWork(async (w) => {
+    (w.context as { stepsOn?: () => boolean }).stepsOn = () => true;
+    const steps = await w.tools().steps!.handler({ thread_id: w.asked.id, steps: [{ step: "Write the backoff", status: "doing" }], agent_session: "ses_harbor", agent_host: "claude-code" }, {});
+    expect(steps.isError).toBeUndefined();
+    expect(w.work.stepsOf(w.asked.id, "ses_harbor")?.steps.length).toBe(1);
+  }));
+
+test("thread_pulls adds a PR to a second Inbox's thread there", () =>
+  onlyInWork(async (w) => {
+    const pulls = await w.tools().thread_pulls!.handler({ thread_id: w.asked.id, add: ["https://github.com/harbor/harbor/pull/7"], agent_session: "ses_harbor", agent_host: "claude-code" }, {});
+    expect(pulls.isError).toBeUndefined();
+    expect(w.work.threadPulls(w.asked.id).map((pull) => pull.url)).toEqual(["https://github.com/harbor/harbor/pull/7"]);
+  }));
+
+test("submit_guide with reply_to lands the guide, and its blob, in the second Inbox", () =>
+  onlyInWork(async (w) => {
+    const guided = await w.tools().submit_guide!.handler({ ...GUIDE_BRIEF_EXAMPLE, reply_to: w.asked.id, project_path: w.projectRoot, agent_session: "ses_harbor", agent_host: "claude-code" }, {});
+    expect(guided.isError).toBeUndefined();
+    const guide = w.work.message(String(guided.structuredContent!.message_id))?.guide;
+    expect(guide).toBeTruthy();
+    expect(existsSync(inboxBlobPath(w.work.dir, guide!.sha256))).toBe(true);
+  }));
 
 test("a new thread still starts in the first Inbox (placement is a later step)", async () => {
   const w = world();

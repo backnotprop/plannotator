@@ -46,6 +46,7 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { agentStores, onStore, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf } from "./inbox-agent-files";
@@ -495,7 +496,7 @@ export async function senderWakes(context: Pick<InboxMcpContext, "sessionWakes">
 async function withTidy(context: InboxMcpContext, result: ToolResult, input: Record<string, unknown>, ctx: unknown): Promise<ToolResult> {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError) return result;
-  const note = (context.stores?.everywhere("agent") ?? [context.store]).map((one) => one.pendingReplies(session).find((m) => m.tidy?.wake)).find((m) => m);
+  const note = agentStores(context).map((one) => one.pendingReplies(session).find((m) => m.tidy?.wake)).find((m) => m);
   if (!note) return result;
   context = onStore(context, storeOfId(context, note.id));
   const host = typeof input.agent_host === "string" ? input.agent_host : undefined;
@@ -595,22 +596,6 @@ function ownMessageId<T extends string | number | undefined>(store: InboxStore, 
   if (typeof id !== "string") return id;
   const reply = inboxStopNoticeReply(id);
   return (reply && store.message(reply) ? reply : id) as T;
-}
-
-/**
- * The store a call about `id` (a thread or message id; a stop notice's id as its reply's) reads and writes: the
- * Inbox holding it, else the first (a new thread, a far id, an id no Inbox holds: the first answers as before).
- */
-function storeOfId(context: InboxMcpContext, id: unknown): InboxStore {
-  if (!context.stores || typeof id !== "string" || !id.trim()) return context.store;
-  const trimmed = id.trim();
-  const own = inboxStopNoticeReply(trimmed) ?? trimmed;
-  return context.stores.ofMessage(own) ?? context.stores.ofMessage(trimmed) ?? context.store;
-}
-
-/** `context` with `store` set to `store`: the same object when it already is. */
-function onStore(context: InboxMcpContext, store: InboxStore): InboxMcpContext {
-  return store === context.store ? context : { ...context, store };
 }
 
 function threadOf(store: InboxStore, input: { thread_id?: string; message_id?: string }): string | null {

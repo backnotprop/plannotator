@@ -44,6 +44,7 @@ import type { InboxShipStep, InboxShipStepResult } from "./inbox-ship-watch";
 import type { InboxStore, InboxThreadPullsChange } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
+import { onStoreOf, type InboxRoutedContext } from "./inbox-mcp-route";
 import { noteSessionRead } from "./inbox-session-reads";
 import { parseProjectPullRefs, type ProjectHostOf } from "./inbox-thread-pulls";
 
@@ -61,7 +62,7 @@ export interface InboxPullsMcpLive {
   borrow?(pulls: readonly InboxThreadPull[]): InboxThreadPull[];
 }
 
-export interface InboxPullsMcpContext {
+export interface InboxPullsMcpContext extends InboxRoutedContext {
   store: InboxStore;
   /** The state reader (packages/server/inbox-thread-pulls.ts). Absent: states as stored, no read. */
   pulls?: InboxPullsMcpLive;
@@ -193,8 +194,7 @@ export function pullsChangeText(change: Pick<InboxThreadPullsChange, "added" | "
     .join(" ");
 }
 
-export function registerInboxThreadPullsTool(server: McpServer, context: InboxPullsMcpContext): void {
-  const { store } = context;
+export function registerInboxThreadPullsTool(server: McpServer, outer: InboxPullsMcpContext): void {
   server.registerTool(
     "thread_pulls",
     {
@@ -225,6 +225,9 @@ export function registerInboxThreadPullsTool(server: McpServer, context: InboxPu
     },
     async (input) =>
       guarded(async () => {
+        // The thread's own Inbox (multiple Inboxes); the first with one.
+        const context = onStoreOf(outer, input.thread_id);
+        const { store } = context;
         const named = store.message(input.thread_id?.trim() ?? "");
         const root = named?.thread_id;
         if (!named || !root) throw new InboxError("thread_not_found", `No thread or message ${input.thread_id}.`, { field: "thread_id" });
