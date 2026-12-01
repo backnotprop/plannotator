@@ -33,7 +33,7 @@ import { displayInboxSubject, inboxRowArchived, type InboxListRow, type InboxMes
 import { inboxAttachmentState } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { artifactPinsWire, farWallSearch, mergeArtifactPins, mergeWall, readWallCursor, type FarWall } from "./inbox-artifacts-merged";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
@@ -65,22 +65,42 @@ function whole(url: URL, name: string, min: number, max: number): number | null 
 }
 
 /**
+ * Every Inbox's artifact pins (Multiple Inboxes: a pin is kept in the Inbox holding its thread, and a move carries
+ * it), in pin order, each once (mid-move from its thread's holder). One Inbox: the first store's own list.
+ */
+export function artifactPinsEverywhere(stores: InboxRouter): readonly InboxArtifactPin[] {
+  const every = stores.everywhere("feed");
+  if (every.length === 1) return every[0]!.artifactPins();
+  const seen = new Set<string>();
+  return every
+    .flatMap((one) => heldOnly(stores, one, [...one.artifactPins()], (pin) => pin.thread_id))
+    .filter((pin) => !seen.has(pin.key) && !!seen.add(pin.key))
+    .sort((a, b) => (a.pinned_at < b.pinned_at ? -1 : a.pinned_at > b.pinned_at ? 1 : 0));
+}
+
+/**
  * Every artifact of every thread the list shows, newest message first; inside
  * a message, its own order (the thread grid's order, artifacts.ts
- * `artifactsNewestFirst`). Archived threads only with `archived`.
+ * `artifactsNewestFirst`). Archived threads only with `archived`. `stores`:
+ * every Inbox's threads, each by its holder (absent: `store` alone).
  */
-export function inboxWallEntries(store: InboxStore, includeArchived: boolean): WallEntry[] {
-  const pinned = new Map(store.artifactPins().map((pin) => [pin.key, pin.pinned_at]));
+export function inboxWallEntries(store: InboxStore, includeArchived: boolean, stores: InboxRouter = oneInbox(store)): WallEntry[] {
+  const pinned = new Map(artifactPinsEverywhere(stores).map((pin) => [pin.key, pin.pinned_at]));
   const out: { entry: WallEntry; at: string; order: number }[] = [];
   let order = 0;
-  for (const threadId of store.threadIds()) {
-    const row = store.listRow(threadId);
-    if (!row) continue;
-    const archived = inboxRowArchived(row);
-    if (archived && !includeArchived) continue;
-    for (const ref of store.threadArtifactRefs(threadId)) {
-      const type = inboxArtifactTypeOf(ref.attachment ? ref.attachment.kind : ref.html ? "html" : "guide");
-      out.push({ entry: { ref, row, type, archived, pinnedAt: pinned.get(ref.key) ?? null }, at: ref.message.created_at, order: order++ });
+  const every = stores.everywhere("feed");
+  for (const one of every) {
+    // A moved thread's file is read where its Inbox keeps it now (one Inbox: the record's own path).
+    const here = (ref: InboxArtifactRef<InboxMessage>) => (every.length > 1 && ref.attachment ? { ...ref, attachment: one.attachment(ref.attachment.id)?.attachment ?? ref.attachment } : ref);
+    for (const threadId of heldOnly(stores, one, one.threadIds(), (id) => id)) {
+      const row = one.listRow(threadId);
+      if (!row) continue;
+      const archived = inboxRowArchived(row);
+      if (archived && !includeArchived) continue;
+      for (const ref of one.threadArtifactRefs(threadId).map(here)) {
+        const type = inboxArtifactTypeOf(ref.attachment ? ref.attachment.kind : ref.html ? "html" : "guide");
+        out.push({ entry: { ref, row, type, archived, pinnedAt: pinned.get(ref.key) ?? null }, at: ref.message.created_at, order: order++ });
+      }
     }
   }
   // Newest message first; the same moment keeps reading order.
@@ -88,8 +108,8 @@ export function inboxWallEntries(store: InboxStore, includeArchived: boolean): W
   return out.map((x) => x.entry);
 }
 
-/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `cursor=`, `limit=`). */
-export async function inboxArtifactsPage(store: InboxStore, url: URL): Promise<InboxArtifactsPage> {
+/** The Wall's page for a request's filters (`pinned=1`, `type=`, `archived=include|exclude`, `cursor=`, `limit=`); `stores`: every Inbox's. */
+export async function inboxArtifactsPage(store: InboxStore, url: URL, stores: InboxRouter = oneInbox(store)): Promise<InboxArtifactsPage> {
   const pinnedOnly = (() => {
     const value = url.searchParams.get("pinned");
     if (value === null || value === "" || value === "0") return false;
@@ -100,7 +120,7 @@ export async function inboxArtifactsPage(store: InboxStore, url: URL): Promise<I
   const archived = oneOf(url, "archived", ["include", "exclude"] as const) ?? "exclude";
   const cursor = whole(url, "cursor", 0, Number.MAX_SAFE_INTEGER) ?? 0;
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
-  const entries = inboxWallEntries(store, archived === "include");
+  const entries = inboxWallEntries(store, archived === "include", stores);
   const types = Object.fromEntries(INBOX_ARTIFACT_TYPES.map((t) => [t, 0])) as Record<InboxArtifactType, number>;
   let all = 0;
   let pinned = 0;
@@ -152,23 +172,22 @@ export interface ArtifactPinMachines {
 }
 
 /** The Wall across linked machines: this Inbox's page from its own offset, and each machine's from its own. */
-async function mergedArtifactsPage(store: InboxStore, url: URL, machines: ArtifactPinMachines): Promise<InboxArtifactsPage> {
+async function mergedArtifactsPage(store: InboxStore, url: URL, machines: ArtifactPinMachines, stores: InboxRouter): Promise<InboxArtifactsPage> {
   const cursor = readWallCursor(url.searchParams.get("cursor"));
   if (!cursor) throw new InboxError("validation_error", "cursor: the next_cursor of the page before.", { field: "cursor" });
   const limit = whole(url, "limit", 1, INBOX_ARTIFACTS_PAGE_MAX) ?? INBOX_ARTIFACTS_PAGE;
   const ownUrl = new URL(url);
   ownUrl.searchParams.set("cursor", String(cursor.own));
-  const own = await inboxArtifactsPage(store, ownUrl);
+  const own = await inboxArtifactsPage(store, ownUrl, stores);
   const far = await machines.walls((machine) => farWallSearch(url, cursor.far.get(machine) ?? 0, limit));
-  return mergeWall(own, far, cursor, limit, (threadId) => store.message(threadId) !== null);
+  return mergeWall(own, far, cursor, limit, (threadId) => stores.forThread(threadId).message(threadId) !== null);
 }
 
 export function createInboxArtifactPins(options: {
   store: InboxStore;
   /**
-   * Every Inbox (multiple Inboxes): an artifact is pinned in the Inbox holding its thread, and that answer is every
-   * Inbox's pins, the first's first. The Wall and the pin list read the first (the window's views are step 7).
-   * Absent: `store` alone.
+   * Every Inbox (multiple Inboxes): an artifact is pinned in the Inbox holding its thread, and the pin list, the Wall
+   * and a pin's answer are every Inbox's (`artifactPinsEverywhere`), each pin and thread once. Absent: `store` alone.
    */
   stores?: InboxRouter;
   serverSession: string;
@@ -185,13 +204,13 @@ export function createInboxArtifactPins(options: {
     if (url.pathname === INBOX_ARTIFACTS_PATH) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      return json({ serverSession, ...(merged(url) ? await mergedArtifactsPage(store, url, machines!) : await inboxArtifactsPage(store, url)) });
+      return json({ serverSession, ...(merged(url) ? await mergedArtifactsPage(store, url, machines!, stores) : await inboxArtifactsPage(store, url, stores)) });
     }
     if (url.pathname !== INBOX_ARTIFACT_PINS_PATH) return null;
     if (req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
-      if (merged(url)) return json({ pins: mergeArtifactPins(store.artifactPins(), machines!.pinLists(), (threadId) => store.message(threadId) !== null) });
-      return json({ pins: wire(store.artifactPins()) });
+      if (merged(url)) return json({ pins: mergeArtifactPins(artifactPinsEverywhere(stores), machines!.pinLists(), (threadId) => stores.forThread(threadId).message(threadId) !== null) });
+      return json({ pins: wire(artifactPinsEverywhere(stores)) });
     }
     if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
     const body = await options.readBody(req);
@@ -199,8 +218,7 @@ export function createInboxArtifactPins(options: {
     if (typeof body.pinned !== "boolean") throw new InboxError("validation_error", "pinned: a boolean.", { field: "pinned" });
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
     const pinned = stores.forThread(body.thread_id).setArtifactPinned(body.thread_id, body.key, body.pinned);
-    const every = stores.everywhere("feed");
-    return json({ pins: wire(every.length === 1 ? pinned : every.flatMap((one) => one.artifactPins())) });
+    return json({ pins: wire(stores.everywhere("feed").length === 1 ? pinned : artifactPinsEverywhere(stores)) });
   };
 
   return { route };
