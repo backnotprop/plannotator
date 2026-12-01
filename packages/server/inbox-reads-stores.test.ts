@@ -11,7 +11,7 @@ import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { openInboxStores, type InboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxInboxes } from "./inbox-inboxes";
-import { activityEverywhere, archivedRowsEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
+import { activityEverywhere, archivedRowsEverywhere, openDecisionsEverywhere, snoozedEverywhere, snoozesEverywhere } from "./inbox-reads-stores";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -62,6 +62,20 @@ test("a thread moved into another Inbox keeps its decisions in the queue's order
   expect(w.stores.first.isThreadRoot(w.auth) && w.stores.opened(WORK)!.isThreadRoot(w.auth)).toBe(true);
   expect(openDecisionsEverywhere(w.stores, { projectId: null }).map((decision) => decision.id)).toEqual(before);
   expect(JSON.stringify(activityEverywhere(w.stores, DAY))).toBe(activityBefore);
+});
+
+test("every Inbox's snoozes by thread (the rows', the badge's): a moved thread's is kept, and mid-move it is its holder's", () => {
+  const w = seeded();
+  const later = new Date(Date.now() + 5 * 3_600_000).toISOString();
+  w.stores.moveThread(w.docs, WORK);
+  expect(snoozesEverywhere(w.stores).get(w.docs)?.thread_id).toBe(w.docs);
+  // Moved back with a crash right after the copy: the first Inbox holds it; a change of snooze there is the one read.
+  expect(() => w.stores.moveThread(w.docs, INBOX_FIRST_ID, { fault: (stage) => { if (stage === "copied") throw new Error("crash"); } })).toThrow("crash");
+  expect(w.stores.forThread(w.docs)).toBe(w.stores.first);
+  w.stores.first.setSnooze(w.docs, later);
+  expect([...snoozesEverywhere(w.stores)].map(([id, snooze]) => [id, snooze.until])).toEqual([[w.docs, later]]);
+  w.stores.first.clearSnooze(w.docs);
+  expect(snoozesEverywhere(w.stores).size).toBe(0);
 });
 
 /** The Inbox module as the server wires it (switch on, Work defined): its `inShown` is the list's own rule. */

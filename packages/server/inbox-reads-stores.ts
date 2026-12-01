@@ -7,11 +7,12 @@
  * With one Inbox and none named each reader is the first store's own call with the same arguments, and returns its
  * answer itself (inbox-reads-stores.test.ts).
  */
+import type { InboxSnooze } from "@plannotator/core/inbox-snooze";
 import type { InboxActivityModel, InboxDecision, InboxListRow } from "@plannotator/core/inbox-types";
 import { inboxActivity, type InboxActivitySource } from "@plannotator/shared/inbox/activity";
 import { orderInboxDecisions } from "@plannotator/shared/inbox/decisions";
 import { inboxArchivedRows } from "@plannotator/shared/inbox/list";
-import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { listRowsEverywhere } from "./inbox-list-stores";
 
 /** Whether a thread is in the Inbox the window shows; null: none named (every Inbox). */
@@ -36,6 +37,11 @@ export function snoozedEverywhere(router: InboxRouter): Set<string> {
   const all = router.everywhere("switcher");
   if (all.length === 1) return all[0]!.snoozedThreads();
   return new Set(all.flatMap((store) => [...store.snoozedThreads()].filter((threadId) => router.holds(store, threadId))));
+}
+
+/** Every Inbox's snoozes by thread (a row of any Inbox reads its own); mid-move a thread's is its holder's. */
+export function snoozesEverywhere(router: InboxRouter): Map<string, InboxSnooze> {
+  return new Map(router.everywhere("badge").flatMap((one) => heldOnly(router, one, [...one.snoozes()], (snooze) => snooze.thread_id)).map((snooze) => [snooze.thread_id, snooze]));
 }
 
 /** Settings → Activity over every Inbox (`shown`: the Inbox's own threads); one Inbox and none named: `first.activity(span)`. */
