@@ -177,7 +177,7 @@ import {
   scheduledEverMadeAnywhere,
   scheduledRunLaunchesEverywhere,
 } from "./inbox-bridge-stores";
-import { couplePullsWhereHeld, createShipInstruction, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
+import { couplePullsWhereHeld, createShipInstruction, lastReviewAgentWhereHeld, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
 import { createCapabilityTell, listRowWhereHeld, threadOfRef } from "./inbox-thread-lookups";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
@@ -407,7 +407,7 @@ import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
 import { createPullRiskAuto, type PullRiskAuto } from "./inbox-pull-risk-auto";
-import { lastStartedReviewAgent, pullRiskAutoAgent, pullRiskAutoSettled, pullRiskAutoStart } from "./inbox-pull-risk-auto-start";
+import { pullRiskAutoAgent, pullRiskAutoSettled, pullRiskAutoStart } from "./inbox-pull-risk-auto-start";
 import { createPullAvatars, type PullAvatarOptions } from "./inbox-pull-avatars";
 import { pullMediaResponse, pullMediaSizesResponse } from "./inbox-pull-media";
 import { createProjectPictures, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
@@ -5768,7 +5768,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return from ? { id: from.machine, name: from.name ?? null } : null;
     },
   });
-  const pullRiskAutoPick = { launch, lastReviewAgent: () => lastStartedReviewAgent(store, [...[...pullOwners.all().values()].map((owner) => owner.thread_id), ...pullOwners.started().keys()]) };
+  const pullRiskAutoPick = { launch, lastReviewAgent: () => lastReviewAgentWhereHeld(stores, [...[...pullOwners.all().values()].map((owner) => owner.thread_id), ...pullOwners.started().keys()]) };
   const pullRiskAutoAgentWords = async (on: boolean): Promise<Pick<InboxPullRiskAnswer, "auto_agent" | "auto_agent_unavailable">> => {
     if (!on) return { auto_agent: null };
     const configured = (loadConfig().inboxPullRisk as { auto?: { agent?: unknown } } | undefined)?.auto?.agent;

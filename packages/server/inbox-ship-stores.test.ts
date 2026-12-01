@@ -9,7 +9,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { couplePullsWhereHeld, createShipInstruction, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
+import { couplePullsWhereHeld, createShipInstruction, lastReviewAgentWhereHeld, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -39,6 +39,14 @@ test("a hand-off couples its PR to the thread, and Ship's note is written, in th
   const reads = shipThreadReads(w.stores);
   const ids = reads.threadMessageIds(w.asked.thread_id);
   expect(ids.map((id) => reads.message(id)?.ship_note?.ship ?? null)).toEqual([null, "shp_1"]);
+});
+
+test("the PR risk auto-start picks the agent of the review the person started last, its thread in a second Inbox", () => {
+  const w = world();
+  const project = w.box.ensureProject({ name: "ledger", root: "/work/ledger" });
+  const at = "2026-11-30T09:00:00.000Z";
+  const review = w.box.startPersonThread({ project_id: project.id, body: "Review #12", to: { host: "codex", session: "launch:k1" }, idempotency_key: "k1", launch: { id: "k1", agent: "codex", session_ref: null, folder: "/work/ledger", scratch: false, started_at: at } }).message;
+  expect(lastReviewAgentWhereHeld(w.stores, [w.asked.thread_id, review.thread_id])).toBe("codex");
 });
 
 test("Ship's instruction to a live agent goes into the thread in the Inbox holding it", async () => {

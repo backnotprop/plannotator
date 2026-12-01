@@ -10,6 +10,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { InboxLaunch } from "./inbox-launch";
+import { lastStartedReviewAgent } from "./inbox-pull-risk-auto-start";
 import type { InboxShipRoutesOptions } from "./inbox-ship-routes";
 
 /** A thread's messages, read in the Inbox holding them (Ship's shipper, its binding and its ended-waiting read). */
@@ -18,6 +19,14 @@ export function shipThreadReads(stores: InboxRouter): Pick<InboxStore, "message"
     message: (id) => stores.forMessage(id).message(id),
     threadMessageIds: (threadId) => stores.forThread(threadId).threadMessageIds(threadId),
   };
+}
+
+/**
+ * The agent of the review the person started last among `threadIds` (the PR risk auto-start's pick,
+ * inbox-pull-risk-auto-start.ts), each thread's root read in the Inbox holding it.
+ */
+export function lastReviewAgentWhereHeld(stores: InboxRouter, threadIds: Iterable<string>): string | null {
+  return lastStartedReviewAgent(shipThreadReads(stores), threadIds);
 }
 
 /**
