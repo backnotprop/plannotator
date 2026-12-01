@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test';
 import type { InboxComposeSession } from '@plannotator/core/inbox-types';
 import { composeGroups, type MachineLaunchProject } from './model';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
-import { whoItems, whoOn } from './whoItems';
+import { whoItems, whoOn, whoTwins } from './whoItems';
 
 const LAPTOP = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAW';
 const CLAUDE = { agent: 'claude-code' as const, name: 'Claude Code' };
@@ -99,7 +99,8 @@ test("another computer: its agents that can't start are said in core's words and
 test('words: sessions across every computer that match; start rows keep the agents named, or all when none is', () => {
   const items = whoItems({ machines: [studio(), laptop()], chosen: HERE, query: 'opencode', current: null });
   expect(labels(items)).toEqual(['opencode:']);
-  expect(items.starts.map((s) => s.type === 'start' && s.start.agent)).toEqual(['opencode']);
+  // Every computer that starts it, as To's filter searched every computer.
+  expect(items.starts.map((s) => s.type === 'start' && `${s.machine.name} ${s.start.agent}`)).toEqual(['Studio opencode', 'Laptop opencode']);
   const ledger = whoItems({ machines: [studio(), laptop()], chosen: HERE, query: 'ledger', current: null });
   expect(ledger.starts).toHaveLength(3);
   expect(ledger.none).toBe(false);
@@ -131,4 +132,69 @@ test("the current choice: a session by its id, a start row by its computer and a
   const first = items.sessions[0]!;
   expect(whoOn(first.key, first, first.key)).toBe(true);
   expect(whoOn(first.key, first, null)).toBe(false);
+});
+
+test("with words typed, a start row in another project is never To's choice: picking it must move To there", () => {
+  const two = studio({ launch: { agents: [CLAUDE, CODEX], projects: [project('prj_harbor', 'harbor', '/Users/ada/harbor'), project('prj_bill', 'billing-svc', '/Users/ada/code/billing-svc')] } });
+  const typed = whoItems({ machines: [two], chosen: HERE, query: 'billing', current: { id: 'prj_harbor', root: '/Users/ada/harbor' } });
+  const claude = typed.starts.find((s) => s.type === 'start' && s.start.agent === 'claude-code')!;
+  expect(claude.type === 'start' && claude.start.project.id).toBe('prj_bill');
+  // To is "New Claude Code session in harbor".
+  const to = toStartKey(null, 'claude-code', 'prj_harbor');
+  expect(whoOn(claude.key, claude, to, true)).toBe(false);
+  // Its own project, typed: still To's choice.
+  const harbor = whoItems({ machines: [two], chosen: HERE, query: 'claude', current: { id: 'prj_harbor', root: '/Users/ada/harbor' } }).starts[0]!;
+  expect(whoOn(harbor.key, harbor, to, true)).toBe(true);
+});
+
+test("words name a computer: its own agents are offered, never the rail's computer's, and every group names its computer", () => {
+  const items = whoItems({ machines: [studio(), laptop()], chosen: HERE, query: 'laptop', current: null });
+  expect(labels(items)).toEqual(['opencode:']);
+  expect(items.named).toBe(true);
+  const offered = items.starts.map((s) => `${s.machine.name}:${s.type === 'start' ? s.start.agent : `x:${s.agent}`}`);
+  expect(offered).toEqual(['Laptop:claude-code', 'Laptop:opencode', 'Laptop:x:codex', 'Laptop:x:pi']);
+  expect(items.groups.map((g) => `${g.machine.name} ${g.project}`)).toEqual(['Laptop harbor']);
+  // An agent's name finds it on every computer that can start it (or says why one can't), each in its own group.
+  const codex = whoItems({ machines: [studio(), laptop()], chosen: LAPTOP, query: 'codex', current: null });
+  expect(codex.groups.map((g) => `${g.machine.name}: ${g.starts.map((s) => (s.type === 'start' ? s.start.agent : `x:${s.agent}`)).join(' ')}`)).toEqual(['Studio: codex', 'Laptop: x:codex']);
+  // One computer: nothing to name.
+  expect(whoItems({ machines: [studio()], chosen: HERE, query: 'codex', current: null }).named).toBe(false);
+  expect(whoItems({ machines: [studio(), laptop()], chosen: HERE, query: '', current: null }).named).toBe(false);
+});
+
+test('words naming several projects offer new sessions in each of them, as To\'s filter did', () => {
+  const m = studio({ launch: { agents: [CLAUDE, CODEX], projects: [project('prj_harbor', 'harbor', '/Users/ada/harbor'), project('prj_fern', 'fern-api', '/Users/ada/fern-api'), project('prj_hweb', 'harbor-web', '/Users/ada/harbor-web')] } });
+  const items = whoItems({ machines: [m], chosen: HERE, query: 'harbor', current: null });
+  expect(items.groups.map((g) => g.project)).toEqual(['harbor', 'harbor-web']);
+  expect(items.starts.map((s) => s.type === 'start' && `${s.start.agent} ${s.start.project.id}`)).toEqual(['claude-code prj_harbor', 'codex prj_harbor', 'claude-code prj_hweb', 'codex prj_hweb']);
+  // An agent and a project together: that agent in that project.
+  expect(whoItems({ machines: [m], chosen: HERE, query: 'codex fern', current: null }).starts.map((s) => s.type === 'start' && `${s.start.agent} ${s.start.project.id}`)).toEqual(['codex prj_fern']);
+});
+
+test('nothing running, nothing to start and nothing to say: the panel is empty, and says so', () => {
+  const bare = whoItems({ machines: [studio({ groups: [], launch: null })], chosen: HERE, query: '', current: null });
+  expect(bare.empty).toBe(true);
+  expect(bare.none).toBe(false);
+  expect(whoItems({ machines: [studio({ groups: [] })], chosen: HERE, query: '', current: null }).empty).toBe(false);
+});
+
+test('two running sessions that would read the same (agent, name, project) are told apart by their folder, else by their computer', () => {
+  const same = (root: string, at: string) => ({ ...session('claude-code', 'deploy-notes', at), root });
+  const m = studio({
+    groups: groupsOf(
+      { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor', sessions: [same('/Users/ada/harbor-wt/login', '2026-12-01T09:00:00.000Z'), same('/Users/ada/harbor-wt/billing', '2026-12-01T08:00:00.000Z'), session('codex', '', '2026-12-01T07:00:00.000Z')] },
+    ),
+  });
+  const items = whoItems({ machines: [m], chosen: HERE, query: '', current: null });
+  const twins = whoTwins(items.sessions);
+  expect(items.sessions.map((s) => twins.get(s.key) ?? null)).toEqual(['login', 'billing', null]);
+  // The same last folder name: two of them.
+  const deep = studio({ groups: groupsOf({ id: 'prj_harbor', name: 'harbor', root: '/a', sessions: [same('/Users/ada/one/harbor', '2026-12-01T09:00:00.000Z'), same('/Users/ada/two/harbor', '2026-12-01T08:00:00.000Z')] }) });
+  const d = whoItems({ machines: [deep], chosen: HERE, query: '', current: null });
+  expect(d.sessions.map((s) => whoTwins(d.sessions).get(s.key))).toEqual(['one/harbor', 'two/harbor']);
+  // The same folder on two computers (typing finds both): the computer tells them apart.
+  const there = laptop({ groups: groupsOf({ id: 'prj_harbor_l', name: 'harbor', root: '/Users/ada/harbor', sessions: [session('claude-code', 'deploy-notes', '2026-12-01T06:00:00.000Z')] }) });
+  const here = studio({ groups: groupsOf({ id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor', sessions: [session('claude-code', 'deploy-notes', '2026-12-01T09:00:00.000Z')] }) });
+  const both = whoItems({ machines: [here, there], chosen: HERE, query: 'deploy', current: null });
+  expect(both.sessions.map((s) => whoTwins(both.sessions).get(s.key))).toEqual(['Studio', 'Laptop']);
 });
