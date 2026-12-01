@@ -44,6 +44,7 @@ import {
   saveAnnotations,
   saveFinalSnapshot,
   saveToHistory,
+  samePlanText,
   getPlanVersion,
   getPlanVersionPath,
   getVersionCount,
@@ -1044,7 +1045,7 @@ export async function startPlannotatorServer(
     ...(donePromise && { waitForDone: () => donePromise }),
     updatePlan: (next) => {
       if (mode === "archive" || decisionSettled || decisionClaimed) return null;
-      if (next === plan) return { revision: planRevision, version: versionInfo.version, unchanged: true };
+      if (samePlanText(next, plan)) return { revision: planRevision, version: versionInfo.version, unchanged: true };
       // Same bookkeeping a resubmission gets from a fresh server.
       slug = generateSlug(next);
       historySlug = resolveHistorySlug(project, slug, { current: historySlug });
