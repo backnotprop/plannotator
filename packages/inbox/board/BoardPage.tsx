@@ -56,7 +56,7 @@ import {
   laneWindowStart,
   cardOwnerName,
   boardProjectNames,
-  moveSaid,
+  moveSaid, filterWords,
   unseenDrops,
   boardTags,
   cardInitiatives,
@@ -568,8 +568,8 @@ export function BoardPage(props: BoardPageProps) {
   };
   const filter = showFilter ? <BoardFilter {...filterProps} tokens={!phone && !narrowHead} /> : null;
   const tokenRow = showFilter && (phone || narrowHead) && filtered ? <BoardFilterTokens {...filterProps} /> : null;
-  const named = filtered && project !== INBOX_NO_PROJECT;
-  const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
+  // What the filter shows, in words: "Shape", "plannotator", "Shape in plannotator".
+  const { named, scope } = filterWords(project, initiative, initiativeName, projectName);
   const inProject = <b dir="auto">{scope}</b>;
   const showAll = (
     <button

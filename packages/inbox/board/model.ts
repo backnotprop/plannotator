@@ -622,3 +622,9 @@ export function cardInitiatives(own: readonly InboxInitiative[], offered: readon
   const ids = new Set(own.map((i) => i.id));
   return [...own, ...offered.filter((i) => !ids.has(i.id))];
 }
+
+export function filterWords(project: string | null, initiative: string | null, initiativeName: string | null, projectName: string | null): { named: boolean; scope: string } {
+  const named = (project !== null || initiative !== null) && project !== INBOX_NO_PROJECT;
+  const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
+  return { named, scope };
+}
