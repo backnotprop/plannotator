@@ -291,14 +291,14 @@
       "relay": true
     },
     {
-      "name": "GET threads/:id/squad",
+      "name": "GET threads/:id/swarm",
       "method": "GET",
-      "path": "threads/{thread}/squad",
+      "path": "threads/{thread}/swarm",
       "params": [
         "thread"
       ],
-      "call": "getThreadSquad",
-      "window": "/api/inbox/threads/{thread}/squad",
+      "call": "getThreadSwarm",
+      "window": "/api/inbox/threads/{thread}/swarm",
       "grant": "phone",
       "auth": "token",
       "kind": "read",
@@ -309,14 +309,14 @@
       "relay": true
     },
     {
-      "name": "POST threads/:id/squad",
+      "name": "POST threads/:id/swarm",
       "method": "POST",
-      "path": "threads/{thread}/squad",
+      "path": "threads/{thread}/swarm",
       "params": [
         "thread"
       ],
-      "call": "postThreadSquad",
-      "window": "/api/inbox/threads/{thread}/squad",
+      "call": "postThreadSwarm",
+      "window": "/api/inbox/threads/{thread}/swarm",
       "grant": "phone",
       "auth": "token",
       "kind": "now",
@@ -327,14 +327,14 @@
       "relay": true
     },
     {
-      "name": "POST threads/:id/squad/add",
+      "name": "POST threads/:id/swarm/add",
       "method": "POST",
-      "path": "threads/{thread}/squad/add",
+      "path": "threads/{thread}/swarm/add",
       "params": [
         "thread"
       ],
-      "call": "postThreadSquadAdd",
-      "window": "/api/inbox/threads/{thread}/squad/add",
+      "call": "postThreadSwarmAdd",
+      "window": "/api/inbox/threads/{thread}/swarm/add",
       "grant": "phone",
       "auth": "token",
       "kind": "hold",
@@ -3012,11 +3012,11 @@
       "relay": true
     },
     {
-      "name": "POST squad",
+      "name": "POST swarm",
       "method": "POST",
-      "path": "squad",
+      "path": "swarm",
       "params": [],
-      "call": "postSquad",
+      "call": "postSwarm",
       "window": null,
       "grant": "machine",
       "auth": "token",

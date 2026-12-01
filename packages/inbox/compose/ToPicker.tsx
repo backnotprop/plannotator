@@ -58,7 +58,7 @@ export function ToPicker({
   machines?: readonly ToMachine[];
   /** The machine the switch opens on (the one To's pick is on). */
   opensOn?: string;
-  /** Sessions also picked (New message's other agents, squad/useSquadPicks.tsx): their rows carry the check too. */
+  /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
 }) {
   const [query, setQuery] = useState('');

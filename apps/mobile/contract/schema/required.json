@@ -918,30 +918,30 @@
       "emoji",
       "skill"
     ],
-    "InboxSquadMemberWire": [
+    "InboxSupersededBy": [
+      "key",
+      "message_id"
+    ],
+    "InboxSwarmMemberWire": [
       "host",
       "joined",
       "name",
       "session"
     ],
-    "InboxSquadMemberWireDoing": [
+    "InboxSwarmMemberWireDoing": [
       "at",
       "text"
     ],
-    "InboxSquadPlan": [
+    "InboxSwarmPlan": [
       "at",
       "message_id",
       "parts"
     ],
-    "InboxSquadPlanPart": [
+    "InboxSwarmPlanPart": [
       "at",
       "by",
       "does",
       "who"
-    ],
-    "InboxSupersededBy": [
-      "key",
-      "message_id"
     ],
     "InboxTag": [
       "host",
@@ -993,7 +993,7 @@
       "review",
       "state"
     ],
-    "InboxThreadSquad": [
+    "InboxThreadSwarm": [
       "ghost_id",
       "members",
       "on"

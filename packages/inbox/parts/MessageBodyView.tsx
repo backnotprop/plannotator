@@ -13,7 +13,7 @@ import { MessageBody } from './MessageBody/MessageBody';
 import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
-import { SquadPlanSlot } from '../squad/SquadPlanCard';
+import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 
 export type MessageBodyData = {
@@ -52,8 +52,8 @@ export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
   const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
-  // A squad's plan card (`squad propose`): the card while Squad is on and the thread's read has its plan, else its words.
-  if (message.squad_plan) return <SquadPlanSlot message={message} fallback={wordsOf(d, message)} />;
+  // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
+  if (message.swarm_plan) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
 }
 

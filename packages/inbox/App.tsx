@@ -151,7 +151,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { useSquadOn } from './squad/squadOn';
+import { useSwarmOn } from './swarm/swarmOn';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -3552,7 +3552,7 @@ function Inbox() {
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
-  useSquadOn(settings);
+  useSwarmOn(settings);
 
   const projects = latest?.projects ?? [];
   /**

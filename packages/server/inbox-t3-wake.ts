@@ -774,7 +774,7 @@ export function createInboxT3Wake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    // An agent's words in a ghost thread (Squad) are looked at as a person's tags are.
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
     if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_T3_HOST || !isT3ThreadId(message.author.session)) return;
       sweptSessions().add(message.author.session);

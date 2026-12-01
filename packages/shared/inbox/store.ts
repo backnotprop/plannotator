@@ -176,7 +176,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { checkReplyDraftConflict, projectReplyDraft, replyDraftFilesAfter, settleReplyDraftAfterSend } from "@plannotator/core/inbox-reply-draft";
 import type { InboxReplyMention } from "@plannotator/core/inbox-types";
-import { isInboxGhostRoot, type InboxSquadRecord } from "@plannotator/core/inbox-squad-types";
+import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
@@ -262,7 +262,7 @@ import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
-import { SQUAD_GHOST_SEND_REFUSED } from "./squad-start";
+import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
@@ -285,8 +285,8 @@ export interface InboxSendInput {
   turn_error?: boolean;
   /** Server only (launch's notes, `writeLaunchNote`): one of the Inbox's own launch notes (`InboxMessage.launch_note`). */
   launch_note?: boolean;
-  /** Server only (`squad propose`, packages/shared/inbox/squad.ts): a squad's plan card (`InboxMessage.squad_plan`). */
-  squad_plan?: boolean;
+  /** Server only (`swarm propose`, packages/shared/inbox/swarm.ts): a swarm's plan card (`InboxMessage.swarm_plan`). */
+  swarm_plan?: boolean;
   /** Server only (packages/server/inbox-scheduled.ts): an agent's routine change (`InboxMessage.scheduled_change`). */
   scheduled_change?: InboxScheduledChange;
   body: string;
@@ -1042,8 +1042,8 @@ export class InboxStore {
   private readonly stepsIdOf = new Map<string, string>();
   /** Each thread's steps record ids (a thread's read never scans every list). */
   private readonly stepsIdsByThread = new Map<string, Set<string>>();
-  /** Each thread's squad (inbox-squad-types.ts), by the thread's id. */
-  private readonly squadsByThread = new Map<string, InboxSquadRecord>();
+  /** Each thread's swarm (inbox-swarm-types.ts), by the thread's id. */
+  private readonly swarmsByThread = new Map<string, InboxSwarmRecord>();
   /** Each ghost thread's parent thread, by the ghost thread's id (its root carries `ghost_of`). */
   private readonly ghostParents = new Map<string, string>();
   /** Each thread's PRs (approval "inbox-pr-binding"): the current record per (thread, PR), by id. */
@@ -1255,9 +1255,9 @@ export class InboxStore {
         this.cards.set(card.id, card);
         break;
       }
-      case "squad":
-        // A thread's squad (inbox-squad-types.ts): quiet, as a thread's PRs.
-        this.squadsByThread.set(line.record.thread_id, line.record);
+      case "swarm":
+        // A thread's swarm (inbox-swarm-types.ts): quiet, as a thread's PRs.
+        this.swarmsByThread.set(line.record.thread_id, line.record);
         break;
       case "thread_pull":
         // A thread's PRs (approval "inbox-pr-binding"): nothing here touches routing, the list's sections, unread or notifications.
@@ -2857,7 +2857,7 @@ export class InboxStore {
   /**
    * Where a person's message is addressed: its own `to`, or in a thread the person started, that thread's. Not when it
    * answers another session that wrote in it: the reply goes to that one (the thread's rule too). None for a message
-   * only its tags get (`inboxTagsOnly`, Squad's Add an agent): no session owns it.
+   * only its tags get (`inboxTagsOnly`, Swarm's Add an agent): no session owns it.
    */
   private replyAddressee(root: InboxMessage, last: InboxMessage): InboxAddressee | null {
     const startedTo = root.started_by_person && root.to ? root.to : null;
@@ -4050,8 +4050,8 @@ export class InboxStore {
     const messages = this.threadMessages(threadId);
     const standing = inboxRemovedNow(messages).get(session);
     if (standing) return { removal: standing, root };
-    // A squad's member counts as in its thread, though it never wrote there (a sub-agent that joined).
-    const joined = this.squadsByThread.get(threadId)?.members.find((m) => m.session === session);
+    // A swarm's member counts as in its thread, though it never wrote there (a sub-agent that joined).
+    const joined = this.swarmsByThread.get(threadId)?.members.find((m) => m.session === session);
     const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : undefined);
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
@@ -4126,7 +4126,7 @@ export class InboxStore {
 
   /**
    * Where this store knows `session`: "here" when it wrote here as this computer's own (no `machine`), else the
-   * linked computer its messages, tags or addressing name (the first seen), else null. `rootsHere` (Squad's check):
+   * linked computer its messages, tags or addressing name (the first seen), else null. `rootsHere` (Swarm's check):
    * a person's thread whose `to` or tags name it with no `machine` puts it here too, live or not, written or not.
    */
   sessionMachine(session: string, options: { rootsHere?: boolean } = {}): string | null {
@@ -4725,8 +4725,8 @@ export class InboxStore {
     if (input.reply_to) {
       const parent = this.messages.get(input.reply_to);
       if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`, { field: "reply_to" });
-      // A squad's ghost thread takes words only through `squad say` (squad.ts), so they reach its members.
-      if (this.ghostParents.has(parent.thread_id)) throw new InboxError("validation_error", SQUAD_GHOST_SEND_REFUSED, { field: "reply_to" });
+      // A swarm's ghost thread takes words only through `swarm say` (swarm.ts), so they reach its members.
+      if (this.ghostParents.has(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
       projectId = parent.project_id;
       threadId = parent.thread_id;
       replyTo = parent.id;
@@ -4863,7 +4863,7 @@ export class InboxStore {
       ...(input.wakes === true ? { wakes: true } : {}),
       ...(input.turn_error === true ? { turn_error: true as const } : {}),
       ...(input.launch_note === true ? { launch_note: true as const } : {}),
-      ...(input.squad_plan === true ? { squad_plan: true as const } : {}),
+      ...(input.swarm_plan === true ? { swarm_plan: true as const } : {}),
       ...(input.scheduled_change ? { scheduled_change: input.scheduled_change } : {}),
       ...(replyThread !== null ? { reply_thread: replyThread } : {}),
       ...(naming ? { thread_naming: naming } : {}),
@@ -7356,8 +7356,8 @@ export class InboxStore {
     const markups = this.markupsOf((record) => record.thread_id === threadId);
     this.keepDecisionLines((question) => messageIds.has(question.message_id));
     this.releaseScheduledThreads((id) => id === threadId);
-    // Its ghost thread (Squad) goes with it: a ghost thread is reached only through its parent, so one left behind is
-    // words nobody can open or delete. Its squad record is the parent's (`thread_id`) and goes in the parent's delete.
+    // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind is
+    // words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
     for (const [ghost, parent] of this.ghostParents) {
       if (parent !== threadId || !this.messages.has(ghost)) continue;
       this.log.deleteThread(project, ghost, new Set(this.threadMembers.get(ghost) ?? []), this.seq);
@@ -7506,7 +7506,7 @@ export class InboxStore {
     this.stepsIdsByThread.clear();
     this.pullsById.clear();
     this.pullIdsByThread.clear();
-    this.squadsByThread.clear();
+    this.swarmsByThread.clear();
     this.ghostParents.clear();
     this.pullEvents.clear();
     this.initiativesById.clear();
@@ -7610,14 +7610,14 @@ export class InboxStore {
 
   /** Whether a person's `message` waits for `session` (the rules of `pendingReplies`). */
   private pendingFor(message: InboxMessage, session: string, options: { tags?: boolean }): boolean {
-    // Squad: an agent's words reach other agents only inside a ghost thread, and only its squad's members.
+    // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (message.author.kind !== "person") {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
-      return !!tag && !tag.delivery && options.tags !== false && this.isSquadMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
+      return !!tag && !tag.delivery && options.tags !== false && this.isSwarmMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
     }
-    // The person's words in a ghost thread (the ghost pane) likewise: only to its squad's members, while it is on.
+    // The person's words in a ghost thread (the ghost pane) likewise: only to its swarm's members, while it is on.
     const ghostOf = this.ghostParents.get(message.thread_id);
-    if (ghostOf && (!this.isSquadMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
+    if (ghostOf && (!this.isSwarmMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet.
     if (handoffHeld(message) || message.taken_back_at) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
@@ -8347,7 +8347,7 @@ export class InboxStore {
     /** Sent from Settings → Rows' ask box: the root carries `rows_ask`, and what the agent receives for it carries the Rows instructions. */
     rows_ask?: unknown;
     /**
-     * New message's other agents (Squad; the server resolved them as a reply's tags): one message, handed to `to` and
+     * New message's other agents (Swarm; the server resolved them as a reply's tags): one message, handed to `to` and
      * to each of these, each with its own delivery, as a reply's tags are. `to`'s own session is never one of them.
      */
     tags?: InboxTag[];
@@ -8890,7 +8890,7 @@ export class InboxStore {
   wakingSessionsOfHost(host: string): Set<string> {
     const out = new Set<string>();
     for (const message of this.messages.values()) {
-      // An agent's words in a ghost thread wake the members they tag, as a person's tags do (Squad).
+      // An agent's words in a ghost thread wake the members they tag, as a person's tags do (Swarm).
       if (message.author.kind === "agent" && !this.isGhostSay(message)) {
         if (message.wakes === true && message.author.host === host && message.author.session) out.add(message.author.session);
         continue;
@@ -9041,20 +9041,20 @@ export class InboxStore {
   // change. Silent: nothing that routes, lists unread or notifies reads it.
   // Who may change it is the server's to check; the store keeps what it is told.
 
-  // ─────────────────────────── Squad (inbox-squad-types.ts) ───────────────────────────
+  // ─────────────────────────── Swarm (inbox-swarm-types.ts) ───────────────────────────
   //
-  // One record per thread (kind `squad`, squad.jsonl), quiet as a thread's PRs. The ghost thread is a real thread whose
+  // One record per thread (kind `swarm`, swarm.jsonl), quiet as a thread's PRs. The ghost thread is a real thread whose
   // root carries `ghost_of`; it is never a row (`listRow`), and an agent's words reach other agents only there
-  // (`isGhostSay`, `pendingFor`). The rules (who joins, what is said to whom) are packages/shared/inbox/squad.ts's.
+  // (`isGhostSay`, `pendingFor`). The rules (who joins, what is said to whom) are packages/shared/inbox/swarm.ts's.
 
-  /** A thread's squad, or null. */
-  squadOf(threadId: string): InboxSquadRecord | null {
-    return this.squadsByThread.get(threadId) ?? null;
+  /** A thread's swarm, or null. */
+  swarmOf(threadId: string): InboxSwarmRecord | null {
+    return this.swarmsByThread.get(threadId) ?? null;
   }
 
-  /** Every thread's squad. */
-  allSquads(): InboxSquadRecord[] {
-    return [...this.squadsByThread.values()];
+  /** Every thread's swarm. */
+  allSwarms(): InboxSwarmRecord[] {
+    return [...this.swarmsByThread.values()];
   }
 
   /** The thread a ghost thread belongs to; null when `threadId` is not a ghost thread. */
@@ -9067,36 +9067,36 @@ export class InboxStore {
     return message.author.kind === "agent" && this.ghostParents.has(message.thread_id) && (message.tags?.length ?? 0) > 0;
   }
 
-  /** The experimental switch `squad` (the server's; a bare store has it on). Off, no ghost thread's words wait for anyone. */
-  private squadSwitch: () => boolean = () => true;
+  /** The experimental switch `swarm` (the server's; a bare store has it on). Off, no ghost thread's words wait for anyone. */
+  private swarmSwitch: () => boolean = () => true;
 
-  setSquadSwitch(on: () => boolean): void {
-    this.squadSwitch = on;
+  setSwarmSwitch(on: () => boolean): void {
+    this.swarmSwitch = on;
   }
 
   /**
-   * The sessions words in a ghost thread (an agent's `squad say`, the person's from the ghost pane) still wait for:
-   * each tagged member of its squad, while the squad and the switch are on, not yet delivered. Never its author.
+   * The sessions words in a ghost thread (an agent's `swarm say`, the person's from the ghost pane) still wait for:
+   * each tagged member of its swarm, while the swarm and the switch are on, not yet delivered. Never its author.
    */
   ghostWaitsFor(message: InboxMessage): string[] {
     const parent = this.ghostParents.get(message.thread_id);
     if (!parent || message.id === message.thread_id || !this.ghostSaidSinceOn(message)) return [];
     const author = message.author.kind === "agent" ? message.author.session : null;
-    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && this.isSquadMember(parent, tag.session)).map((tag) => tag.session);
+    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && this.isSwarmMember(parent, tag.session)).map((tag) => tag.session);
   }
 
-  /** Whether `session` joined the squad of `threadId`, while it and the switch are on, and the person has not removed it. */
-  isSquadMember(threadId: string, session: string): boolean {
-    const squad = this.squadsByThread.get(threadId);
-    return this.squadSwitchOn() && !!squad?.on && squad.members.some((member) => member.session === session) && !this.squadRemoved(threadId).has(session);
+  /** Whether `session` joined the swarm of `threadId`, while it and the switch are on, and the person has not removed it. */
+  isSwarmMember(threadId: string, session: string): boolean {
+    const swarm = this.swarmsByThread.get(threadId);
+    return this.swarmSwitchOn() && !!swarm?.on && swarm.members.some((member) => member.session === session) && !this.swarmRemoved(threadId).has(session);
   }
 
   /**
-   * The sessions the person removed from a squad's thread (Remove, approval "inbox-remove-agent-from-thread"): out of
+   * The sessions the person removed from a swarm's thread (Remove, approval "inbox-remove-agent-from-thread"): out of
    * its members, its status and its ghost thread's "everyone" until the person adds them again. Empty, without reading
    * the thread, when nobody was ever removed from it.
    */
-  squadRemoved(threadId: string): ReadonlyMap<string, InboxRemoval> {
+  swarmRemoved(threadId: string): ReadonlyMap<string, InboxRemoval> {
     return (this.messages.get(threadId)?.removed?.length ?? 0) > 0 ? this.removedFrom(threadId) : new Map();
   }
 
@@ -9105,38 +9105,38 @@ export class InboxStore {
    * that seq as the on mark (0 until then). The routes refuse ghost writes while it is off, so whatever was written after
    * the last time it was seen off was written after it came back, even when that write is the first thing to look.
    */
-  private squadSwitchWas: boolean | null = null;
-  private squadSwitchOffSeq = 0;
-  private squadSwitchOnSeq = 0;
+  private swarmSwitchWas: boolean | null = null;
+  private swarmSwitchOffSeq = 0;
+  private swarmSwitchOnSeq = 0;
 
-  private squadSwitchOn(): boolean {
-    const on = this.squadSwitch();
-    if (!on) this.squadSwitchOffSeq = this.seq;
-    else if (this.squadSwitchWas === false) this.squadSwitchOnSeq = this.squadSwitchOffSeq;
-    this.squadSwitchWas = on;
+  private swarmSwitchOn(): boolean {
+    const on = this.swarmSwitch();
+    if (!on) this.swarmSwitchOffSeq = this.seq;
+    else if (this.swarmSwitchWas === false) this.swarmSwitchOnSeq = this.swarmSwitchOffSeq;
+    this.swarmSwitchWas = on;
     return on;
   }
 
   /**
-   * Whether ghost words were written since their squad (and the switch) was last turned on: words from before a Turn
+   * Whether ghost words were written since their swarm (and the switch) was last turned on: words from before a Turn
    * off, or from before the switch went off, are not handed out in a burst when it comes back on.
    */
   private ghostSaidSinceOn(message: InboxMessage): boolean {
-    const squad = this.squadsByThread.get(this.ghostParents.get(message.thread_id) ?? "");
+    const swarm = this.swarmsByThread.get(this.ghostParents.get(message.thread_id) ?? "");
     const seq = this.messageSeq.get(message.id) ?? 0;
-    return seq > (squad?.on_seq ?? 0) && seq > this.squadSwitchOnSeq;
+    return seq > (swarm?.on_seq ?? 0) && seq > this.swarmSwitchOnSeq;
   }
 
-  /** Write a thread's squad, whole. */
-  writeSquad(record: InboxSquadRecord): InboxSquadRecord {
+  /** Write a thread's swarm, whole. */
+  writeSwarm(record: InboxSwarmRecord): InboxSwarmRecord {
     const project = this.projectsById.get(record.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${record.project_id}.`);
     const at = this.stamp();
     const seq = this.seq + 1;
     // Turned on (started, or back on after Turn off): ghost words from before this line wait for nobody.
-    const turnedOn = record.on && !this.squadsByThread.get(record.thread_id)?.on;
-    const next: InboxSquadRecord = { ...record, updated_at: at, ...(turnedOn ? { on_seq: seq } : {}) };
-    this.write(project, { v: INBOX_RECORD_VERSION, seq, at, kind: "squad", id: next.id, record: next });
+    const turnedOn = record.on && !this.swarmsByThread.get(record.thread_id)?.on;
+    const next: InboxSwarmRecord = { ...record, updated_at: at, ...(turnedOn ? { on_seq: seq } : {}) };
+    this.write(project, { v: INBOX_RECORD_VERSION, seq, at, kind: "swarm", id: next.id, record: next });
     return next;
   }
 
@@ -9156,13 +9156,13 @@ export class InboxStore {
   writeGhostMessage(ghostId: string, author: InboxMessage["author"], body: string, to: InboxTag[], key: string | null = null): InboxMessage {
     const root = this.messages.get(ghostId);
     if (!root || !this.ghostParents.has(ghostId)) throw new InboxError("thread_not_found", `No ghost thread ${ghostId}.`);
-    // A held `squad say` from a linked computer sent again (its answer was lost): the words it wrote, once.
+    // A held `swarm say` from a linked computer sent again (its answer was lost): the words it wrote, once.
     const again = key ? this.ghostMessages(ghostId).find((m) => m.idempotency_key === key && m.author.kind === "agent" && author.kind === "agent" && m.author.session === author.session) : undefined;
     if (again) return again;
     // Only a member speaks in it: an agent's words there reach the members they tag (`pendingFor`).
     const parent = this.ghostParents.get(ghostId)!;
-    if (author.kind === "agent" && !this.squadsByThread.get(parent)?.members.some((member) => member.session === author.session)) {
-      throw new InboxError("not_in_squad", "Only a member of the squad writes in its ghost thread.");
+    if (author.kind === "agent" && !this.swarmsByThread.get(parent)?.members.some((member) => member.session === author.session)) {
+      throw new InboxError("not_in_swarm", "Only a member of the swarm writes in its ghost thread.");
     }
     const at = this.stamp();
     const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: ghostId, reply_to: ghostId, author, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, ...(to.length > 0 ? { tags: to } : {}) };
@@ -9171,12 +9171,12 @@ export class InboxStore {
   }
 
   /**
-   * Squad's Add an agent: the person's message in the squad's own thread to one more agent, `tag` (joined: the agent works
-   * on the thread with the others), whose body carries the `/squad` skill. It answers the thread's first message and is
+   * Swarm's Add an agent: the person's message in the swarm's own thread to one more agent, `tag` (joined: the agent works
+   * on the thread with the others), whose body carries the `/swarm` skill. It answers the thread's first message and is
    * addressed to nobody else, so only that agent is handed it; a removed agent is back, as any message of the person's
    * to it brings it back. Written once per `key`.
    */
-  writeSquadAdd(threadId: string, tag: InboxTag, body: string, key: string): InboxMessage {
+  writeSwarmAdd(threadId: string, tag: InboxTag, body: string, key: string): InboxMessage {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || this.ghostParents.has(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const again = this.replyByKey(threadId, key);

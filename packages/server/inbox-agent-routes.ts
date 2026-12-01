@@ -1,6 +1,6 @@
 /**
  * The window routes a paired cloud agent's commands reach through the agent door (`route`, inbox-agent-door.ts), so
- * `plannotator inbox rows`, `inbox projects`, `inbox icon`, `inbox capability`, `inbox canvas`, `inbox squad` and `inbox export-decisions` work over a pairing exactly as
+ * `plannotator inbox rows`, `inbox projects`, `inbox icon`, `inbox capability`, `inbox canvas`, `inbox swarm` and `inbox export-decisions` work over a pairing exactly as
  * they do on the person's computer: each command is a thin client over these same routes on the local listener, and
  * through the door its request is answered by the Inbox's own handler, in this process. Only the routes those commands
  * use are carried; a rows change is said to be the pairing's agent's, as a local agent's names its own session.
@@ -28,12 +28,12 @@ export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/capability$/ },
   // `plannotator inbox canvas` (inbox-canvas-agent.ts): a read, a picture or a change.
   { method: "POST", path: /^\/api\/inbox\/canvas\/agent$/ },
-  // `plannotator inbox squad` (inbox-squad-route.ts): one route for every subcommand.
-  { method: "POST", path: /^\/api\/inbox\/squad$/ },
+  // `plannotator inbox swarm` (inbox-swarm-route.ts): one route for every subcommand.
+  { method: "POST", path: /^\/api\/inbox\/swarm$/ },
 ];
 
-/** What a squad command sends: who runs it is the door's to say. */
-const SQUAD_FIELDS = ["action", "thread", "as", "for", "text", "to"];
+/** What a swarm command sends: who runs it is the door's to say. */
+const SWARM_FIELDS = ["action", "thread", "as", "for", "text", "to"];
 
 /** The settings a rows command sends: the look, and its undo. Who made it is the door's to say. */
 const ROWS_FIELDS = ["rows", "rows_undo"];
@@ -55,7 +55,7 @@ export async function inboxAgentRouteAction(
   if (extra) throw refuse(`${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
   const { method, path } = args;
   if (typeof method !== "string" || typeof path !== "string" || !ROUTES.some((route) => route.method === method && route.path.test(path))) {
-    throw refuse("method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas, squad and export-decisions make.");
+    throw refuse("method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas, swarm and export-decisions make.");
   }
   if (!handle) throw new InboxError("internal_error", "This Inbox cannot answer that here.");
   let body: Record<string, unknown> | undefined;
@@ -73,9 +73,9 @@ export async function inboxAgentRouteAction(
       // `away`: this agent runs on another computer, so a picture's path on this one is no use to it (inbox-canvas.ts).
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), away: true };
     }
-    if (path === "/api/inbox/squad") {
-      const other = Object.keys(body).find((field) => !SQUAD_FIELDS.includes(field));
-      if (other) throw refuse(`body: ${other}: not taken here; only ${SQUAD_FIELDS.join(", ")}.`);
+    if (path === "/api/inbox/swarm") {
+      const other = Object.keys(body).find((field) => !SWARM_FIELDS.includes(field));
+      if (other) throw refuse(`body: ${other}: not taken here; only ${SWARM_FIELDS.join(", ")}.`);
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };
     }
   }

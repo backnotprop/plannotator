@@ -39,7 +39,6 @@
 
 import { join } from "node:path";
 import type { InboxLine, InboxRecordKind } from "@plannotator/core/inbox-types";
-import { legacySwarmLineAsSquad } from "./squad-legacy";
 
 export const INBOX_DIR_NAME = "inbox";
 export const INBOX_PROJECTS_DIR = "projects";
@@ -55,8 +54,8 @@ export const CARDS_FILE = "cards.jsonl";
 export const STEPS_FILE = "steps.jsonl";
 /** Each thread's PRs (approval "inbox-pr-binding"), kind `thread_pull`: never read by routing, the list's sections, unread or notifications. */
 export const PULLS_FILE = "pulls.jsonl";
-/** Each thread's squad (inbox-squad-types.ts), kind `squad`: never read by routing, the list's sections, unread or notifications. */
-export const SQUAD_FILE = "squad.jsonl";
+/** Each thread's swarm (inbox-swarm-types.ts), kind `swarm`: never read by routing, the list's sections, unread or notifications. */
+export const SWARM_FILE = "swarm.jsonl";
 /**
  * The Board's initiatives (approval "board-initiatives"): one file in the
  * inbox folder, not per project (an initiative crosses projects), on the
@@ -71,7 +70,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "squad"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "swarm"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can
@@ -89,7 +88,6 @@ export function parseInboxLine(text: string): InboxLine | null {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const line = value as Record<string, unknown>;
-  legacySwarmLineAsSquad(line); // LEGACY SWARM COMPAT (squad-legacy.ts): a trial build's swarm lines read as squad.
   if (typeof line.v !== "number") return null;
   if (typeof line.seq !== "number" || !Number.isSafeInteger(line.seq) || line.seq < 1) return null;
   if (typeof line.at !== "string") return null;

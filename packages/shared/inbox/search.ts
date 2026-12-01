@@ -711,7 +711,7 @@ export class InboxSearchIndex {
   /** A thread's own document; with `withMessages`, its messages' too (the build). */
   private indexThread(threadId: string, withMessages: boolean): void {
     const root = this.store.message(threadId);
-    // A ghost thread (Squad, `ghost_of`) is reached only through its parent: never found by search.
+    // A ghost thread (Swarm, `ghost_of`) is reached only through its parent: never found by search.
     if (!root || root.thread_id !== threadId || root.taken_back_at || root.ghost_of) {
       this.remove(`t:${threadId}`);
       this.facts.delete(threadId);

@@ -51,11 +51,11 @@ export function PhoneToSheet({
   machines?: readonly ToMachine[];
   /** The machine the chips open on. */
   opensOn?: string;
-  /** Sessions also picked (New message's other agents, squad/useSquadPicks.tsx): their rows carry the check too. */
+  /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
-  /** Given: each running row not picked carries Add an agent's `+` at its end, which adds it beside To (squad/useSquadPicks.tsx). */
+  /** Given: each running row not picked carries Add an agent's `+` at its end, which adds it beside To (swarm/useSwarmPicks.tsx). */
   onAdd?: (target: ComposeTarget, machine: string | null) => void;
-  /** At the head's right end (New message's Squad switch on a phone, squad/useSquadPicks.tsx). */
+  /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
   aside?: ReactNode;
 }) {
   const [query, setQuery] = useState('');
@@ -207,7 +207,7 @@ export function PhoneToSheet({
             const add = onAdd && !on && !asleep && (
               <button
                 type="button"
-                className="ib-squad-add"
+                className="ib-swarm-add"
                 data-compose-add-agent={target.session}
                 // Its name, then the row's (which agent it adds): "Add an agent" alone on every row told them apart by nothing.
                 id={i >= 0 ? `${optionId(i)}-add` : undefined}

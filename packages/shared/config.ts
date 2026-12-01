@@ -8,7 +8,6 @@
 import { childEnv } from "./child-env";
 import { isAbsolute, join, resolve } from "path";
 import { getPlannotatorDataDir } from "./data-dir";
-import { LEGACY_SWARM_NAME } from "./inbox/squad-legacy";
 import {
   readFileSync,
   writeFileSync,
@@ -516,7 +515,7 @@ export interface PlannotatorConfig {
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
    * (`inboxDecisionModeOn`), never written.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; squad?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -827,8 +826,8 @@ export interface PlannotatorConfig {
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
-    /** The Squad tip (packages/shared/inbox/squad-tip.ts): stamped once when shown, outside the line. */
-    squad_tip?: { shownAt?: string; key?: string };
+    /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
+    swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
@@ -2780,7 +2779,7 @@ export function resolveInboxPhones(
  */
 export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
-  squad: "squad",
+  swarm: "swarm",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
@@ -2795,12 +2794,10 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
   const raw = env.PLANNOTATOR_EXPERIMENTAL;
   if (!raw) return undefined;
   let decided: boolean | undefined;
-  // LEGACY SWARM COMPAT (inbox/squad-legacy.ts): `swarm`, Squad's name before the rename, still names it.
-  const names = name === "squad" ? [name, LEGACY_SWARM_NAME] : [name];
   for (const part of raw.split(",")) {
     const token = part.trim().toLowerCase();
-    if (names.includes(token)) decided = true;
-    else if (names.some((one) => token === `-${one}`)) decided = false;
+    if (token === name) decided = true;
+    else if (token === `-${name}`) decided = false;
   }
   return decided;
 }
@@ -2825,10 +2822,7 @@ export function resolveExperimental(
 export function savedExperimental(config: PlannotatorConfig, name: ExperimentalFeature): boolean | undefined {
   const saved = config.experimental;
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return undefined;
-  const value = parseConfigBoolean((saved as Record<string, unknown>)[EXPERIMENTAL_FEATURES[name]]);
-  // LEGACY SWARM COMPAT (inbox/squad-legacy.ts): a trial build saved Squad as `experimental.swarm`; read, never written.
-  if (value === undefined && name === "squad") return parseConfigBoolean((saved as Record<string, unknown>)[LEGACY_SWARM_NAME]);
-  return value;
+  return parseConfigBoolean((saved as Record<string, unknown>)[EXPERIMENTAL_FEATURES[name]]);
 }
 
 /**

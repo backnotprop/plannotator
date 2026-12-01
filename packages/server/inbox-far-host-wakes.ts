@@ -31,7 +31,7 @@ export function farWakeItem(wake: FarWake): InboxMessage {
     reply_to: wake.command.reply_to,
     author: { kind: "person" },
     subject: wake.command.subject,
-    // A squad's ghost-thread notice keeps its own first line for a wake that words the item's body (the cloud's), as the
+    // A swarm's ghost-thread notice keeps its own first line for a wake that words the item's body (the cloud's), as the
     // thread's computer's own cloud wake does (inbox-cloud-wake.ts `wakeItem`). Ship's note goes with its body alone there,
     // so here too.
     body: wake.command.moved && wake.command.notice && wake.command.notice !== SHIP_NOTE_WAKE_INSTRUCTION ? `${wake.command.notice}\n\n${wake.command.body}` : wake.command.body,

@@ -16,7 +16,7 @@ import { LAUNCH_ART_ALT, LAUNCH_DIALOG_WORDS, launchArtUrl } from '../utils/laun
  * and Enter on opening does nothing. 880 wide (LAUNCH_DIALOG_SIZE), the overlay's full width below that (a phone included), narrower on a short
  * window so it never scrolls. An art band on top (16:9, 880×495) edge to edge under the rounded top corners with a
  * hairline below it, then the title, the line and two buttons side by side, right-aligned (the owner's approved r7
- * mock). "See the launch" has the lit look (GlowStars: a glow and small stars drifting behind it, the Squad badge's
+ * mock). "See the launch" has the lit look (GlowStars: a glow and small stars drifting behind it, the Swarm badge's
  * "on" look; the owner, 2026-11-25). No close button: "Not now", Escape and the backdrop close it.
  *
  * `art`: the host already loaded the picture (or gave up on it) before opening, so the dialog is drawn once, with its

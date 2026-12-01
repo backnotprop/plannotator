@@ -14,7 +14,7 @@ import type { ReplyStart } from './replyStart';
  */
 export function replyRecipientList(input: {
   participants: readonly RecipientPerson[];
-  /** More sessions to offer after the thread's agents: a squad's members no message names. Never a Remove row. */
+  /** More sessions to offer after the thread's agents: a swarm's members no message names. Never a Remove row. */
   also?: readonly RecipientPerson[];
   thread: InboxThread;
   askerEnded: boolean;
@@ -36,7 +36,7 @@ export function replyRecipientList(input: {
   const add = (host: string | null, session: string, name?: string | null) => {
     if (!removed.has(session) && !people.some((p) => p.session === session)) people.push({ host, session, ...(name ? { name } : {}) });
   };
-  // A squad thread's other members a reply can reach (squad/useThreadSquad.tsx `useSquadParticipants`), after its agents.
+  // A swarm thread's other members a reply can reach (swarm/useThreadSwarm.tsx `useSwarmParticipants`), after its agents.
   for (const p of input.also ?? []) add(p.host, p.session, p.name);
   /** Remove on a row (approval "inbox-remove-agent-from-thread"): one of the thread's agents, never the last one. */
   const removable = (session: string) =>

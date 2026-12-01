@@ -260,7 +260,7 @@ export function inboxScriptAuthor(author: { kind: string; host?: string | null; 
 
 /**
  * A person's message that only its tagged agents get: it has no `to` and answers no agent message with a session, so
- * the store gives it no owner (`recipientOf` is null) and hands it to its tags alone. Squad's Add an agent writes one:
+ * the store gives it no owner (`recipientOf` is null) and hands it to its tags alone. Swarm's Add an agent writes one:
  * it answers the person's own first message and tags the agent added. The thread names those agents as its "to" and
  * draws only their delivery lines, never the thread's first agent's; its row has no owner's delivery.
  */

@@ -15,8 +15,8 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "bro", name: "Bro mode", agent: "bro_mode" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
-  // An experimental one: the settings say it as `experimental.squad`, and save it as `experimental: { squad }`.
-  { key: "squad", name: "Squad", agent: "squad" },
+  // An experimental one: the settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`.
+  { key: "swarm", name: "Swarm", agent: "swarm" },
 ] as const;
 
 export type InboxCapabilitySwitchKey = (typeof INBOX_CAPABILITY_SWITCHES)[number]["key"];
@@ -44,11 +44,11 @@ export const INBOX_CAPABILITY_AGENT_IDS = INBOX_CAPABILITY_AGENT_SWITCHES.map((s
 export type InboxCapabilitySwitches = Partial<Record<InboxCapabilitySwitchKey, { on: boolean }>>;
 
 /** The keys an older linked computer's window may turn here as `{ <key>: { on } }` (an experimental one is not one). */
-export const INBOX_CAPABILITY_SWITCH_KEYS: readonly string[] = INBOX_CAPABILITY_SWITCHES.map((s) => s.key).filter((key) => key !== "squad");
+export const INBOX_CAPABILITY_SWITCH_KEYS: readonly string[] = INBOX_CAPABILITY_SWITCHES.map((s) => s.key).filter((key) => key !== "swarm");
 
 /**
  * The switches that are one set across linked computers (docs/agent-guides/inbox-machines.md, "One set of
- * capabilities"): every switch a person sees in Settings → Capabilities, Experimental included (`grid` and `squad` are the settings'
+ * capabilities"): every switch a person sees in Settings → Capabilities, Experimental included (`grid` and `swarm` are the settings'
  * `experimental` ones; `decision_mode` is its own setting, on by default). A flip on any linked computer applies on all of them, the newer flip
  * winning. System is not among them while its row is hidden (`INBOX_SYSTEM_SWITCH_SHOWN`). A new switch is one line
  * here and one in the server's host (packages/server/inbox-capability-set.ts).
@@ -64,11 +64,11 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "decision_mode",
   "grid",
   "canvas",
-  "squad",
+  "swarm",
 ] as const;
 
 /** The set's switches that are the settings' `experimental` ones (saved as `experimental: { <key>: boolean }`). */
-export const INBOX_CAPABILITY_EXPERIMENTAL_KEYS: readonly InboxCapabilitySetKey[] = ["grid", "squad"];
+export const INBOX_CAPABILITY_EXPERIMENTAL_KEYS: readonly InboxCapabilitySetKey[] = ["grid", "swarm"];
 
 export type InboxCapabilitySetKey = (typeof INBOX_CAPABILITY_SET_KEYS)[number];
 
@@ -78,7 +78,7 @@ export function inboxCapabilitySwitchesOf(settings: unknown): InboxCapabilitySwi
   if (!settings || typeof settings !== "object") return out;
   for (const { key } of INBOX_CAPABILITY_SWITCHES) {
     const experimental = (settings as { experimental?: Record<string, unknown> | null }).experimental;
-    const value = key === "squad" ? experimental?.squad : (settings as Record<string, unknown>)[key];
+    const value = key === "swarm" ? experimental?.swarm : (settings as Record<string, unknown>)[key];
     if (value && typeof value === "object" && typeof (value as { on?: unknown }).on === "boolean") out[key] = { on: (value as { on: boolean }).on };
   }
   return out;
