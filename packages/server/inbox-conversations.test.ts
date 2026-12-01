@@ -80,16 +80,29 @@ const ids = (p: Page) => p.conversations.map((c) => c.thread_id);
 const ASK = [":::question", "Ship it?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
 
 describe("one conversation, one row", () => {
-  test("a new thread is one row; a reply updates it, moves it to the top and raises its message count", async () => {
-    const { send, page } = await world();
+  test("a new thread is one row; a status reply updates it quietly: no unread, no move, a higher message count", async () => {
+    const { send, post, page } = await world();
     const a = await send({ body: "First thread.", subject: "Alpha" });
     const b = await send({ body: "Second thread.", subject: "Beta", agent_session: "ses_B" });
     expect(ids(await page())).toEqual([b.thread_id, a.thread_id]);
+    // The person has looked at both; Alpha then gets an update that asks nothing of them.
+    for (const t of [a, b]) await post(`/api/inbox/threads/${t.thread_id}/seen`, { opened: true });
     await send({ body: "More on alpha.", reply_to: a.message_id });
     const after = await page();
-    expect(ids(after)).toEqual([a.thread_id, b.thread_id]);
-    expect(after.conversations[0]).toMatchObject({ message_count: 2, subject: "Alpha" });
+    expect(ids(after)).toEqual([b.thread_id, a.thread_id]);
+    expect(after.conversations[1]).toMatchObject({ message_count: 2, subject: "Alpha" });
+    expect(ids(await page("filter=unread"))).toEqual([]);
     expect(after.total).toBe(2);
+  });
+
+  test("an update that asks something makes the thread unread and moves it to the top", async () => {
+    const { send, post, page } = await world();
+    const a = await send({ body: "First thread.", subject: "Alpha" });
+    const b = await send({ body: "Second thread.", subject: "Beta", agent_session: "ses_B" });
+    for (const t of [a, b]) await post(`/api/inbox/threads/${t.thread_id}/seen`, { opened: true });
+    await send({ body: ASK, reply_to: a.message_id });
+    expect(ids(await page())).toEqual([a.thread_id, b.thread_id]);
+    expect(ids(await page("filter=unread"))).toEqual([a.thread_id]);
   });
 });
 

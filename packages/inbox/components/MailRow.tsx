@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { inboxAttentionOf, inboxAttentionWords, inboxRowHosts } from '@plannotator/core/inbox-conversations';
+import { inboxAttentionOf, inboxAttentionWords, inboxConversationUnread, inboxConversationUpdates, inboxRowHosts } from '@plannotator/core/inbox-conversations';
 import { notePressPointer, pressRow } from '../starPress';
 import { agentName } from '../tags';
 import { Icon } from '../icons';
@@ -74,13 +74,16 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
   const attention = inboxAttentionWords(inboxAttentionOf(row));
   const preview = previewOf(row);
   const count = row.message_count;
-  const fresh = row.unread ? Math.max(row.unseen, 0) : 0;
+  // Loud only when something asks the person (a question, an action item, a review); a status update is a quiet count.
+  const loud = inboxConversationUnread(row);
+  const quiet = inboxConversationUpdates(row);
+  const fresh = loud ? Math.max(row.unseen - quiet, 0) : 0;
   const status = STATUS[row.section];
   return (
     <>
       <button
         type="button"
-        className={`ib-mail ${phone ? 'ib-mrow' : 'ib-nrow'}${row.unread ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
+        className={`ib-mail ${phone ? 'ib-mrow' : 'ib-nrow'}${loud ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
         aria-pressed={picking ? picked : undefined}
         aria-current={selected ? 'true' : undefined}
         onPointerDown={notePressPointer}
@@ -100,13 +103,13 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
         <span className="ib-mail-l1">
           <LeadLine row={row} project={project} filtered={false} tip={!phone} />
           <span className="ib-mail-who" dir="auto">
-            {row.unread && <span className="ib-sr">Unread. </span>}
+            {loud && <span className="ib-sr">Unread. </span>}
             {whoLine(names)}
           </span>
           <span className="ib-mail-t">
             {pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
             <RowTime row={row} relative={relative} />
-            {row.unread && <span className="ib-mail-dot" aria-hidden="true" />}
+            {loud && <span className="ib-mail-dot" aria-hidden="true" />}
           </span>
         </span>
         <span className="ib-mail-subj" dir="auto">
@@ -131,6 +134,7 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
                 {count} {count === 1 ? 'message' : 'messages'}
               </span>
               {fresh > 0 && count > 1 && <span className="ib-mail-new">{fresh} new</span>}
+              {quiet > 0 && <span className="ib-mail-upd">{quiet} {quiet === 1 ? 'update' : 'updates'}</span>}
             </span>
           )}
           {status && (

@@ -4,7 +4,9 @@
  *
  * Three facts are independent, per thread (the section stays what it always was; the classic grouped list uses it):
  *
- *   unread     `row.unread`: something is new to the person (the existing look/seen rule, never recomputed here)
+ *   unread     something new to the person that asks something of them: `row.unread` with an unseen agent message that
+ *              carries a question, an action item or a guided review (`unseen_actionable`). A status message the person
+ *              has nothing to do about updates the thread quietly: it does not make it unread and does not move it.
  *   attention  something genuinely waits on the person: an open question or action item, a guided review not yet
  *              answered, or answers picked and not sent. It does not depend on `unread`: a thread the person read
  *              still needs attention while its question is open, and answering the last one clears it with the
@@ -23,6 +25,25 @@ export const INBOX_CONVERSATION_FILTERS: readonly InboxConversationFilter[] = ["
 /** A page's default size and the most one request may ask for (the list shows a screenful at a time). */
 export const INBOX_CONVERSATIONS_PAGE = 40;
 export const INBOX_CONVERSATIONS_PAGE_MAX = 100;
+
+/**
+ * Whether the conversation is unread in the Conversations list: new to the person and asking something of them. A row
+ * from an Inbox that does not send `unseen_actionable` falls back to the existing `unread`.
+ */
+export function inboxConversationUnread(row: Pick<InboxListRow, "unread"> & { unseen_actionable?: number }): boolean {
+  return row.unread === true && (row.unseen_actionable === undefined || row.unseen_actionable > 0);
+}
+
+/** A new agent message the person has nothing to do about: the quiet updates a row counts instead of going unread. */
+export function inboxConversationUpdates(row: Pick<InboxListRow, "unread" | "unseen"> & { unseen_actionable?: number }): number {
+  if (row.unread !== true || row.unseen_actionable === undefined) return 0;
+  return Math.max(row.unseen - row.unseen_actionable, 0);
+}
+
+/** The time the Conversations list places a row by: when the thread last needed or involved the person (else its last message). */
+export function inboxConversationAt(row: Pick<InboxListRow, "last_at"> & { activity_at?: string }): string {
+  return row.activity_at ?? row.last_at;
+}
 
 /** What waits on the person in a thread, read off its row: independent of whether the row is unread. */
 export interface InboxAttention {
