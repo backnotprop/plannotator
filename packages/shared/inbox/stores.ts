@@ -89,6 +89,9 @@ export function byMessageStore(router: InboxRouter, ids: readonly string[]): Map
   return out;
 }
 
+/** A per-store set-up (`InboxStores.eachStore`): what it returns, if anything, undoes it. */
+export type InboxStoreSetUp = (store: InboxStore, box: string) => (() => unknown) | void;
+
 export interface InboxStoresOptions {
   now?: () => Date;
   log?: InboxLogFactory;
@@ -102,6 +105,8 @@ export class InboxStores implements InboxRouter {
   private readonly byBox = new Map<string, InboxStore>();
   /** The feed's listeners, given to every store opened later too. */
   private readonly listeners = new Map<InboxListener, (() => void)[]>();
+  /** The server's per-store set-ups (`eachStore`), run for every store opened later too, with what each returned to undo. */
+  private readonly setUps = new Map<InboxStoreSetUp, (() => unknown)[]>();
 
   private constructor(
     readonly dataDir: string,
@@ -216,6 +221,24 @@ export class InboxStores implements InboxRouter {
     };
   }
 
+  /**
+   * Set up every store the way the server sets up the first (delivery presence, the side-file listeners, the
+   * deletion listeners): now for each open store, the first first, and later for each store opened after. With one
+   * Inbox, `setUp(first)` runs once, here. The returned function undoes what each run returned.
+   */
+  eachStore(setUp: InboxStoreSetUp): () => void {
+    const offs: (() => unknown)[] = [];
+    this.setUps.set(setUp, offs);
+    for (const [box, store] of this.byBox) {
+      const off = setUp(store, box);
+      if (off) offs.push(off);
+    }
+    return () => {
+      for (const off of offs) off();
+      this.setUps.delete(setUp);
+    };
+  }
+
   private storeOptions() {
     return { ...(this.options.now ? { now: this.options.now } : {}), ...(this.options.log ? { log: this.options.log } : {}) };
   }
@@ -230,6 +253,10 @@ export class InboxStores implements InboxRouter {
     });
     this.byBox.set(box, store);
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
+    for (const [setUp, offs] of this.setUps) {
+      const off = setUp(store, box);
+      if (off) offs.push(off);
+    }
     return store;
   }
 }

@@ -123,6 +123,42 @@ describe("the Inbox router", () => {
     expect(openInboxStores(plain).boxes()).toEqual([INBOX_FIRST_ID]);
   });
 
+  test("eachStore sets up every store, the first first, and each store opened later; its undo stops them all", () => {
+    const dataDir = tempDir();
+    openInboxStores(dataDir).of(HOME);
+    const stores = openInboxStores(dataDir);
+    const setUp: string[] = [];
+    const pinsChanged: string[] = [];
+    const off = stores.eachStore((one, box) => {
+      setUp.push(box);
+      return one.onPinsChange(() => pinsChanged.push(box));
+    });
+    expect(setUp).toEqual([INBOX_FIRST_ID, HOME]);
+    const work = stores.of(WORK);
+    expect(setUp).toEqual([INBOX_FIRST_ID, HOME, WORK]);
+    const quill = work.ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+    const sent = work.sendMessage({ project_id: quill.id, author: agent, body: "pin me", subject: "Quill" }).message;
+    work.setPinned(sent.thread_id, true);
+    expect(pinsChanged).toEqual([WORK]);
+    off();
+    work.setPinned(sent.thread_id, false);
+    expect(pinsChanged).toEqual([WORK]);
+  });
+
+  test("every store's cursor is the router's: one clock", () => {
+    const dataDir = tempDir();
+    const stores = openInboxStores(dataDir);
+    const work = stores.of(WORK);
+    const fern = stores.first.ensureProject({ name: "fern-api", root: "/work/fern-api" });
+    const quill = work.ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+    work.sendMessage({ project_id: quill.id, author: agent, body: "in Work", subject: "Quill" });
+    expect(stores.first.cursor()).toBe(stores.cursor());
+    expect(work.cursor()).toBe(stores.cursor());
+    stores.first.sendMessage({ project_id: fern.id, author: agent, body: "in the first", subject: "Fern" });
+    expect(work.cursor()).toBe(stores.cursor());
+    expect(stores.first.cursor()).toBe(stores.cursor());
+  });
+
   test("one store as a router answers every lookup with that store", () => {
     const dataDir = tempDir();
     const stores = openInboxStores(dataDir);

@@ -2138,7 +2138,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // A thread this store held and deleted leaves the file at its next write (acted.ts `sweep`); a linked machine's stays.
   const acted = createInboxActed(store.dir, { held: (id) => store.message(id)?.thread_id === id });
-  store.onDeletion(() => acted.sweep());
+  stores.eachStore((one) => void one.onDeletion(() => acted.sweep()));
   const withActed = (row: InboxListRow): InboxListRow => {
     const at = laterActed(laterActed(row.acted_at, store.personActedAt(row.thread_id)), acted.at(row.thread_id));
     return at ? { ...row, acted_at: at } : row;
@@ -5579,7 +5579,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const agent = cloudAgents.agent(session);
     return agent !== null && !hasCloudWake(agent);
   };
-  store.setCloudPolling(cloudPollsItself);
+  stores.eachStore((one) => one.setCloudPolling(cloudPollsItself));
   const cloudGate = createInboxCloudGate({ dataDir, relayUrl: () => readRelayFile(dataDir)?.url ?? defaultRelayUrl() });
   const agentSignalsFor = (line: InboxLine): string[] => {
     if (line.kind !== "message" || line.record.author.kind !== "person" || line.at !== line.record.created_at) return [];
@@ -5644,7 +5644,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   (restartWatch as { unref?: () => void }).unref?.();
 
   // The list rows' delivery (approval "inbox-row-delivery"): the store reads the live sessions for it.
-  store.setDeliveryPresence({
+  // Every Inbox's store, and each opened later (multiple Inboxes): a store without it counts every session as there.
+  stores.eachStore((one) => one.setDeliveryPresence({
     connection: live.deliveryConnectionOf,
     askerLive: live.askerLive,
     launchResumes: (threadId, session) => launch.resumes(threadId, session),
@@ -5658,7 +5659,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     waitOf: live.waitOf,
     // A reply to a T3 thread or a cloud agent waits for it, against other agents' reads, until that wake knows it gone.
     wakeGone: (session) => t3Wake.gone(session) || cloudWake.status(session) === "dead",
-  });
+  }));
   // A session's turn starting or ending, its connection going away, or an asker grace running out moves a
   // row's delivery without writing a store line. The sessions' delivery signature is compared on a short
   // timer, only while a window listens, and `event: deliveries` tells the windows to read the list again.
@@ -6287,23 +6288,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The sidebar's Feedback dialog: forwards what the person typed to the feedback Worker (inbox-feedback.ts),
   // with the names of the agents that wrote here (names only, read at each Send).
   const feedback = createInboxFeedback({ version, json, store, ...(options.feedbackUrl ? { url: () => options.feedbackUrl! } : {}) });
-  const stopPinEvents = store.onPinsChange(() => {
+  // Each on every Inbox's store, and each opened later (multiple Inboxes).
+  const stopPinEvents = stores.eachStore((one) => one.onPinsChange(() => {
     for (const listener of pinListeners) listener();
-  });
-  const stopPriorityEvents = store.onPriorityChange(() => {
+  }));
+  const stopPriorityEvents = stores.eachStore((one) => one.onPriorityChange(() => {
     markPriorityUsed();
     for (const listener of priorityListeners) listener();
-  });
-  const stopThreadTagEvents = store.onThreadTagsChange(() => {
+  }));
+  const stopThreadTagEvents = stores.eachStore((one) => one.onThreadTagsChange(() => {
     for (const listener of threadTagListeners) listener();
-  });
+  }));
   // A project's tags changed: the same `event: tags`, so windows and linked machines read the list again.
   const stopProjectTagEvents = projectTags.onChange(() => {
     for (const listener of threadTagListeners) listener();
   });
-  const stopArtifactPinEvents = store.onArtifactPinsChange(() => {
+  const stopArtifactPinEvents = stores.eachStore((one) => one.onArtifactPinsChange(() => {
     for (const listener of artifactPinListeners) listener();
-  });
+  }));
   const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => compose.sweep()), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
