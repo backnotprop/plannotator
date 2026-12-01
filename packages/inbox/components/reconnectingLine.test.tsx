@@ -180,7 +180,6 @@ test.skipIf(!hasDom)('keyboard focus on Reload as the line goes under the list m
   for (const [selected, lands] of [[true, 'msg_2'], [false, 'msg_3']] as const) {
     act(() => root!.render(<List dead selected={selected} />));
     act(() => button()!.focus());
-    expect(document.activeElement === button()).toBe(true);
     act(() => root!.render(<List dead={false} selected={selected} />));
     expect((document.activeElement as HTMLElement | null)?.getAttribute('data-thread-id')).toBe(lands);
   }

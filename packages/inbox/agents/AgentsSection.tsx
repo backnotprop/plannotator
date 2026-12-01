@@ -15,7 +15,7 @@ import { agentFacts, agentHostName, agentRowName, agentsGroups, type AgentEntry 
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
-import { useAgentOrderHold, useHeldAgentOrder } from './heldOrder';
+import { agentsGroupKey, useAgentOrderHold, useHeldAgentOrder } from './heldOrder';
 import { AGENT_NEW_MESSAGE_LABEL, agentTakesNewMessage } from './agentNewMessage';
 
 /**
@@ -409,7 +409,8 @@ export function AgentsSection(props: AgentsSectionProps) {
   const sorted = useMemo(() => agentsGroups(groupsRead, props.machines, props.rows, statusOn), [groupsRead, props.machines, props.rows, statusOn]);
   const groups = useHeldAgentOrder(sorted, hold);
   // A machine with no agent shows nothing, and a machine's name shows only while agents show from more than one
-  // machine (the owner, 2026-11-09): with one, the agents alone.
+  // machine (the owner, 2026-11-09): with one, the agents alone. Cloud agents are not a machine's: their group's
+  // caption shows whenever they do.
   const filled = groups.filter((group) => group.agents.length > 0);
   const waitingCount = statusOn ? filled.reduce((count, group) => count + group.agents.filter((entry) => entry.agent.status_mark?.state === 'blocked').length, 0) : 0;
   const captions = filled.filter((group) => group.machine !== null).length > 1;
@@ -489,15 +490,19 @@ export function AgentsSection(props: AgentsSectionProps) {
           const machine = group.machine;
           const rows = group.agents;
           const captionOn = captions && !!machine && machineOn(machine.id);
-          const away = machine ? isAway(machine) : false;
           const notice = machine && props.onMachineUpdate ? machineNotice(machine) : null;
-          // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
-          // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
-          const linked = machine && !machine.self ? { machine: machine.id } : null;
-          const names = !linked || machineTakes(linked, props.machines, 'agent-name');
-          const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
+          // Each row as its machine has it: the group's, else (the cloud agents') the machine it is paired to.
+          const rowMachine = (entry: AgentEntry) => (group.cloud ? (props.machines.all.find((view) => view.id === entry.machine) ?? null) : machine);
           return (
-            <div key={machine?.id ?? 'flat'} className="ib-agents-group" data-agents-machine={machine?.id ?? ''}>
+            <div key={agentsGroupKey(group)} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
+              {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by). */}
+              {group.cloud && (
+                <div className="ib-mside ib-agents-cap">
+                  <div className="ib-proj ib-proj-quiet">
+                    <span className="ib-name">Cloud agents</span>
+                  </div>
+                </div>
+              )}
               {machine && captions && (
                 <div className="ib-mside ib-agents-cap" data-machine-notice={notice?.kind ?? undefined}>
                   <Tip content={machine.self ? 'This machine' : (awayLine(machine) ?? machine.name)} side="right">
@@ -507,37 +512,46 @@ export function AgentsSection(props: AgentsSectionProps) {
                       onClick={props.pick(() => props.onMachine?.(machine.id))}
                       aria-current={captionOn ? 'page' : undefined}
                       data-machine={machine.id}
-                      data-away={away ? '' : undefined}
+                      data-away={isAway(machine) ? '' : undefined}
                     >
                       <span className="ib-name" dir="auto">
                         {machine.name}
                       </span>
-                      {away && <span className="ib-sr">, {awayLine(machine)}</span>}
+                      {isAway(machine) && <span className="ib-sr">, {awayLine(machine)}</span>}
                     </button>
                   </Tip>
                   {notice && <MachineSidebarWord notice={notice} name={machine.name} onPress={props.pick(() => props.onMachineUpdate?.(machine.id))} />}
                 </div>
               )}
-              {rows.map((entry) => [
-                <AgentRow
-                  key={entry.agent.id}
-                  entry={entry}
-                  machine={machine}
-                  on={agentOn(entry)}
-                  away={away}
-                  opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
-                  onOpen={onOpen}
-                  phone={props.phone === true}
-                  onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
-                  onRename={names ? onRename : undefined}
-                  onStop={onStop}
-                  onDelete={onDelete}
-                  onShowInRex={linked && away ? undefined : onShowInRex}
-                  picks={picks}
-                  announce={props.announce}
-                />,
-                <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
-              ])}
+              {rows.map((entry) => {
+                const machine = rowMachine(entry);
+                const away = machine ? isAway(machine) : false;
+                // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
+                // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
+                const linked = machine && !machine.self ? { machine: machine.id } : null;
+                const names = !linked || machineTakes(linked, props.machines, 'agent-name');
+                const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
+                return [
+                  <AgentRow
+                    key={entry.agent.id}
+                    entry={entry}
+                    machine={machine}
+                    on={agentOn(entry)}
+                    away={away}
+                    opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
+                    onOpen={onOpen}
+                    phone={props.phone === true}
+                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine, props.newMessage.linked) ? onNewMessage : undefined}
+                    onRename={names ? onRename : undefined}
+                    onStop={onStop}
+                    onDelete={onDelete}
+                    onShowInRex={linked && away ? undefined : onShowInRex}
+                    picks={picks}
+                    announce={props.announce}
+                  />,
+                  <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
+                ];
+              })}
             </div>
           );
         })}

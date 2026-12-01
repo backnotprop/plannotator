@@ -21,7 +21,7 @@ import type { InboxLaunchRecord, InboxQuestion } from "@plannotator/core/inbox-t
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
-import { createInboxLaunch } from "./inbox-launch";
+import { createInboxLaunch, RUN_FIRST_READ_WAIT_MS } from "./inbox-launch";
 import { ANSWER_SETTLE_MS, createLaunchPermissions } from "./inbox-launch-claude-permission";
 import { launchNoteText, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
@@ -41,7 +41,7 @@ function setEnv(name: string, value: string) {
 }
 
 /** `homeDir`: the home folder the engine is given, spelled from the real one (a link to it, a trailing slash). */
-function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string } = {}) {
+function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-host-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -74,7 +74,7 @@ function setup(options: { homeDir?: (home: string, root: string) => string; adap
     displayFolder: (path) => path,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
+    onChange: options.onChange ?? (() => {}),
     selfCommand: ["plannotator"],
     hosts: (made) => ((context = made), [fake.host]),
     now: () => clock.now,
@@ -625,6 +625,88 @@ describe("an answered permission question, with a host that lists its own prompt
     clock.now += ANSWER_SETTLE_MS;
     expect(await line()).toBe("waiting_terminal");
     expect(view.reads).toBe(2);
+  });
+});
+
+describe("opening a launched thread never waits on the host's slow read (#4207)", () => {
+  const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };
+  const WORKING = { status: "busy", state: "running", waitingFor: null };
+
+  /** A launched session at work, on a host whose every read waits until the test answers it (`reads`), as a hung `claude agents --json` would. */
+  async function hungHost(options: { restartedWithCheckHung?: boolean } = {}) {
+    const reads: ((sessions: (ref: string) => typeof WAITING | typeof WORKING) => void)[] = [];
+    const changes = { count: 0 };
+    const t = setup({
+      adapt: (host) => {
+        host.sessions = () => new Promise((done) => reads.push(done));
+      },
+      onChange: () => changes.count++,
+    });
+    const { store, clock, project, fake } = t;
+    let launch = t.launch;
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+    const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-hung", thread_name: "Tidy", launch: prepared.launch }).message;
+    launch.begin(root);
+    await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+    if (options.restartedWithCheckHung) {
+      // The Inbox started again, and the agent's own check (`available`) now hangs too: nothing is known of the host.
+      fake.host.available = () => new Promise(() => {});
+      launch = t.restart();
+      fake.poll("session-f1", true, clock.now);
+    }
+    /** The thread read's run line and how long it took (ms). */
+    const timed = async () => {
+      const started = performance.now();
+      const run = await launch.runOf(root.id, true);
+      return { state: run?.state ?? null, ms: performance.now() - started };
+    };
+    return { ...t, reads, changes, timed };
+  }
+
+  test("with a last answer, the read answers from it at once; the late answer reaches the window and the next read shows it", async () => {
+    const { clock, reads, changes, timed } = await hungHost();
+    // The first read ever has nothing to draw from: it waits, but only briefly.
+    const first = await timed();
+    expect(first.state).toBe("working");
+    expect(first.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS + 1_000);
+    expect(reads).toHaveLength(1);
+    let before = changes.count;
+    reads[0]!(() => WAITING);
+    await until(() => changes.count > before);
+    expect((await timed()).state).toBe("waiting_terminal");
+
+    // Ten seconds on, the host's answer is stale and its next read hangs: the thread still opens at once, from the last answer.
+    clock.now += 10_001;
+    const stale = await timed();
+    expect(stale.state).toBe("waiting_terminal");
+    expect(stale.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
+    expect(reads).toHaveLength(2);
+    // A second open meanwhile starts no second read.
+    expect((await timed()).ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
+    expect(reads).toHaveLength(2);
+    // The read lands late: the engine says so (the window's `event: deliveries`), and the next read draws the new answer.
+    before = changes.count;
+    reads[1]!(() => WORKING);
+    await until(() => changes.count > before);
+    expect((await timed()).state).toBe("working");
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a host never read yet, whose check and read both hang, holds the read no longer than the bound; the late answer still lands", async () => {
+    const { reads, changes, timed } = await hungHost({ restartedWithCheckHung: true });
+    const first = await timed();
+    expect(first.state).toBe("working");
+    expect(first.ms).toBeGreaterThanOrEqual(RUN_FIRST_READ_WAIT_MS - 50);
+    expect(first.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS + 1_000);
+    const before = changes.count;
+    reads[0]!(() => WAITING);
+    await until(() => changes.count > before);
+    const next = await timed();
+    expect(next.state).toBe("waiting_terminal");
+    expect(next.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
   });
 });
 

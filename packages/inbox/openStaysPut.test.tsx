@@ -29,6 +29,7 @@ import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
 import { resetListGroupsForTests } from './listGroups';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -277,7 +278,7 @@ test.skipIf(!hasDom)('opening a New row unbolds it where it is, keeps it selecte
   const row = rowOf(el, first)!;
   expect(row.classList.contains('ib-u')).toBe(false);
   expect(row.getAttribute('aria-current')).toBe('true');
-  expect(document.activeElement).toBe(row);
+  expectFocusOn(row, 'the opened row');
 });
 
 test.skipIf(!hasDom)('opening a second row while one is open moves nothing; closing settles both, and focus goes to the row now in the slot', async () => {
@@ -295,7 +296,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   await wait(20);
   expect(el.querySelector('section.ib-pane')).toBeNull();
   expect(order(el)).toEqual(before);
-  expect(document.activeElement).toBe(rowOf(el, second!));
+  expectFocusOn(rowOf(el, second!), 'the closed row');
   // Then they settle: both read rows leave for folded Quiet.
   await wait(SETTLE_BEAT_MS + 60);
   await until(() => rowOf(el, first!) === null && rowOf(el, second!) === null, 'the settle');
@@ -304,7 +305,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   // (The next row on screen, else the one before: which rows follow depends on ids when times tie.)
   const slot = rowInSlot(before, second!, (id) => rowOf(el, id) !== null)!;
   expect(slot).toBeTruthy();
-  expect(document.activeElement).toBe(rowOf(el, slot));
+  expectFocusOn(rowOf(el, slot), "the row in the closed row's slot");
 });
 
 test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind Show after the close; Show brings it in", async () => {
@@ -334,7 +335,7 @@ test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind
   await until(() => rowOf(el, late) !== null, 'Show');
   expect(sectionOfRow(el, late)).toBe('new');
   expect(el.querySelector('[data-inbox-notice]')).toBeNull();
-  expect(document.activeElement).toBe(rowOf(el, late));
+  expectFocusOn(rowOf(el, late), 'the row Show brought in');
 });
 
 // Show's brief light (design record "inbox-polish", item 6): the rows Show
@@ -437,7 +438,7 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   // As left: the row read is in place, no longer bold, with focus on it.
   expect(order(el)).toEqual(before);
   expect(rowOf(el, first!)!.classList.contains('ib-u')).toBe(false);
-  expect(document.activeElement).toBe(rowOf(el, first!));
+  expectFocusOn(rowOf(el, first!), 'the row read');
   act(() => (document.activeElement as HTMLElement).blur());
 
   await openRow(el, second!);
@@ -855,7 +856,7 @@ test.skipIf(!hasDom)('a screen reader closing the thread (a click with no pointe
   act(() => (document.activeElement as HTMLElement | null)?.blur?.());
   act(() => (el.querySelector('section.ib-pane [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('section.ib-pane') === null, 'the close');
-  expect(document.activeElement).toBe(rowOf(el, first));
+  expectFocusOn(rowOf(el, first), "the closed thread's row");
 });
 
 // Pins (approval "inbox-pinned-threads"): a pin is the person's own write on window furniture, so pinning

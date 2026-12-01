@@ -20,18 +20,30 @@
  * that adds one does not install it and marks the main plugin failed. The
  * installers add this plugin on Claude Code 2.1.326 and later.
  *
+ * It runs on every Bash call, so nothing in it may throw into the engine: one
+ * try covers the whole body. The engine allows `$` only as `$.noun.event(...)`
+ * (no `typeof $.plannotatorRun`), so the first step calls the action with no
+ * call in it, which the mod answers with nothing: with no named action (no
+ * main plugin, or one that adds none) that throws, and nothing else on `$`
+ * runs, not even `$.session.id()`. Any error, from `$` or from the action,
+ * passes the call on untouched. `next` is called once, outside the try, so a
+ * call is never passed on twice.
+ *
  * Self-contained (no imports, nothing from outside the function): the engine
  * harness loads this same `register` as an inline plugin. The event a string
  * literal and the hook a function literal, as the engine requires.
  */
 export function register(on: any) {
   on('tool.run', { tool: ['Bash', /^mcp__.+__plannotator$/] }, async ($: any, e: any, next: any) => {
-    const sessionId = String(await $.session.id())
     let answer: unknown
     try {
+      // Asked first with no call: the action answers nothing, and where there is
+      // none this throws before anything else on `$` runs.
+      await $.plannotatorRun.open({})
+      const sessionId = String(await $.session.id())
       answer = await $.plannotatorRun.open({ e, sessionId })
-    } catch (error) {
-      // No main plugin (no such action) or it failed: as if this hook were not here.
+    } catch {
+      // As if this hook were not here.
       answer = undefined
     }
     return answer && typeof answer === 'object' ? answer : next(e)

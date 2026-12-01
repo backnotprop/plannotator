@@ -212,9 +212,33 @@ const answeredBy = (reply: string): Partial<InboxMessageWire> => ({
   ),
 });
 
-test.skipIf(!hasDom)('not offered on a reply that sent answers: those stay with the questions, so the server never takes it back', async () => {
+/** Base UI opens a menu on the pointer's press, as a person's click does. */
+async function pressMenu(button: HTMLElement) {
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    button.click();
+  });
+  await settle();
+}
+
+test.skipIf(!hasDom)('offered on a reply that sent answers, no agent has it yet: beside Send now and in its ⋯ menu', async () => {
   connection = working();
+  takeBackAnswer = () => Response.json({ message: {}, draft: DRAFT, compose: null });
   const el = await render(thread({ asked: answeredBy(REPLY) }));
+  expect(el.querySelectorAll('[data-take-back]').length).toBe(1);
+  await pressMenu(document.querySelector<HTMLElement>(`[data-message-more="${REPLY}"]`)!);
+  for (let i = 0; i < 20 && !document.querySelector('[data-take-back-item]'); i++) await settle();
+  expect(document.querySelector('[data-take-back-item]')).not.toBeNull();
+  await press(el);
+  expect(posted.map((p) => p.path)).toContain(`/api/inbox/messages/${REPLY}/take-back`);
+});
+
+test.skipIf(!hasDom)('a reply that sent comments on files is still not offered', async () => {
+  connection = working();
+  const el = await render(thread({ reply: { sent_annotations: 1 } }));
   expect(el.querySelectorAll('[data-take-back]').length).toBe(0);
 });
 

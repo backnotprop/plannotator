@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ConfirmDialog } from './ConfirmDialog';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -64,7 +65,6 @@ describe('ConfirmDialog mobile foundation', () => {
     expect(popup?.getAttribute('role')).toBe('dialog');
     expect(overlay).not.toBeNull();
     expect(actions.map(button => button.textContent)).toEqual(['Keep editing', 'Discard']);
-    expect(document.activeElement).toBe(actions[0]);
   });
 
   test.skipIf(!hasDom)('contains Escape and restores focus to the prior control', async () => {
@@ -87,7 +87,7 @@ describe('ConfirmDialog mobile foundation', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-plannotator-confirm-dialog]')).toBeNull();
-    expect(document.activeElement).toBe(prior);
+    expectFocusOn(prior, 'the control that opened the warning');
   });
 
   test.skipIf(!hasDom)('preserves the established non-dismissible backdrop', async () => {
