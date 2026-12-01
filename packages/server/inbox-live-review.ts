@@ -7,6 +7,7 @@ import { checkReviewAnchor, checkReviewLive, ReviewAnchorError, type InboxReview
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { createInboxLiveSessions } from "./inbox-sessions";
 
 export const REVIEW_THREADS_PATH = "/api/inbox/review-threads";
@@ -45,6 +46,12 @@ function commentsOf(value: unknown): Comment[] {
 
 export function createInboxLiveReview(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): a review's open, a comment's take back and its resolved
+   * mark run in the Inbox holding it, and a review's thread is found (and written) in any Inbox; a new one is written
+   * on `store` and placed by `startWithSession`. Absent: `store`.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -53,21 +60,34 @@ export function createInboxLiveReview(options: {
   json: (body: unknown, status?: number) => Response;
   dataDir?: string;
   reviewCommand?: () => string[];
+  /**
+   * Multiple Inboxes: a new review thread is written inside this, with the agent's session it goes to (inbox-inboxes.ts
+   * `startWithSession`: that session's Inbox). Absent: written as it is.
+   */
+  startWithSession?: <T extends { message: InboxMessage }>(session: string, start: () => T) => T;
 }) {
   const { store, serverSession, live, json } = options;
+  const startWithSession = options.startWithSession ?? (<T>(_session: string, start: () => T): T => start());
+  /** The Inbox holding message `id`; one Inbox: `store`. */
+  const storeOf = (id: string): InboxStore => (options.stores ? options.stores.forMessage(id) : store);
+
+  /** Every Inbox, the first first (a moved review's thread is found where it is); one Inbox: `store`. */
+  const every = (): readonly InboxStore[] => (options.stores ? options.stores.everywhere("door") : [store]);
 
   const threadOf = async (projectPath: string, key: string): Promise<InboxMessage | null> => {
     const { projects } = await options.findProjects(projectPath);
     for (const project of projects) {
-      const found = store.reviewLiveThread(store.canonicalProjectId(project.id), key) ?? store.reviewLiveThread(project.id, key);
-      if (found) return found;
+      for (const one of every()) {
+        const found = one.reviewLiveThread(one.canonicalProjectId(project.id), key) ?? one.reviewLiveThread(project.id, key);
+        if (found) return found;
+      }
     }
     return null;
   };
 
   const answer = (root: InboxMessage | null) => {
     if (!root) return { serverSession, thread: null, messages: [] };
-    const thread = store.thread(root.thread_id);
+    const thread = storeOf(root.thread_id).thread(root.thread_id);
     return {
       serverSession,
       thread: { id: root.thread_id, title: root.review_live?.title ?? root.thread_name ?? null, to: root.to ?? null, project_id: root.project_id },
@@ -87,9 +107,10 @@ export function createInboxLiveReview(options: {
     const words = typeof body.words === "string" ? body.words.trim() : "";
     const tags = tagsOf(body.tags);
     const batch = comments.length > 1 ? `rb_${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48)}` : null;
-    const replayed = store.personThreadByKey(`${key}:root`);
+    const replayed = every().reduce<InboxMessage | null>((hit, one) => hit ?? one.personThreadByKey(`${key}:root`), null);
     if (replayed) {
-      const siblings = comments.map((_, i) => store.replyByKey(replayed.id, `${key}:${i}`)?.id).filter((id): id is string => !!id);
+      const held = storeOf(replayed.id);
+      const siblings = comments.map((_, i) => held.replyByKey(replayed.id, `${key}:${i}`)?.id).filter((id): id is string => !!id);
       return json({ ...answer(replayed), sent: [replayed.id, ...siblings], replayed: true });
     }
     let root = await threadOf(body.project_path, review.key);
@@ -100,17 +121,19 @@ export function createInboxLiveReview(options: {
       const project = await options.resolveProject(body.project_path);
       const single = comments.length === 1 && !words ? comments[0]! : null;
       const start = (named: Record<string, unknown>) =>
-        store.startPersonThread({
-          project_id: project.id,
-          body: single ? single.words : words || reviewLeadWords(comments.length),
-          to: { host: target.host, session: target.session },
-          idempotency_key: `${key}:root`,
-          ...named,
-          review_live: review,
-          ...(single ? { review_anchor: single.anchor } : {}),
-          ...(batch ? { review_batch: { id: batch, lead: true } } : {}),
-          sent_from: sentFrom,
-        }).message;
+        startWithSession(target.session, () =>
+          store.startPersonThread({
+            project_id: project.id,
+            body: single ? single.words : words || reviewLeadWords(comments.length),
+            to: { host: target.host, session: target.session },
+            idempotency_key: `${key}:root`,
+            ...named,
+            review_live: review,
+            ...(single ? { review_anchor: single.anchor } : {}),
+            ...(batch ? { review_batch: { id: batch, lead: true } } : {}),
+            sent_from: sentFrom,
+          }),
+        ).message;
       const name = `Review: ${review.title}`;
       try {
         root = start({ thread_name: name });
@@ -125,16 +148,18 @@ export function createInboxLiveReview(options: {
       }
       return json({ ...answer(root), sent: written.map((m) => m.id) });
     }
-    const replyTo = typeof body.reply_to === "string" && store.message(body.reply_to)?.thread_id === root.thread_id ? body.reply_to : root.thread_id;
+    // The review's thread is written where it is (a moved one in its new Inbox).
+    const own = storeOf(root.thread_id);
+    const replyTo = typeof body.reply_to === "string" && own.message(body.reply_to)?.thread_id === root.thread_id ? body.reply_to : root.thread_id;
     if (comments.length === 1 && !words) {
-      const reply = store.sendReply(replyTo, { words: comments[0]!.words, idempotency_key: `${key}:0`, review_anchor: comments[0]!.anchor, ...(tags && tags.length > 0 ? { tags } : {}), sent_from: sentFrom }).reply;
+      const reply = own.sendReply(replyTo, { words: comments[0]!.words, idempotency_key: `${key}:0`, review_anchor: comments[0]!.anchor, ...(tags && tags.length > 0 ? { tags } : {}), sent_from: sentFrom }).reply;
       return json({ ...answer(root), sent: [reply.id] });
     }
     for (const [i, comment] of comments.entries()) {
-      written.push(store.sendReply(replyTo, { words: comment.words, idempotency_key: `${key}:${i}`, review_anchor: comment.anchor, review_batch: { id: batch ?? `rb_${key}`, lead: false }, sent_from: sentFrom }).reply);
+      written.push(own.sendReply(replyTo, { words: comment.words, idempotency_key: `${key}:${i}`, review_anchor: comment.anchor, review_batch: { id: batch ?? `rb_${key}`, lead: false }, sent_from: sentFrom }).reply);
     }
     written.push(
-      store.sendReply(replyTo, {
+      own.sendReply(replyTo, {
         words: words || reviewLeadWords(comments.length),
         idempotency_key: `${key}:lead`,
         review_batch: { id: batch ?? `rb_${key}`, lead: true },
@@ -147,9 +172,10 @@ export function createInboxLiveReview(options: {
 
   const opening = new Map<string, Promise<{ url: string }>>();
   const openReview = (threadId: string): Promise<{ url: string }> => {
-    const root = store.message(threadId);
+    const own = storeOf(threadId);
+    const root = own.message(threadId);
     if (!root || root.thread_id !== threadId || !root.review_live) throw new InboxError("message_not_found", `No live review ${threadId}.`);
-    const project = store.project(root.project_id);
+    const project = own.project(root.project_id);
     if (!project || !existsSync(project.root)) throw new InboxError("project_not_found", "That review's folder is gone from this computer.");
     const command = options.reviewCommand?.();
     if (!command || command.length === 0) throw new InboxError("review_unavailable", "This Inbox can't start a review.");
@@ -195,20 +221,21 @@ export function createInboxLiveReview(options: {
   };
 
   const takeBackComment = (messageId: string): string[] => {
-    const message = store.message(messageId);
+    const own = storeOf(messageId);
+    const message = own.message(messageId);
     if (!message || message.author.kind !== "person") throw new InboxError("message_not_found", `No message ${messageId}.`);
     const batch = message.review_batch;
     if (!batch) {
-      store.takeBack(messageId);
+      own.takeBack(messageId);
       return [messageId];
     }
-    const members = store.thread(message.thread_id)?.messages.filter((m) => m.review_batch?.id === batch.id) ?? [];
+    const members = own.thread(message.thread_id)?.messages.filter((m) => m.review_batch?.id === batch.id) ?? [];
     const lead = members.find((m) => m.review_batch?.lead) ?? message;
-    store.takeBack(lead.id);
+    own.takeBack(lead.id);
     const taken = [lead.id];
     for (const member of members) {
       if (member.id === lead.id) continue;
-      store.takeBack(member.id);
+      own.takeBack(member.id);
       taken.push(member.id);
     }
     return taken;
@@ -251,7 +278,7 @@ export function createInboxLiveReview(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       if (typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: true or false.", { field: "resolved" });
-      return json({ message: store.setReviewResolved(resolve[1]!, body.resolved) });
+      return json({ message: storeOf(resolve[1]!).setReviewResolved(resolve[1]!, body.resolved) });
     }
     return null;
   };

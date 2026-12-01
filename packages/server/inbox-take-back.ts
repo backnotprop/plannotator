@@ -7,6 +7,7 @@ import { inboxId, type InboxDraft, type InboxMessage, type InboxReplyDraft, type
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxUploadFromAttachment } from "@plannotator/shared/inbox/uploads";
 
 const ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/take-back$/;
@@ -48,25 +49,33 @@ const filesOf = (taken: string, uploads: readonly InboxUpload[], kept: InboxRepl
 };
 
 export function createInboxTakeBack(options: {
+  /** The first Inbox's store: a taken-back file is received again in its folder (the window's uploads are there). */
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): the message is taken back in the Inbox holding it, its thread's reply draft is
+   * that Inbox's, and its files are read from there. A New message draft is the first's (drafts name no thread).
+   */
+  stores?: Pick<InboxRouter, "forMessage">;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   now?: () => Date;
 }) {
-  const { store, json } = options;
+  const { json } = options;
+  const first = options.store;
   const now = options.now ?? (() => new Date());
 
-  const uploadsOf = async (message: InboxMessage): Promise<InboxUpload[]> => {
-    const made = await Promise.all((message.attachments ?? []).map((attachment) => inboxUploadFromAttachment(store.dir, attachment, "sent", { at: now().toISOString() }).catch(() => null)));
+  const uploadsOf = async (store: InboxStore, message: InboxMessage): Promise<InboxUpload[]> => {
+    const from = store === first ? {} : { from: store.dir };
+    const made = await Promise.all((message.attachments ?? []).map((attachment) => inboxUploadFromAttachment(first.dir, attachment, "sent", { at: now().toISOString(), ...from }).catch(() => null)));
     return made.filter((upload): upload is InboxUpload => upload !== null);
   };
 
   /** Whether the reply sent marks on action items (read before the take-back writes them unsent). */
-  const sentActions = (message: InboxMessage): boolean =>
+  const sentActions = (store: InboxStore, message: InboxMessage): boolean =>
     store.threadMessageIds(message.thread_id).some((id) => store.questionsOf(id).some((q) => q.kind === "action" && q.sent_reply_id === message.id));
 
-  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean): InboxReplyDraft | null => {
+  const replyDraft = (store: InboxStore, message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean): InboxReplyDraft | null => {
     const kept = store.replyDraft(message.thread_id);
     const recipients = [store.recipientOf(message)?.session, ...(message.tags ?? []).map((t) => t.session)].filter((s): s is string => !!s);
     // The words as the person wrote them: each thread mention its title again, kept as a mention (the list goes).
@@ -83,13 +92,13 @@ export function createInboxTakeBack(options: {
     });
   };
 
-  const composeDraft = (message: InboxMessage, uploads: readonly InboxUpload[]): InboxDraft => {
+  const composeDraft = (store: InboxStore, message: InboxMessage, uploads: readonly InboxUpload[]): InboxDraft => {
     const kept = store.replyDraft(message.thread_id);
     const project = store.project(message.project_id);
     const taken = inboxThreadMentionsTakenBack(rootWordsOf(message)).body;
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
     const draft = saveInboxDraft(
-      store.dir,
+      first.dir,
       inboxId("drf"),
       {
         body: joined(taken, kept),
@@ -111,14 +120,15 @@ export function createInboxTakeBack(options: {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      const store = options.stores?.forMessage(match[1]!) ?? first;
       const before = store.message(match[1]!);
       const already = before?.taken_back_at;
-      const actions = !!before && !already && sentActions(before);
+      const actions = !!before && !already && sentActions(store, before);
       const message = store.takeBack(match[1]!);
       if (already) return json({ message, draft: null, compose: null });
-      const uploads = await uploadsOf(message);
+      const uploads = await uploadsOf(store, message);
       const lone = message.id === message.thread_id;
-      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
+      return json({ message, draft: lone ? null : replyDraft(store, message, uploads, actions), compose: lone ? composeDraft(store, message, uploads) : null });
     },
   };
 }

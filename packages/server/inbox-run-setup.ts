@@ -9,12 +9,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { childEnv, childPath } from "@plannotator/shared/child-env";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox } from "@plannotator/shared/inbox/stores";
 import type { InboxDoorCaller } from "./inbox-devices";
 import type { InboxOpenInLauncher } from "./inbox-open-in";
 import { LOGIN_ENV_FALLBACKS } from "./inbox-launch-env";
 import { createInboxRuns } from "./inbox-run";
 import { fileRunJournal } from "./inbox-run-journal";
-import { createInboxRunRoutes, openRunTerminal } from "./inbox-run-routes";
+import { createInboxRunRoutes, openRunTerminal, type InboxRunRoutesOptions } from "./inbox-run-routes";
 import { runShellFor, systemClipboard } from "./inbox-run-shell";
 import { createInboxSecrets } from "./inbox-secrets";
 import { fileVault, spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
@@ -177,6 +178,8 @@ export async function lostRunStillRunning(
 
 export function createInboxRunSetup(options: {
   store: InboxStore;
+  /** Every Inbox's new lines and stores (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: InboxRunRoutesOptions["feed"];
   serverSession: string;
   dataDir: string;
   sandbox: boolean;
@@ -200,10 +203,11 @@ export function createInboxRunSetup(options: {
   const pwsh = process.platform === "win32" && !sandbox ? which("pwsh") : null;
   return createInboxRunRoutes({
     store,
+    feed: options.feed,
     serverSession: options.serverSession,
     readBody: options.readBody,
     json: options.json,
-    runs: createInboxRuns({ messageAlive: (id) => store.message(id) !== null, journal: fileRunJournal(join(dataDir, "inbox", "runs.json")), stillRunning: (pid, at, seen) => lostRunStillRunning(pid, at, process.platform, processStartedAt, seen), onChange: (id) => options.changed([id]) }),
+    runs: createInboxRuns({ messageAlive: (id) => (options.feed ?? oneInbox(store)).forMessage(id).message(id) !== null, journal: fileRunJournal(join(dataDir, "inbox", "runs.json")), stillRunning: (pid, at, seen) => lostRunStillRunning(pid, at, process.platform, processStartedAt, seen), onChange: (id) => options.changed([id]) }),
     secrets: createInboxSecrets({ file: join(dataDir, "inbox", "secrets.json"), vault }),
     vault,
     loginEnv: keptLoginEnv(options.readLoginEnv, { isFallback: (env) => LOGIN_ENV_FALLBACKS.has(env) }),

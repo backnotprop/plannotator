@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox } from "@plannotator/shared/inbox/stores";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
@@ -250,6 +251,11 @@ describe("a run is a launch of its own in the one thread", () => {
     const answer = w.store.message(w.store.threadMessageIds(thread!).find((id) => w.store.message(id)!.author.kind === "agent")!)!;
     expect(() => w.scheduled.checkReply(answer.id, undefined)).toThrow("Run 1 has ended, so your reply was not sent. Reply to the latest run (Run 2) instead.");
     expect(() => w.scheduled.checkReply(second!.id, undefined)).not.toThrow();
+    // Multiple Inboxes: a routine's thread in an Inbox other than the first is checked in that Inbox, never skipped.
+    const firstElsewhere = InboxStore.open(join(w.store.dir, "..", "..", "first-elsewhere"));
+    const across = createInboxScheduled({ store: firstElsewhere, stores: { ...oneInbox(firstElsewhere), forMessage: () => w.store }, launch: w.launch, on: () => true, launchOn: () => true, resolveProject: async () => firstElsewhere.ensureProject({ name: "x", root: "/x" }), recordAttachments: async () => [], displayFolder: (path) => path });
+    expect(() => across.checkReply(answer.id, undefined)).toThrow("Run 1 has ended");
+    across.stop();
     const reply = w.store.sendReply(second!.id, { idempotency_key: "r1", words: "Also check the flaky test." }).reply;
     expect(reply.to?.session).toBe(two);
   });

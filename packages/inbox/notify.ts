@@ -34,6 +34,7 @@ import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
+import { currentInbox, subscribeInboxes } from './inboxes/current';
 
 /** The one tag every Inbox notification carries: a new one replaces the last. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
@@ -111,6 +112,19 @@ export const FRONT_BURST_MS = 30_000;
  * root and is never first), an agent's, open, and not a thread this page
  * already knew. An Inbox without `first` notifies no new thread.
  */
+/**
+ * What a message's or question's record says of its thread (the stream's `thread_subject` and `thread_project`,
+ * multiple Inboxes), and whether it was snoozed then (`thread_snoozed`), or null for a record without them (an older
+ * Inbox, another kind).
+ */
+export function threadAbout(event: InboxEvent): { threadId: string; subject: string | null; project: string | null; snoozed: boolean } | null {
+  const said = event as { thread_subject?: unknown; thread_project?: unknown; thread_snoozed?: unknown };
+  if (said.thread_subject === undefined && said.thread_project === undefined) return null;
+  const threadId = event.kind === 'message' ? event.message.thread_id : event.kind === 'question' ? event.thread_id : null;
+  if (!threadId) return null;
+  return { threadId, subject: typeof said.thread_subject === 'string' ? said.thread_subject : null, project: typeof said.thread_project === 'string' ? said.thread_project : null, snoozed: said.thread_snoozed === true };
+}
+
 export function isNewAgentThread(message: InboxMessage, first: boolean | undefined, known: ReadonlySet<string>): boolean {
   return (
     first === true &&
@@ -383,6 +397,9 @@ export function useInboxNotifications(options: {
   const tabsRef = useRef({ onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront });
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
+  // Multiple Inboxes: each thread's subject and project as its records said (`threadAbout`), for a thread in another
+  // Inbox, which this window's list does not hold.
+  const about = useRef(new Map<string, { subject: string | null; project: string | null; snoozed: boolean }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -449,6 +466,15 @@ export function useInboxNotifications(options: {
     window.addEventListener('focus', reportWindow);
     return () => window.removeEventListener('focus', reportWindow);
   }, [reportWindow]);
+  // Multiple Inboxes: a switch is reported too, so a new thread starts in the Inbox this window shows.
+  useEffect(() => {
+    let shown = currentInbox();
+    return subscribeInboxes(() => {
+      if (currentInbox() === shown) return;
+      shown = currentInbox();
+      reportWindow();
+    });
+  }, [reportWindow]);
 
   // Chrome may freeze a background tab (Energy Saver) and discard one
   // (Memory Saver). A frozen tab runs nothing, so a notice can only come late,
@@ -496,6 +522,8 @@ export function useInboxNotifications(options: {
 
   const observe = useCallback((event: InboxEvent | null) => {
     if (!event) return;
+    const said = threadAbout(event);
+    if (said) about.current.set(said.threadId, said);
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
       messages.current.set(message.id, { threadId: message.thread_id, author: message.author });
@@ -544,7 +572,7 @@ export function useInboxNotifications(options: {
       const earlier = burst.current.get(item.threadId);
       burst.current.delete(item.threadId);
       burst.current.set(item.threadId, {
-        project: rows.get(item.threadId)?.project.name ?? 'Plannotator Inbox',
+        project: rows.get(item.threadId)?.project.name ?? about.current.get(item.threadId)?.project ?? 'Plannotator Inbox',
         asks: item.asks || (earlier?.asks ?? false),
       });
     }
@@ -553,10 +581,11 @@ export function useInboxNotifications(options: {
     if (burst.current.size <= 1) {
       const item = items.at(-1)!;
       const row = rows.get(item.threadId);
+      const said = about.current.get(item.threadId);
       text = threadNotificationText({
-        project: row?.project.name ?? 'Plannotator Inbox',
+        project: row?.project.name ?? said?.project ?? 'Plannotator Inbox',
         agent: authorName(item.author),
-        subject: row?.subject ?? '(no subject)',
+        subject: row?.subject ?? said?.subject ?? '(no subject)',
         section: row?.section ?? null,
         asks: burst.current.get(item.threadId)?.asks ?? item.asks,
         failed: item.failed === true,
@@ -604,12 +633,16 @@ export function useInboxNotifications(options: {
       const rowList = list.sections.flatMap((section) => section.threads);
       // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
       // nothing notifies for them; what they asked rings when they come back, by the rule below.
-      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
+      const listSnoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
       for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
-      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
+      for (const threadId of listSnoozed) known.current.add(threadId);
+      if (rowList.length > 0 || listSnoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       const back = returnedItems(rowList, snoozedSeen.current);
-      snoozedSeen.current = snoozed;
+      snoozedSeen.current = listSnoozed;
+      // Multiple Inboxes: the list is the shown Inbox's; a thread in another Inbox is snoozed as its last line said.
+      const snoozed = new Set(listSnoozed);
+      const listed = new Set(rowList.map((row) => row.thread_id));
+      for (const [threadId, said] of about.current) if (said.snoozed && !listed.has(threadId)) snoozed.add(threadId);
       // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
       const heard = news.some((threadId) => !snoozed.has(threadId));
       if (questions.length === 0 && fresh.length === 0 && back.length === 0 && failures.length === 0 && !heard) return;

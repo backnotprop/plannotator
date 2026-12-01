@@ -17,6 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_REPORT_HEADING } from "@plannotator/core/inbox-run-guide";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import type { InboxDoorCaller } from "./inbox-devices";
 import type { InboxRunStart, InboxRunView } from "./inbox-run";
 import type { InboxRunRecord } from "./inbox-run-journal";
@@ -39,12 +40,15 @@ const RUN_BODY = [":::secret", "API_TOKEN", "The deploy check needs it.", ":::",
 const SH: InboxRunShell = { kind: "posix", path: "/bin/sh", name: "sh" };
 const LOGIN = { PATH: "/usr/bin", SHELL: "/bin/sh", HOME: "/home/p", OPENAI_API_KEY: "sk-login-env-token-1234" };
 
-function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string; vault?: ReturnType<typeof memoryVault>; login?: Record<string, string>; stopLost?: InboxRunRecord | null } = {}) {
+function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string; vault?: ReturnType<typeof memoryVault>; login?: Record<string, string>; stopLost?: InboxRunRecord | null; stores?: boolean; box?: boolean } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), "plannotator-run-routes-"));
   if (!options.dir) dirs.push(dir);
   const root = join(dir, "project");
   mkdirSync(root, { recursive: true });
-  const store = InboxStore.open(join(dir, "inbox"));
+  // Multiple Inboxes: every Inbox store behind a router, given as the routes' feed. `box`: the run card's thread is
+  // in a second Inbox (made before the routes start).
+  const stores = options.stores || options.box ? openInboxStores(join(dir, "inbox")) : null;
+  const store = options.box ? stores!.of(`box_01KWRM${"1".repeat(20)}`) : (stores?.first ?? InboxStore.open(join(dir, "inbox")));
   const project = store.ensureProject({ name: "project", root });
   const message = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: null }, body, thread: "t", idempotency_key: `k-${body.length}` }).message;
   const vault = options.vault ?? memoryVault();
@@ -57,7 +61,8 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
   const login = options.login ?? LOGIN;
   const doors = new WeakMap<Request, InboxDoorCaller>();
   const routes = createInboxRunRoutes({
-    store,
+    store: stores?.first ?? store,
+    ...(stores ? { feed: stores } : {}),
     serverSession: SESSION,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (value, status = 200) => Response.json(value, { status }),
@@ -107,7 +112,7 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
     if (door) doors.set(req, door);
     return (await (await routes.route(req, `/api/inbox/messages/${message.id}/run`))!.json()) as Record<string, any>;
   };
-  return { dir, root, store, project, message, vault, secrets, started, stopped, clipboard, shells, changed, request, read, routes };
+  return { dir, root, store, stores, project, message, vault, secrets, started, stopped, clipboard, shells, changed, request, read, routes };
 }
 
 const keyOf = async (w: ReturnType<typeof world>) => Object.keys((await w.read()).blocks)[0]!;
@@ -293,6 +298,19 @@ describe("what runs", () => {
     expect(note.body).toContain(`${INBOX_RUN_REPORT_HEADING}: "Check the deploy", in ~/project.`);
     expect(note.body).toContain("The Inbox stopped while it ran");
   });
+
+  test("a run card in a second Inbox's thread is read, run and answered there (multiple Inboxes)", async () => {
+    const view = { key: "r-00000001", run_id: "run_1", state: "stopped", exit_code: null, signal: null, started_at: "", ended_at: null, duration_ms: 0, lines: [], total_lines: 0, partial: "", waiting_for_input: false, needs_terminal: false, error: null, interrupted: "lost" } as InboxRunView;
+    const w = world(RUN_BODY, { box: true, lost: [{ message_id: "", key: "r-00000001", title: "Check the deploy", folder: "~/project", view, live: false }] });
+    // The lost run's word went to the agent in the card's own thread; nothing was written in the first Inbox.
+    expect(w.store.thread(w.message.thread_id)!.messages.at(-1)!.body).toContain("The Inbox stopped while it ran");
+    expect(w.stores!.first.listRows()).toEqual([]);
+    // The card reads its project's folder and the thread's secret ask from the Inbox holding it.
+    const card = await w.read();
+    const block = Object.values(card.blocks as Record<string, { folder: string | null; needs: string[] }>)[0]!;
+    expect(block.folder).toBe("~/project");
+    expect(block.needs).toEqual(["API_TOKEN"]);
+  });
 });
 
 describe("where and how it runs", () => {
@@ -419,6 +437,19 @@ describe("a secret", () => {
     expect(vault.values.has(`${other.id}:OTHER_TOKEN`)).toBe(false);
     expect(index.list(other.id)).toEqual([]);
     expect(vault.values.has("prj_unknown:API_TOKEN")).toBe(true);
+  });
+
+  test("a project deleted in a second Inbox takes its secrets with it (multiple Inboxes)", async () => {
+    const w = world(RUN_BODY, { stores: true });
+    // A project the second Inbox made after start (written there directly), with a secret.
+    const work = w.stores!.of(`box_01KWRK${"0".repeat(20)}`);
+    const other = work.ensureProject({ name: "other", root: join(w.dir, "other") });
+    work.sendMessage({ project_id: other.id, author: { kind: "agent", host: "claude-code", session: "ses_b", name: null }, body: "hi", thread: "t2", idempotency_key: "k-other" });
+    await w.secrets.save(other.id, "OTHER_TOKEN", SENTINEL);
+    work.deleteProject(other.id);
+    await Bun.sleep(20);
+    expect(w.vault.values.has(`${other.id}:OTHER_TOKEN`)).toBe(false);
+    expect(w.secrets.list(other.id)).toEqual([]);
   });
 
   test("a store that refuses: an error without the value, and nothing kept", async () => {

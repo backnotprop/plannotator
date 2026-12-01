@@ -918,7 +918,7 @@ export function messageText(message: AgentMessage, context: TranscriptContext): 
 }
 
 /** The whole windowed read as text: complete for an agent (the JSON adds nothing it needs). */
-export function windowedThreadText(result: ThreadWindowResult, order: readonly string[], extra = "", steps: readonly string[] = []): string {
+export function windowedThreadText(result: ThreadWindowResult, order: readonly string[], extra = "", steps: readonly string[] = [], moved: string | null = null): string {
   const { thread, window } = result;
   const persons = thread.participants.filter((p) => p.kind === "person").reduce((sum, p) => sum + p.messages, 0);
   const out: string[] = [];
@@ -934,6 +934,8 @@ export function windowedThreadText(result: ThreadWindowResult, order: readonly s
     result.url,
   ].filter((part): part is string => part !== null);
   out.push(facts.join(" · "));
+  // Multiple Inboxes: the person moved this thread since the reader's last contact (inbox-moved-line.ts).
+  if (moved) out.push(moved);
   const withChoices = thread.open_questions.reduce((sum, q) => sum + q.choices.join(" | ").length, 0) <= INBOX_HEADER_CHOICES_CHARS;
   const older = thread.message_count - window.full - window.lines - window.left_out;
   const personNewest = window.full - window.newest - window.expanded > 0;

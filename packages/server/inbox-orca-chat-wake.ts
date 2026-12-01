@@ -134,6 +134,8 @@ export interface InboxOrcaWake {
 
 export function createInboxOrcaWake(options: {
   store: InboxStore;
+  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: Pick<InboxStore, "subscribe">;
   environment: AgentEnvironment;
   /** Whether the session's own connection polls now: the mod then delivers it itself. */
   polls: (session: string) => boolean;
@@ -395,7 +397,7 @@ export function createInboxOrcaWake(options: {
   };
   // A person's line asks only for the sleeping chat sessions it is for: its addressee (or the agent it answers) and
   // the sessions it tags. Every other write (another host's, another session's) runs nothing.
-  const unsubscribe = store.subscribe((line) => {
+  const unsubscribe = (options.feed ?? store).subscribe((line) => {
     if (line.kind !== "message" || chats.size === 0) return;
     const message = line.record as InboxMessage;
     if (message.author.kind !== "person") return;

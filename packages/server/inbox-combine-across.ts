@@ -35,6 +35,7 @@ import { FETCHED_FILE_SHA_HEADER } from "@plannotator/shared/inbox/saved-file";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxUploadAttachments, inboxUploadFromAttachment, receiveInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import type { InboxCombineFar, InboxCombineFarFile } from "./inbox-combine-far";
 import { FAR_READ_REFUSALS } from "./inbox-machine-agent-read";
 import { outboxMayHaveApplied, type OutboxEntry } from "./inbox-outbox";
@@ -118,6 +119,8 @@ export interface CombineAcrossDeps {
   nameOf: (machine: string) => string;
   /** The files' total (`FILES_MAX_BYTES` unless set). */
   filesMaxBytes?: number;
+  /** The copy of an upload onto the new thread (tests: a copy with a sweep inside it). Absent: `inboxUploadAttachments`. */
+  uploadAttachments?: typeof inboxUploadAttachments;
 }
 
 const resolveRoute = (thread: string) => `messages/${encodeURIComponent(thread)}/resolve`;
@@ -129,6 +132,7 @@ const holdEnds = (h: Hold) => (h.until ? Date.parse(h.until) : Date.parse(h.at) 
 
 export function createCombineAcross(deps: CombineAcrossDeps) {
   const { store, now } = deps;
+  const uploadAttachments = deps.uploadAttachments ?? inboxUploadAttachments;
   const key = (record: AcrossRecord, step: "archive" | "undo", thread: string) => `${record.id}-${step}-${thread}`;
   /** The far picks still to archive or bring back: archived there before the Combine, they are left as they were. */
   const picks = (record: AcrossRecord) => record.threads.flatMap((t) => (record.far?.[t.id] && !t.archived ? [{ id: t.id, pick: record.far[t.id]! }] : []));
@@ -373,8 +377,14 @@ export function createCombineAcross(deps: CombineAcrossDeps) {
           // Attached before a restart that came before it was written down: not again.
           const on = store.message(record.thread.id)?.attachments ?? [];
           if (!on.some((a) => a.sent_sha256 === file.sha256 && a.name === file.name)) {
-            const [attachment] = await inboxUploadAttachments(store.dir, [file.upload!], new Date(now()).toISOString());
-            store.attachReferencedFile(record.thread.id, attachment!);
+            // The copy is kept from the store's sweeps (a delete elsewhere meanwhile) until the thread names it.
+            const hold = holdInboxSentFiles();
+            try {
+              const [attachment] = await uploadAttachments(store.dir, [file.upload!], new Date(now()).toISOString(), store.dir, hold);
+              store.attachReferencedFile(record.thread.id, attachment!);
+            } finally {
+              hold.release();
+            }
           }
         }
         file.attached = true;
@@ -403,13 +413,16 @@ export function createCombineAcross(deps: CombineAcrossDeps) {
     const at = new Date(now()).toISOString();
     const upload = await inboxUploadFromAttachment(store.dir, found, "sent", { at });
     let made: InboxAttachment[] = [];
+    // The copy is kept from the store's sweeps (a delete elsewhere meanwhile) until the thread names it.
+    const hold = holdInboxSentFiles();
     try {
-      made = await inboxUploadAttachments(store.dir, [upload.upload_id], at);
+      made = await uploadAttachments(store.dir, [upload.upload_id], at, store.dir, hold);
       store.attachReferencedFile(threadId, made[0]!);
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, made);
       throw error;
     } finally {
+      hold.release();
       removeInboxUploads(store.dir, [upload.upload_id]);
     }
   };

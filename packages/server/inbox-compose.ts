@@ -44,6 +44,8 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import {
   assertInboxUploadsPending,
   inboxUploadAttachments,
@@ -57,6 +59,7 @@ import {
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxLaunch } from "./inbox-launch";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
+import { readdressStoresOf } from "./inbox-launch-stores";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 /** The Drafts page's "Replies not sent": the most recently drafted first. */
 const newestDraftFirst = (a: InboxReplyDraftRow, b: InboxReplyDraftRow) => (b.unsent!.reply_at ?? b.last_at).localeCompare(a.unsent!.reply_at ?? a.last_at) || a.thread_id.localeCompare(b.thread_id);
@@ -82,6 +85,11 @@ export interface InboxComposeDoor {
 
 export function createInboxCompose(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): uploads are received in the first Inbox's folder (`store`), and the sweep keeps
+   * every file a draft or a comment of any Inbox names. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   /** A folder to its project (realpath, git toplevel), created on first use: send_message's resolver. */
@@ -107,6 +115,8 @@ export function createInboxCompose(options: {
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
+  /** Multiple Inboxes (inbox-inboxes.ts `startIn`): write the new thread in the Inbox the request names. */
+  startInInbox?: <T extends { message: InboxMessage }>(inbox: unknown, start: () => T) => T;
 }) {
   const { store, serverSession, live, json } = options;
   const boardOn = options.boardOn ?? (() => false);
@@ -216,8 +226,11 @@ export function createInboxCompose(options: {
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
+    // The files copied for this thread are kept from the folder's sweeps (a delete's re-read meanwhile) until the thread
+    // is written or the Send fails (sent-files-held.ts).
+    const held = holdInboxSentFiles();
     try {
-      attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at) : [];
+      attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at, store.dir, held) : [];
       // The same Send while this one copied is a replay, below; another Send of these files already has them.
       if (uploads.length > 0 && !store.personThreadByKey(key)) assertInboxUploadsPending(store.dir, uploads, attachments);
       // Trust and start: every check first, the trust next, and only then the thread. A name the thread would be
@@ -236,7 +249,7 @@ export function createInboxCompose(options: {
           }
         });
       }
-      result = store.startPersonThread({
+      const start = () => store.startPersonThread({
         project_id: project.id,
         body: body.body,
         to: { host: target.host, session: target.session },
@@ -255,10 +268,14 @@ export function createInboxCompose(options: {
         ...(prepared ? { launch: prepared.launch } : {}),
         sent_from: sentFrom,
       });
+      // Multiple Inboxes: the thread starts in the Inbox the window shows (`inbox`, inbox-inboxes.ts).
+      result = options.startInInbox ? options.startInInbox(body.inbox, start) : start();
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
       throw error;
+    } finally {
+      held.release();
     }
     // Another Send with this key landed while this one waited on the project:
     // its message stands, and the files (and a scratch folder) made for this one are not used.
@@ -290,23 +307,25 @@ export function createInboxCompose(options: {
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
   const readdress = (messageId: string, body: Record<string, unknown>): Response => {
-    const message = store.message(messageId);
+    // Multiple Inboxes: the Inbox holding the message; its thread's owner read in every Inbox.
+    const { own, owners } = readdressStoresOf(options.stores, store, messageId);
+    const message = own.message(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const target = live.replyTarget(message.thread_id, body.to);
     // A move needs the session it waits on to have ended; `takesOver` says if it takes the thread too.
-    const asked = message.reply_to ? store.message(message.reply_to) : null;
+    const asked = message.reply_to ? own.message(message.reply_to) : null;
     const askedWakes = asked?.author.kind === "agent" && asked.wakes === true ? asked.author.session : null;
     const waitsOn = message.to?.session ?? askedWakes;
     const there = thereInThread(live, options.launch, message.thread_id);
     // Its session's connection claimed it and will never deliver it (its wake was killed mid-delivery): that session
     // does not get it, running or not, so it moves as off an ended one. Nothing delivers it again by itself.
     const stuck = !!waitsOn && (live.stuck(waitsOn, messageId) || live.inboxOff(waitsOn));
-    const next = store.readdressMessage(messageId, target, {
+    const next = own.readdressMessage(messageId, target, {
       targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
       askerEnded: stuck || replacesEndedAsker(asked, there),
-      tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
+      tookOver: takesOver(owners, message.thread_id, asked, waitsOn, there),
     });
-    return json({ message: next, row: store.listRow(next.thread_id) });
+    return json({ message: next, row: own.listRow(next.thread_id) });
   };
 
   /** The folder To names (`?trust_agent=&trust_project=`, a project id or the scratch pick): the one whose files are read. */
@@ -440,11 +459,12 @@ export function createInboxCompose(options: {
   const sweep = () => {
     try {
       const keep = inboxDraftUploadIds(store.dir);
-      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-      for (const id of store.replyDraftUploadIds()) keep.add(id);
-      for (const id of store.commentPictureUploadIds()) keep.add(id);
+      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age; in every Inbox.
+      const every = options.stores?.everywhere("gc") ?? [store];
+      for (const one of every) for (const id of one.replyDraftUploadIds()) keep.add(id);
+      for (const one of every) for (const id of one.commentPictureUploadIds()) keep.add(id);
       for (const id of options.keepUploads?.() ?? []) keep.add(id);
-      for (const id of inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null)) keep.add(id);
+      for (const one of every) for (const id of inboxCommentDraftUploadIds(one.dir, (threadId: string) => one.thread(threadId) !== null)) keep.add(id);
       sweepInboxUploads(store.dir, { keep, usedBlobs: store.usedBlobs(), now: now().getTime() });
     } catch {
       // Best effort: the next sweep tries again.

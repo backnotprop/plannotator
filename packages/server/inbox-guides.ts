@@ -61,6 +61,7 @@ import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import { readGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import { readDiffSideBytes, readGitObjectBytes } from "@plannotator/shared/review-core";
@@ -69,6 +70,7 @@ import { gitBlobId, INBOX_PULL_FILE_MAX_BYTES, textOfBytes } from "./inbox-pulls
 import { buildAuthoredGuideSnapshot } from "./guide/guide-cli";
 import { mediaNotShownText } from "./inbox-media-not-shown";
 import { linksNotFoundText } from "./inbox-links-not-found";
+import { onStoreOf } from "./inbox-mcp-route";
 import { pagesNotShownText, questionMediaNotShownText } from "./inbox-send-warnings";
 import { composeGuideMethodology } from "./guide/guide-review";
 import { SEND_ROUTING_FIELDS, antigravityHandsOver, replyNextStepText, senderWakes, t3WokenOnlyWhileRunning, guarded, imagesNotShownText, noStakesText, recommendedInLabelText,
@@ -526,10 +528,14 @@ export function guidePullKey(store: InboxStore, sha256: string): string | null {
 export async function inboxGuideRoute(
   req: Request,
   path: string,
-  store: InboxStore,
+  first: InboxStore,
   serverSession: string,
   codeReviewOn: () => boolean = () => false,
+  /** Every Inbox (multiple Inboxes): the message and its guide are read in the Inbox holding it. Absent: `first`. */
+  stores?: Pick<InboxRouter, "forMessage">,
 ): Promise<Response | null> {
+  const id = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/guide(?:\/viewed|\/reviewed)?$/.exec(path)?.[1];
+  const store = id && stores ? stores.forMessage(id) : first;
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
   // The files the person ticked Viewed in a review (code review in the Inbox): only while Code review is on.
   const viewedMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/guide\/viewed$/.exec(path);
@@ -638,7 +644,8 @@ function guideSchemaWithOverview(diagrams = true): Record<string, unknown> {
 }
 
 /** get_guide_brief and submit_guide, on the Inbox's MCP server. */
-export function registerInboxGuideTools(server: McpServer, context: InboxMcpContext): void {
+export function registerInboxGuideTools(server: McpServer, outer: InboxMcpContext): void {
+  const context = outer;
   server.registerTool(
     "get_guide_brief",
     {
@@ -697,6 +704,8 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
     },
     async (input, ctx) =>
       guarded(async () => {
+        // A reply goes to its thread's Inbox (multiple Inboxes); a new thread to the first until placement.
+        const context = onStoreOf(outer, input.reply_to);
         const project = await sendProject(context, input);
         // A walkthrough: asked for here, or any guide in a thread the New review box started as one, so a real agent's
         // own patch (or an empty one) can't turn it back into a diff, and the verdict stays away. Only while Code review

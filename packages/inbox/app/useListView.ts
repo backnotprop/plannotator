@@ -32,6 +32,7 @@ import { listProjectOf, type Route } from './route';
 import type { RowWrites } from '../data/actions/rows';
 import type { ListModel, ProjectFolder } from '../api';
 import type { MachinesModel } from '../machines';
+import { useInboxListTitle } from '../inboxes/InboxPhone';
 
 export interface ListViewInputs {
   latest: ListModel | null;
@@ -172,8 +173,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const listFilterEmpty = !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
   /** Recent activity's view left no row (the filter's picks did): its own words. */
   const recentEmpty = recentView && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
-  // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
-  const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
+  // The list's name: Inbox (on a phone, the current Inbox's name: multiple Inboxes), or the project's window name (or
+  // the machine's, or the agent's); its back buttons read the same.
+  const inboxTitle = useInboxListTitle('Inbox');
+  const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : inboxTitle;
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
   const noticeGroups = noticeLatest(latestGroups, leaving);
   const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;

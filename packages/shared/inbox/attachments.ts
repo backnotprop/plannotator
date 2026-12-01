@@ -48,6 +48,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
+import type { InboxSentFilesHold } from "./sent-files-held";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
@@ -328,7 +329,7 @@ const TOO_BIG = new Error("past the bound");
 export async function recordInboxAttachments(
   inboxDirPath: string,
   paths: readonly unknown[],
-  options: { base: string; at: string; maxBytes?: { bytes: number; refusal: () => Error } },
+  options: { base: string; at: string; maxBytes?: { bytes: number; refusal: () => Error }; held?: InboxSentFilesHold },
 ): Promise<InboxAttachment[]> {
   const checked: { named: string; real: string; stat: Stats; field: string }[] = [];
   // This store's data folder, and the one this process uses (the same one but in tests).
@@ -428,11 +429,14 @@ export async function recordInboxAttachments(
   const attachments: InboxAttachment[] = [];
   for (const { named, real, scan, stat, temp, video } of read) {
     const path = inboxBlobPath(inboxDirPath, scan.sha256);
+    const id = inboxAttachmentId();
+    // Kept from a sweep until the send that holds it lets go (sent-files-held.ts), before it is put in place.
+    options.held?.add(inboxDirPath, { sha256: scan.sha256, id });
     if (existsSync(path)) unlinkSync(temp);
     else renameSync(temp, path);
     const decided = decideInboxAttachmentKind(real, scan.head, scan.text, scan.size, video);
     const attachment = {
-      id: inboxAttachmentId(),
+      id,
       path: real,
       named_path: named === real ? null : named,
       name: basename(real),

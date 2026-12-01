@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxApi, type ArchivedModel } from '../api';
+import { useInboxShownReads } from '../inboxes/useShownReads';
 import { dayWords, formatCount, plural } from '../format';
 import { rowAgentName, rowWho } from '../scriptAuthor';
 import { AuthorMark, Icon } from '../icons';
@@ -121,9 +122,11 @@ export function ArchivedBlock({ refreshKey, onUnarchive }: ArchivedBlockProps) {
     }
   }, []);
 
+  // And for another Inbox shown (Multiple Inboxes): its archived threads are another Inbox's.
+  const shownReads = useInboxShownReads();
   useEffect(() => {
     void load();
-  }, [load, refreshKey]);
+  }, [load, refreshKey, shownReads]);
 
   const showMore = async () => {
     if (!loaded) return;

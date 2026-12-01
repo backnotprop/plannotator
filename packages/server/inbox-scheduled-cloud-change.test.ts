@@ -2,7 +2,7 @@
  * A routine a paired cloud agent made or changed waits for the person (`cloud_change`, inbox-scheduled.ts), so the
  * window can say so whatever thread the agent's line went to. What these guard: the person never told (no change
  * kept, or kept for a local agent's or their own edit); one change per wait, with what it was before the first edit;
- * a routine handed back at start told too; the person's turn-on approving exactly the text they were shown, clearing
+ * a routine handed back at start told too (also when the agent's line is in another Inbox's thread); the person's turn-on approving exactly the text they were shown, clearing
  * it, and a newer edit than the one shown refused; a later cloud edit raising it again; the look that ends the notice.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxScheduled, type InboxScheduledBy } from "./inbox-scheduled";
@@ -110,6 +111,30 @@ describe("a cloud agent's change to a routine, kept for the person", () => {
       [true, null],
       [true, null],
     ]);
+  });
+
+  test("at start, a routine whose cloud agent's change line is in a thread of a second Inbox is handed back too (multiple Inboxes)", async () => {
+    const w = await world();
+    const id = await w.approved();
+    w.store.putScheduledThread({ ...w.record(id), approved_sha256: undefined });
+    // The same data folder as every Inbox: the first (the world's store, read again) and a second one.
+    const stores = openInboxStores(join(w.store.dir, ".."));
+    const box = stores.of("box_01M8PVAZ31XYPWTBAVWNMJYG2W");
+    const there = box.ensureProject({ name: "harbor", root: w.harbor.root });
+    box.sendMessage({ project_id: there.id, author: { kind: "agent", host: INBOX_CLOUD_HOSTS["claude-routine"], session: "ses-night", name: "Night shift" }, body: "Changed the routine.", scheduled_change: { scheduled_id: id, name: "Nightly build", op: "update", fields: ["prompt"] } });
+    const scheduled = createInboxScheduled({
+      store: stores.first,
+      stores,
+      launch: { availableFor: () => true, runOfMessage: () => null, startFolder: async (path: string) => path, settingsState: () => ({}) } as never,
+      on: () => true,
+      launchOn: () => false,
+      resolveProject: async (path) => stores.first.projectByRoot(path)!,
+      recordAttachments: async () => [],
+      displayFolder: (path) => `~/${path.split("/").pop()}`,
+    });
+    await scheduled.check();
+    const record = stores.first.scheduledThread(id)!;
+    expect([record.enabled, record.cloud_change?.by]).toEqual([false, "Night shift"]);
   });
 });
 

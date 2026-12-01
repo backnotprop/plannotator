@@ -21,6 +21,7 @@ import { readGitlabShortMr } from "@plannotator/core/forge-refs";
 import { inboxThreadPullRefOfKey, inboxThreadPullText, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { DECISION_POST_COMMENT_MARKER, DECISION_POST_SECTION_END, DECISION_POST_SECTION_START, decisionExportForPost, decisionPostDestinationOf, renderDecisionComment, renderDecisionSection, renderDecisionSummary, type DecisionPostPlatform } from "@plannotator/shared/inbox/decision-post";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { PRMarkedBrokenSectionError, PRMarkedForbiddenError, PRMarkedRaceError, PRMarkedTooLongError, type PRMarkedDestination, type PRMarkedResult } from "@plannotator/shared/pr-marked";
 import { canPostMarkedText, upsertPRDescriptionSection, upsertPRMarkedComment, type PRRef, type PRRuntime } from "@plannotator/shared/pr-provider";
 import { inboxDecisionsZone, threadDecisionExport } from "./inbox-decision-export";
@@ -91,11 +92,13 @@ function gitlabRowNamedShort<T extends Pick<InboxThreadPull, "pull" | "url">>(pu
 
 /** Post (or update) a thread's decisions on one of its pull requests (`agent`: an agent's `export-decisions --pr`). */
 export async function postThreadDecisions(
-  store: InboxStore,
+  first: InboxStore,
   threadId: string,
   input: { pull: unknown; tz?: unknown },
-  deps: { runtime: PRRuntime; version: string; now?: () => Date; destination?: unknown; signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>>; agent?: boolean },
+  /** `stores`: every Inbox (multiple Inboxes): the thread is read in the Inbox holding it. Absent: `first` alone. */
+  deps: { runtime: PRRuntime; version: string; now?: () => Date; destination?: unknown; signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>>; agent?: boolean; stores?: Pick<InboxRouter, "forThread"> },
 ): Promise<InboxDecisionPostResult> {
+  const store = deps.stores?.forThread(threadId) ?? first;
   const built = threadDecisionExport(store, threadId, { tz: typeof input.tz === "string" && input.tz ? input.tz : inboxDecisionsZone(), version: deps.version, now: deps.now, agent: deps.agent });
   if (!built) return refused(404, "thread_not_found", "No such thread.");
   const parsed = parseInboxThreadPullRef(input.pull);

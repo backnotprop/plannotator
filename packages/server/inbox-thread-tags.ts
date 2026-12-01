@@ -20,27 +20,32 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { personTagColour, personThreadTag } from "./inbox-tags-stores";
 
 export const INBOX_THREAD_TAGS_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/tags$/;
 export const INBOX_TAG_COLOURS_PATH = "/api/inbox/tag-colours";
 
+/**
+ * Multiple Inboxes: a thread's tag is written in the Inbox holding the thread, and a colour on every Inbox's copy of
+ * the tag's name (inbox-tags-stores.ts); "Show tag colors" stays the first Inbox's. One Inbox: the first store's calls.
+ */
 export function createInboxThreadTags(options: {
-  store: InboxStore;
+  stores: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
 }) {
-  const { store, serverSession, json } = options;
+  const { stores, serverSession, json } = options;
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
     if (url.pathname === INBOX_TAG_COLOURS_PATH) {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-      if (body.show !== undefined) return json({ tag_colours: store.setTagColoursShown(body.show, body.at) });
+      if (body.show !== undefined) return json({ tag_colours: stores.first.setTagColoursShown(body.show, body.at) });
       if (body.colour === undefined) throw new InboxError("validation_error", "colour: a preset, a #rrggbb, or null.", { field: "colour" });
-      return json({ look: store.setTagColour(body.tag, body.colour, body.at, body.kept_colour), tag_colours: store.tagColours() });
+      return json(personTagColour(stores, body));
     }
     const match = INBOX_THREAD_TAGS_PATH.exec(url.pathname);
     if (!match) return null;
@@ -48,8 +53,7 @@ export function createInboxThreadTags(options: {
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (typeof body.on !== "boolean") throw new InboxError("validation_error", "on: a boolean.", { field: "on" });
-    if (body.tag === undefined && body.name !== undefined) return json({ tags: store.setThreadTagNamed(match[1]!, body.name, body.on) });
-    return json({ tags: store.setThreadTag(match[1]!, body.tag, body.on) });
+    return json({ tags: personThreadTag(stores, match[1]!, { tag: body.tag, name: body.name, on: body.on }) });
   };
 
   return { route };

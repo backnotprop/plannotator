@@ -21,6 +21,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { heldOnly, oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
@@ -43,6 +44,11 @@ const FAR_REPLY_BODY_MAX = 200_000;
 
 export interface FarTagsDeps {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): a thread's far sessions, a message, its delivery and its wakes are the Inbox's
+   * holding it; a session's computer and what it is owed are read in every Inbox. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   selfId: () => string | null;
   selfName: () => string;
   peers: () => readonly PeerLink[];
@@ -110,7 +116,16 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
 }
 
 export function createInboxFarTags(deps: FarTagsDeps) {
-  const { store } = deps;
+  const stores = deps.stores ?? oneInbox(deps.store);
+  const every = () => stores.everywhere("feed");
+  /** The computer a session is on, as the first Inbox that knows it says. */
+  const sessionMachine = (session: string): string | null => {
+    for (const one of every()) {
+      const machine = one.sessionMachine(session);
+      if (machine !== null) return machine;
+    }
+    return null;
+  };
   const now = () => deps.now?.() ?? Date.now();
   /** Each computer's agents as last read (in memory: an asleep computer's stay offered until this Inbox restarts). */
   const agents = new Map<string, { at: number; rows: InboxTaggableSession[] }>();
@@ -150,7 +165,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       await Promise.race([Promise.all(stale.map(readAgents)), new Promise((resolve) => (timer = setTimeout(resolve, FAR_AGENTS_WAIT_MS)))]);
       clearTimeout(timer);
     }
-    const members = store.farSessions(threadId);
+    const members = stores.forThread(threadId).farSessions(threadId);
     return peers.flatMap((peer) =>
       (agents.get(peer.id)?.rows ?? []).map((row) => ({
         ...row,
@@ -246,6 +261,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
     if (record.author.kind !== "person") return;
+    const store = stores.forMessage(record.id);
     const members = store.farSessions(record.thread_id);
     for (const [session, member] of members) {
       // This reply's own change after its wake went: taken back (not handed there), or Send now (into the running turn).
@@ -266,7 +282,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       }
       let owed: InboxMessage[];
       try {
-        owed = store.pendingReplies(session, { tags: true });
+        // What the session is owed in every Inbox (one Inbox: this store's own list).
+        owed = every().flatMap((one) => heldOnly(stores, one, one.pendingReplies(session, { tags: true }), (item) => item.thread_id));
       } catch {
         continue;
       }
@@ -290,8 +307,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
    */
   const asSession = (machine: string, message: InboxMessage, session: unknown): { host: string | null } => {
     if (typeof session !== "string" || !INBOX_SESSION_ID_PATTERN.test(session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
-    const member = store.farSessions(message.thread_id).get(session);
-    const elsewhere = store.sessionMachine(session);
+    const member = stores.forThread(message.thread_id).farSessions(message.thread_id).get(session);
+    const elsewhere = sessionMachine(session);
     if (deps.ownSession(session) || (member && member.machine !== machine) || (elsewhere !== null && elsewhere !== machine)) {
       throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
     }
@@ -300,7 +317,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   const messageOf = (id: unknown, field: string): InboxMessage => {
     if (!isInboxId("msg", id)) throw new InboxError("validation_error", `${field}: a message id.`, { field });
-    const message = store.message(id);
+    const message = stores.forMessage(id).message(id);
     if (!message) throw new InboxError("message_not_found", `No message ${id}.`);
     return message;
   };
@@ -324,7 +341,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
-    const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string });
+    const reply = stores.forMessage(message.id).recordDelivery(id, { host: host ?? "agent", session: body.session as string });
     return { ok: true, delivered: true, reply_id: reply.id };
   };
 

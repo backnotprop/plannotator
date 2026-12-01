@@ -20,17 +20,18 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 
 export const INBOX_PRIORITY_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/priority$/;
 
+/** Multiple Inboxes: the add is kept in the Inbox holding the thread (`forThread`; one Inbox: the first store). */
 export function createInboxPriority(options: {
-  store: InboxStore;
+  stores: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
 }) {
-  const { store, serverSession, json } = options;
+  const { stores, serverSession, json } = options;
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
     const match = INBOX_PRIORITY_PATH.exec(url.pathname);
@@ -41,6 +42,7 @@ export function createInboxPriority(options: {
     const hasPriority = body.priority !== undefined;
     const hasRestore = body.restore !== undefined;
     if (hasPriority === hasRestore) throw new InboxError("validation_error", "Send one of priority or restore.", { field: hasPriority ? "restore" : "priority" });
+    const store = stores.forThread(match[1]!);
     if (hasRestore) return json({ before: store.restorePriority(match[1]!, body.restore) });
     if (typeof body.priority !== "boolean") throw new InboxError("validation_error", "priority: a boolean.", { field: "priority" });
     return json({ before: store.setPriority(match[1]!, body.priority) });

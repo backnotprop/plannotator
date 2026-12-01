@@ -57,7 +57,10 @@ import { byteRangeResponse, decideByteRange, handleRangeStream } from "./inbox-b
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { createHtmlAssetRegistry } from "./html-assets";
+import { diskUsageEverywhere } from "./inbox-stats-stores";
+import { deleteProjectEverywhere } from "./inbox-projects-stores";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -269,7 +272,10 @@ function notText(attachment: InboxAttachment): InboxError {
 }
 
 export interface InboxAttachmentRoutesContext {
+  /** The first Inbox's store: the person's pending uploads and markups are kept in its folder. */
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a file, thread or comment is read in its own. Absent: `store` alone. */
+  stores?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** How long a streamed answer may go unread before its file handle closes. Default `STREAM_IDLE_CLOSE_MS`; tests shorten it. */
@@ -315,10 +321,17 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     return body;
   };
 
+  // Multiple Inboxes: a file, a thread or a comment is read in the Inbox that holds it (one Inbox: `store`, unasked).
+  const stores = context.stores ?? oneInbox(store);
+  const holding = (read: (one: InboxStore) => unknown): InboxStore => {
+    const all = stores.everywhere("feed");
+    return all.length === 1 ? store : (all.find((one) => read(one) !== null) ?? store);
+  };
   const attachmentOf = (id: string) => {
-    const hit = store.attachment(id);
+    const own = holding((one) => one.attachment(id));
+    const hit = own.attachment(id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${id}.`);
-    return hit;
+    return { ...hit, own };
   };
 
   /** Answers a request on one of these routes, or null when the path is not one of them. */
@@ -333,17 +346,18 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
       const threadId = threadAttachments[1]!;
-      if (!store.thread(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+      const own = stores.forThread(threadId);
+      if (!own.thread(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       context.scheduleImageCapture?.(threadId);
       return json({
         serverSession,
         // A changed large file is judged by its stat here and hashed when it is opened.
-        attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        attachments: await Promise.all(own.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
-        inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
-        annotations: store.pendingAnnotations(threadId),
+        inline_images: await Promise.all(own.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        annotations: own.pendingAnnotations(threadId),
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
-        earlier_annotations: store.earlierAnnotations(threadId),
+        earlier_annotations: own.earlierAnnotations(threadId),
       });
     }
 
@@ -352,15 +366,15 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (markdownImage) {
       if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Use GET or HEAD." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment, message } = attachmentOf(markdownImage[1]!);
+      const { attachment, message, own } = attachmentOf(markdownImage[1]!);
       if (attachment.kind !== "markdown") throw new InboxError("validation_error", "Only Markdown attachments show inline images.");
-      const project = store.project(message.project_id);
+      const project = own.project(message.project_id);
       if (!project) throw new InboxError("project_not_found", "The attachment's project is gone.");
       // A cloud agent's Markdown file: the pictures it names are never read from this computer.
       if (isInboxCloudAuthor(message.author)) return inboxImageResponse(req, { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's file shows no pictures from this computer." });
       const document = url.searchParams.get("document");
       const page = document === null ? null : await readInboxLinkedPage(attachment.path, document, "markdown");
-      const body = page?.text ?? (await readVersion(store, attachment, versionOf(url))).toString("utf8");
+      const body = page?.text ?? (await readVersion(own, attachment, versionOf(url))).toString("utf8");
       return inboxImageResponse(req, await readInboxMessageImageAsync({
         body,
         root: project.root,
@@ -374,10 +388,10 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (view) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment, message } = attachmentOf(view[1]!);
+      const { attachment, message, own } = attachmentOf(view[1]!);
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
       const version = versionOf(url);
-      const text = (await readVersion(store, attachment, version)).toString("utf8");
+      const text = (await readVersion(own, attachment, version)).toString("utf8");
       return json({
         serverSession,
         attachment: await inboxAttachmentState(attachment, message.id),
@@ -394,7 +408,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (page) {
       if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment, message } = attachmentOf(page[1]!);
+      const { attachment, message, own } = attachmentOf(page[1]!);
       const ownOnly = isInboxCloudAuthor(message.author);
       if (readInboxAttachmentKind(attachment.kind) !== "html") {
         throw new InboxError("attachment_not_html", `${attachment.name} is not an HTML page.`);
@@ -413,7 +427,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       // The sent bytes (or a page the asset route will not serve), with a <base href> at its folder.
-      const html = htmlAssets.rewriteHtml((await readVersion(store, attachment, version)).toString("utf8"), attachment.path, ownOnly);
+      const html = htmlAssets.rewriteHtml((await readVersion(own, attachment, version)).toString("utf8"), attachment.path, ownOnly);
       return new Response(req.method === "HEAD" ? null : html, {
         headers: { ...htmlAssetDocumentHeaders(INBOX_HTML_DOCUMENT_CSP), ...BYTE_GUARD_HEADERS, "Referrer-Policy": "no-referrer" },
       });
@@ -452,10 +466,10 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (raw) {
       if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment } = attachmentOf(raw[1]!);
+      const { attachment, own } = attachmentOf(raw[1]!);
       // A binary kind is never streamed as text: it has the image and download routes.
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
-      const bytes = await readVersion(store, attachment, versionOf(url));
+      const bytes = await readVersion(own, attachment, versionOf(url));
       return new Response(req.method === "HEAD" ? null : new Uint8Array(bytes), {
         headers: {
           ...BYTE_GUARD_HEADERS,
@@ -474,14 +488,14 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (videoRoute) {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment } = attachmentOf(videoRoute[1]!);
+      const { attachment, own } = attachmentOf(videoRoute[1]!);
       const audio = videoRoute[2] === "audio";
       if (readInboxAttachmentKind(attachment.kind) !== (audio ? "audio" : "video")) {
         throw audio
           ? new InboxError("attachment_not_audio", `${attachment.name} is not a recording; download it instead.`)
           : new InboxError("attachment_not_video", `${attachment.name} is not a video; download it instead.`);
       }
-      const opened = await openInboxAttachmentVersion(store.dir, attachment, versionOf(url), { hash: "none" });
+      const opened = await openInboxAttachmentVersion(own.dir, attachment, versionOf(url), { hash: "none" });
       if (!opened.ok) throw new InboxError(opened.code, opened.message);
       // The type of the bytes served, sniffed now (the sent blob too): never the record's, never the name's.
       const sniffed = audio ? inboxAudioServedType(opened.head) : sniffInboxVideo(opened.head);
@@ -506,7 +520,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (bytesRoute) {
       if (req.method !== "GET" && req.method !== "HEAD") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      const { attachment } = attachmentOf(bytesRoute[1]!);
+      const { attachment, own } = attachmentOf(bytesRoute[1]!);
       const route = bytesRoute[2] as "image" | "download";
       const kind = readInboxAttachmentKind(attachment.kind);
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
@@ -518,7 +532,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         }
       }
       // The image route's ETag is the hash; a download needs none, so a large file is not read twice.
-      const opened = await openInboxAttachmentVersion(store.dir, attachment, versionOf(url), { hash: route === "image" ? "always" : "none" });
+      const opened = await openInboxAttachmentVersion(own.dir, attachment, versionOf(url), { hash: route === "image" ? "always" : "none" });
       if (!opened.ok) throw new InboxError(opened.code, opened.message);
       // An image a message's body shows keeps the message-image route's byte cap on the file as it is now, for a download too.
       if ("ref" in attachment && opened.size > MAX_REVIEW_IMAGE_PREVIEW_BYTES) {
@@ -648,8 +662,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      const record = store.saveAnnotation({
-        attachment_id: typeof body.attachment_id === "string" ? body.attachment_id : "",
+      const attachmentId = typeof body.attachment_id === "string" ? body.attachment_id : "";
+      const record = holding((one) => one.attachment(attachmentId)).saveAnnotation({
+        attachment_id: attachmentId,
         version: body.version,
         annotation: annotationFromBody(body),
       });
@@ -665,7 +680,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body)) });
+      return json({ annotation: stores.forMessage(messageAnnotation[1]!).saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body)) });
     }
 
     // A comment on the diff of the guided review a message carries: the review
@@ -676,7 +691,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.saveGuideAnnotation(guideAnnotation[1]!, body.annotation) });
+      return json({ annotation: stores.forMessage(guideAnnotation[1]!).saveGuideAnnotation(guideAnnotation[1]!, body.annotation) });
     }
 
     const remove = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/remove$/.exec(path);
@@ -684,7 +699,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.removeAnnotation(remove[1]!) });
+      return json({ annotation: holding((one) => one.annotation(remove[1]!)).removeAnnotation(remove[1]!) });
     }
 
     const deleteThread = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/delete$/.exec(path);
@@ -692,8 +707,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      store.deleteThread(deleteThread[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      // In the thread's own Inbox (mid-move, every copy); the answer's storage is every Inbox's, as Settings → Storage reads it.
+      stores.deleteThread(deleteThread[1]!);
+      return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -701,8 +717,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      store.deleteProject(deleteProject[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      // Every Inbox's copy of the project (one folder is one project id across them; one Inbox: `store`'s own call).
+      deleteProjectEverywhere(stores, deleteProject[1]!);
+      return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 
     return null;

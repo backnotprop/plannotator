@@ -45,6 +45,8 @@ import {
   type InboxSearchStatus,
 } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { createInboxSearchStores, type InboxSearchReader } from "./inbox-search-stores";
 
 export const INBOX_SEARCH_PATH = "/api/inbox/search";
 /** More tags than a person keeps; the window sends one id per picked tag. */
@@ -56,10 +58,22 @@ export const INBOX_RECENT_SEARCHES_FILE = "recent-searches.json";
 /** How long a search waits for a build in progress before answering `indexing: true`. */
 export const INBOX_SEARCH_BUILD_WAIT_MS = 250;
 
+/**
+ * The Inbox a window's search is of (Multiple Inboxes, `?inbox=` as the list's read): its stores, and whether a linked
+ * computer's threads are in it (they read as the first Inbox's). Null: every Inbox's, as an agent's search.
+ */
+export interface InboxSearchView {
+  stores: readonly InboxStore[];
+  far: boolean;
+}
+
 export interface InboxSearchRoutes {
+  /** The first Inbox's index. */
   index: InboxSearchIndex;
-  /** The route's answer, or null for a path that is not search's. */
-  handle(req: Request, url: URL, machines?: InboxSearchMachines | null): Promise<Response | null>;
+  /** What a search reads: every Inbox's index (inbox-search-stores.ts); one Inbox: `index` itself. */
+  reader: InboxSearchReader;
+  /** The route's answer, or null for a path that is not search's. `viewOf`: the Inbox the window's search names. */
+  handle(req: Request, url: URL, machines?: InboxSearchMachines | null, viewOf?: (url: URL) => InboxSearchView | null): Promise<Response | null>;
   dispose(): void;
 }
 
@@ -137,17 +151,24 @@ function count(url: URL, name: string, min: number, max: number): number | null 
   return n;
 }
 
-export function createInboxSearchRoutes(input: { store: InboxStore; serverSession: string; index?: InboxSearchIndexOptions; machineWaitMs?: number }): InboxSearchRoutes {
-  const { store, serverSession } = input;
-  const index = new InboxSearchIndex(store, input.index);
+export function createInboxSearchRoutes(input: { store: InboxStore; serverSession: string; index?: InboxSearchIndexOptions; machineWaitMs?: number; stores?: InboxRouter }): InboxSearchRoutes {
+  const { store, serverSession, stores } = input;
+  const first = new InboxSearchIndex(store, input.index);
+  // Multiple Inboxes: every Inbox's index, merged; one Inbox: every call is `first`'s own.
+  const every = stores ? createInboxSearchStores(stores, first, input.index) : null;
+  const index: InboxSearchReader = every ?? first;
+  /** A project in any Inbox (one folder is one project id on this computer). */
+  const hasProject = (id: string): boolean => (stores ? stores.everywhere("search-all").some((one) => one.project(id) !== null) : store.project(id) !== null);
+  /** A message read in the Inbox holding it. */
+  const messages: Pick<InboxStore, "message"> = stores ? { message: (id) => stores.forMessage(id).message(id) } : store;
 
-  const answerOf = async (url: URL): Promise<SearchBody> => {
+  const answerOf = async (url: URL, view: InboxSearchView | null = null): Promise<SearchBody> => {
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, INBOX_SEARCH_QUERY_MAX);
     const projectParam = url.searchParams.get("project");
     let project: string | null = null;
     if (projectParam) {
       if (!isInboxId("prj", projectParam)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
-      if (!store.project(projectParam)) throw new InboxError("project_not_found", `No project ${projectParam}.`);
+      if (!hasProject(projectParam)) throw new InboxError("project_not_found", `No project ${projectParam}.`);
       project = projectParam;
     }
     const currentParam = url.searchParams.get("current");
@@ -170,7 +191,8 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
       }
     }
     // A skill emoji's reply reads as its words "🦃 /bro", as the thread draws it (inbox-search-shown.ts).
-    const answer = searchShownToPerson(index.search({ q, project, status, from, tags, group, offset, limit, current, sort }), store);
+    const asked = { q, project, status, from, tags, group, offset, limit, current, sort };
+    const answer = searchShownToPerson(view ? index.search(asked, "person", view.stores) : index.search(asked), messages);
     return { serverSession, ...answer, ...recentSearches(answer) };
   };
 
@@ -196,19 +218,25 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
   };
 
   return {
-    index,
-    dispose: () => index.dispose(),
-    async handle(req, url, machines) {
+    index: first,
+    reader: index,
+    dispose: () => {
+      every?.dispose();
+      first.dispose();
+    },
+    async handle(req, url, machines, viewOf) {
       if (url.pathname !== INBOX_SEARCH_PATH && url.pathname !== INBOX_SEARCH_RECENT_PATH) return null;
       // Another site (or another localhost port: same-site) never reaches search. It could not read
       // the answer, but it picks the query, and how long a search takes says whether it found anything.
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
       if (url.pathname === INBOX_SEARCH_PATH) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        if (machines && url.searchParams.get("machines") === "1") {
-          return json(await searchAcrossMachines({ req, url, machines, serverSession, waitMs: input.machineWaitMs ?? INBOX_SEARCH_MACHINE_WAIT_MS, hasProject: (id) => Boolean(store.project(id)), answerOf }));
+        const view = viewOf?.(url) ?? null;
+        const answerIn = (asked: URL) => answerOf(asked, view);
+        if (machines && url.searchParams.get("machines") === "1" && (view === null || view.far)) {
+          return json(await searchAcrossMachines({ req, url, machines, serverSession, waitMs: input.machineWaitMs ?? INBOX_SEARCH_MACHINE_WAIT_MS, hasProject, answerOf: answerIn }));
         }
-        return json(await answerOf(url));
+        return json(await answerIn(url));
       }
       if (url.pathname === INBOX_SEARCH_RECENT_PATH) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);

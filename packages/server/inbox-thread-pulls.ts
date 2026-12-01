@@ -73,6 +73,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
 import type { ProblemDiag } from "@plannotator/core/problem";
@@ -189,6 +190,11 @@ interface LandNote {
 
 export function createThreadPullStates(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): a PR's read is written on its couplings in every Inbox, and a coupling borrows
+   * what any Inbox knows of it. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   run?: RefRunner;
   refCards?: RefCards;
   /** The gh / glab status check (default: the hover cards', else one of its own). */
@@ -206,7 +212,9 @@ export function createThreadPullStates(options: {
   /** The Inbox's own log (inbox.log): one line when why a PR is not read appears, changes or clears (inbox-thread-pull-log.ts). */
   log?: (line: string) => void;
 }): ThreadPullStates {
-  const { store } = options;
+  const stores = options.stores ?? oneInbox(options.store);
+  /** Every Inbox's stores, the first first. */
+  const every = () => stores.everywhere("feed");
   const run = options.run ?? refCliRunner;
   const now = options.now ?? Date.now;
   const cache = new Map<string, Cached>();
@@ -261,7 +269,7 @@ export function createThreadPullStates(options: {
 
   const tellWindows = (key: string) => {
     if (!options.onLiveChange) return;
-    const threads = [...new Set(store.allThreadPulls().filter((pull) => pull.pull === key).map((pull) => pull.thread_id))];
+    const threads = [...new Set(every().flatMap((one) => one.allThreadPulls()).filter((pull) => pull.pull === key).map((pull) => pull.thread_id))];
     if (threads.length > 0) options.onLiveChange(threads);
   };
 
@@ -295,12 +303,14 @@ export function createThreadPullStates(options: {
       return;
     }
     if ((before?.checks ?? null) !== read.checks || (before?.review ?? null) !== read.review || problemBefore !== null) tellWindows(key);
-    for (const pull of store.allThreadPulls()) {
-      if (pull.pull !== key) continue;
-      try {
-        store.setThreadPullState(pull.thread_id, key, read);
-      } catch {
-        // A write that fails leaves the last state; the next read tries again.
+    for (const one of every()) {
+      for (const pull of one.allThreadPulls()) {
+        if (pull.pull !== key) continue;
+        try {
+          one.setThreadPullState(pull.thread_id, key, read);
+        } catch {
+          // A write that fails leaves the last state; the next read tries again.
+        }
       }
     }
   };
@@ -389,11 +399,11 @@ export function createThreadPullStates(options: {
    */
   const borrow = (pulls: readonly InboxThreadPull[]): InboxThreadPull[] => {
     if (!pulls.some((pull) => pull.state !== "merged")) return [...pulls];
-    const knownOf = knownElsewhere(store);
+    const knownOf = knownElsewhere(every());
     return pulls.map((original) => {
       const known = knownOf.get(original.pull);
       if (!known || (known.state !== "merged" && original.state !== "unknown")) return original;
-      const copied = copyKnown(store, original, known);
+      const copied = copyKnown(stores.forThread(original.thread_id), original, known);
       if (!copied) return original;
       if (copied.state !== "merged") unread.add(copied.pull);
       return copied;
@@ -455,9 +465,9 @@ export function createThreadPullStates(options: {
 }
 
 /** Each PR's best stored state over every thread that holds it: merged first, else the latest read. */
-function knownElsewhere(store: InboxStore): Map<string, InboxThreadPull> {
+function knownElsewhere(every: readonly InboxStore[]): Map<string, InboxThreadPull> {
   const best = new Map<string, InboxThreadPull>();
-  for (const pull of store.allThreadPulls()) {
+  for (const pull of every.flatMap((one) => one.allThreadPulls())) {
     if (pull.state === "unknown") continue;
     const had = best.get(pull.pull);
     if (!had || (had.state !== "merged" && (pull.state === "merged" || (pull.read_at ?? "") > (had.read_at ?? "")))) best.set(pull.pull, pull);
@@ -569,6 +579,8 @@ export function threadPullsAnswer(store: InboxStore, states: Pick<ThreadPullStat
  */
 export function createThreadPullsRoute(options: {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread's PRs are read and changed in the Inbox holding it. Absent: `store` alone. */
+  stores?: Pick<InboxRouter, "forMessage">;
   states: ThreadPullStates;
   serverSession: string;
   json: (data: unknown, status?: number) => Response;
@@ -579,13 +591,14 @@ export function createThreadPullsRoute(options: {
   projectHost?: ProjectHostOf;
   now?: () => number;
 }) {
-  const { store, states, json } = options;
+  const { states, json } = options;
   const now = options.now ?? Date.now;
   return {
     async route(req: Request, path: string): Promise<Response | null> {
       const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/pulls$/.exec(path);
       if (!match) return null;
       if (req.method !== "GET" && req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
+      const store = options.stores?.forMessage(match[1]!) ?? options.store;
       const message = store.message(match[1]!);
       if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
       const threadId = message.thread_id;

@@ -14,9 +14,15 @@
  */
 import { useEffect, useRef } from 'react';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxesSnapshot } from './inboxes/current';
 
-/** Threads with agent messages the person has not looked at. */
+/**
+ * Threads with agent messages the person has not looked at. With several Inboxes the list read is one Inbox's, and
+ * the count is every Inbox's (the server's `tab` per Inbox, learned with the same read), so nothing hides.
+ */
 export function inboxTabCount(sections: readonly InboxListSection[]): number {
+  const all = inboxesSnapshot().wire;
+  if (all && all.list.length > 1) return all.list.reduce((sum, inbox) => sum + inbox.tab, 0);
   const counted = new Set<string>();
   for (const section of sections) {
     for (const row of section.threads) {

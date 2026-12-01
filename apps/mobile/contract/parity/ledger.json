@@ -24749,6 +24749,62 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-window-api-inbox-inboxes",
+      "title": "window:/api/inbox/inboxes",
+      "surface": [
+        "window:/api/inbox/inboxes"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-inboxes-id",
+      "title": "window:/api/inbox/inboxes/:id",
+      "surface": [
+        "window:/api/inbox/inboxes/:id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-threads-id-inbox",
+      "title": "window:/api/inbox/threads/:id/inbox",
+      "surface": [
+        "window:/api/inbox/threads/:id/inbox"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-frame-inboxes",
+      "title": "frame:inboxes",
+      "surface": [
+        "frame:inboxes"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

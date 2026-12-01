@@ -24,6 +24,7 @@ import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
@@ -62,7 +63,14 @@ function refuse(status: number, code: string, error: string): Response {
  * Answers the image route, or null when the path is not it. `shown`: an image it served (the capture's wait on it
  * ends, `InboxImageCapture.shown`).
  */
-export async function inboxMessageImageRoute(req: Request, url: URL, store: InboxStore, shown?: (messageId: string, ref: string) => void): Promise<Response | null> {
+export async function inboxMessageImageRoute(
+  req: Request,
+  url: URL,
+  first: InboxStore,
+  shown?: (messageId: string, ref: string) => void,
+  /** Every Inbox (multiple Inboxes): the message is read in its own. Absent: `first` alone. */
+  stores?: InboxRouter,
+): Promise<Response | null> {
   const match = INBOX_MESSAGE_IMAGE_ROUTE.exec(url.pathname);
   if (!match) return null;
   if (req.method !== "GET" && req.method !== "HEAD") return refuse(405, "method_not_allowed", "Use GET.");
@@ -71,6 +79,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const site = req.headers.get("sec-fetch-site");
   if (site === "cross-site" || site === "same-site") return refuse(403, "cross_origin", "Cross-origin requests are not accepted.");
   const id = match[1]!;
+  const store = stores ? stores.forMessage(id) : first;
   const message = isInboxId("msg", id) ? store.message(id) : null;
   if (!message) return refuse(404, "message_not_found", `No message ${id}.`);
   const project = store.project(message.project_id);
@@ -79,7 +88,10 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   // A picture sent as bytes, or a cloud agent's message (nothing else of it is read here, a sound or video included):
   // `messagePictureFromContent`. Every other picture is read live, as below.
   const src = url.searchParams.get("path");
-  const fromContent = src ? await messagePictureFromContent(store.dir, message, src) : null;
+  // The door keeps those bytes in the first Inbox's folder and the send copies them into the message's Inbox: the
+  // recorded path may name any Inbox's blob, and the picture is served from the message's own Inbox's copy.
+  const dirs = stores ? stores.everywhere("door").map((one) => one.dir) : [store.dir];
+  const fromContent = src ? await messagePictureFromContent(store.dir, message, src, dirs) : null;
   if (fromContent) return inboxImageResponse(req, fromContent, inboxImageWidth(url));
 
   const input = {
@@ -110,26 +122,31 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
 }
 
 /**
- * Whether a message's picture was captured at send from bytes sent with it (an upload): its recorded realpath is the
- * Inbox's own blob of those bytes, not a file of the agent's.
+ * Whether a message's picture was captured at send from bytes sent with it (an upload): its recorded realpath is an
+ * Inbox's own blob of those bytes (any of `inboxDirPaths`), not a file of the agent's.
  */
-export function inboxPictureFromUpload(inboxDirPath: string, image: InboxInlineImage): boolean {
+export function inboxPictureFromUpload(inboxDirPaths: string | readonly string[], image: InboxInlineImage): boolean {
   if (image.captured !== undefined || typeof image.path !== "string") return false;
-  if (image.path === inboxBlobPath(inboxDirPath, image.sent_sha256)) return true;
-  try {
-    return image.path === join(realpathSync(inboxBlobsDir(inboxDirPath)), image.sent_sha256);
-  } catch {
-    return false;
+  for (const inboxDirPath of typeof inboxDirPaths === "string" ? [inboxDirPaths] : inboxDirPaths) {
+    if (image.path === inboxBlobPath(inboxDirPath, image.sent_sha256)) return true;
+    try {
+      if (image.path === join(realpathSync(inboxBlobsDir(inboxDirPath)), image.sent_sha256)) return true;
+    } catch {
+      // This Inbox has no blobs folder: not its blob.
+    }
   }
+  return false;
 }
 
 /**
  * A message's picture `src` when it comes from the message's own content, or null when it is read live from disk: one
  * sent as bytes (a cloud agent's or a linked computer's, inbox-cloud-pictures.ts) from the Inbox's own copy, captured
  * at send; for a message a cloud agent wrote, nothing else (it has no files here, so nothing it names is opened).
+ * `uploadDirs`: the Inbox folders whose blob the recorded path may name (multiple Inboxes: every Inbox's, see the
+ * route); absent, `inboxDirPath`. The bytes are always read from `inboxDirPath`, the message's own Inbox's copy.
  */
-async function messagePictureFromContent(inboxDirPath: string, message: InboxMessage, src: string): Promise<InboxMessageImageResult | null> {
-  const fromBytes = message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(inboxDirPath, image));
+async function messagePictureFromContent(inboxDirPath: string, message: InboxMessage, src: string, uploadDirs: string | readonly string[] = inboxDirPath): Promise<InboxMessageImageResult | null> {
+  const fromBytes = message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(uploadDirs, image));
   if (fromBytes) return capturedPicture(inboxDirPath, fromBytes);
   if (isInboxCloudAuthor(message.author)) return { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's picture shows only from a file it attached when it sent the message." };
   return null;
@@ -138,10 +155,11 @@ async function messagePictureFromContent(inboxDirPath: string, message: InboxMes
 /**
  * A picture a message's body shows, read as the image route reads it: from the message's content first
  * (`messagePictureFromContent`), else live under the route's rules (an agent's from anywhere, a person's from its project).
- * Every other reader of a message's pictures (the decision export) goes through here.
+ * Every other reader of a message's pictures (the decision export) goes through here. `uploadDirs`: as
+ * `messagePictureFromContent`'s.
  */
-export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string): Promise<InboxMessageImageResult> {
-  return (await messagePictureFromContent(inboxDirPath, message, src)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
+export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string, uploadDirs: string | readonly string[] = inboxDirPath): Promise<InboxMessageImageResult> {
+  return (await messagePictureFromContent(inboxDirPath, message, src, uploadDirs)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
 }
 
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
@@ -278,8 +296,11 @@ export function createInboxImageCapture(
     now?: () => number;
     /** The capture itself (tests count it). */
     capture?: typeof captureInboxInlineImages;
+    /** Every Inbox (multiple Inboxes): a thread's images are captured in its own Inbox. Absent: `store` alone. */
+    stores?: InboxRouter;
   } = {},
 ): InboxImageCapture {
+  const router = options.stores ?? oneInbox(store);
   const passBytes = options.passBytes ?? INBOX_IMAGE_CAPTURE_PASS_BYTES;
   const pauseMs = options.pauseMs ?? INBOX_IMAGE_CAPTURE_PAUSE_MS;
   const retryMs = options.retryMs ?? INBOX_IMAGE_CAPTURE_RETRY_MS;
@@ -340,6 +361,8 @@ export function createInboxImageCapture(
   };
 
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
+    // The thread's own Inbox: its gaps are read, and its captures written, there.
+    const store = router.forThread(threadId);
     const version = store.threadVersion(threadId);
     // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
     // A person's message: only the pictures of what they typed (`inboxMessagePictureBody`).
@@ -430,14 +453,14 @@ export function createInboxImageCapture(
     while (queue.size > 0 && !stopped) {
       const threadId = queue.values().next().value!;
       queue.delete(threadId);
-      if (store.thread(threadId)) await captureThread(threadId, budget);
+      if (router.forThread(threadId).thread(threadId)) await captureThread(threadId, budget);
     }
   };
 
   const schedule = (threadId: string) => {
     if (stopped) return;
     const rest = settled.get(threadId);
-    if (rest && rest.version === store.threadVersion(threadId) && clock() < rest.until) return;
+    if (rest && rest.version === router.forThread(threadId).threadVersion(threadId) && clock() < rest.until) return;
     queue.add(threadId);
     if (running) return;
     running = (async () => {
@@ -454,7 +477,7 @@ export function createInboxImageCapture(
     schedule,
     shown(messageId, ref) {
       if (stopped) return;
-      const message = store.message(messageId);
+      const message = router.forMessage(messageId).message(messageId);
       if (!message || (message.inline_images ?? []).some((image) => image.ref === ref)) return;
       const kept = attempts.get(messageId)?.get(ref);
       // One whose read failed (not an image, changed while read) waits its retry.

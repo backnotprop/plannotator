@@ -8,6 +8,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { useEffect } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxApi, type ArchivedModel, type ListModel } from '../../api';
+import { onInboxShownChange } from '../../inboxes/current';
 import { inboxKeys } from '../keys';
 
 /** Rows the group shows at first, and how many more "Show 20 more" adds. */
@@ -48,8 +49,12 @@ export function useArchivedPage(ask: ArchivedAsk): ArchivedRead {
   const early = ask.merged && query.data === undefined ? (own.data ?? null) : null;
   useEffect(() => {
     const stop = followList(client);
+    // Multiple Inboxes: the rows are the Inbox shown's: read again for another one (a read still out for the last is
+    // put aside by the new one, and its answer is the Inbox now shown's: api.ts `readsInView`).
+    const stopShown = onInboxShownChange(() => void client.invalidateQueries({ queryKey: inboxKeys.archivedAll() }));
     return () => {
       stop();
+      stopShown();
       client.removeQueries({ queryKey: inboxKeys.archivedAll() });
     };
   }, [client]);

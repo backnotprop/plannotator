@@ -24,6 +24,7 @@ import {
 import type { InboxProject } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRoutedContext } from "./inbox-mcp-route";
 
 /** The field as agents see it: one object, its parts named in the description. */
 export const BRANCH_FIELD = z
@@ -67,7 +68,7 @@ export interface InboxBranchMcp {
   canonicalId: (projectId: string) => string;
 }
 
-export interface InboxBranchMcpContext {
+export interface InboxBranchMcpContext extends InboxRoutedContext {
   store: InboxStore;
   branches?: InboxBranchMcp;
   /** The call came through the agent door from a paired cloud agent (inbox-agent-door.ts). */
@@ -151,7 +152,8 @@ export async function planBranchSend(
   const projectId = branches.canonicalId(target.id);
   const found = branches.get(projectId, field.name);
   // A thread deleted since is no thread: the next report starts a new one. So is a landed one, for new work.
-  let thread = found ? context.store.thread(found.thread_id) : null;
+  // The report's thread in whichever Inbox holds it now (multiple Inboxes); the first with one.
+  let thread = found ? (context.stores?.forThread(found.thread_id) ?? context.store).thread(found.thread_id) : null;
   if (thread && found && branches.landed?.(found.thread_id) && inboxBranchReportStep(found, head) !== "same") thread = null;
   const existing = thread ? found : null;
   const replyTo = thread ? (thread.messages[thread.messages.length - 1]?.id ?? null) : null;

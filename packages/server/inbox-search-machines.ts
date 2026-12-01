@@ -55,6 +55,8 @@ export async function searchAcrossMachines(input: SearchAcrossInput): Promise<An
   const { req, url, machines, serverSession } = input;
   const own = new URL(url);
   own.searchParams.delete("machines");
+  // The Inbox the window shows is this computer's (its own answer takes it from the route): never sent to another.
+  own.searchParams.delete("inbox");
   const linked = machines.linked();
   // A Tag filter names every machine's id of each tag; each machine filters by its own. An older machine is not asked
   // with one, as before: it may not know the filter.

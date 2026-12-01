@@ -41,6 +41,7 @@ import {
 import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import type { InboxOpenInLauncher } from "./inbox-open-in";
 import { MACHINE_PLATFORM, type InboxDoorCaller } from "./inbox-devices";
@@ -54,6 +55,12 @@ export const INBOX_RUN_WINDOW_ONLY_BODY = { error: "A command runs, and a secret
 
 export interface InboxRunRoutesOptions {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts); `store` alone by default. A run card's message, its
+   * thread and its note are read and written in the Inbox holding it; every Inbox's lines are heard; a project's
+   * secrets go only when no Inbox holds the project any more.
+   */
+  feed?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -118,6 +125,7 @@ const isDir = (path: string) => {
 
 export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   const { store, json } = options;
+  const stores = options.feed ?? oneInbox(store);
 
   /** A press by the person: their window, their phone, or a window on their linked machine. */
   const pressed = (req: Request, body: Record<string, unknown>): boolean => {
@@ -127,15 +135,17 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   };
 
   const agentMessage = (id: string): InboxMessage | null => {
-    const message = store.message(id);
+    const message = stores.forMessage(id).message(id);
     return message && message.author.kind === "agent" ? message : null;
   };
-  const rootOf = (message: InboxMessage): string | null => store.project(message.project_id)?.root ?? null;
+  const rootOf = (message: InboxMessage): string | null => stores.forMessage(message.id).project(message.project_id)?.root ?? null;
+  /** The message's thread, in the Inbox holding it. */
+  const threadMessages = (message: InboxMessage): InboxMessage[] => stores.forThread(message.thread_id).thread(message.thread_id)?.messages ?? [message];
 
   /** Every secret name an agent asked for in this thread (`:::secret` blocks). */
   const askedNames = (message: InboxMessage): Set<string> => {
     const names = new Set<string>();
-    for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
+    for (const m of threadMessages(message)) {
       if (m.author.kind !== "agent") continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (!s.refused) names.add(s.name);
     }
@@ -156,11 +166,11 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
    */
   const fieldOwners = (message: InboxMessage, saved: Set<string>, asked: Set<string>, shellHas: (name: string) => boolean): Map<string, string> => {
     const owners = new Map<string, string>();
-    for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
+    for (const m of threadMessages(message)) {
       if (m.author.kind !== "agent") continue;
       for (const s of parseInboxSecretBlocks(m.body)) if (asked.has(s.name) && !saved.has(s.name) && !owners.has(s.name)) owners.set(s.name, `${m.id}/secret`);
     }
-    for (const m of store.thread(message.thread_id)?.messages ?? [message]) {
+    for (const m of threadMessages(message)) {
       if (m.author.kind !== "agent") continue;
       for (const block of parseInboxRunBlocks(m.body)) {
         for (const name of secretsOf(block, saved, asked)) if (!saved.has(name) && !shellHas(name) && !owners.has(name)) owners.set(name, `${m.id}/${block.key}`);
@@ -246,7 +256,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   };
   const note = (message: Pick<InboxMessage, "id">, text: string, what: string) => {
     try {
-      store.appendPersonNote(message.id, text);
+      stores.forMessage(message.id).appendPersonNote(message.id, text);
     } catch (error) {
       process.stderr.write(`Inbox: ${what} was not sent to the agent: ${error instanceof Error ? error.message : String(error)}\n`);
     }
@@ -273,17 +283,21 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     .catch(() => {});
   // A project the person deletes takes its secrets with it. Only a deletion seen here counts (one project gone
   // between two looks): a store that loads empty or in part never removes a value.
-  let projectIds = new Set(store.allProjects().map((p) => p.id));
+  // Every Inbox's projects (multiple Inboxes): a project still held by another Inbox keeps its secrets.
+  const everyStore = () => stores.everywhere("gc");
+  const allProjectIds = () => everyStore().flatMap((one) => one.allProjects().map((p) => p.id));
+  let projectIds = new Set(allProjectIds());
   // A project made later is known too (only added here: a deletion is what takes one out).
-  store.subscribe(() => {
-    for (const project of store.allProjects()) projectIds.add(project.id);
+  stores.subscribe(() => {
+    for (const one of everyStore()) for (const project of one.allProjects()) projectIds.add(project.id);
   });
-  store.onDeletion(() => {
-    const now = new Set(store.allProjects().map((p) => p.id));
+  const pruneGone = () => {
+    const now = new Set(allProjectIds());
     const gone = [...projectIds].filter((id) => !now.has(id));
     projectIds = now;
     if (gone.length === 1) void options.secrets.prune(gone).catch(() => {});
-  });
+  };
+  stores.eachStore((one) => one.onDeletion(pruneGone));
 
   const run = async (message: InboxMessage, body: Record<string, unknown>, viaDoor: boolean): Promise<Response> => {
     const key = typeof body.key === "string" && INBOX_RUN_KEY_RE.test(body.key) ? body.key : null;

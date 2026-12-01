@@ -5,6 +5,7 @@ import { rememberFarBranches } from './branchReviews';
 import { onHiddenWritten, pullsShown, reviewsShown, settleHidden, useHiddenChanges } from './hiddenPulls';
 import { REVIEWS_AFTER_STORE_MAX_MS, REVIEWS_AFTER_STORE_MS } from '../app/boot';
 import { useKeptState } from '../data/keptState';
+import { onInboxShownChange } from '../inboxes/current';
 
 /** The list's PRs on a ref card: "Open in Reviews" (refCardReviews.ts). */
 export { useRefCardReviews } from './refCardReviews';
@@ -149,6 +150,8 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
 
   // A PR hidden or shown again here (hiddenPulls.ts): read again from the server's cache, the list and the count.
   useEffect(() => onHiddenWritten(() => readRef.current(false)), []);
+  // Multiple Inboxes: the window shows another Inbox: its rows (a read on its way for the last one is dropped).
+  useEffect(() => onInboxShownChange(() => readRef.current(false)), []);
 
   const refresh = useCallback(() => read(true), [read]);
   const reload = useCallback(() => read(false), [read]);

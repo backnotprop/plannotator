@@ -96,6 +96,7 @@
 /* Thread tags: the sidebar's Tags, Add tag, a tag's list header (packages/inbox/threadTags.css). */
 @import "../../packages/inbox/threadTags.css";
 @import "../../packages/inbox/cloudflare.css";
+@import "../../packages/inbox/inboxes/inboxes.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */

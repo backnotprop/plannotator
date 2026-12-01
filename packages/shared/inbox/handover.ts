@@ -5,7 +5,8 @@ import type { InboxHolder } from "./take-back";
 
 export const INBOX_ASK_HOLD_MS = 10_000;
 
-interface Hand {
+/** One hand-off of a message to a session (`until` null: handed until delivered; else an Ask's hold). */
+export interface Hand {
   session: string;
   way: string;
   until: number | null;
@@ -13,9 +14,17 @@ interface Hand {
 }
 
 export interface InboxHandoverStore {
-  readonly dir: string;
+  /** The folder the agent connections' claims are under (the first Inbox's, with multiple Inboxes). */
+  readonly claimsDir: string;
   message(id: string): InboxMessage | null;
   recipientOf(message: InboxMessage): { host: string | null; session: string } | null;
+}
+
+/** Multiple Inboxes: one message's hand-offs as a store keeps them in memory, carried by a move to the thread's new Inbox. */
+export interface InboxHandRecord {
+  id: string;
+  hands: readonly Hand[];
+  sessions: readonly string[];
 }
 
 export interface InboxHandover {
@@ -24,6 +33,10 @@ export interface InboxHandover {
   giveBack(messageId: string, session: string): void;
   holder(message: InboxMessage): InboxHolder | null;
   handedTo(session: string): string[];
+  /** Multiple Inboxes: the hand-offs of these messages (a moved thread's), taken out of this store's memory. */
+  carry(ids: ReadonlySet<string>): InboxHandRecord[];
+  /** Multiple Inboxes: hand-offs another Inbox carried here with a moved thread, kept as they stood there. */
+  adopt(records: readonly InboxHandRecord[]): void;
 }
 
 export function createInboxHandover(store: InboxHandoverStore, now: () => number): InboxHandover {
@@ -34,7 +47,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
     hands.set(id, [...(hands.get(id) ?? []).filter((h) => h.session !== hand.session || h.way !== hand.way), hand]);
     (sessions.get(id) ?? sessions.set(id, new Set()).get(id)!).add(hand.session);
   };
-  const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir));
+  const claimed = (id: string, session: string) => inboxClaimDirs(store.claimsDir, id, session).some((dir) => existsSync(dir));
   const taken = (id: string, session: string) => {
     const message = store.message(id);
     return !message || !!message.delivery || !!message.tags?.some((t) => t.session === session && t.delivery) || claimed(id, session);
@@ -88,6 +101,24 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       if (kept) return held("handed", kept.session);
       for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session)) return held("handed", session);
       return standing[0] ? held("handing", standing[0].session) : null;
+    },
+    carry(ids) {
+      const out: InboxHandRecord[] = [];
+      for (const id of ids) {
+        const list = hands.get(id);
+        const who = sessions.get(id);
+        if (!list && !who) continue;
+        out.push({ id, hands: list ?? [], sessions: [...(who ?? [])] });
+        hands.delete(id);
+        sessions.delete(id);
+      }
+      return out;
+    },
+    adopt(records) {
+      for (const { id, hands: list, sessions: who } of records) {
+        for (const hand of list) record(id, hand);
+        for (const session of who) (sessions.get(id) ?? sessions.set(id, new Set()).get(id)!).add(session);
+      }
     },
   };
 }

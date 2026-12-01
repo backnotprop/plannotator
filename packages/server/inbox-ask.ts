@@ -42,6 +42,7 @@ import { isAIEndpointPath } from "@plannotator/ai/endpoints";
 import { addInboxAskTurn, checkInboxAskInput, findInboxAskTurn, inboxAskFiles, inboxAskSummary, markInboxAskSeen, readInboxAsk, removeInboxAsk, updateInboxAskTurn, type InboxAskConversation, type InboxAskSummary } from "@plannotator/shared/inbox/ask";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { createInboxAskLive, type InboxAskClaim, type InboxAskContext, type InboxAskTimes } from "./inbox-ask-live";
 
 export const INBOX_ASK_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/ask(?:\/(seen|stop|end))?$/;
@@ -66,7 +67,10 @@ function agentOf(thread: InboxThread, owner: { host: string | null; session: str
 }
 
 export function createInboxAsk(options: {
+  /** The first Inbox's store: every conversation is kept in its folder. */
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread is read in the Inbox holding it. Absent: `store` alone. */
+  stores?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -79,9 +83,16 @@ export function createInboxAsk(options: {
   hostOf: (session: string) => string | null;
   times?: InboxAskTimes;
 }) {
-  const { store, serverSession, json } = options;
-  const live = createInboxAskLive({ token: options.token, dir: store.dir, hostOf: options.hostOf, onChange: options.onChange, times: options.times });
-  const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
+  const { serverSession, json } = options;
+  const stores = options.stores ?? oneInbox(options.store);
+  // Every Ask AI conversation lives in the first Inbox's folder (multiple Inboxes: as canvases, pending uploads and
+  // markups do); its thread is read in the Inbox holding it.
+  const dir = options.store.dir;
+  const threadOf = (threadId: string): InboxThread | null => stores.forThread(threadId).thread(threadId);
+  const live = createInboxAskLive({ token: options.token, dir, hostOf: options.hostOf, onChange: options.onChange, times: options.times });
+  // A deletion in any Inbox: a live answer goes once no Inbox holds its thread.
+  const sweep = () => live.sweep((threadId) => threadOf(threadId) !== null);
+  const stopDeletions = stores.eachStore((one) => one.onDeletion(sweep));
 
   const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
 
@@ -94,29 +105,29 @@ export function createInboxAsk(options: {
 
   const isOpen = (thread: InboxThread): boolean => {
     const last = thread.messages.at(-1);
-    return !last || store.messageAnswerable(last.id);
+    return !last || stores.forMessage(last.id).messageAnswerable(last.id);
   };
   /** Who a question goes to: an archived thread takes none. The icons keep the same rule. */
-  const ownerOf = (thread: InboxThread) => (isOpen(thread) ? store.threadOwner(thread.thread_id) : null);
+  const ownerOf = (thread: InboxThread) => (isOpen(thread) ? stores.forThread(thread.thread_id).threadOwner(thread.thread_id) : null);
 
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
   const chats = () => {
-    const files = inboxAskFiles(store.dir);
+    const files = inboxAskFiles(dir);
     for (const threadId of summaries.keys()) if (!files.some((file) => file.threadId === threadId)) summaries.delete(threadId);
     const rows = files.flatMap((file) => {
       const known = summaries.get(file.threadId);
       let summary = known?.mtimeMs === file.mtimeMs && known.size === file.size ? known.summary : null;
       if (!summary) {
         try {
-          summary = inboxAskSummary(readInboxAsk(store.dir, file.threadId));
+          summary = inboxAskSummary(readInboxAsk(dir, file.threadId));
         } catch {
           return [];
         }
         if (!summary) return [];
         summaries.set(file.threadId, { mtimeMs: file.mtimeMs, size: file.size, summary });
       }
-      const thread = store.thread(file.threadId);
+      const thread = threadOf(file.threadId);
       if (!thread) return [];
       return [{ thread_id: file.threadId, subject: thread.subject, project: thread.project.name, host: summary.host, at: summary.at, unread: summary.unread, answering: live.running(file.threadId) !== null }];
     });
@@ -134,14 +145,14 @@ export function createInboxAsk(options: {
     const threadId = match[1]!;
     const action = match[2];
     if (!action && req.method === "GET") {
-      const thread = store.thread(threadId);
+      const thread = threadOf(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
       const owner = ownerOf(thread);
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
       try {
-        conversation = readInboxAsk(store.dir, threadId);
+        conversation = readInboxAsk(dir, threadId);
       } catch (error) {
         if (!(error instanceof InboxError) || error.code !== "ask_damaged") throw error;
         damaged = true;
@@ -154,18 +165,18 @@ export function createInboxAsk(options: {
         ...(damaged ? { damaged: true } : {}),
         running: live.running(threadId),
         can_ask: !!owner && live.canAnswer(owner.session),
-        agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
+        agent: agentOf(thread, owner ?? stores.forThread(threadId).threadOwner(threadId)),
       });
     }
     if (req.method !== "POST") return json({ error: action ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-    const thread = store.thread(threadId);
+    const thread = threadOf(threadId);
     if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
 
     if (action === "end") {
       live.stopThread(threadId);
-      const ended = removeInboxAsk(store.dir, threadId);
+      const ended = removeInboxAsk(dir, threadId);
       if (ended) options.onChange(threadId);
       return json({ ok: true, ended });
     }
@@ -174,21 +185,21 @@ export function createInboxAsk(options: {
       if (typeof body.turn_id !== "string" || live.running(threadId) !== body.turn_id) return json({ ok: true, stopped: false });
       live.stopThread(threadId);
       // A question stopped before any word (still connecting, or waiting on a busy agent) has nothing else to say so.
-      updateInboxAskTurn(store.dir, threadId, body.turn_id, { stopped: true });
+      updateInboxAskTurn(dir, threadId, body.turn_id, { stopped: true });
       options.onChange(threadId);
       return json({ ok: true, stopped: true });
     }
     if (action === "seen") {
       const seenAt = typeof body.seen_at === "string" && Number.isFinite(Date.parse(body.seen_at)) ? body.seen_at : null;
       if (!seenAt) throw new InboxError("validation_error", "seen_at: the answered_at of the newest answer the window showed.", { field: "seen_at" });
-      const seen = markInboxAskSeen(store.dir, threadId, seenAt);
+      const seen = markInboxAskSeen(dir, threadId, seenAt);
       if (seen.changed) options.onChange(threadId);
       return json({ conversation: seen.conversation });
     }
 
     const input = checkInboxAskInput(body);
     // Before the gates: a retry of a saved turn gets that turn, even if the thread was archived since.
-    const known = findInboxAskTurn(store.dir, threadId, input.id);
+    const known = findInboxAskTurn(dir, threadId, input.id);
     if (known && (known.turn.answer !== undefined || known.turn.stopped)) return json({ ...known, provider_id: null });
     // Re-read at each ask: a thread handed off since the last question has a new owner, and a retry goes to it.
     const owner = ownerOf(thread);
@@ -211,10 +222,10 @@ export function createInboxAsk(options: {
     let saved: NonNullable<typeof known>;
     try {
       const moved = known && (known.turn.session !== owner.session || known.turn.host !== owner.host);
-      if (moved) saved = updateInboxAskTurn(store.dir, threadId, input.id, { session: owner.session, host: owner.host }) ?? known;
+      if (moved) saved = updateInboxAskTurn(dir, threadId, input.id, { session: owner.session, host: owner.host }) ?? known;
       else if (known) saved = known;
       else {
-        const added = addInboxAskTurn(store.dir, threadId, { ...input, at: new Date().toISOString(), session: owner.session, host: owner.host });
+        const added = addInboxAskTurn(dir, threadId, { ...input, at: new Date().toISOString(), session: owner.session, host: owner.host });
         saved = { conversation: added.conversation, turn: added.turn };
         options.onAsked?.(threadId);
         options.onChange(threadId);
@@ -244,7 +255,7 @@ export function createInboxAsk(options: {
    */
   const sessionRequest = async (req: Request): Promise<Request | Response> => {
     const held = live.heldBy((await bodyOf(req))?.providerId);
-    const thread = held && store.thread(held.slot.threadId);
+    const thread = held && threadOf(held.slot.threadId);
     if (!held || !thread) return json({ error: "This question waited too long to reach the agent. Ask again.", code: "ask_slot_lost" }, 409);
     const context: InboxAskContext = { mode: "annotate", turn: held.slot.turnId, annotate: { content: "", filePath: inboxAskSurface(thread.subject, thread.thread_id) } };
     return withBody(req, { providerId: held.bridge.providerId, context });

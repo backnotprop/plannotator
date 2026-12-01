@@ -4,6 +4,7 @@
  * then light/dark, so light/dark stays one click away. The menu, in this order:
  *   What's new (the release at the right) · Keyboard shortcuts (its key) · Take the tour · Docs
  *   ── Feedback · Common questions
+ *   ── New Inbox (Multiple Inboxes, inboxes/NewInboxHelpItem.tsx; once the Inboxes are known)
  *   ── Plannotator <version>
  * Each row opens what it opened before it moved here: the What's new page, the shortcut map, the onboarding tour, the
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
@@ -24,6 +25,7 @@ import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { INBOX_DOCS_URL } from '../docsLink';
+import { NewInboxHelpItem } from '../inboxes/NewInboxHelpItem';
 
 export type HelpFeedbackTab = 'message' | 'questions';
 
@@ -152,6 +154,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
               <Icon name="question" />
               <span className="ib-pmi-l">Common questions</span>
             </Menu.Item>
+            <NewInboxHelpItem run={fromHelp} />
             <Menu.Separator className="ib-pm-sep" />
             <div className="ib-help-ver" data-help-version="">
               Plannotator {version}

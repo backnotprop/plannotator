@@ -31,6 +31,19 @@ export interface InboxLogUsage {
   lines: { line: InboxLine; bytes: number }[];
 }
 
+/** One stored line as its bytes (`raw`, no newline), the project file it is in, and its seq. */
+export interface InboxRawLine {
+  file: string;
+  seq: number;
+  raw: string;
+}
+
+/** A move's extra records (Multiple Inboxes): the cards whose only thread it is and the routines that post to it, every line of each. */
+export interface InboxMoveAlso {
+  cards: ReadonlySet<string>;
+  routines: ReadonlySet<string>;
+}
+
 export interface InboxLog {
   /** Everything stored, read whole at start and after a deletion. */
   read(): InboxLogContents;
@@ -41,9 +54,15 @@ export interface InboxLog {
   /** A new project: its first line, written whole. */
   createProject(project: InboxProject, line: InboxLine): void;
   /** Remove a thread's messages, questions, annotations, steps and PRs (`messageIds`: the thread's messages); keep `seq` as the floor. */
-  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void;
+  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number, also?: InboxMoveAlso): void;
+  /** Every stored line of a thread (its messages, questions, annotations, steps and PRs), exactly as stored: a move copies them. */
+  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso): InboxRawLine[];
+  /** Append lines exactly as given (a move's copy, `threadRaw` of another Inbox) to the project's files. Throws when not written. */
+  appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
+  /** Multiple Inboxes: remove every line of these tags (ones an undone move made, unused); keep `seq` as the floor. */
+  dropInitiatives(ids: ReadonlySet<string>, seq: number): void;
   /** Every stored line of one card, in any order: its History. */
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
   /** What a project takes on disk. */

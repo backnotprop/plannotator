@@ -801,7 +801,7 @@ describe("the index", () => {
     const messages = new Map([root, old].map((m) => [m.id, m]));
     const store: InboxReviewIndexStore = {
       dir,
-      cursor: () => 1,
+      changeCount: () => 1,
       reloadCount: () => 0,
       threadIds: () => ["msg_root"],
       threadMessageIds: () => ["msg_root", "msg_review"],

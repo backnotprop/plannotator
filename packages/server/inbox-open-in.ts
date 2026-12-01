@@ -69,12 +69,15 @@ import { INBOX_MESSAGE_IMAGE_CSP } from "@plannotator/shared/inbox/message-image
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxStorePath } from "@plannotator/shared/inbox/uploads";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import { isLinkedWorktree } from "@plannotator/shared/linked-worktree";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { checkoutOf, holdsCredentials, inboxMessageCandidates, inboxMessagePlaces, inboxPullPaths, pathInside, realpathOrNull, type FileScope } from "./inbox-message-places";
 import { earlierFolderPaths, linkFallbacks, sameNamedAttachment, type LinkFallback } from "./inbox-link-fallback";
 import { fileNotFoundSentence } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import {
   currentPlatform,
   getAvailableOpenInApps,
@@ -128,6 +131,11 @@ function inboxApps(launcher: InboxOpenInLauncher): AvailableOpenInApp[] {
 
 export interface InboxOpenInRouteContext {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): a message, its thread and an attachment are read (and a
+   * file attached) in the Inbox holding them. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -145,6 +153,8 @@ export interface InboxOpenInRouteContext {
   home?: string;
   /** Who the device door handed this request in for: a linked machine (`window`: a press in a window there); else null. */
   doorOf?: (req: Request) => { window: boolean } | null;
+  /** The attach's copy into the store's folder (tests: a copy with a sweep inside it). Absent: `recordInboxAttachments`. */
+  recordAttachments?: typeof recordInboxAttachments;
 }
 
 // The places a message's path may be, and the credential rule: inbox-message-places.ts (the send's link check reads them
@@ -227,8 +237,18 @@ export async function inboxPullVersion(store: InboxStore, home: string, pulls: I
 
 export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const { store, serverSession, readBody, json, localOnly, launcher, codeReviewOn, repoRoots, threadPulls, pullFile } = context;
+  const recordAttachments = context.recordAttachments ?? recordInboxAttachments;
   const givenHome = context.home ?? homedir();
   const home = realpathOrNull(givenHome) ?? givenHome;
+  // Multiple Inboxes: a scope's message (else its thread) is read in the Inbox holding it; one Inbox: `store`, unasked.
+  const stores = context.stores ?? oneInbox(store);
+  const storeOf = (scope: FileScope): InboxStore =>
+    typeof scope.message === "string" ? stores.forMessage(scope.message) : typeof scope.thread === "string" ? stores.forThread(scope.thread) : store;
+  /** The Inbox holding attachment `id` (the first when none does). */
+  const attachmentStore = (id: string): InboxStore => {
+    const all = stores.everywhere("door");
+    return all.length === 1 ? store : (all.find((one) => one.attachment(id) !== null) ?? store);
+  };
   // The home folder as given and at its realpath (`/home` -> `/var/home`), so either spelling of `~/.plannotator` is
   // refused, also when that folder is made after the Inbox starts.
   // The data folder is the store's parent (`<data>/inbox`); a route made without a store folder (a refusal-only use)
@@ -239,7 +259,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const refusedHere = (path: string): boolean => secretOrSystem(path) || isPlannotatorState(path, dataDirs);
 
   const placesOf = (scope: FileScope, named: string): InboxProjectFilePlace[] =>
-    typeof scope.repo === "string" ? repoRoots(scope.repo.toLowerCase()).map((root) => ({ root, relative: named })) : inboxMessagePlaces(store, home, scope, named);
+    typeof scope.repo === "string" ? repoRoots(scope.repo.toLowerCase()).map((root) => ({ root, relative: named })) : inboxMessagePlaces(storeOf(scope), home, scope, named);
 
   /**
    * A read's scope from its query. A linked machine's window (through the door) asks about its thread only: that
@@ -317,14 +337,15 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const scopeOf = (params: URLSearchParams | Record<string, unknown>): FileScope =>
     params instanceof URLSearchParams ? { thread: params.get("thread"), message: params.get("message"), from: params.get("from") } : { thread: params.thread, message: params.message, from: params.from };
 
-  const candidatesOf = (scope: FileScope, named: string): string[] => inboxMessageCandidates(store, givenHome, home, scope, named);
+  const candidatesOf = (scope: FileScope, named: string): string[] => inboxMessageCandidates(storeOf(scope), givenHome, home, scope, named);
 
   /**
    * Whether the scope's message is a cloud agent's: it has no files here, so a path it names is never found, shown,
    * opened or attached on this computer (inbox-no-local-reads.ts), as if nothing were there.
    */
   const namedByCloud = (scope: FileScope): boolean => {
-    const message = typeof scope.message === "string" ? store.message(scope.message) : null;
+    // Read in the Inbox holding the message (multiple Inboxes), as `namedBy` reads it.
+    const message = typeof scope.message === "string" ? storeOf(scope).message(scope.message) : null;
     return !!message && isInboxCloudAuthor(message.author);
   };
 
@@ -333,7 +354,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
    * backslashes): a whole word of its body, so `c/retry.ts` is not named by `src/retry.ts`.
    */
   const namedBy = (scope: FileScope, named: string): boolean => {
-    const message = typeof scope.message === "string" ? store.message(scope.message) : null;
+    const message = typeof scope.message === "string" ? storeOf(scope).message(scope.message) : null;
     // Only an agent's message draws file links; the person's words (a reply a linked machine may post) name nothing.
     if (!message || message.thread_id !== scope.thread || message.author.kind !== "agent" || typeof named !== "string" || named === "") return false;
     const body = message.body ?? "";
@@ -393,7 +414,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (place) return place.relative;
     const first = candidatesOf(scope, named)[0];
     if (!first) return null;
-    const project = typeof scope.thread === "string" ? store.thread(scope.thread)?.project.root : null;
+    const project = typeof scope.thread === "string" ? stores.forThread(scope.thread).thread(scope.thread)?.project.root : null;
     const inProject = project ? pathInside(project, first) : null;
     return context.doorOf?.(req) ? inProject : (inProject ?? first);
   };
@@ -412,16 +433,18 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
 
   /** The message's own attachment of that file (by its real path), when it carries one. */
   const attachedTo = (scope: FileScope, real: string): string | null => {
-    const message = typeof scope.message === "string" ? store.message(scope.message) : null;
-    if (!message || message.thread_id !== scope.thread) return null;
-    return (message.attachments ?? []).find((file) => file.path === real)?.id ?? null;
+    const store = typeof scope.message === "string" ? storeOf(scope) : null;
+    const message = store && typeof scope.message === "string" ? store.message(scope.message) : null;
+    if (!store || !message || message.thread_id !== scope.thread) return null;
+    // A moved message's file is its copy in the Inbox that holds it now (`inboxStorePath`), or the path as recorded.
+    return (message.attachments ?? []).find((file) => file.path === real || inboxStorePath(store.dir, file.path) === real)?.id ?? null;
   };
 
   /** The PR's version of a relative path a thread's message names, where the thread owns a PR (what the message talks about is that commit). */
-  const pullVersion = (scope: FileScope, named: string) => inboxPullVersion(store, home, { threadPulls, pullFile }, scope, named);
+  const pullVersion = (scope: FileScope, named: string) => inboxPullVersion(storeOf(scope), home, { threadPulls, pullFile }, scope, named);
 
   /** Where a link may be when the message's own places miss (inbox-link-fallback.ts): every route's one order. */
-  const fallbacksOf = (scope: FileScope, named: string): LinkFallback[] => linkFallbacks(store, home, scope, named);
+  const fallbacksOf = (scope: FileScope, named: string): LinkFallback[] => linkFallbacks(storeOf(scope), home, scope, named);
 
   /**
    * A relative link not at the message's own places, from the folders the same sender's earlier messages in the thread
@@ -489,10 +512,11 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (!held) return null;
     const own = await readableWithin(reachOf(req, scope, named), scope, named, false);
     if (own.ok || own.code !== "missing") return null;
-    const attachment = store.attachment(held)?.attachment;
+    const holder = attachmentStore(held);
+    const attachment = holder.attachment(held)?.attachment;
     if (!attachment || !isInboxTextKind(attachment.kind) || holdsCredentials(attachment.path)) return null;
     for (const version of ["current", "sent"] as const) {
-      const read = await readInboxAttachmentText(store.dir, attachment, version);
+      const read = await readInboxAttachmentText(holder.dir, attachment, version);
       if (read.ok) return read.bytes.includes(0) ? null : read.bytes.toString("utf8");
     }
     return null;
@@ -622,12 +646,13 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     const scope = scopeOf(body);
     if (typeof scope.thread !== "string" || typeof scope.message !== "string") throw new InboxError("validation_error", "thread and message: the message that names the file.", { field: "message" });
-    const message = store.message(scope.message);
+    const holder = storeOf(scope);
+    const message = holder.message(scope.message);
     if (!message || message.thread_id !== scope.thread) throw new InboxError("message_not_found", `No message ${scope.message} in that thread.`);
     if (typeof body.path !== "string" || body.path === "") throw new InboxError("validation_error", "path: the file the message names.", { field: "path" });
     // Refused before any bytes are copied, so a refusal leaves no blob behind.
     if (message.author.kind !== "agent") throw new InboxError("validation_error", "message_id: only an agent's message takes a file it names.", { field: "message_id" });
-    if (!store.messageAnswerable(message.id)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
+    if (!holder.messageAnswerable(message.id)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     const roots = reachOf(req, scope, body.path);
     const file = await locate(req, roots, scope, body.path, false);
     if (!file.ok) throw new InboxError("attachment_missing", file.code === "refused" ? `${body.path} does not show here.` : notFoundSentence(req, scope, body.path, away(file)));
@@ -641,9 +666,15 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
       if (!isInboxAnnotatableKind(file.kind)) throw new InboxError("annotation_not_allowed", `${body.path} takes no comments here.`, { field: "path" });
       if (file.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("validation_error", `${body.path} is too large to attach.`, { field: "path" });
     }
-    const [recorded] = held ? [null] : await recordInboxAttachments(store.dir, [file.path], { base: dirname(file.path), at: new Date().toISOString() });
-    const attachment = recorded ? store.attachReferencedFile(message.id, recorded) : (store.message(message.id)?.attachments ?? []).find((a) => a.id === held)!;
-    return json({ attachment: await inboxAttachmentState(attachment, message.id) });
+    // The copied blob is kept from the store's sweeps (a delete elsewhere meanwhile) until the message names it.
+    const hold = holdInboxSentFiles();
+    try {
+      const [recorded] = held ? [null] : await recordAttachments(holder.dir, [file.path], { base: dirname(file.path), at: new Date().toISOString(), held: hold });
+      const attachment = recorded ? holder.attachReferencedFile(message.id, recorded) : (holder.message(message.id)?.attachments ?? []).find((a) => a.id === held)!;
+      return json({ attachment: await inboxAttachmentState(attachment, message.id) });
+    } finally {
+      hold.release();
+    }
   };
 
   /** Launch what the per-kind policy allows and this computer has: the app first, nothing is opened for a refusal. */
@@ -697,13 +728,14 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     const appId = body.app_id;
     if (typeof appId !== "string" || appId === "") throw new InboxError("validation_error", "app_id: an app id.", { field: "app_id" });
 
-    const hit = store.attachment(attachmentId);
+    const holder = attachmentStore(attachmentId);
+    const hit = holder.attachment(attachmentId);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${attachmentId}.`);
     const { attachment } = hit;
 
     // The record's realpath, checked just now: never a path from the request.
     return launch(appId, attachment, undefined, async () => {
-      const check = await checkInboxAttachmentForLaunch(store.dir, attachment);
+      const check = await checkInboxAttachmentForLaunch(holder.dir, attachment);
       if (!check.ok) throw new InboxError(check.unavailable.code, check.unavailable.message);
     });
   };

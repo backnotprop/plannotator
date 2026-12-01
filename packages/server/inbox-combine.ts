@@ -73,6 +73,8 @@ const FAR_UNDO_WAIT_MS = 2_000;
 
 export interface InboxCombineDeps {
   store: InboxStore;
+  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: Pick<InboxStore, "subscribe">;
   serverSession: string;
   /** How a session is reached now (Tidy's `reachFor`); null when it ended. */
   reachFor: () => (session: string) => InboxTidyReach | null;
@@ -380,7 +382,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
     if (message.created_at < record.at || record.threads.some((t) => t.id === message.id)) return false;
     return message.idempotency_key === record.id;
   };
-  const unsubscribe = store.subscribe((line) => {
+  const unsubscribe = (deps.feed ?? store).subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record;
     const record = combines.find((c) => arrived(c, message));

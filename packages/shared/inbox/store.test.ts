@@ -2100,8 +2100,8 @@ function batchStep(world: StateWorld, item: Exclude<BatchItem, { kind: "op" }>, 
     } else {
       const project = world.store.listProjects().find((p) => p.name === `repo${item.root}`);
       if (!project) return null;
-      if (item.action === "read") done = { projectId: project.id, action: "read", resolved: [], ...markProjectRead(world.store, project.id) };
-      else done = { projectId: project.id, action: "archive", ...archiveProject(world.store, project.id) };
+      if (item.action === "read") done = { projectId: project.id, action: "read", resolved: [], ...markProjectRead(world.store, project.id, "all") };
+      else done = { projectId: project.id, action: "archive", ...archiveProject(world.store, project.id, "all") };
     }
   } finally {
     stop();

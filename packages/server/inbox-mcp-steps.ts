@@ -34,6 +34,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
+import { onStoreOf, type InboxRoutedContext } from "./inbox-mcp-route";
 
 /** What a `steps` call gets while the person has steps off: nothing is written. */
 export const INBOX_STEPS_OFF_TEXT =
@@ -51,7 +52,7 @@ const STEP_ITEM = z
 /** The `steps` field: the steps tool's, and send_message's while steps are on. */
 export const STEPS_FIELD = z.array(STEP_ITEM).max(INBOX_STEPS_MAX).describe(INBOX_STEPS_FIELD_DESCRIPTION);
 
-export interface InboxStepsMcpContext {
+export interface InboxStepsMcpContext extends InboxRoutedContext {
   store: InboxStore;
   /** Whether the person has steps on, read on every request. Absent: off. */
   stepsOn?: () => boolean;
@@ -129,10 +130,12 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
       guarded(async () => {
         // Turned off after this session listed the tool: refused, nothing written.
         if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
-        const { record, changed } = context.store.setThreadSteps({ thread_id: input.thread_id, agent: stepsAgent(input), steps: input.steps });
+        // The thread's own Inbox (multiple Inboxes); the first with one.
+        const { store } = onStoreOf(context, input.thread_id);
+        const { record, changed } = store.setThreadSteps({ thread_id: input.thread_id, agent: stepsAgent(input), steps: input.steps });
         // No record: an empty list from a session that never had one here; nothing written.
         const steps = record?.steps ?? [];
-        const threadId = record?.thread_id ?? context.store.message(input.thread_id)?.thread_id ?? input.thread_id;
+        const threadId = record?.thread_id ?? store.message(input.thread_id)?.thread_id ?? input.thread_id;
         const verb = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
         return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.`, {

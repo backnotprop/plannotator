@@ -31,13 +31,21 @@ export function pendingSavedResume(messages: readonly (InboxMessage | null | und
   return messages.find((m): m is InboxMessage => !!m?.launch && m.launch.adopted_session === session && !m.launch.session_ref && !m.to && !m.launch.deleted_at) ?? null;
 }
 
+/** What a resume reads and writes of an Inbox store. */
+export interface InboxResumeStore {
+  message(id: string): InboxMessage | null | undefined;
+  threadMessageIds(threadId: string): readonly string[];
+  resumeSavedLaunch(messageId: string, launch: NonNullable<InboxMessage["launch"]>): InboxMessage | null;
+  projectByRoot(root: string): InboxProject | null;
+}
+
 export function createInboxResumeSaved(options: {
-  store: {
-    message(id: string): InboxMessage | null | undefined;
-    threadMessageIds(threadId: string): readonly string[];
-    resumeSavedLaunch(messageId: string, launch: NonNullable<InboxMessage["launch"]>): InboxMessage | null;
-    projectByRoot(root: string): InboxProject | null;
-  };
+  store: InboxResumeStore;
+  /**
+   * Multiple Inboxes: the store holding message `id` (`InboxStores.forMessage`), read again as the resume is written (the
+   * person may move the thread while the launch is prepared). Absent: `store`.
+   */
+  storeOf?: (id: string) => InboxResumeStore;
   launch: Pick<InboxLaunch, "enabled" | "resumeTarget" | "prepare" | "abandon" | "begin" | "resumeAgain" | "resumes" | "gone">;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -45,9 +53,11 @@ export function createInboxResumeSaved(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
 }) {
-  const { store, launch, json } = options;
+  const { launch, json } = options;
 
   const resume = async (messageId: string, door: { window: boolean; from: InboxLaunchFrom | null } | null): Promise<Response> => {
+    const holder = (): InboxResumeStore => options.storeOf?.(messageId) ?? options.store;
+    let store = holder();
     const saved = store.message(messageId);
     const asked = saved?.reply_to ? store.message(saved.reply_to) : null;
     const author = asked?.author.kind === "agent" ? asked.author : null;
@@ -80,7 +90,8 @@ export function createInboxResumeSaved(options: {
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
     const prepared = await launch.prepare(target, { name: null, body: saved.body, resolveProject: options.resolveProject, from: door?.from ?? null });
     // Checked again as it is written: a press at the same moment (another window), a move or a take-back meanwhile wins,
-    // and this one is a quiet no-op.
+    // and this one is a quiet no-op. Written in the Inbox holding the thread now.
+    store = holder();
     const written = pendingNow() ? null : store.resumeSavedLaunch(saved.id, prepared.launch);
     if (!written) {
       launch.abandon(prepared.launch, prepared.project);

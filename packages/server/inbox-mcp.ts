@@ -46,12 +46,16 @@ import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly 
 import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
+import { holdInboxSentFiles, type InboxSentFilesHold } from "@plannotator/shared/inbox/sent-files-held";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { agentStores, firstInboxDir, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
+import { movedThreadSentence } from "./inbox-moved-line";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
@@ -63,7 +67,8 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
-import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
+import type { InboxSearchReader } from "./inbox-search-stores";
+import { sendStoreNow } from "./inbox-mcp-send-store";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
@@ -290,7 +295,10 @@ export const SEND_ROUTING_FIELDS = {
 };
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
+  /** The first Inbox's store; a call about one thread runs on that thread's own store (`stores`). */
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes, shared/inbox/stores.ts). Absent: `store` alone. */
+  stores?: InboxRouter;
   /** The Inbox's base URL, `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -305,9 +313,9 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
   /**
    * Record the files a message attaches (realpath, from anywhere on disk, the
    * file rules, a blob of the bytes): `base` resolves relative paths. Absent:
-   * attachments are refused.
+   * attachments are refused. `held`: the send's hold, which keeps each file from a sweep until its message is stored.
    */
-  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string) => Promise<InboxAttachment[]>;
+  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string, dir?: string, held?: InboxSentFilesHold) => Promise<InboxAttachment[]>;
   /** A thread's PRs and a file's text at one as kept in memory, for `links_not_found` (never a forge read at send). Absent: no PR is asked. */
   linkPulls?: InboxSendLinkPulls;
   /**
@@ -318,8 +326,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
   checkPrototypeApps?: (apps: readonly PrototypeAppTarget[], probing?: boolean) => Promise<Omit<InboxLiveSiteRef, "opened_at">[]>;
   /** The clock (epoch ms) send_message's "not read since" line compares with (inbox-session-reads.ts). Default: Date.now. Tests inject. */
   now?: () => number;
-  /** The ⌘K search index (packages/server/inbox-search.ts), for the agents' read-only search tool. */
-  searchIndex?: InboxSearchIndex;
+  /** The ⌘K search index (packages/server/inbox-search.ts; every Inbox's, inbox-search-stores.ts), for the agents' read-only search tool. */
+  searchIndex?: InboxSearchReader;
   /**
    * The projects a path names, WITHOUT making one (search writes nothing):
    * the project at its root, plus the one an older Inbox kept for the very
@@ -492,8 +500,9 @@ export async function senderWakes(context: Pick<InboxMcpContext, "sessionWakes">
 async function withTidy(context: InboxMcpContext, result: ToolResult, input: Record<string, unknown>, ctx: unknown): Promise<ToolResult> {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError) return result;
-  const note = context.store.pendingReplies(session).find((m) => m.tidy?.wake);
+  const note = agentStores(context).map((one) => one.pendingReplies(session).find((m) => m.tidy?.wake)).find((m) => m);
   if (!note) return result;
+  context = onStore(context, storeOfId(context, note.id));
   const host = typeof input.agent_host === "string" ? input.agent_host : undefined;
   if (await senderWakes(context, ctx, { agent_host: host, agent_session: session })) return result;
   if (note.to && context.bridgePolls?.(note.to.host, session)) return result;
@@ -707,23 +716,37 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
   const folder = (await context.projectRootOf?.(path).catch(() => null))?.folder ?? path;
   const found: { name: string; root: string; threads: number }[] = [];
   // Every folder: a combined project's may be the one inside `path`. One line for each group, and none for the caller's own.
-  const counted = new Set(own ? [context.store.canonicalProjectId(own.id)] : []);
-  for (const candidate of context.store.allProjects()) {
-    if (candidate.root === folder || !isInsideFolder(candidate.root, folder)) continue;
-    const group = context.store.canonicalProjectId(candidate.id);
-    if (counted.has(group)) continue;
-    counted.add(group);
-    const rows = context.store.listRows({ projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
-    if (rows.length > 0) found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
+  // Multiple Inboxes: every Inbox's projects, each with its own groups; one folder in two Inboxes is one line, its
+  // threads added (the first Inbox's name). One Inbox: the first store's, as before.
+  const every = agentStores(context);
+  for (const one of every) {
+    const counted = new Set(own ? [one.canonicalProjectId(own.id)] : []);
+    for (const candidate of one.allProjects()) {
+      if (candidate.root === folder || !isInsideFolder(candidate.root, folder)) continue;
+      if (one !== context.store && own && candidate.root === own.root) continue;
+      const group = one.canonicalProjectId(candidate.id);
+      if (counted.has(group)) continue;
+      counted.add(group);
+      const listed = one.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+      // Mid-move a thread is in two stores: counted in its holder only.
+      const rows = context.stores ? heldOnly(context.stores, one, listed, (row) => row.thread_id) : listed;
+      if (rows.length === 0) continue;
+      const same = every.length > 1 ? found.find((line) => line.root === candidate.root) : undefined;
+      if (same) same.threads += rows.length;
+      else found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
+    }
   }
   return found.sort((a, b) => b.threads - a.threads || a.root.localeCompare(b.root)).slice(0, PROJECTS_INSIDE_MAX);
 }
 
-/** The list rows of `projectIds` (every project when null), of one session's threads when given. */
+/**
+ * The list rows of `projectIds` (every project when null), of one session's threads when given. Every Inbox's
+ * (`"all"`, multiple Inboxes): moving a thread to another Inbox never hides it from its own agent.
+ */
 export function listScopedRows(store: InboxStore, projectIds: ReadonlySet<string> | null, session: string | null) {
-  if (projectIds === null) return store.listRows({ session });
-  if (projectIds.size === 1) return store.listRows({ projectId: [...projectIds][0]!, session });
-  return store.listRows({ session }).filter((row) => projectIds.has(row.project.id));
+  if (projectIds === null) return store.rowsIn({ inbox: "all", session });
+  if (projectIds.size === 1) return store.rowsIn({ inbox: "all", projectId: [...projectIds][0]!, session });
+  return store.rowsIn({ inbox: "all", session }).filter((row) => projectIds.has(row.project.id));
 }
 
 /**
@@ -918,15 +941,23 @@ export function refuseBadSubject(subject: unknown): void {
   if (!checked.ok) throw new InboxError("validation_error", `subject: ${checked.message}`, { field: "subject" });
 }
 
+/** What `sendAgentMessage` answers. `store`: the Inbox the message was written in (multiple Inboxes: read again right before the write). */
+export type AgentSent = { store: InboxStore; structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; naming: InboxSendResult["naming"] | null; priority: boolean | null };
+
 /** An agent's message into `project`, routed by the store (send_message, submit_guide). */
-export async function sendAgentMessage(
-  context: InboxMcpContext,
-  project: InboxProject,
-  input: AgentSendInput,
-  guide?: InboxGuideRef,
-  wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
-  const { store } = context;
+export async function sendAgentMessage(context: InboxMcpContext, project: InboxProject, input: AgentSendInput, guide?: InboxGuideRef, wakes = false): Promise<AgentSent> {
+  // The files this send copies into a store's folder are kept from its sweeps (a move's or a delete's re-read) until
+  // its message is stored or the send fails (sent-files-held.ts).
+  const held = holdInboxSentFiles();
+  try {
+    return await sendHeld(context, project, input, guide, wakes, held);
+  } finally {
+    held.release();
+  }
+}
+
+async function sendHeld(context: InboxMcpContext, project: InboxProject, input: AgentSendInput, guide: InboxGuideRef | undefined, wakes: boolean, held: InboxSentFilesHold): Promise<AgentSent> {
+  let { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
@@ -936,14 +967,19 @@ export async function sendAgentMessage(
   const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, input.attachments) : null;
   const attachmentInput = uploaded ? uploaded.attachments : input.attachments;
   const base = here && isAbsolute(here) ? here : project.root;
-  let attachments: InboxAttachment[] | undefined;
-  if (attachmentInput && attachmentInput.length > 0) {
-    if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
-    attachments = await context.recordAttachments(attachmentInput, project, base);
-  }
-  // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
-  const attachmentQuestions = attachments && attachments.length > 0 ? await readInboxAttachmentQuestions(store.dir, attachments) : [];
-  const pictureIt = attachments && attachments.length > 0 ? await readInboxPictureItPage(store.dir, attachments) : null;
+  // Into the folder of the Inbox the message lands in (multiple Inboxes): its own sweep keeps what its messages name.
+  const recordFiles = async (into: InboxStore) => {
+    let recorded: InboxAttachment[] | undefined;
+    if (attachmentInput && attachmentInput.length > 0) {
+      if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
+      recorded = await context.recordAttachments(attachmentInput, project, base, into.dir, held);
+    }
+    // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
+    const questions = recorded && recorded.length > 0 ? await readInboxAttachmentQuestions(into.dir, recorded) : [];
+    const page = recorded && recorded.length > 0 ? await readInboxPictureItPage(into.dir, recorded) : null;
+    return { recorded, questions, page };
+  };
+  let { recorded: attachments, questions: attachmentQuestions, page: pictureIt } = await recordFiles(store);
   const fromProject = await senderProject(context, input.project_path, project);
   const basePath = await sendBasePath(context, here, project, working, fromProject?.root);
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
@@ -965,32 +1001,48 @@ export async function sendAgentMessage(
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
   // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
   const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
-  const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
-    ? await captureInboxInlineImages(store.dir, {
-        body: input.body,
-        root: project.root,
-        base: basePath,
-        anywhere: true,
-        sentAt: new Date().toISOString(),
-        stage: true,
-        ...(uploaded && fromBytes
-          ? {
-              files: uploaded.pictures,
-              refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
-              max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
-            }
-          : {}),
-      })
-    : null;
-  // A picture sent as bytes that could not be shown is attached below the message instead, so its file is kept.
-  const notShownUploads = uploaded ? [...new Set((captured?.failures ?? []).flatMap((failure) => uploaded.pictures.get(failure.ref)?.id ?? []))] : [];
-  if (notShownUploads.length > 0) {
-    try {
-      attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base))];
-    } catch (error) {
-      await captured?.discard();
-      throw error;
+  const captureImages = async (into: InboxStore) => {
+    const images = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
+      ? await captureInboxInlineImages(into.dir, {
+          body: input.body,
+          root: project.root,
+          base: basePath,
+          anywhere: true,
+          sentAt: new Date().toISOString(),
+          stage: true,
+          ...(uploaded && fromBytes
+            ? {
+                files: uploaded.pictures,
+                refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
+                max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
+              }
+            : {}),
+        })
+      : null;
+    // A picture sent as bytes that could not be shown is attached below the message instead, so its file is kept.
+    const notShownUploads = uploaded ? [...new Set((images?.failures ?? []).flatMap((failure) => uploaded.pictures.get(failure.ref)?.id ?? []))] : [];
+    if (notShownUploads.length > 0) {
+      try {
+        attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base, into.dir, held))];
+      } catch (error) {
+        await images?.discard();
+        throw error;
+      }
     }
+    return images;
+  };
+  let captured = await captureImages(store);
+  // Multiple Inboxes: the thread's Inbox read again right before the write. The person may have moved the thread while
+  // this send read its files: they are written again into the Inbox that holds it now, so a name never starts a twin
+  // thread in the old Inbox and a reply_to never misses. One Inbox: `store` itself, no lookup (sendStoreNow).
+  for (let tries = 0; context.stores && tries < 3; tries++) {
+    const now = sendStoreNow(context, input, project.id, store);
+    if (now === store) break;
+    await captured?.discard();
+    store = now;
+    context = onStore(context, now);
+    ({ recorded: attachments, questions: attachmentQuestions, page: pictureIt } = await recordFiles(store));
+    captured = await captureImages(store);
   }
   let result: ReturnType<InboxStore["sendMessage"]>;
   try {
@@ -1084,6 +1136,7 @@ export async function sendAgentMessage(
   const choicesWithoutPictures = questionsWithoutPictureChoices(message.body);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
+    store,
     notFramed,
     imagesNotShown: notShown,
     mediaNotShown: notPlayed,
@@ -1179,6 +1232,16 @@ export function removedFromThreadText(store: InboxStore, structured: Record<stri
   const who = session?.trim();
   if (!who || structured.new_thread === true) return "";
   return store.firstPostSinceRemoval(String(structured.thread_id), who, String(structured.message_id)) ? `\n${INBOX_REMOVED_FROM_THREAD_TEXT}` : "";
+}
+
+/**
+ * The moved line (inbox-moved-line.ts), on a line of its own, on a send into a thread the person moved to another
+ * Inbox after this session saw it, the first time it is told; "" otherwise (always with one Inbox).
+ */
+function movedThreadText(context: InboxMcpContext, structured: Record<string, unknown>, session: string | undefined): string {
+  if (!context.stores || structured.new_thread === true || structured.replayed === true) return "";
+  const line = movedThreadSentence(context.stores, session, String(structured.thread_id));
+  return line ? `\n${line}` : "";
 }
 
 /**
@@ -1343,6 +1406,8 @@ function offFor(context: Pick<InboxMcpContext, "sessionOff">, name: string, inpu
 
 export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   const { store } = context;
+  // A call about one thread runs on that thread's Inbox (multiple Inboxes): its handler shadows `context` and `store`.
+  const outer = context;
   const clock = () => context.now?.() ?? Date.now();
   const server = new McpServer(
     { name: "plannotator-inbox", version: "1.0.0" },
@@ -1389,6 +1454,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input, ctx) =>
       guarded(async () => {
+        // A reply goes to its thread's Inbox; a new thread (or a name) to the first until placement (step 5).
+        let context = onStore(outer, storeOfId(outer, input.reply_to));
+        let store = context.store;
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
@@ -1408,12 +1476,24 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         if (branchField) {
           // The thread the agent's own reply_to or thread name points at: a first report never lands in another report's.
           const agentThread = input.reply_to ? (context.store.message(ownMessageId(context.store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? context.store.threadRoutedBy(project.id, input.thread) : null;
-          branchPlan = await planBranchSend(context, project, branchField, callerWorkingFolder(ctx), agentThread);
+          // Branch reports are kept under the first Inbox's project ids (multiple Inboxes): a reply_to in another
+          // Inbox plans on the first's instance of its project when the first has one. With one Inbox: unchanged.
+          const keyed = context === outer ? null : outer.store.projectByRoot(project.root);
+          branchPlan = await planBranchSend(keyed ? outer : context, keyed ?? project, branchField, callerWorkingFolder(ctx), agentThread);
           if (branchPlan.step === "same") {
             const kept = branchPlan.existing!;
             return ok(inboxBranchSameLine(kept.branch, kept.head, kept.thread_id), { thread_id: kept.thread_id, message_id: kept.message_id, branch: kept.branch, head: kept.head, reported: false });
           }
           project = branchPlan.project;
+          // The report's thread may be in another Inbox than the agent's reply_to: the send goes to that thread's.
+          if (branchPlan.replyTo) {
+            context = onStore(outer, storeOfId(outer, branchPlan.replyTo));
+            store = context.store;
+          } else if (branchPlan.detach && context !== outer && !store.project(project.id) && outer.store.project(project.id)) {
+            // A report starting its own thread under the first Inbox's project starts it in the first Inbox.
+            context = outer;
+            store = outer.store;
+          }
         }
         if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
@@ -1423,7 +1503,19 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
+        // Multiple Inboxes (inbox-mcp-send-store.ts): the thread's Inbox read again after the awaits above, and a thread
+        // name reaches its thread in whichever Inbox holds it. One Inbox: unchanged.
+        const sendStore = sendStoreNow(outer, { ...input, ...placed }, project.id, context.store);
+        if (sendStore !== context.store) {
+          context = onStore(outer, sendStore);
+          store = sendStore;
+        }
         const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...titled, working_folder: callerWorkingFolder(ctx) }, undefined, wakes);
+        // Written in the Inbox that held the thread right before the write (the person may have moved it meanwhile).
+        if (sent.store !== context.store) {
+          context = onStore(outer, sent.store);
+          store = sent.store;
+        }
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {
@@ -1488,6 +1580,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
+          movedThreadText(context, sent.structured, input.agent_session),
         ];
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
         hints.push(askedRefsText(String(sent.structured.message_id), sent.asked));
@@ -1564,6 +1657,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
+        // One thread: read on its Inbox. A list stays on the first for now (step 3, group b: not yet across Inboxes).
+        const context = onStore(outer, storeOfId(outer, asked.thread_id ?? asked.message_id));
+        const store = context.store;
         const input = {
           ...asked,
           message_id: ownMessageId(store, asked.message_id),
@@ -1583,6 +1679,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
           const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          // Whether the person moved the thread after this session saw it, told once per move.
+          const moved = movedThreadSentence(context.stores, reader, threadId);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1593,7 +1691,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // What this session was owed here and no wake is left to settle.
             if (reader) store.recordOwnRead(threadId, reader);
             // This session has read the thread now (send_message's "not read since" line).
-            noteSessionRead(store, reader, threadId, clock());
+            noteSessionRead(store, reader, threadId, clock(), context.stores);
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
             store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
@@ -1602,13 +1700,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m)) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
+              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}${moved ? `\n${moved}` : ""}`,
               { thread, url, ...(naming?.structured ?? {}) },
             );
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
           // Through the agent door each file is listed with its path here and the command that fetches its bytes.
-          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, { cloud: !!context.noLocalReads }) : undefined;
+          // A person's drawing is in the first Inbox's folder, whichever Inbox holds the thread (multiple Inboxes).
+          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, { cloud: !!context.noLocalReads, markupsDirPath: firstInboxDir(context) }) : undefined;
           const { result, order, shown, readThrough } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
           if (!guest) {
             store.markAgentChecked(threadId, readThrough, undefined, reader);
@@ -1619,14 +1718,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
           // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
           store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
-          noteSessionRead(store, reader, threadId, clock());
+          noteSessionRead(store, reader, threadId, clock(), context.stores);
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps], moved), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");
@@ -1652,12 +1751,20 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const session = input.agent_session?.trim() || null;
         const askedBy = input.asked_by ?? (session ? "me" : "anyone");
         if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.");
-        let threads = listScopedRows(store, projectIds, askedBy === "me" ? session : null);
+        // Every Inbox's threads (multiple Inboxes: an agent never loses sight of a thread); one Inbox: the first's rows.
+        const every = agentStores(context);
+        const rowStore = (threadId: string) => outer.stores?.forThread(threadId) ?? store;
+        // Mid-move a thread is in two stores: its row is read from its holder only.
+        const router = outer.stores;
+        let threads = newestFirst(every.map((one) => {
+          const rows = listScopedRows(one, projectIdsIn(one, store, projectIds), askedBy === "me" ? session : null);
+          return router ? heldOnly(router, one, rows, (row) => row.thread_id) : rows;
+        }));
         // Threads the person tagged this session in (approval "inbox-tag-agents") or addressed to it, in any
         // project, first: this list is the only way an agent no wake reached finds them, so `limit` never cuts them.
-        const tagged = session ? new Set(store.taggedThreadsOf(session)) : new Set<string>();
-        const owed = new Set([...tagged, ...(session ? store.addressedThreadsOf(session) : [])]);
-        const owedRows = [...owed].flatMap((id) => store.listRow(id) ?? []).sort((a, b) => b.last_at.localeCompare(a.last_at));
+        const tagged = session ? new Set(every.flatMap((one) => one.taggedThreadsOf(session))) : new Set<string>();
+        const owed = new Set([...tagged, ...(session ? every.flatMap((one) => one.addressedThreadsOf(session)) : [])]);
+        const owedRows = [...owed].flatMap((id) => rowStore(id).listRow(id) ?? []).sort((a, b) => b.last_at.localeCompare(a.last_at));
         threads = [...owedRows, ...threads.filter((row) => !owed.has(row.thread_id))];
         // A thread an agent wrote in after its archive line still takes a reply: listed like an open one.
         if (!input.include_resolved) threads = threads.filter((t) => t.resolved_at === null || t.agent_after_archive === true);
@@ -1671,11 +1778,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const total = threads.length + (farList?.total ?? 0);
         // One short row per thread: the window's row is the person's view (and its `ack` shows a 👍 before it settles).
         const local = threads.slice(0, limit).map((row) => {
-          const steps = rowSteps(context, row.thread_id, session);
-          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
+          const own = onStore(context, rowStore(row.thread_id));
+          const steps = rowSteps(own, row.thread_id, session);
+          return { ...agentThreadRow(own.store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
-        if (!peek) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
+        if (!peek) for (const row of local) noteSessionRead(rowStore(row.thread_id), session, row.thread_id, clock(), outer.stores);
         const rows = farList ? mergedThreadRows(local, (row) => owed.has(row.thread_id), farList.rows.map(({ project: where, ...row }) => (found?.every || where.toLowerCase() !== (project?.name ?? "").toLowerCase() ? { ...row, project: where } : row)), limit) : local;
         const head = `${total} thread${total === 1 ? "" : "s"}${project ? ` in ${project.name}` : ""}${total > limit ? `, showing ${limit}` : ""}.`;
         const farLines = farList?.lines.length ? `\n${farList.lines.join("\n")}` : "";
@@ -1716,9 +1824,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input) =>
       guarded(() => {
-        const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
+        const context = onStore(outer, storeOfId(outer, input.message_id));
+        const store = context.store;
+        // Multiple Inboxes: the thread it names is checked in the Inbox holding it (one Inbox: `store`).
+        const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null, in: storeOfId(outer, input.moved_to) };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.
-        const far = movedTo && !store.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;
+        const far = movedTo && !movedTo.in.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;
         if (far) throw new InboxError("thread_on_other_machine", `moved_to: ${farThreadWords(movedTo!.to.trim(), far)} Nothing was archived.`, { field: "moved_to" });
         const summary = store.resolveThread(ownMessageId(store, input.message_id), input.resolved ?? true, "agent", movedTo);
         const moved = summary.resolved_at ? store.message(summary.thread_id)?.moved_to : null;

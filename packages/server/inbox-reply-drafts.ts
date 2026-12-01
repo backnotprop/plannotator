@@ -37,6 +37,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { InboxReplyDraft } from "@plannotator/core/inbox-types";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
@@ -62,8 +63,11 @@ export function createInboxReplyDrafts(options: {
    * words. Every other write with another session (Discard, any other route, a page another Inbox served) is refused.
    */
   follows?: readonly string[];
+  /** Every Inbox (multiple Inboxes): a thread's draft is kept in its own Inbox. Absent: `store` alone. */
+  stores?: InboxRouter;
 }) {
-  const { store, serverSession, json } = options;
+  const { serverSession, json } = options;
+  const stores = options.stores ?? oneInbox(options.store);
   /** A draft save carrying an earlier run's session of this same data folder. */
   const earlierRun = (body: Record<string, unknown>) => typeof body.serverSession === "string" && (options.follows ?? []).includes(body.serverSession);
 
@@ -71,6 +75,7 @@ export function createInboxReplyDrafts(options: {
     const match = INBOX_REPLY_DRAFT_PATH.exec(url.pathname);
     if (!match) return null;
     const threadId = match[1]!;
+    const store = stores.forThread(threadId);
     if (!match[2] && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
       if (!store.thread(threadId)) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);

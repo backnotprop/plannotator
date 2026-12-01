@@ -178,18 +178,23 @@ import type { InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
-import { INBOX_VIEWING_TIME, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
+import { dropExpiredMovedFiles, movedFilesKept } from "./move-keep";
+import { inboxSentFilesHeld } from "./sent-files-held";
+import { INBOX_VIEWING_TIME, inboxStorePath, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
 import type { DecisionExportInput } from "./decision-export";
 import { inboxDraftsBytes } from "./drafts";
 import { pruneInboxAsks } from "./ask";
 import { checkInboxReplyDraftInput, type InboxReplyDraftInput, inboxReplyDraftFileIds, inboxReplyDraftKey, readInboxReplyDrafts, removeInboxReplyDraft, writeInboxReplyDraft } from "./reply-drafts";
 import { checkInboxPinOrder, checkInboxPinRestore, readInboxPins, writeInboxPins } from "./pins";
+import { InboxInboxes } from "./inboxes";
+import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } from "./artifact-pins";
+import { readInboxProjectTags } from "./project-tags";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
 import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
-import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
+import { readInboxTagColours, readInboxThreadTags, removeEmptyInboxTagsFile, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
 import { INBOX_CARD_PR_HINT } from "./cards";
 import { INBOX_CARD_REF_HINT, parseInboxCardRef } from "./card-refs";
@@ -256,10 +261,61 @@ import {
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
-import { InboxError, inboxDir } from "./schema";
-import type { InboxLog, InboxLogFactory } from "./store-log/log";
+import { InboxError, inboxDir, parseInboxLine } from "./schema";
+import type { InboxLog, InboxLogFactory, InboxMoveAlso, InboxRawLine } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
+import { ownSeqClock, type SeqClock } from "./clock";
+
+/** A thread as one Inbox stores it, for a move into another (`InboxStore.threadForMove`). */
+export interface InboxThreadForMove {
+  project: InboxProject;
+  messageIds: ReadonlySet<string>;
+  /** Every stored line of it, raw. */
+  lines: InboxRawLine[];
+  /** Its messages' attachment ids (folders `uploads/<id>/`) and the blobs they name (attachments, inline images, guides). */
+  attachments: ReadonlySet<string>;
+  blobs: ReadonlySet<string>;
+  /** The cards whose only thread it is and the routines that post to it: their lines are in `lines` and go with it. */
+  also: InboxMoveAlso;
+  side: InboxMovedSide;
+}
+
+/** A moved thread's entries in its Inbox's side files (no store line): they go with it, tags by name (decision 1). */
+export interface InboxMovedSide {
+  snooze: InboxSnooze | null;
+  priority: InboxPriorityBefore;
+  artifactPins: InboxArtifactPin[];
+  tags: { name: string; on: boolean; seq: number; at: string; look: InboxTagLook | null }[];
+  /** Each moved card's tag by name (null: none). */
+  cardTags: Record<string, { name: string; look: InboxTagLook | null } | null>;
+  /** The person's star on it (null: none): it goes with the thread. Absent in an older entry: none. */
+  pin?: InboxPin | null;
+}
+
+/** How a store is opened: its clock for stamps (`now`), where its records are kept (`log`), its seq clock (`clock`). */
+export interface InboxStoreOpenOptions {
+  now?: () => Date;
+  log?: InboxLogFactory;
+  clock?: SeqClock;
+  /**
+   * Multiple Inboxes: the folder the person's uploads are received in (the first Inbox's, `stores.ts`), which this
+   * store's drafts and comment pictures name before a send. Default: this store's own folder.
+   */
+  uploadsDir?: string;
+  /**
+   * Multiple Inboxes: the folder whose `claims/` (and the Claude Code mod's `../claude-code-mod/`) the agent
+   * connections write their claims in: the first Inbox's, whichever Inbox holds the item (they know no other).
+   * Default: this store's own folder.
+   */
+  claimsDir?: string;
+  /**
+   * Multiple Inboxes: this store may hold files a moved thread left here for a day (`moved-files.jsonl`, move-keep.ts):
+   * set by the router when another Inbox exists on disk, so its first read already keeps them. Off (one Inbox, a bare
+   * store): that file is never read.
+   */
+  movedFiles?: boolean;
+}
 
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
@@ -896,7 +952,15 @@ export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
   private deliveryPresence: InboxDeliveryPresence | null = null;
-  private seq = 0;
+  /** Where this store's seqs come from (`clock.ts`): its own counter, or the one every Inbox on this computer shares. */
+  private readonly clock: SeqClock;
+  /** The highest seq written or read: the clock's. Setting it only ever raises the clock. */
+  private get seq(): number {
+    return this.clock.now();
+  }
+  private set seq(value: number) {
+    this.clock.observe(value);
+  }
   private readonly latest = new Map<string, InboxLine>();
   private readonly projectsById = new Map<string, InboxProject>();
   private readonly projectsByRoot = new Map<string, InboxProject>();
@@ -1071,6 +1135,8 @@ export class InboxStore {
   private readonly replyDraftListeners = new Set<(threadId: string) => void>();
   /** How many times the store was read again from disk (a deletion): a reader's derived view is stale once it changes. */
   private reloads = 0;
+  /** Lines written since open (`changeCount`). */
+  private lineCount = 0;
   /**
    * Counts every change to what the list rows read (`listRow`): each line applied, a question or annotation put
    * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
@@ -1109,15 +1175,39 @@ export class InboxStore {
   /** Where the records are kept (`store-log/log.ts`). */
   private readonly log: InboxLog;
 
-  private constructor(dataDir: string, now: () => Date, log: InboxLogFactory) {
-    this.dir = inboxDir(dataDir);
+  /** Multiple Inboxes (inboxes.ts): the person's Inboxes and which Inbox each thread is in, in side files. */
+  readonly inboxes: InboxInboxes;
+
+  /** Where the person's pending uploads are (`InboxStoreOpenOptions.uploadsDir`): this store's folder, or the first Inbox's. */
+  private uploadsDir: string;
+
+  /** Where the agent connections' claims are (`InboxStoreOpenOptions.claimsDir`): this store's folder, or the first Inbox's. */
+  claimsDir: string;
+
+  private constructor(dir: string, now: () => Date, log: InboxLogFactory, clock: SeqClock) {
+    this.dir = dir;
+    this.uploadsDir = dir;
+    this.claimsDir = dir;
     this.now = now;
+    this.clock = clock;
     this.log = log(this.dir);
+    this.inboxes = new InboxInboxes(this.dir, () => this.now().getTime());
   }
 
   /** Read the store under `dataDir` (created owner-only when missing). `log`: where records are kept; today's JSONL by default. */
-  static open(dataDir: string, options: { now?: () => Date; log?: InboxLogFactory } = {}): InboxStore {
-    const store = new InboxStore(dataDir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog);
+  static open(dataDir: string, options: InboxStoreOpenOptions = {}): InboxStore {
+    return InboxStore.openAt(inboxDir(dataDir), options);
+  }
+
+  /**
+   * Read the store kept in `dir` itself (created owner-only when missing): the first Inbox's is `<dataDir>/inbox`
+   * (`open`), another Inbox's `<dataDir>/inboxes/<box>` (`stores.ts`). `clock`: the seq clock it shares; its own by default.
+   */
+  static openAt(dir: string, options: InboxStoreOpenOptions = {}): InboxStore {
+    const store = new InboxStore(dir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.clock ?? ownSeqClock());
+    if (options.uploadsDir) store.uploadsDir = options.uploadsDir;
+    if (options.claimsDir) store.claimsDir = options.claimsDir;
+    if (options.movedFiles) store.movedFiles = true;
     store.load();
     return store;
   }
@@ -1150,6 +1240,7 @@ export class InboxStore {
     this.loadSnoozes();
     this.loadPriority();
     this.loadThreadTags();
+    this.inboxes.prune((threadId) => this.isThreadRoot(threadId));
   }
 
   /**
@@ -1417,6 +1508,14 @@ export class InboxStore {
   }
 
   /**
+   * Counts the lines this store wrote since it opened. With several Inboxes on one clock the cursor moves on a write
+   * in any of them; a reader that keeps a view derived from this store alone (the Reviews index) compares this.
+   */
+  changeCount(): number {
+    return this.lineCount;
+  }
+
+  /**
    * Changes whenever one of the thread's messages does (a message line for it, or a re-read): what is derived
    * from its messages alone (`imageCaptureGaps`) is the same while this is.
    */
@@ -1487,7 +1586,8 @@ export class InboxStore {
     if (before.some((pin) => !kept.some((k) => k.thread_id === pin.thread_id))) this.pinsChanged();
   }
 
-  private isThreadRoot(threadId: string): boolean {
+  /** Whether `threadId` is a thread's root here (the Inbox router asks each store). */
+  isThreadRoot(threadId: string): boolean {
     return this.messages.get(threadId)?.thread_id === threadId;
   }
 
@@ -2160,6 +2260,10 @@ export class InboxStore {
     const { supersede_skipped: _skipped, ...wired } = message;
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
+    // A message moved here from another Inbox names its sent files where they were sent: read them here.
+    if (message.attachments?.some((file) => inboxStorePath(this.dir, file.path) !== file.path)) {
+      shown.attachments = message.attachments.map((file) => ({ ...file, path: inboxStorePath(this.dir, file.path) }));
+    }
     return questions.length > 0 ? { ...shown, questions } : shown;
   }
 
@@ -2540,7 +2644,13 @@ export class InboxStore {
    * thread's message times, its name only when it has a message in the span. Writes and logs nothing.
    */
   activity(span: { fromMs: number; toMs: number; projectId: string | null }): InboxActivityModel {
+    return inboxActivity(this.activitySources(span.fromMs), { ...span, inProject: span.projectId === null ? undefined : (projectId) => this.sameProject(projectId, span.projectId!) });
+  }
+
+  /** Activity's sources (`activity`): each thread with a message at or after `fromMs`, its message times. Multiple Inboxes merge them. */
+  activitySources(fromMs: number): Iterable<InboxActivitySource> {
     const store = this;
+    const span = { fromMs };
     function* sources(): Iterable<InboxActivitySource> {
       for (const [threadId, members] of store.threadMembers) {
         const root = store.messages.get(threadId);
@@ -2564,7 +2674,7 @@ export class InboxStore {
         };
       }
     }
-    return inboxActivity(sources(), { ...span, inProject: span.projectId === null ? undefined : (projectId) => this.sameProject(projectId, span.projectId!) });
+    return sources();
   }
 
   /** One row of the list: the thread's summary, its project label and its section. */
@@ -3650,13 +3760,15 @@ export class InboxStore {
    * (`replied` / `wrote_again`) and no note, and no agent ever sees it. A
    * reaction on its own (`standalone`) is sent unless a question waits in
    * the thread by then (`wrote_again`). Returns the messages settled.
+   * `held` (multiple Inboxes): only threads it says this store holds; a thread caught in two stores mid-move is
+   * settled by its holder alone.
    */
-  settleAcks(afterMs: number): InboxMessage[] {
+  settleAcks(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const now = this.now().getTime();
     const out: InboxMessage[] = [];
     for (const message of [...this.messages.values()]) {
       const ack = message.ack;
-      if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
+      if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now || !held(message.thread_id)) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
       const notSent = ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message);
@@ -3867,11 +3979,12 @@ export class InboxStore {
    * asking message ("Did 1 action item." and the "Action items you asked for"
    * section), the person's reply like any Send's (delivered by the reply
    * machinery: the wake, Send now), the action items marked sent
-   * with it first. Returns the replies written.
+   * with it first. Returns the replies written. `held`: as `settleAcks`'s.
    */
-  settleActions(afterMs: number): InboxMessage[] {
+  settleActions(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const out: InboxMessage[] = [];
     for (const { message, records } of this.actionsDue(afterMs)) {
+      if (!held(message.thread_id)) continue;
       const replyId = inboxId("msg");
       const at = this.stamp();
       const sent = records.map((record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord);
@@ -4120,13 +4233,13 @@ export class InboxStore {
 
   /**
    * Hand-offs whose Undo window passed: each gets `settled_at` (a new
-   * snapshot), so the new owner and the former one are handed it.
+   * snapshot), so the new owner and the former one are handed it. `held`: as `settleAcks`'s.
    */
-  settleHandoffs(afterMs: number): InboxMessage[] {
+  settleHandoffs(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const now = this.now().getTime();
     const out: InboxMessage[] = [];
     for (const message of [...this.messages.values()]) {
-      if (!handoffHeld(message) || Date.parse(message.handoff!.at) + afterMs > now) continue;
+      if (!handoffHeld(message) || Date.parse(message.handoff!.at) + afterMs > now || !held(message.thread_id)) continue;
       const at = this.stamp();
       const settled: InboxMessage = { ...message, handoff: { ...message.handoff!, settled_at: at } };
       this.appendMessage(settled, at);
@@ -4528,6 +4641,7 @@ export class InboxStore {
   }
 
   private applyAndTell(line: InboxLine): void {
+    this.lineCount++;
     this.apply(line);
     for (const listener of this.listeners) {
       try {
@@ -4539,6 +4653,13 @@ export class InboxStore {
   }
 
   private appendMessage(message: InboxMessage, at: string): void {
+    // A new thread starts in the Inbox the server places it in (multiple Inboxes, inbox-inboxes.ts), kept in its side
+    // file before the line is written, so the line's event already says which Inbox it is in. None: the first. A
+    // routine's run is never placed: its thread is born in the routine's own Inbox, the store writing it.
+    if (this.placeThread && message.id === message.thread_id && !message.scheduled_run && !this.messages.has(message.id)) {
+      const inbox = this.placeThread(message);
+      if (inbox && inbox !== INBOX_FIRST_ID) this.inboxes.setThread(message.id, inbox, true);
+    }
     const project = this.projectsById.get(message.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${message.project_id}.`);
     this.write(project, {
@@ -4578,7 +4699,8 @@ export class InboxStore {
     for (let length = 12; inUse(key) && length <= 64; length += 13) key = inboxProjectKey(input.name, input.root, length);
     if (inUse(key)) key = `${inboxProjectKey(input.name, input.root)}-${inboxId("prj").slice(-6).toLowerCase()}`;
     const project: InboxProject = {
-      id: inboxId("prj"),
+      // Multiple Inboxes: a folder another Inbox here already keeps is the same project (one folder, one id).
+      id: this.projectElsewhere?.(input.root)?.id ?? inboxId("prj"),
       key,
       name: input.name,
       root: input.root,
@@ -6301,7 +6423,7 @@ export class InboxStore {
     messageId: string,
     resolved: boolean,
     by: "person" | "agent" = "agent",
-    movedTo?: { to: string; session: string | null },
+    movedTo?: { to: string; session: string | null; in?: InboxStore },
   ): InboxThreadSummary {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -6342,6 +6464,26 @@ export class InboxStore {
     if (resolved && !isResolved) this.endPriority(root.id);
     if (!resolved && isResolved) this.endLapsedSnooze(root.id);
     return this.threadSummary(root.id)!;
+  }
+
+  /** Multiple Inboxes: where a new thread starts (the server's rule), or null for the first Inbox. */
+  private placeThread: ((root: InboxMessage) => string | null) | null = null;
+
+  /** Multiple Inboxes: the server's rule for a new thread's Inbox. */
+  placeNewThreads(rule: ((root: InboxMessage) => string | null) | null): void {
+    this.placeThread = rule;
+  }
+
+  /**
+   * The list's rows of one Inbox, or of every Inbox (`"all"`). `inbox` is required, so no caller forgets it: what the
+   * person's window lists passes the Inbox it shows; what an agent reads passes "all" (moving a thread never hides it
+   * from its own agent).
+   */
+  rowsIn(scope: { inbox: string | "all"; projectId?: string | null; session?: string | null }): InboxListRow[] {
+    const rows = this.listRows({ projectId: scope.projectId, session: scope.session });
+    if (scope.inbox === "all") return rows;
+    const live = this.inboxes.live();
+    return rows.filter((row) => this.inboxes.inboxOf(row.thread_id, live) === scope.inbox);
   }
 
   /**
@@ -6445,26 +6587,30 @@ export class InboxStore {
     );
   }
 
-  /** resolveThread's `movedTo`, checked: the thread it names and its subject, or a refusal (nothing written). */
-  private movedToOf(root: InboxMessage, resolved: boolean, movedTo: { to: string; session: string | null }): InboxMovedTo {
+  /**
+   * resolveThread's `movedTo`, checked: the thread it names and its subject, or a refusal (nothing written). Multiple
+   * Inboxes: `in`, the store holding the thread it names (another Inbox's; one clock, so its seqs compare with these).
+   */
+  private movedToOf(root: InboxMessage, resolved: boolean, movedTo: { to: string; session: string | null; in?: InboxStore }): InboxMovedTo {
     const refuse = (why: string, code: "validation_error" | "thread_resolved" = "validation_error") =>
       new InboxError(code, `moved_to: ${why} Nothing was archived.`, { field: "moved_to" });
     if (!resolved) throw refuse("only with resolved true (it archives this thread).");
-    const named = this.messages.get(movedTo.to.trim());
-    const target = named ? this.messages.get(named.thread_id) : undefined;
+    const there = movedTo.in ?? this;
+    const named = there.messages.get(movedTo.to.trim());
+    const target = named ? there.messages.get(named.thread_id) : undefined;
     if (!target || target.taken_back_at) throw refuse(`no thread or message ${movedTo.to}.`);
     if (target.id === root.id) throw refuse("names this same thread; give the thread its questions went to.");
     if (!this.sameProject(target.project_id, root.project_id)) throw refuse(`thread ${target.id} is in another project; questions move only within a project.`);
     if (target.resolved_at !== null) throw refuse(`thread ${target.id} is archived; move the questions to an open thread.`, "thread_resolved");
     const session = movedTo.session?.trim() || null;
     if (session === null) throw refuse("needs your session (agent_session).");
-    const members = this.threadMessages(target.id);
+    const members = there.threadMessages(target.id);
     const wrote = members.some((m) => m.author.kind === "agent" && m.author.session === session);
     if (!wrote) throw refuse(`thread ${target.id} has no message from your session; name the thread you sent the questions in.`);
     // A thread where the caller asked nothing would swallow the old thread's questions. One the person already
     // answered and sent counts (they answered the brief quickly); a withdrawn or Mark-read-closed one does not.
     const asking = members.filter((m) =>
-      this.questionsOf(m.id).some(
+      there.questionsOf(m.id).some(
         (q) => q.kind !== "action" && q.asked_by_agent_id === session && (q.state === "open" || q.state === "picked" || q.state === "sent"),
       ),
     );
@@ -6473,8 +6619,8 @@ export class InboxStore {
     // looks like the place they went (it would silence this thread's asker with a believable link).
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     const newestOpen = Math.max(0, ...this.openAskingMessages(root.id).map(seqOf));
-    if (!asking.some((m) => seqOf(m) > newestOpen)) throw refuse(`thread ${target.id} has no question from your session asked after this thread's open questions; ask them again there first.`);
-    return { thread_id: target.id, subject: this.threadSubject(target.id) };
+    if (!asking.some((m) => (there.messageSeq.get(m.id) ?? 0) > newestOpen)) throw refuse(`thread ${target.id} has no question from your session asked after this thread's open questions; ask them again there first.`);
+    return { thread_id: target.id, subject: there.threadSubject(target.id) };
   }
 
   // ─────────────────────────── attachments and annotations ───────────────────────────
@@ -6484,14 +6630,24 @@ export class InboxStore {
     for (const message of this.messages.values()) {
       // An image the body shows is a file of the thread too, reached by the same id routes.
       const attachment = message.attachments?.find((a) => a.id === attachmentId) ?? message.inline_images?.find((a) => a.id === attachmentId);
-      if (attachment) return { attachment, message };
+      if (attachment) return { attachment: this.storedPathOf(attachment), message };
     }
     return null;
   }
 
   /** The thread's attachments, message by message, in thread order. */
   threadAttachments(threadId: string): InboxAttachmentHit[] {
-    return this.threadMessages(threadId).flatMap((message) => (message.attachments ?? []).map((attachment) => ({ attachment, message })));
+    return this.threadMessages(threadId).flatMap((message) => (message.attachments ?? []).map((attachment) => ({ attachment: this.storedPathOf(attachment), message })));
+  }
+
+  /**
+   * Multiple Inboxes: a record's file read through this store (`inboxStorePath`): a moved message's sent file is the
+   * copy in this Inbox's folder. The record itself is unchanged; a path already here is the same object.
+   */
+  private storedPathOf<T extends { path?: string }>(file: T): T {
+    if (typeof file.path !== "string") return file;
+    const path = inboxStorePath(this.dir, file.path);
+    return path === file.path ? file : { ...file, path };
   }
 
   /** The images the thread's messages show, captured as files (`inline_images`), message by message, each in text order. */
@@ -7113,13 +7269,13 @@ export class InboxStore {
     // The same save again (its answer was lost): the draft it made, as it is. Nothing is written, nothing is told.
     const replayed = this.replyDraftSavedBy(threadId, input);
     if (replayed) return replayed;
-    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions } = checkInboxReplyDraftInput(this.dir, input);
+    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions } = checkInboxReplyDraftInput(this.uploadsDir, input);
     const existing = this.replyDrafts.get(threadId) ?? null;
     // The compare-and-set (@plannotator/core/inbox-reply-draft, one set of rules with a linked machine's held draft).
     // A page's file changes: only the words are compared, a file change elsewhere never refuses this save. A whole
     // list (`base_files`): the draft must hold those files too; a file a Send carried since is no upload any more and
     // left every draft (`dropSentUploadsFromReplyDrafts`), so the window that still names it is not told apart by it.
-    const conflict = checkReplyDraftConflict(existing, { base, baseBody, baseFiles, allFiles, ops: ops !== null }, (id) => readInboxUpload(this.dir, id) !== null);
+    const conflict = checkReplyDraftConflict(existing, { base, baseBody, baseFiles, allFiles, ops: ops !== null }, (id) => readInboxUpload(this.uploadsDir, id) !== null);
     if (conflict) throw new InboxError("draft_conflict", conflict, { draft: existing });
     // A save a step behind (its own words, `base_body`) adds no file the draft lost since the version it names:
     // another window took it out after this page's earlier save of it landed (its answer lost), so the add is
@@ -7279,7 +7435,7 @@ export class InboxStore {
       if (!picture || typeof name !== "string" || name.trim() === "" || name.length > 200) {
         throw new InboxError("validation_error", `${field}[${index}]: { path: "<upload id>/<file name>", name } of a picture you uploaded.`, { field });
       }
-      const upload = readInboxUpload(this.dir, picture.upload_id);
+      const upload = readInboxUpload(this.uploadsDir, picture.upload_id);
       if (!upload || (!file && upload.kind !== "image")) throw new InboxError("upload_not_found", `${field}[${index}]: that ${file ? "file" : "picture"} is no longer here; add it again.`, { field });
       return { path: path as string, name: inboxViewingText(name, 200) || (file ? upload.name : "image"), ...(file ? { kind: "file" as const } : {}) };
     });
@@ -7319,6 +7475,274 @@ export class InboxStore {
     this.log.deleteThread(project, threadId, messageIds, this.seq);
     this.reload(markups);
   }
+
+  /**
+   * Multiple Inboxes, a move (move.ts): thread `threadId` as stored here, to copy into another Inbox byte for byte: its
+   * project, its message ids, every stored line raw, and the sent files its messages name (attachment folders, blobs).
+   * Null when this store does not hold it.
+   */
+  threadForMove(threadId: string): InboxThreadForMove | null {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) return null;
+    const project = this.projectsById.get(root.project_id);
+    if (!project) return null;
+    const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
+    const attachments = new Set<string>();
+    const blobs = new Set<string>();
+    for (const id of messageIds) {
+      const message = this.messages.get(id);
+      for (const attachment of message?.attachments ?? []) {
+        attachments.add(attachment.id);
+        blobs.add(attachment.sent_sha256);
+      }
+      for (const image of message?.inline_images ?? []) blobs.add(image.sent_sha256);
+      if (message?.guide) blobs.add(message.guide.sha256);
+    }
+    const also = this.movesWith(threadId);
+    const lookOf = (tagId: string) => this.tagColourState.looks.get(tagId) ?? null;
+    const tags = [...(this.threadTagMarks.get(threadId)?.values() ?? [])].flatMap((mark) => {
+      const tag = this.initiativesById.get(mark.tag);
+      return tag ? [{ name: tag.name, on: mark.on, seq: mark.seq, at: mark.at, look: lookOf(tag.id) }] : [];
+    });
+    const cardTags: InboxMovedSide["cardTags"] = {};
+    for (const id of also.cards) {
+      const tagId = this.cards.get(id)?.initiative;
+      const tag = tagId ? this.initiativesById.get(tagId) : undefined;
+      cardTags[id] = tag && tag.deleted_at === null ? { name: tag.name, look: lookOf(tag.id) } : null;
+    }
+    const side: InboxMovedSide = {
+      snooze: this.snoozeList.find((entry) => entry.thread_id === threadId) ?? null,
+      priority: this.priorityBefore(threadId),
+      artifactPins: this.artifactPinList.filter((pin) => pin.thread_id === threadId),
+      tags,
+      cardTags,
+      pin: this.pinList.find((pin) => pin.thread_id === threadId) ?? null,
+    };
+    return { project, messageIds, lines: this.log.threadRaw(project, threadId, messageIds, also), attachments, blobs, also, side };
+  }
+
+  /** What goes with thread `threadId` on a move: the cards here whose only thread it is, and the routines posting to it. */
+  movesWith(threadId: string): InboxMoveAlso {
+    const projectId = this.messages.get(threadId)?.project_id;
+    const cards = new Set([...this.cards.values()].filter((card) => card.project_id === projectId && card.threads.length > 0 && card.threads.every((id) => id === threadId)).map((card) => card.id));
+    const routines = new Set([...this.scheduledById.values()].filter((record) => record.thread_id === threadId).map((record) => record.id));
+    return { cards, routines };
+  }
+
+  /**
+   * A moved thread's side entries land here after its lines (`takeMovedThreads`): its snooze, Priority, artifact pins
+   * (in pin-time order among this Inbox's), its tags by name (an `on` mark makes the tag here when none has that name,
+   * in the source's colour; an `off` mark goes only where the name is), and each moved card's tag by name.
+   */
+  private takeMovedSide(threadId: string, side: InboxMovedSide): void {
+    if (side.snooze) this.commitSnoozes([...this.snoozeList.filter((entry) => entry.thread_id !== threadId), side.snooze]);
+    this.commitPriority(threadId, side.priority);
+    // The star keeps its pin time, so it takes its place among this Inbox's stars.
+    if (side.pin && !this.pinList.some((pin) => pin.thread_id === threadId)) {
+      const next = [...this.pinList];
+      const at = next.findIndex((kept) => kept.pinned_at > side.pin!.pinned_at);
+      next.splice(at < 0 ? next.length : at, 0, side.pin);
+      this.commitPins(next);
+    }
+    if (side.artifactPins.length > 0) {
+      const next = this.artifactPinList.filter((pin) => pin.thread_id !== threadId);
+      for (const pin of side.artifactPins) {
+        if (next.some((kept) => kept.key === pin.key)) continue;
+        const at = next.findIndex((kept) => kept.pinned_at > pin.pinned_at);
+        next.splice(at < 0 ? next.length : at, 0, pin);
+      }
+      writeInboxArtifactPins(this.dir, next);
+      this.artifactPinList = next;
+      this.artifactPinsChanged();
+    }
+    const tagNamed = (name: string, look: InboxTagLook | null, make: boolean): string | null => {
+      const key = inboxInitiativeNameKey(name);
+      const found = [...this.initiativesById.values()].find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
+      if (found || !make) return found?.id ?? null;
+      const made = this.appendNewInitiative(name, { kind: "person" });
+      if (look) this.commitTagColours({ ...this.tagColourState, looks: new Map(this.tagColourState.looks).set(made.id, look) });
+      return made.id;
+    };
+    const marks = side.tags.flatMap((mark) => {
+      const tag = tagNamed(mark.name, mark.look, mark.on);
+      return tag ? [{ thread_id: threadId, tag, on: mark.on, seq: mark.seq, at: mark.at }] : [];
+    });
+    this.commitThreadTagMarks(marks);
+    for (const [id, named] of Object.entries(side.cardTags)) {
+      const card = this.cards.get(id);
+      if (!card || !named) continue;
+      const tag = tagNamed(named.name, named.look, true);
+      if (tag && card.initiative !== tag) {
+        const at = this.stamp();
+        this.appendCard({ ...card, initiative: tag }, at);
+      }
+    }
+  }
+
+  /**
+   * A move's copies land here (one thread, or the start-up fold's several): for each, the project instance (same id,
+   * root and name; a key free here; a fresh seq) when this store has none, then the thread's lines exactly as stored in
+   * the other Inbox; then one quiet re-read (no listener hears a copied line: the feed already said each one), then
+   * their side entries. Refused when this store holds another project for that root.
+   */
+  takeMovedThreads(copies: readonly { project: InboxProject; lines: readonly InboxRawLine[]; moved?: { threadId: string; side: InboxMovedSide } }[]): void {
+    // A store that already has lines of the thread never gets them again (they would be said twice).
+    for (const { moved } of copies) if (moved && this.threadMessageIds(moved.threadId).length > 0) throw new InboxError("validation_error", "This Inbox already has lines of that thread.");
+    // The project instances made here by this call (read into the maps only at the re-read).
+    const made = new Map<string, InboxProject>();
+    let landed = false;
+    try {
+      for (const { project, lines } of copies) {
+        let own = this.projectsById.get(project.id) ?? made.get(project.id);
+        if (!own) {
+          const other = this.projectsByRoot.get(project.root) ?? [...made.values()].find((p) => p.root === project.root);
+          if (other) throw new InboxError("validation_error", `This Inbox holds another project for ${project.root}.`);
+          const taken = new Set([...this.projectsById.values(), ...made.values()].map((p) => p.key));
+          let key = project.key;
+          if (taken.has(key) || this.log.keyTaken(key)) key = `${project.key}-${inboxId("prj").slice(-6).toLowerCase()}`;
+          own = { ...project, key };
+          const at = this.stamp();
+          const line: InboxLine = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "project", id: own.id, record: own };
+          this.log.createProject(own, line);
+          this.seq = line.seq;
+          made.set(own.id, own);
+        }
+        landed = true;
+        this.log.appendRaw(own, lines);
+      }
+    } finally {
+      // Also after a failed append: what is on disk (the project, part of the lines) is what the settle reads and evicts.
+      if (landed) this.reload(new Set(), true);
+    }
+    for (const { moved } of copies) if (moved) this.takeMovedSide(moved.threadId, moved.side);
+  }
+
+  /**
+   * A move's eviction: thread `threadId`'s lines leave this store's files (the delete's rewrite), then a quiet re-read.
+   * Unlike Delete it keeps no decision lines, lets no routine go, removes no markup and tells no deletion listener: the
+   * thread lives on in another Inbox. `messageIds`: the thread's messages (from the Inbox that keeps it, when this
+   * store's copy is partial). `also`: the cards and routines that went with it (their lines leave too). Its side
+   * entries here go at the re-read (a load keeps only a held thread's). `source`: this is the Inbox the thread left,
+   * so a card here that links it among other threads gets one new line without it (no card links across Inboxes).
+   * A store with no instance of the project keeps its lines as they are and only re-reads (quietly), which drops the
+   * files a move undone before its lines copied here.
+   */
+  evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso, source = false): void {
+    this.evictMovedThreads([{ threadId, projectId, messageIds, also }], source);
+  }
+
+  /** `evictMovedThread` for several threads (the start-up fold): every thread's lines leave, then one quiet re-read. */
+  evictMovedThreads(threads: readonly { threadId: string; projectId: string; messageIds: ReadonlySet<string>; also?: InboxMoveAlso }[], source = false): void {
+    // A thread whose project has no instance here (a move undone before its lines) only needs the re-read: the sent
+    // files and drafts it copied here go then (none is used here).
+    const evicted = new Set<string>();
+    const projects = new Set<string>();
+    for (const { threadId, projectId, messageIds, also } of threads) {
+      const project = this.projectsById.get(projectId);
+      if (!project) continue;
+      this.log.deleteThread(project, threadId, messageIds, this.seq, also);
+      evicted.add(threadId);
+      projects.add(projectId);
+    }
+    this.reload(new Set(), true);
+    if (source && evicted.size > 0) {
+      for (const card of [...this.cards.values()]) {
+        if (!card.threads.some((id) => evicted.has(id))) continue;
+        const at = this.stamp();
+        this.appendCard({ ...card, threads: card.threads.filter((id) => !evicted.has(id)) }, at);
+      }
+    }
+    for (const projectId of projects) this.dropEmptyProject(projectId);
+  }
+
+  /**
+   * A move undone (Multiple Inboxes): of the tags it made here by name (`InboxMoveEntry.made_tags`), each live one
+   * nothing here uses (no thread's mark, no card, no project) goes, its lines removed as if never written, its colour
+   * with it. One a thread, card or project took meanwhile stays.
+   */
+  dropMovedTags(names: readonly string[]): void {
+    if (names.length === 0) return;
+    const keys = new Set(names.map(inboxInitiativeNameKey));
+    const used = new Set<string>();
+    for (const marks of this.threadTagMarks.values()) for (const mark of marks.values()) used.add(mark.tag);
+    for (const card of this.cards.values()) if (card.initiative) used.add(card.initiative);
+    for (const tags of readInboxProjectTags(this.dir).values()) for (const tag of tags) used.add(tag);
+    const drop = new Set([...this.initiativesById.values()].filter((tag) => tag.deleted_at === null && keys.has(inboxInitiativeNameKey(tag.name)) && !used.has(tag.id)).map((tag) => tag.id));
+    if (drop.size === 0) return;
+    this.log.dropInitiatives(drop, this.seq);
+    this.reload(new Set(), true);
+    const looks = new Map([...this.tagColourState.looks].filter(([id]) => !drop.has(id)));
+    if (looks.size !== this.tagColourState.looks.size) this.commitTagColours({ ...this.tagColourState, looks });
+    // Nothing left in tags.json: no file, as before the move made it.
+    removeEmptyInboxTagsFile(this.dir);
+  }
+
+  /**
+   * A project instance a move left with nothing in it goes (its folder removed, quietly): no message, no card, no
+   * routine (deleted ones too, which Undo brings back) works in it, and no other project is combined into it.
+   */
+  private dropEmptyProject(projectId: string): void {
+    // The first Inbox keeps its projects (their settings and id stay for the folder's next thread).
+    if (this.uploadsDir === this.dir) return;
+    const project = this.projectsById.get(projectId);
+    if (!project) return;
+    for (const message of this.messages.values()) if (message.project_id === projectId) return;
+    for (const card of this.cards.values()) if (card.project_id === projectId) return;
+    for (const record of this.scheduledById.values()) if ("project_id" in record.folder && record.folder.project_id === projectId) return;
+    for (const other of this.projectsById.values()) if (other.merged_into === projectId) return;
+    this.log.deleteProject(project, this.seq);
+    this.reload(new Set(), true);
+  }
+
+  /**
+   * Every stored line of thread `threadId` here in project `projectId` (its messages, questions, annotations, steps and
+   * PRs), as `file` + raw bytes: a move's recovery keeps the copy that has every line of the other.
+   */
+  threadRawLines(threadId: string, projectId: string, messageIds: ReadonlySet<string>): Set<string> {
+    const project = this.projectsById.get(projectId);
+    if (!project) return new Set();
+    return new Set(this.log.threadRaw(project, threadId, messageIds).map((line) => `${line.file}\n${line.raw}`));
+  }
+
+  /**
+   * A move's settle (Multiple Inboxes) when each copy of a thread has a line the other lacks: the other copy's lines
+   * this store lacks are added to project `projectId`'s files exactly as stored (seqs kept), then one quiet re-read
+   * (the feed already said each line). Lines are `file` + "\n" + raw, as `threadRawLines` gives them.
+   */
+  appendMovedLines(projectId: string, lines: readonly string[]): void {
+    const project = this.projectsById.get(projectId);
+    if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
+    if (lines.length === 0) return;
+    const raw = lines.map((line) => {
+      const at = line.indexOf("\n");
+      return { file: line.slice(0, at), raw: line.slice(at + 1), seq: parseInboxLine(line.slice(at + 1))?.seq ?? 0 };
+    });
+    try {
+      this.log.appendRaw(project, raw);
+    } finally {
+      this.reload(new Set(), true);
+    }
+  }
+
+  /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */
+  lineSeqOf(kind: InboxLine["kind"], id: string): number | null {
+    return this.latest.get(`${kind}:${id}`)?.seq ?? null;
+  }
+
+  /**
+   * Multiple Inboxes: whether another Inbox holds thread `threadId` (set by the router on the first store, whose folder
+   * keeps every thread's Ask AI conversation). None: no other Inbox, and a re-read prunes as it always did.
+   */
+  heldElsewhere: ((threadId: string) => boolean) | null = null;
+
+  /** Multiple Inboxes: whether a moved thread's kept files are read here (`InboxStoreOpenOptions.movedFiles`). */
+  movedFiles = false;
+
+  /**
+   * Multiple Inboxes: another Inbox's project for folder `root`, if one keeps it (set by the router on every store when
+   * there is more than one), so a folder new here gets that project's id. None: one Inbox, a new id as always.
+   */
+  projectElsewhere: ((root: string) => InboxProject | null) | null = null;
 
   /**
    * A routine whose thread is deleted lets go of it: its next run or change line starts one new thread. Its runs count
@@ -7409,11 +7833,61 @@ export class InboxStore {
     };
   }
 
-  /** The marked-up images the annotations matching `which` name. */
+  /** The marked-up images the annotations matching `which` name (markups are in `uploadsDir`: the first Inbox's folder). */
   private markupsOf(which: (record: InboxAnnotationRecord) => boolean): Set<string> {
     const names = new Set<string>();
-    for (const record of this.annotations.values()) if (which(record)) for (const name of inboxMarkupNamesOf(this.dir, record.annotation)) names.add(name);
+    for (const record of this.annotations.values()) if (which(record)) for (const name of inboxMarkupNamesOf(this.uploadsDir, record.annotation)) names.add(name);
     return names;
+  }
+
+  /** Every marked-up image this store's comments name (another Inbox's sweep keeps them). */
+  namedMarkups(): Set<string> {
+    return this.markupsOf(() => true);
+  }
+
+  /**
+   * Multiple Inboxes: the markups every other Inbox's comments name (set by the router on every store; markups are
+   * shared in the first Inbox's folder). None: one Inbox, and a re-read removes markups as it always did.
+   */
+  markupsNamedElsewhere: (() => ReadonlySet<string>) | null = null;
+
+  /**
+   * The sent files this store's messages name (blobs by sha, upload folders by attachment id), the person's pending
+   * uploads' blobs, the files of a send not stored yet, and the files a moved thread left here, kept for a day (move-keep.ts).
+   */
+  private sentFilesInUse(): { used: Set<string>; attachmentIds: Set<string> } {
+    const used = pendingInboxUploadBlobs(this.dir);
+    const attachmentIds = new Set<string>();
+    for (const message of this.messages.values()) {
+      for (const attachment of message.attachments ?? []) {
+        used.add(attachment.sent_sha256);
+        attachmentIds.add(attachment.id);
+      }
+      for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
+      if (message.guide) used.add(message.guide.sha256);
+    }
+    // A send in progress: the files it copied here before its message line lands (sent-files-held.ts).
+    const sending = inboxSentFilesHeld(this.dir);
+    if (sending) {
+      for (const sha of sending.blobs) used.add(sha);
+      for (const id of sending.uploads) attachmentIds.add(id);
+    }
+    if (!this.movedFiles) return { used, attachmentIds };
+    const kept = movedFilesKept(this.dir, this.now());
+    for (const sha of kept.blobs) used.add(sha);
+    for (const id of kept.uploads) attachmentIds.add(id);
+    return { used, attachmentIds };
+  }
+
+  /**
+   * Multiple Inboxes: the sent files a moved thread left here whose day is up are removed (unless a message here
+   * names them). Run at start and on every move; nothing to do (no file) costs one failed read.
+   */
+  sweepMovedFiles(): void {
+    if (!dropExpiredMovedFiles(this.dir, this.now())) return;
+    const { used, attachmentIds } = this.sentFilesInUse();
+    removeUnusedInboxBlobs(this.dir, used);
+    removeUnusedInboxUploadFiles(this.dir, attachmentIds);
   }
 
   /**
@@ -7422,7 +7896,7 @@ export class InboxStore {
    * names. A markup no annotation names yet (uploaded, its comment not saved)
    * is never touched.
    */
-  private reload(deletedMarkups: ReadonlySet<string> = new Set()): void {
+  private reload(deletedMarkups: ReadonlySet<string> = new Set(), quiet = false): void {
     this.reloads += 1;
     this.changes += 1;
     this.latestAgentIds.clear();
@@ -7466,16 +7940,7 @@ export class InboxStore {
     this.personTagsByMessage.clear();
     this.personTagMessages.clear();
     this.load();
-    const used = pendingInboxUploadBlobs(this.dir);
-    const attachmentIds = new Set<string>();
-    for (const message of this.messages.values()) {
-      for (const attachment of message.attachments ?? []) {
-        used.add(attachment.sent_sha256);
-        attachmentIds.add(attachment.id);
-      }
-      for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
-      if (message.guide) used.add(message.guide.sha256);
-    }
+    const { used, attachmentIds } = this.sentFilesInUse();
     removeUnusedInboxBlobs(this.dir, used);
     // A deleted thread's reply draft goes with it.
     for (const threadId of [...this.replyDrafts.keys()]) {
@@ -7487,11 +7952,15 @@ export class InboxStore {
       this.changes += 1;
     }
     // So does its Ask AI conversation.
-    pruneInboxAsks(this.dir, (threadId) => this.messages.get(threadId)?.thread_id === threadId);
+    const elsewhere = this.heldElsewhere;
+    pruneInboxAsks(this.dir, elsewhere ? (threadId) => this.messages.get(threadId)?.thread_id === threadId || elsewhere(threadId) : (threadId) => this.messages.get(threadId)?.thread_id === threadId);
     // A person's sent uploads are files under inbox/uploads/<att_id>/: they go with their message.
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
+    // Markups are in the first Inbox's folder (`uploadsDir`), named by any Inbox's comments: one still named anywhere stays.
     const stillNamed = this.markupsOf(() => true);
-    removeInboxMarkups(this.dir, [...deletedMarkups].filter((name) => !stillNamed.has(name)));
+    const elsewhereNamed = this.markupsNamedElsewhere?.() ?? null;
+    removeInboxMarkups(this.uploadsDir, [...deletedMarkups].filter((name) => !stillNamed.has(name) && !elsewhereNamed?.has(name)));
+    if (quiet) return;
     for (const listener of this.deletionListeners) {
       try {
         listener();
@@ -8469,7 +8938,7 @@ export class InboxStore {
     // old one, so it neither goes in at once nor stays blocked from going in by itself; its wait starts again.
     const moved = (m: InboxMessage): InboxMessage => {
       // No old claim on it stands, the Claude Code mod's included (its claims are per session, under its own folder).
-      for (const claim of inboxClaimDirs(this.dir, m.id, to.session)) {
+      for (const claim of inboxClaimDirs(this.claimsDir, m.id, to.session)) {
         try {
           rmSync(claim, { recursive: true, force: true });
         } catch {
@@ -8523,7 +8992,7 @@ export class InboxStore {
     if (!message || message.author.kind !== "person" || isInboxNote(message) || message.delivery?.session !== session) {
       throw new InboxError("message_not_found", `No message ${messageId} that session took.`);
     }
-    for (const claim of inboxClaimDirs(this.dir, message.id, session)) {
+    for (const claim of inboxClaimDirs(this.claimsDir, message.id, session)) {
       try {
         rmSync(claim, { recursive: true, force: true });
       } catch {
@@ -8596,6 +9065,8 @@ export class InboxStore {
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
+    // Multiple Inboxes: the started session's own new threads start in its launch thread's Inbox. Off: nothing written.
+    if (this.inboxes.on()) this.inboxes.bindSession(outcome.to.session, this.inboxes.inboxOf(message.thread_id));
     if (delivered) this.markAgentChecked(message.thread_id, this.messageSeq.get(message.id) ?? 0, at, outcome.to.session);
     // `rebind` (an Orca chat's Claude Code session reached the Inbox): what the person wrote to the launch's placeholder
     // or to the chat's Orca id goes to that session too, but what another connection holds now.

@@ -59,6 +59,7 @@ import {
 import { cutText } from "@plannotator/core/inbox-questions";
 import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
 import { InboxError } from "./schema";
+import type { InboxSentFilesHold } from "./sent-files-held";
 
 export const INBOX_UPLOADS_DIR = "uploads";
 
@@ -389,7 +390,11 @@ export async function inboxUploadFromAttachment(
   inboxDirPath: string,
   attachment: InboxAttachment,
   version: "current" | "sent",
-  options: { at: string; sha256?: string },
+  /**
+   * `from` (multiple Inboxes): the folder of the Inbox holding the message, when it is not `inboxDirPath` (where
+   * uploads are received). The version sent is that Inbox's blob, copied here so the upload can be sent again.
+   */
+  options: { at: string; sha256?: string; from?: string },
 ): Promise<InboxUpload> {
   const refusal = inboxUploadNameRefusal(attachment.name);
   if (refusal) throw new InboxError("upload_refused", refusal, { field: "name" });
@@ -408,8 +413,16 @@ export async function inboxUploadFromAttachment(
       }
     }
   }
-  if (!existsSync(inboxBlobPath(inboxDirPath, attachment.sent_sha256))) {
+  const from = options.from ?? inboxDirPath;
+  if (!existsSync(inboxBlobPath(from, attachment.sent_sha256))) {
     throw new InboxError("upload_not_found", `${attachment.name} is no longer here.`);
+  }
+  if (from !== inboxDirPath && !existsSync(inboxBlobPath(inboxDirPath, attachment.sent_sha256))) {
+    const blobsDir = inboxBlobsDir(inboxDirPath);
+    ensureDir(blobsDir);
+    const temp = join(blobsDir, `.upload.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`);
+    await copyFile(inboxBlobPath(from, attachment.sent_sha256), temp, constants.COPYFILE_FICLONE);
+    renameSync(temp, inboxBlobPath(inboxDirPath, attachment.sent_sha256));
   }
   const upload: InboxUpload = {
     upload_id: inboxId("upl"),
@@ -435,8 +448,12 @@ export async function inboxUploadFromAttachment(
  * window shows as the version sent. Every id is checked before anything is
  * written. `removeInboxAttachmentFiles` takes them back when the message is
  * not written after all.
+ *
+ * `into` (multiple Inboxes): the folder of the Inbox the message lands in, when it is not the one the uploads were
+ * received in. The attachment folders and each blob are written there, so that Inbox's sweeps keep them and the
+ * receiving Inbox's sweep (which keeps only its own messages' files) never removes them. Default: `inboxDirPath`.
  */
-export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string): Promise<InboxAttachment[]> {
+export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into: string = inboxDirPath, held?: InboxSentFilesHold): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -446,14 +463,25 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
   });
   const made: string[] = [];
   const attachments: InboxAttachment[] = [];
-  const blobsDir = inboxBlobsDir(inboxDirPath);
+  const blobsDir = inboxBlobsDir(into);
   let temp: string | null = null;
   try {
+    if (into !== inboxDirPath) ensureDir(blobsDir);
     for (const upload of uploads) {
       const id = inboxAttachmentId();
-      const dir = join(uploadsDir(inboxDirPath), id);
+      // Kept from a sweep of `into` until the send that holds it lets go (sent-files-held.ts), before the first copy.
+      held?.add(into, { sha256: upload.sha256, id });
+      const dir = join(uploadsDir(into), id);
       const target = join(dir, upload.name);
       const blob = inboxBlobPath(inboxDirPath, upload.sha256);
+      // Another Inbox's message: its blob (the version sent, as the window shows it) is that Inbox's own copy.
+      const landed = inboxBlobPath(into, upload.sha256);
+      if (into !== inboxDirPath && !existsSync(landed)) {
+        temp = join(blobsDir, `.upload.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`);
+        await copyFile(blob, temp, constants.COPYFILE_FICLONE);
+        renameSync(temp, landed);
+        temp = null;
+      }
       // A clone where the disk has them, else a full copy. Never a hard link: the read-only mode stops no agent that
       // chmods the file and writes it in place, and with a link that write would change the blob and every other
       // message's copy of these bytes, in any project (uploads-reuse.test.ts).
@@ -504,10 +532,10 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
  * Whether these uploads are still pending after their files were copied. A Send that took them while this one
  * copied has them, so this one refuses, as it would have had the copy not left the event loop.
  */
-export function assertInboxUploadsPending(inboxDirPath: string, ids: readonly unknown[], attachments: readonly InboxAttachment[]): void {
+export function assertInboxUploadsPending(inboxDirPath: string, ids: readonly unknown[], attachments: readonly InboxAttachment[], into: string = inboxDirPath): void {
   const gone = ids.findIndex((id) => !readInboxUpload(inboxDirPath, id));
   if (gone < 0) return;
-  removeInboxAttachmentFiles(inboxDirPath, attachments);
+  removeInboxAttachmentFiles(into, attachments);
   throw new InboxError("upload_not_found", `uploads[${gone}]: that file was just sent; attach it again.`, { field: `uploads[${gone}]` });
 }
 
@@ -529,6 +557,34 @@ export function removeInboxUploads(inboxDirPath: string, ids: readonly string[])
       // Already gone.
     }
   }
+}
+
+/**
+ * Multiple Inboxes: a sent file's stored path read through the store that holds its message now (store folder `dir`).
+ * A moved record keeps its bytes, so its path still names the folder it was sent in (`…/inbox/uploads/<id>/<name>` or
+ * `…/inboxes/<box>/uploads/…`); the move copied the file, so the same tail under `dir` is where it is. A path in this
+ * store's own folder, or not in a store folder of this data folder (an agent's own file, even one under a folder named
+ * `inbox`), is returned as it is. Either separator is read (a Windows path).
+ */
+export function inboxStorePath(dir: string, recorded: string): string {
+  const slashed = (value: string) => value.replace(/\\/g, "/");
+  const path = slashed(recorded);
+  const at = path.lastIndexOf(`/${INBOX_UPLOADS_DIR}/`);
+  if (at <= 0) return recorded;
+  const folder = path.slice(0, at);
+  const own = slashed(dir);
+  if (folder === own) return recorded;
+  // This data folder's Inbox folders: `<data>/inbox` and `<data>/inboxes/<box>`.
+  // The data folder as given and as recorded may differ by a symlinked prefix (`/var` and `/private/var`).
+  const data = own.endsWith("/inbox") ? own.slice(0, -"/inbox".length) : own.slice(0, own.lastIndexOf("/", own.lastIndexOf("/") - 1));
+  const sameData = (other: string) => other.length > 0 && (other === data || other.endsWith(data) || data.endsWith(other));
+  const boxAt = folder.lastIndexOf("/inboxes/");
+  const isStore =
+    (folder.endsWith("/inbox") && sameData(folder.slice(0, -"/inbox".length))) ||
+    (boxAt > 0 && /^box_[0-9A-HJKMNP-TV-Z]{26}$/.test(folder.slice(boxAt + "/inboxes/".length)) && sameData(folder.slice(0, boxAt)));
+  // Not a store folder, or this store's own (named through a symlinked prefix): as recorded.
+  if (!isStore || own.slice(data.length) === folder.slice(folder.length - (own.length - data.length))) return recorded;
+  return join(dir, ...path.slice(at + 1).split("/"));
 }
 
 /**

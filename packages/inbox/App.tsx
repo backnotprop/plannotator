@@ -39,6 +39,7 @@ import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
+import { InboxEmpty, InboxPhoneTitle, inboxesOnIn, useInboxShownReads, useInboxWindow, useNewInboxTipHost } from './inboxes/InboxSwitcher';
 import { usePageReload } from './app/usePageReload';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
@@ -413,8 +414,7 @@ function Inbox() {
   /** The latest list read's sections, for the event stream's `deliveries` (which reads again only while a delivery can move). */
   const latestSectionsRef = useRef<ListModel['sections'] | null>(null);
   latestSectionsRef.current = latest?.sections ?? null;
-  // The tab's count (tabCount.ts): every thread with news the person has not looked at, from the
-  // latest read (not the held list on screen, and not the sidebar's project filter).
+  // The tab's count (tabCount.ts): every thread with news not looked at, in every Inbox, from the latest read (not the held list on screen, nor the sidebar's project filter).
   const faviconHref = useInboxFaviconHref();
   const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
@@ -1946,9 +1946,9 @@ function Inbox() {
     if (route.page === 'settings') void loadUpdateDetails();
   }, [route.page, updateKey, loadUpdateDetails]);
 
-  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves.
+  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves or the Inbox shown changes.
   const [archivedTotal, setArchivedTotal] = useState<number | null>(null);
-  const storeCursor = latest?.cursor ?? null;
+  const storeCursor = `${latest?.cursor ?? ''}:${useInboxShownReads()}`;
   useEffect(() => {
     if (route.page !== 'settings') return;
     let cancelled = false;
@@ -3544,7 +3544,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-
+  const inboxesShown = useInboxWindow(refreshList, route.page === 'inbox' ? (route.thread ?? null) : null, inboxesOnIn(settings), refreshCards);
   const { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
@@ -4533,7 +4533,6 @@ function Inbox() {
       clearTimeout(late);
     };
   }, [settingsMissing, refreshSettings]);
-
   // A file beside the thread takes the list's and the sidebar's room (record 2.2).
   const fileOpen = route.page === 'inbox' && !!route.thread && (!!route.file || !!route.ref);
   // A thread opened from a Board card (`#thread=…&card=crd_…`): it takes the list's place, led by
@@ -4564,8 +4563,9 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
+  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts); the New Inbox tip (inboxes/newInbox.ts) waits alike.
   useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy, showToast, say);
+  useNewInboxTipHost(settings?.reveal?.inboxes_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {
@@ -5319,7 +5319,7 @@ function Inbox() {
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
-          titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
+          titleMark={filterTag ? <TagIcon className="ib-ic" /> : inboxesShown && !filterProject && !filterMachine && !filterAgent ? <InboxPhoneTitle /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
           sections={listSections ?? filterShown(listShown ?? shown)}
@@ -5424,7 +5424,7 @@ function Inbox() {
                 It leaves the sidebar when you go elsewhere, and comes back when an agent writes there.{' '}
                 <a href="#settings/archived">See archived threads</a>
               </div>
-            ) : null
+            ) : filterProject || !inboxesShown ? null : <InboxEmpty />
           }
         />
         )}

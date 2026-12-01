@@ -29,7 +29,7 @@ import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
-import { TaterMark } from './TaterMark';
+import { InboxSwitcher } from '../inboxes/InboxSwitcher';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
@@ -667,13 +667,8 @@ export function Sidebar(props: SidebarProps) {
     });
   };
   const bottom = layout.bottom.filter(shows);
-  const brand = shows('logo') && (
-    <div className="ib-brand" data-sidebar-item="logo">
-      <TaterMark />
-      <b>Plannotator</b>
-      <span>Inbox</span>
-    </div>
-  );
+  // Multiple Inboxes (inboxes/InboxSwitcher.tsx): the sprite and the current Inbox's name open the card of Inboxes.
+  const brand = shows('logo') && <InboxSwitcher />;
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the

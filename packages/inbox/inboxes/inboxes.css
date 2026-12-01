@@ -1,0 +1,89 @@
+/* Multiple Inboxes, take B (inboxes/InboxSwitcher.tsx): the header block, the card, New Inbox, Edit Inboxes…,
+   the empty Inbox and Move to Inbox…. One line in the header, as tall as the brand row was. */
+.pn-inbox .ib-ibx-head { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 9px; padding: 0 6px; margin-bottom: 10px; min-width: 0; }
+.pn-inbox .ib-ibx-head:hover, .pn-inbox .ib-ibx-head[data-popup-open] { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
+.pn-inbox .ib-ibx-head:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
+.pn-inbox .ib-ibx-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pn-inbox .ib-ibx-head .ib-ibx-sprite { position: relative; display: inline-flex; flex: none; margin: 0; color: inherit; }
+.pn-inbox .ib-ibx-head .ib-ibx-sprite .ib-ibx-mark { position: absolute; right: -3px; bottom: 1px; }
+.pn-inbox .ib-ibx-head .ib-ibx-chev { flex: none; color: var(--muted-foreground); margin-left: -3px; }
+/* One Inbox: the wordmark as always, and a quiet + at the row's end (the foot's "?" button's look, no border), its
+   right edge on the New message button's below it. It always holds its room (nothing moves when it shows) and stays in
+   the tab order and the accessibility tree; only its opacity changes: shown on hover of the row (a pointer that hovers),
+   while focus is in the row, while its card is open and while the New Inbox tip points at it. On a narrow sidebar
+   "Inbox" gives way first (an ellipsis), so the + always has its room. */
+.pn-inbox .ib-ibx-plus { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; border-radius: var(--ib-r8-s, 6px); color: var(--muted-foreground); cursor: pointer; opacity: 0; transition: opacity 120ms ease-out; }
+.pn-inbox .ib-brand:has(> .ib-ibx-plus) { padding-right: 0; }
+.pn-inbox .ib-brand .ib-ibx-plus { margin-left: auto; }
+.pn-inbox .ib-brand[data-ibx-word] > b { flex: none; white-space: nowrap; }
+.pn-inbox .ib-brand[data-ibx-word] > span:not(.ib-tater) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) {
+  .pn-inbox .ib-brand:hover > .ib-ibx-plus { opacity: 1; }
+}
+.pn-inbox .ib-brand:focus-within > .ib-ibx-plus, .pn-inbox .ib-brand[data-ibx-tip] > .ib-ibx-plus, .pn-inbox .ib-ibx-plus[data-popup-open] { opacity: 1; }
+.pn-inbox .ib-ibx-plus:hover, .pn-inbox .ib-ibx-plus[data-popup-open] { background: var(--ib-side-menu-s, var(--muted)); color: var(--foreground); }
+.pn-inbox .ib-ibx-plus:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-inbox .ib-ibx-plus { transition: none; }
+}
+/* The New Inbox tip (NewInboxTipCard.tsx): the tips' coach card, one line and a close, under the header (fixed, as the
+   header's place is measured in the window). */
+.ib-tour-coach.ib-ctip.ib-ibx-tip { position: fixed; z-index: 30; display: flex; align-items: flex-start; gap: 6px; padding: 10px 8px 10px 14px; }
+.ib-tour-coach.ib-ctip.ib-ibx-tip p { flex: 1; margin: 0; color: var(--foreground); }
+.pn-inbox .ib-ibx-tipx { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-top: -1px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.pn-inbox .ib-ibx-tipx:hover { background: var(--ib-side-menu-s, var(--muted)); color: var(--foreground); }
+.pn-inbox .ib-ibx-tipx:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 0; }
+
+.pn-inbox .ib-ibx-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: #fff; font-weight: 650; font-size: 13px; line-height: 1; margin: 0; }
+.pn-inbox .ib-ibx-mark[data-small] { width: 17px; height: 17px; border-radius: 5px; font-size: 10px; }
+
+.ib-ibx-pos { z-index: 40; }
+.pn-inbox .ib-ibx-card { width: 320px; max-width: calc(100vw - 24px); padding: 6px; background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22); max-height: min(760px, calc(100vh - 90px)); overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.pn-inbox .ib-ibx-card .ib-mi { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; align-items: center; }
+.pn-inbox .ib-ibx-card .ib-ibx-row { align-items: flex-start; }
+.pn-inbox .ib-ibx-card .ib-ibx-row[data-current] { background: color-mix(in oklch, var(--primary) 10%, transparent); }
+.pn-inbox .ib-ibx-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.pn-inbox .ib-ibx-text .ib-t, .pn-inbox .ib-ibx-text .ib-d { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-ibx-wait { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); font-weight: 550; }
+.pn-inbox .ib-ibx-check { flex: none; color: var(--primary); margin-top: 2px; }
+.pn-inbox .ib-ibx-act { font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.pn-inbox .ib-ibx-act .ib-ic { color: var(--muted-foreground); }
+.pn-inbox .ib-ibx-sep { height: 1px; background: var(--border); margin: 4px 2px; }
+
+.pn-inbox .ib-ibx-new, .pn-inbox .ib-ibx-edit { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.pn-inbox .ib-ibx-field { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.pn-inbox .ib-ibx-field:focus-within { border-color: var(--primary); }
+.pn-inbox .ib-ibx-field input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); outline: none; }
+.pn-inbox .ib-ibx-newfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pn-inbox .ib-ibx-sw { display: flex; align-items: center; gap: 5px; }
+.pn-inbox .ib-ibx-swatch { width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; box-shadow: 0 0 0 2px transparent; }
+.pn-inbox .ib-ibx-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--popover), 0 0 0 4px var(--foreground); }
+.pn-inbox .ib-ibx-swatch:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.pn-inbox .ib-ibx-create { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 600; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+.pn-inbox .ib-ibx-create:disabled { opacity: 0.5; cursor: default; }
+.pn-inbox .ib-ibx-del { display: inline-flex; border: 0; background: transparent; color: var(--muted-foreground); padding: 4px; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-ibx-del:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+
+.pn-inbox .ib-ibx-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.pn-inbox .ib-ibx-empty .ib-tater { width: 38.5px; height: 44px; overflow: hidden; transform: scaleX(-1); }
+.pn-inbox .ib-ibx-empty .ib-tater-strip { display: block; width: 924px; height: 44px; background-size: 924px 44px; background-repeat: no-repeat; background-position: left center; }
+
+.pn-inbox .ib-pmi .ib-ibx-check { margin-left: auto; }
+.pn-inbox .ib-ibx-del[data-confirm] { font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: var(--destructive, #c2410c); white-space: nowrap; padding: 3px 6px; }
+
+/* The phone's list title (InboxPhone.tsx): the mark before the name, the chevron after it (in place of the refresh
+   mark), all in the title's one button; nothing on a wider window. */
+.pn-inbox .ib-lhead-mark:empty { display: none; }
+.pn-inbox .ib-lhead-mark:has(> .ib-ibx-ptitle) { display: contents; }
+.pn-inbox .ib-ibx-ptitle { display: contents; }
+.pn-inbox .ib-ibx-ptitle .ib-ibx-mark { order: 0; margin-right: 6px; width: 22px; height: 22px; font-size: 12px; border-radius: 6px; }
+.pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) > .ib-lhead-tt { order: 1; }
+.pn-inbox .ib-ibx-pchev { order: 2; flex: none; margin-left: 2px; color: var(--muted-foreground); }
+.pn-inbox .ib-lhead-title:has(.ib-ibx-ptitle) .ib-lhead-ic { display: none; }
+/* Sidebar closed on a wider window: the name stays the refresh button; a chevron after it, in the ↻'s place, opens the card. */
+.pn-inbox .ib-lhead-mark:has(> .ib-ibx-dtitle) { display: none; }
+.pn-inbox .ib-lhead-h:has(> .ib-ibx-dwrap) .ib-lhead-ic { display: none; }
+.pn-inbox .ib-ibx-dwrap { display: contents; }
+.pn-inbox .ib-lhead-h .ib-ibx-dchev { display: inline-flex; align-items: center; justify-content: center; flex: none; align-self: center; width: 24px; height: 24px; min-width: 0; margin-left: 4px; padding: 0; color: var(--muted-foreground); border-radius: 6px; }
+.pn-inbox .ib-lhead-h .ib-ibx-dchev[data-popup-open] { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
+.pn-inbox .ib-ibx-sheetbody { width: auto; max-width: none; border: 0; box-shadow: none; background: transparent; max-height: none; padding: 0 8px 8px; }

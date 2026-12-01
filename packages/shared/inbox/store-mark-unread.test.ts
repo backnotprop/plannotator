@@ -154,7 +154,7 @@ describe("Mark unread", () => {
     const { store, project, first, asked } = markedRead();
     store.markSeen(first.id);
     store.markUnread(asked.id);
-    const batch = markProjectRead(store, project.id);
+    const batch = markProjectRead(store, project.id, "all");
     expect(batch).toEqual({ read: [], looked: [asked.id] });
     expect(rowOf(store, asked.id)).toMatchObject({ section: "quiet", unread: false });
     unmarkProjectRead(store, project.id, batch.read, batch.looked);

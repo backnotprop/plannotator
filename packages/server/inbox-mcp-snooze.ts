@@ -12,11 +12,12 @@ import * as z from "zod";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { MachineSnoozeAnswer } from "./inbox-machines";
+import { onStoreOf, type InboxRoutedContext } from "./inbox-mcp-route";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
 export const INBOX_SNOOZE_DESCRIPTION = "Only when the person asks: snooze a thread until a time, or end its snooze.";
 
-export interface InboxSnoozeMcpContext {
+export interface InboxSnoozeMcpContext extends InboxRoutedContext {
   store: InboxStore;
   /** A thread only a linked machine holds, through the forward and the outbox. Null: no linked machine lists it. Absent: no machines here. */
   snoozeOnMachine?: (threadId: string, until: string | null) => Promise<MachineSnoozeAnswer | null>;
@@ -43,7 +44,7 @@ function refuseAgentUntil(until: string): void {
   }
 }
 
-export function registerInboxSnoozeTool(server: McpServer, context: InboxSnoozeMcpContext): void {
+export function registerInboxSnoozeTool(server: McpServer, outer: InboxSnoozeMcpContext): void {
   server.registerTool(
     "snooze_thread",
     {
@@ -61,6 +62,8 @@ export function registerInboxSnoozeTool(server: McpServer, context: InboxSnoozeM
       guarded(async () => {
         if (!input.thread_id.trim()) throw new InboxError("validation_error", "thread_id: required.", { field: "thread_id" });
         if (input.until !== null) refuseAgentUntil(input.until);
+        // The thread's own Inbox (multiple Inboxes); the first with one.
+        const context = onStoreOf(outer, input.thread_id);
         const threadId = context.store.message(input.thread_id)?.thread_id ?? null;
         if (threadId) {
           if (input.until === null) {

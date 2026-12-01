@@ -96,11 +96,23 @@ export function inboxCloudReadMessage<M extends Pick<InboxMessageWire, "author" 
   return { ...message, inline_images: message.inline_images.filter((image) => !inboxPersonDiskPicture(inboxDirPath, message, image)) };
 }
 
-function sourcesOf(inboxDirPath: string, given: InboxMessageWire, cloud = false): (Omit<AgentFile, "fetch"> & { source: Source })[] {
-  const message = cloud ? inboxCloudReadMessage(inboxDirPath, given) : given;
+/**
+ * How a message's files are read beyond its own Inbox's folder. `cloud`: a paired cloud agent's read, without a
+ * person's pictures read from disk (`inboxCloudReadMessage`). `markupsDirPath`: the Inbox folder whose markups folder
+ * holds the drawings: the first Inbox's for every thread (multiple Inboxes: a drawing is written there whichever Inbox
+ * holds the thread); absent, the message's own Inbox folder.
+ */
+export interface AgentFilesRead {
+  cloud?: boolean;
+  markupsDirPath?: string;
+}
+
+function sourcesOf(inboxDirPath: string, given: InboxMessageWire, read: AgentFilesRead = {}): (Omit<AgentFile, "fetch"> & { source: Source })[] {
+  const message = read.cloud ? inboxCloudReadMessage(inboxDirPath, given) : given;
+  const markupsDirPath = read.markupsDirPath ?? inboxDirPath;
   const records = [...(message.attachments ?? []), ...(message.inline_images ?? [])].map((record) => ({ file: record.id, name: record.name, kind: record.kind, size: record.size, path: record.path, source: { record } }));
-  const drawings = inboxDrawingsNamed(inboxDirPath, message).flatMap((name) => {
-    const path = join(inboxMarkupsDir(inboxDirPath), name);
+  const drawings = inboxDrawingsNamed(markupsDirPath, message).flatMap((name) => {
+    const path = join(inboxMarkupsDir(markupsDirPath), name);
     try {
       const stat = lstatSync(path);
       return stat.isFile() ? [{ file: name, name, kind: "image", size: stat.size, path, source: { drawing: name } }] : [];
@@ -118,13 +130,14 @@ export function inboxAgentFetchCommand(messageId: string, file: string): string 
 
 /**
  * A message's files as read_thread lists them through the door: attached files, the pictures its body shows, the
- * person's drawings. `cloud`: a paired cloud agent's read, without a person's pictures read from disk.
+ * person's drawings (in `markupsDirPath`'s markups folder). `cloud`: a paired cloud agent's read, without a person's
+ * pictures read from disk (`AgentFilesRead`).
  */
-export function inboxAgentFilesOf(inboxDirPath: string, message: InboxMessageWire, options: { cloud?: boolean } = {}): AgentFile[] {
-  return sourcesOf(inboxDirPath, message, options.cloud).map(({ source: _source, ...file }) => ({ ...file, fetch: inboxAgentFetchCommand(message.id, file.file) }));
+export function inboxAgentFilesOf(inboxDirPath: string, message: InboxMessageWire, options: AgentFilesRead = {}): AgentFile[] {
+  return sourcesOf(inboxDirPath, message, options).map(({ source: _source, ...file }) => ({ ...file, fetch: inboxAgentFetchCommand(message.id, file.file) }));
 }
 
-async function openSource(inboxDirPath: string, source: Source): Promise<{ handle: FileHandle; size: number; sha256: string; contentType: string }> {
+async function openSource(inboxDirPath: string, source: Source, markupsDirPath = inboxDirPath): Promise<{ handle: FileHandle; size: number; sha256: string; contentType: string }> {
   if ("record" in source) {
     const record = source.record;
     const opened = await openInboxAttachmentVersion(inboxDirPath, record, "sent");
@@ -135,7 +148,7 @@ async function openSource(inboxDirPath: string, source: Source): Promise<{ handl
   const name = source.drawing;
   let handle: FileHandle;
   try {
-    handle = await open(join(inboxMarkupsDir(inboxDirPath), name), OPEN_FLAGS);
+    handle = await open(join(inboxMarkupsDir(markupsDirPath), name), OPEN_FLAGS);
   } catch {
     throw refuse("attachment_missing", `The drawing ${name} is gone.`);
   }
@@ -161,10 +174,12 @@ export interface OpenedAgentFile {
 /**
  * One file of a message read_thread shows `session` (null: a linked machine's agent, which reads as a guest), opened
  * after the refusals: no such message or file, a dotenv name, the Inbox's own keys (own-secrets.ts), past 100 MB.
- * `whose`: who is fetching, for the size refusal's words. `cloud`: a paired cloud agent, which gets the files its
- * read_thread lists (`inboxAgentFilesOf` with `cloud`).
+ * `whose`: who is fetching, for the size refusal's words. `read.cloud`: a paired cloud agent, which gets the files its
+ * read_thread lists (`inboxAgentFilesOf` with `cloud`). `read.markupsDirPath`: the folder holding the person's drawings
+ * (the first Inbox's; absent, `store.dir`).
  */
-export async function openInboxAgentFile(store: InboxStore, session: string | null, args: Record<string, unknown>, whose = "a cloud agent", cloud = false): Promise<OpenedAgentFile> {
+export async function openInboxAgentFile(store: InboxStore, session: string | null, args: Record<string, unknown>, whose = "a cloud agent", read: AgentFilesRead = {}): Promise<OpenedAgentFile> {
+  const markupsDirPath = read.markupsDirPath ?? store.dir;
   const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
   if (!messageId) throw refuse("validation_error", "message_id: the id of the message the file is on, as read_thread shows it.");
   const stored = store.message(messageId);
@@ -174,7 +189,7 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
 
   const wanted = typeof args.file === "string" ? args.file.trim() : "";
   if (!wanted) throw refuse("validation_error", "file: one of the message's files, as read_thread lists it.");
-  const files = sourcesOf(store.dir, message, cloud);
+  const files = sourcesOf(store.dir, message, { cloud: read.cloud, markupsDirPath });
   const listed = files.map((f) => (f.file === f.name ? f.file : `${f.file} (${f.name})`)).join(", ") || "none";
   const named = files.filter((f) => f.name === wanted);
   const hit = files.find((f) => f.file === wanted || f.path === wanted) ?? (named.length === 1 ? named[0] : undefined);
@@ -182,7 +197,7 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
   if (isDotenvFileName(hit.name)) throw refuse("attachment_refused", `${hit.name}: the Inbox does not hand out a .env file.`);
   const ownKey = "record" in hit.source ? inboxOwnSecretRefusal(hit.source.record.path) : null;
   if (ownKey) throw refuse("attachment_refused", `${hit.name}: ${ownKey}`);
-  const opened = await openSource(store.dir, hit.source);
+  const opened = await openSource(store.dir, hit.source, markupsDirPath);
   if (opened.size > INBOX_UPLOAD_MAX_BYTES) {
     await opened.handle.close().catch(() => {});
     throw refuse("file_too_large", `${hit.name} is ${Math.ceil(opened.size / MB)} MB; ${whose} fetches a file of at most ${INBOX_UPLOAD_MAX_BYTES / MB} MB.`);
@@ -193,15 +208,15 @@ export async function openInboxAgentFile(store: InboxStore, session: string | nu
 /**
  * `fetch_file` at the agent door, or null for any other action. `session` is
  * the agent's own, from its pairing: the read it may make is the one
- * read_thread makes for it.
+ * read_thread makes for it. `markupsDirPath`: as `openInboxAgentFile`'s.
  */
-export async function inboxAgentFetchAction(store: InboxStore, session: string, tool: string, args: Record<string, unknown>): Promise<ToolResult | null> {
+export async function inboxAgentFetchAction(store: InboxStore, session: string, tool: string, args: Record<string, unknown>, markupsDirPath = store.dir): Promise<ToolResult | null> {
   if (tool !== INBOX_AGENT_FETCH_FILE) return null;
   const extra = Object.keys(args).find((field) => !(FIELDS as readonly string[]).includes(field));
   if (extra) throw refuse("validation_error", `${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
   const offset = args.offset ?? 0;
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) throw refuse("validation_error", "offset: where the piece starts, in bytes from 0 (the next_offset of the piece before).");
-  const opened = await openInboxAgentFile(store, session, args, "a cloud agent", true);
+  const opened = await openInboxAgentFile(store, session, args, "a cloud agent", { cloud: true, markupsDirPath });
   const messageId = (args.message_id as string).trim();
   const hit = opened;
   try {
