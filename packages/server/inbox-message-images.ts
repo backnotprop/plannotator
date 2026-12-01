@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInboxId, type InboxInlineImage } from "@plannotator/core/inbox-types";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
@@ -52,7 +53,14 @@ function refuse(status: number, code: string, error: string): Response {
  * Answers the image route, or null when the path is not it. `shown`: an image it served (the capture's wait on it
  * ends, `InboxImageCapture.shown`).
  */
-export async function inboxMessageImageRoute(req: Request, url: URL, store: InboxStore, shown?: (messageId: string, ref: string) => void): Promise<Response | null> {
+export async function inboxMessageImageRoute(
+  req: Request,
+  url: URL,
+  first: InboxStore,
+  shown?: (messageId: string, ref: string) => void,
+  /** Every Inbox (multiple Inboxes): the message is read in its own. Absent: `first` alone. */
+  stores?: InboxRouter,
+): Promise<Response | null> {
   const match = INBOX_MESSAGE_IMAGE_ROUTE.exec(url.pathname);
   if (!match) return null;
   if (req.method !== "GET" && req.method !== "HEAD") return refuse(405, "method_not_allowed", "Use GET.");
@@ -61,6 +69,7 @@ export async function inboxMessageImageRoute(req: Request, url: URL, store: Inbo
   const site = req.headers.get("sec-fetch-site");
   if (site === "cross-site" || site === "same-site") return refuse(403, "cross_origin", "Cross-origin requests are not accepted.");
   const id = match[1]!;
+  const store = stores ? stores.forMessage(id) : first;
   const message = isInboxId("msg", id) ? store.message(id) : null;
   if (!message) return refuse(404, "message_not_found", `No message ${id}.`);
   const project = store.project(message.project_id);
@@ -247,8 +256,11 @@ export function createInboxImageCapture(
     now?: () => number;
     /** The capture itself (tests count it). */
     capture?: typeof captureInboxInlineImages;
+    /** Every Inbox (multiple Inboxes): a thread's images are captured in its own Inbox. Absent: `store` alone. */
+    stores?: InboxRouter;
   } = {},
 ): InboxImageCapture {
+  const router = options.stores ?? oneInbox(store);
   const passBytes = options.passBytes ?? INBOX_IMAGE_CAPTURE_PASS_BYTES;
   const pauseMs = options.pauseMs ?? INBOX_IMAGE_CAPTURE_PAUSE_MS;
   const retryMs = options.retryMs ?? INBOX_IMAGE_CAPTURE_RETRY_MS;
@@ -309,6 +321,8 @@ export function createInboxImageCapture(
   };
 
   const captureThread = async (threadId: string, budget: { bytes: number }) => {
+    // The thread's own Inbox: its gaps are read, and its captures written, there.
+    const store = router.forThread(threadId);
     const version = store.threadVersion(threadId);
     const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder));
     const start = clock();
@@ -391,14 +405,14 @@ export function createInboxImageCapture(
     while (queue.size > 0 && !stopped) {
       const threadId = queue.values().next().value!;
       queue.delete(threadId);
-      if (store.thread(threadId)) await captureThread(threadId, budget);
+      if (router.forThread(threadId).thread(threadId)) await captureThread(threadId, budget);
     }
   };
 
   const schedule = (threadId: string) => {
     if (stopped) return;
     const rest = settled.get(threadId);
-    if (rest && rest.version === store.threadVersion(threadId) && clock() < rest.until) return;
+    if (rest && rest.version === router.forThread(threadId).threadVersion(threadId) && clock() < rest.until) return;
     queue.add(threadId);
     if (running) return;
     running = (async () => {
@@ -415,7 +429,7 @@ export function createInboxImageCapture(
     schedule,
     shown(messageId, ref) {
       if (stopped) return;
-      const message = store.message(messageId);
+      const message = router.forMessage(messageId).message(messageId);
       if (!message || (message.inline_images ?? []).some((image) => image.ref === ref)) return;
       const kept = attempts.get(messageId)?.get(ref);
       // One whose read failed (not an image, changed while read) waits its retry.

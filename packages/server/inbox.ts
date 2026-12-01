@@ -1873,7 +1873,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The projects a guess (git past its time limit) may file into (inbox-project-root.ts `guessableProjects`).
   const repositoryProjects = () => guessableProjects(store.allProjects(), projectRoots.home);
   // Images messages show that have no captured file yet: copied in the background after a read of their thread (inbox-message-images.ts).
-  const imageCapture = createInboxImageCapture(store);
+  const imageCapture = createInboxImageCapture(store, { stores });
   const projectLocks = new Map<string, Promise<InboxProject>>();
   const resolveProject = async (path: string): Promise<InboxProject> => {
     const { root, name, folder, settled } = await projectRoots.resolve(path);
@@ -9295,7 +9295,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // #1813: an image a message's body shows, read from wherever it is on this
       // computer outside the home folder's hidden folders (packages/server/inbox-message-images.ts).
-      const image = await inboxMessageImageRoute(req, url, store, imageCapture.shown);
+      const image = await inboxMessageImageRoute(req, url, store, imageCapture.shown, stores);
       if (image) return image;
 
       // "Open in": an attachment in its own app, by id only (packages/server/inbox-open-in.ts).
@@ -9389,7 +9389,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // tailnet listener's dispatch.
   const loopbackFetch = async (req: Request): Promise<Response> => encodeInboxResponse(req, await fetch(req));
 
-  attachmentRoutes = createInboxAttachmentRoutes({ store, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule });
+  attachmentRoutes = createInboxAttachmentRoutes({ store, stores, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule });
   const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
   server = started.server;
   portChanged = started.portChanged;
