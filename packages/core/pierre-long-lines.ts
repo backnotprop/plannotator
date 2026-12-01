@@ -19,3 +19,39 @@
 export const PIERRE_LONG_LINE_OPTIONS = {
   cutLongLines: false,
 } as const;
+
+/** Pierre's default `tokenizeMaxLineLength`: an unpatched 1.7.2 cuts a longer line. */
+export const PIERRE_CUT_LENGTH = 1000;
+
+/**
+ * Whether `text` has a line an unpatched Pierre 1.7.2 would cut (longer than
+ * PIERRE_CUT_LENGTH, line break not counted). Pi's server prerenders with the
+ * unpatched npm copy, so it skips the prerender for such a file and lets the
+ * page (patched) draw it.
+ */
+export function hasLineLongerThanPierreCut(text: string): boolean {
+  let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf('\n', start);
+    if (end === -1) end = text.length;
+    const length = end > start && text.charCodeAt(end - 1) === 13 ? end - start - 1 : end - start;
+    if (length > PIERRE_CUT_LENGTH) return true;
+    start = end + 1;
+  }
+  return false;
+}
+
+/**
+ * Whether a prerender holds a cut line: Pierre marks its "Show full line"
+ * button with the attribute `data-expand-line` (every prerender's CSS names
+ * `[data-expand-line]` too, so the attribute on an element is matched). An
+ * unpatched Pierre (a host that cannot apply our patch, such as the Pi
+ * server's npm copy) ignores `cutLongLines` and cuts; Pierre's hydrate keeps a
+ * prerendered `<pre>` as it is, so a page must not use such a prerender and
+ * should draw the file itself.
+ */
+export function prerenderHasCutLine(html: string | undefined): boolean {
+  return html != null && CUT_BUTTON_ATTRIBUTE.test(html);
+}
+
+const CUT_BUTTON_ATTRIBUTE = /\sdata-expand-line[\s=>/]/;

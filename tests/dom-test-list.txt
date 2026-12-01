@@ -33,6 +33,7 @@ packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
+packages/ui/components/CodeFilePopout.cutPrerender.test.tsx
 packages/ui/components/CodeFilePopout.commentCard.test.tsx
 packages/ui/components/CodeFilePopout.commentFolds.test.tsx
 packages/ui/hooks/useVimSelection.test.tsx

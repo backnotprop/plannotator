@@ -15,7 +15,9 @@
  *    tab, which draw through AllFilesCodeView): the vendored fork
  *    `@pierre/diffs-sem`, split and unified, with the 1,840-character line's
  *    far-right change marked (MAX_LINE_DIFF_LENGTH), so revealFirstChange can
- *    bring it into view;
+ *    bring it into view; and once through the fork's React CodeView with
+ *    codeViewLineOptions, as AllFilesCodeView draws (CodeView hands each item
+ *    its options through its own option keys);
  *  - a diff drawn by stock `@pierre/diffs` (DiffViewer, DiffHunkPreview on
  *    stock pages);
  *  - a code file (CodeFilePopout) and its server-side prerender (`preloadFile`,
@@ -24,10 +26,14 @@
  * Rendered into happy-dom. DOM-gated (DOM_TESTS=1), listed in tests/dom-test-list.txt.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
 import * as sem from '@pierre/diffs-sem';
+import { CodeView as SemCodeView } from '@pierre/diffs-sem/react';
 import * as stock from '@pierre/diffs';
 import { preloadFile } from '@pierre/diffs/ssr';
 import { PIERRE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
+import { codeViewLineOptions } from './codeViewLineOptions';
 import { MAX_LINE_DIFF_LENGTH } from './diffChromeMetrics';
 
 const hasDom = typeof document !== 'undefined';
@@ -103,6 +109,35 @@ describe.if(hasDom)('lines longer than 1,000 characters are drawn whole, never c
       }
     });
   }
+
+  test("code review through CodeView (AllFilesCodeView's component and line options): whole and uncoloured", async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const fileDiff = sem.parseDiffFromFile(OLD, NEW);
+    const item = { id: 'z-routes.ts', type: 'diff', fileDiff, version: 0 } as sem.CodeViewItem<undefined>;
+    // happy-dom reports zero-size rects: give the virtualizer a viewport so the item is drawn.
+    const viewport = (el: HTMLDivElement | null) => {
+      if (el) el.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 1000, bottom: 800, width: 1000, height: 800, toJSON: () => ({}) }) as DOMRect;
+    };
+    const itemShadow = () => host.querySelector('diffs-container')?.shadowRoot ?? null;
+    const itemContainer = () => host.querySelector('diffs-container') as HTMLElement | null;
+    try {
+      await act(async () => root.render(createElement(SemCodeView<undefined>, {
+        containerRef: viewport,
+        initialItems: [item],
+        options: { disableErrorHandling: true, theme: sem.DEFAULT_THEMES, ...codeViewLineOptions({ diffStyle: 'unified', lineDiffType: 'word-alt' }) },
+      })));
+      await waitFor(() => {
+        const container = itemContainer();
+        return container != null && rowsDrawn(container) && shortLineColoured(container);
+      }, 'the coloured CodeView rows');
+      expectLongLinesWholeAndPlain(itemShadow()!, 2);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 
   test('a diff drawn by stock Pierre: whole and uncoloured', async () => {
     const container = document.createElement('div');
