@@ -1,8 +1,8 @@
 ---
 // The Spaces front page. The page is static markup with its own stylesheet and script under
-// public/assets/spaces/r8/ (front-r10-2.css scopes every rule under .sfd-r8; front-r10-2.js is one plain module;
-// the older front.css / front.js, front-r10.css / front-r10.js and front-r10-1.css / front-r10-1.js stay for
-// cached pages).
+// public/assets/spaces/r8/ (front-r10-3.css scopes every rule under .sfd-r8; front-r10-2.js is one plain module,
+// kept because r10.3's script is byte-identical to it; the older front.css / front.js, front-r10.css /
+// front-r10.js, front-r10-1.css / front-r10-1.js and front-r10-2.css stay for cached pages).
 // The markup is injected as it is, so its braces are never read as Astro expressions.
 // Dark only. Every "Join the waitlist" button ([data-signup]) opens our SignupDialog.
 // The header's "Open source" drop-down is the pricing page's: the markup holds the button and an
@@ -39,7 +39,7 @@ const oss = ossMenu(readOssStars(ossSnapshot));
     <link rel="preload" as="image" type="image/webp" media="(min-width:900px)" href="/assets/spaces/r8/pictures/surface-still-desktop-2880x1800.webp">
     <link rel="preload" as="image" type="image/webp" media="(max-width:899px)" href="/assets/spaces/r8/pictures/surface-still-phone-780x1688.webp">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/spaces/r8/fonts/SpacesHandOne.woff2">
-    <link rel="stylesheet" href="/assets/spaces/r8/front-r10-2.css">
+    <link rel="stylesheet" href="/assets/spaces/r8/front-r10-3.css">
     <script is:inline type="module" src="/assets/spaces/r8/front-r10-2.js"></script>
     <!-- Without scripts the Open source drop-down opens while pointed at or focused, so its links stay reachable. -->
     <noscript><style is:inline>div.sfd-r8 .nav .lk-dd:is(:hover,:focus-within) .lk-p{visibility:visible;opacity:1;transform:none;pointer-events:auto}</style></noscript>
