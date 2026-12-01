@@ -13,8 +13,9 @@
  *   t3 thread start . - --title=<thread name> --provider=<instance> --model=<slug> --json
  *
  * run in the project's folder (`.` is the T3 project that holds it), the message on stdin (`-`), so no shell and no
- * process list ever sees it. No `--worktree`: T3 starts the thread where its own New thread would (its project's
- * setting). Each value goes after "=", so a thread name that starts with "-" is never read as a flag. Its env is the
+ * process list ever sees it. No `--worktree` unless the person picked "New worktree from <branch>" for that message in
+ * New message's "Starts in" (approval "starts-in-places"): then `--worktree=<branch>`, a new T3 worktree from it.
+ * Otherwise T3 starts the thread where its own New thread would (its project's setting). Each value goes after "=", so a thread name that starts with "-" is never read as a flag. Its env is the
  * T3 wake's (`t3ChildEnv`), with the person's login PATH. `--json` prints `{ threadId, projectId, runId }`.
  *
  * The model. T3 needs one for a project with no default (a folder it has just added: "Pass modelSelection: the project
@@ -54,6 +55,7 @@ import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResul
 import { INBOX_T3_SEND_TIMEOUT_MS, t3ChildEnv, t3CommandOf, t3HomeOf, t3ServerOf } from "./inbox-t3-local";
 import { connectT3 } from "./inbox-t3-wake";
 import { T3_NOT_RUNNING, t3LastLine, t3ProjectAdded } from "./inbox-launch-t3-ready";
+import { startPlaceBranchOk } from "@plannotator/core/inbox-start-place";
 
 /** The run line's cause for a start the Inbox closed during: its Try again takes a thread that start made. */
 export const T3_LAUNCH_INTERRUPTED = "The Inbox closed while T3 Code was starting. Try again: if T3 Code made the thread, the Inbox picks it up.";
@@ -531,7 +533,8 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
       const env = { ...t3ChildEnv(found.e), ...(input.login.PATH ? { PATH: input.login.PATH } : {}) };
       /** One `t3 thread start` on `on`, noted before and after (`t3-start.json`), with the command and T3's words in start.log. */
       const attempt = async (on: T3StartPick) => {
-        const argv = [found.t3, "thread", "start", ".", "-", ...(title ? [`--title=${title}`] : []), `--provider=${on.provider}`, `--model=${on.model}`, ...on.options.map((o) => `--option=${o}`), "--json"];
+        const worktree = startPlaceBranchOk(launch.t3?.worktree) ? [`--worktree=${launch.t3!.worktree}`] : [];
+        const argv = [found.t3, "thread", "start", ".", "-", ...(title ? [`--title=${title}`] : []), ...worktree, `--provider=${on.provider}`, `--model=${on.model}`, ...on.options.map((o) => `--option=${o}`), "--json"];
         const startedAt = Date.now();
         // T3 didn't list the title's threads first (`listed` false): only T3's own times then tell a thread this start
         // made from an older one.
@@ -569,6 +572,13 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
         // It may have made the thread: the line says so, and its Try again takes it. Never a second start beside it.
         if (result.timedOut || result.exitCode === 0) return { ok: false as const, code: "failed" as const, text: t3StartUncertain(result, startTimeoutMs) };
         if (T3_NOT_RUNNING.test(t3LastLine(said(result)))) return away("absent", "T3 Code isn't open on this computer.");
+        // A new worktree from a branch that is gone since the Send's check: not the model's fault, so no second start
+        // on another model and no model named as refused; and not T3 away, so nothing starts elsewhere in its place.
+        const base = startPlaceBranchOk(launch.t3?.worktree) ? launch.t3!.worktree! : null;
+        if (base && tries === 0 && (await ctx.branchThere?.(launch.folder, base)) === false) {
+          ctx.startLog(launch.id, `The branch ${base} isn't in ${launch.folder} now: no second start`);
+          return { ok: false as const, code: "failed" as const, text: "T3 Code didn't start the thread." };
+        }
         // T3 refused it and made nothing. Only the effort (T3: "… rejected options: …"): once more on the same model
         // without it. Else once more on T3's own model for the agent (the newest thread's, else its list; the token
         // only when the project's own threads give no other model). The first refusal is the one the line names.

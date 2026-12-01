@@ -52,6 +52,8 @@
     "./inbox-agent-notes": "./inbox-agent-notes.ts",
     "./inbox-launch-env": "./inbox-launch-env.ts",
     "./inbox-login-item-path": "./inbox-login-item-path.ts",
+    "./inbox-scheduled-login": "./inbox-scheduled-login.ts",
+    "./inbox-launchd": "./inbox-launchd.ts",
     "./inbox-rex-where": "./inbox-rex-where.ts"
   },
   "files": [

@@ -313,7 +313,7 @@ describe('the Spaces header on the built pages', () => {
 describe('the Decide together row as built', () => {
   async function decideFigure() {
     const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const section = /<section class="sec blk dev row" data-job="decide">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+    const section = /<section class="sec blk dev row" data-job="decide"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
     const figure = /<figure\b([^>]*)>([\s\S]*?)<\/figure>/.exec(section);
     expect(figure, 'the decide row has a figure').not.toBeNull();
     return { attrs: figure![1], inner: figure![2] };
@@ -371,7 +371,7 @@ describe('the Decide together row as built', () => {
 
   test('the pencil note under the frame is decoration, hidden from a screen reader', async () => {
     const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const section = /<section class="sec blk dev row" data-job="decide">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+    const section = /<section class="sec blk dev row" data-job="decide"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
     const note = /<div class="dsn-note"([^>]*)>/.exec(section);
     expect(note).not.toBeNull();
     expect(note![1]).toContain('aria-hidden="true"');
