@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { childEnv, childPath } from "@plannotator/shared/child-env";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox } from "@plannotator/shared/inbox/stores";
 import type { InboxDoorCaller } from "./inbox-devices";
 import type { InboxOpenInLauncher } from "./inbox-open-in";
 import { LOGIN_ENV_FALLBACKS } from "./inbox-launch-env";
@@ -206,7 +207,7 @@ export function createInboxRunSetup(options: {
     serverSession: options.serverSession,
     readBody: options.readBody,
     json: options.json,
-    runs: createInboxRuns({ messageAlive: (id) => store.message(id) !== null, journal: fileRunJournal(join(dataDir, "inbox", "runs.json")), stillRunning: (pid, at, seen) => lostRunStillRunning(pid, at, process.platform, processStartedAt, seen), onChange: (id) => options.changed([id]) }),
+    runs: createInboxRuns({ messageAlive: (id) => (options.feed ?? oneInbox(store)).forMessage(id).message(id) !== null, journal: fileRunJournal(join(dataDir, "inbox", "runs.json")), stillRunning: (pid, at, seen) => lostRunStillRunning(pid, at, process.platform, processStartedAt, seen), onChange: (id) => options.changed([id]) }),
     secrets: createInboxSecrets({ file: join(dataDir, "inbox", "secrets.json"), vault }),
     vault,
     loginEnv: keptLoginEnv(options.readLoginEnv, { isFallback: (env) => LOGIN_ENV_FALLBACKS.has(env) }),

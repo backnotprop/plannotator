@@ -34,7 +34,7 @@ import { basename } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 
@@ -63,32 +63,51 @@ const NAME_MAX = 80;
 
 export function createInboxScheduled(deps: {
   store: InboxStore;
-  /** Every Inbox (multiple Inboxes): a reply's checks read the Inbox holding its message. Absent: `store` alone. */
-  stores?: Pick<InboxRouter, "forMessage">;
+  /**
+   * Every Inbox (multiple Inboxes): a routine is read and written in the Inbox holding its record (its thread and
+   * runs are there too), the clock and the list read every Inbox, and a reply's checks read the Inbox holding its
+   * message. A new routine is made in the first (placement is step 5). Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   launch: InboxLaunch;
   /** The capability switch, read on every call. */
   on: () => boolean;
   /** "Start agents from New message": a run is a launch. */
   launchOn: () => boolean;
   resolveProject: (path: string) => Promise<InboxProject>;
-  recordAttachments: (paths: readonly string[], project: InboxProject, base: string) => Promise<InboxAttachment[]>;
+  /** `dir`: the folder of the Inbox the run's line is written in (its files are kept there). */
+  recordAttachments: (paths: readonly string[], project: InboxProject, base: string, dir: string) => Promise<InboxAttachment[]>;
   displayFolder: (path: string) => string;
   now?: () => number;
   log?: (line: string) => void;
 }) {
-  const { store, launch } = deps;
+  const { launch } = deps;
+  /** The first Inbox's store: a new routine is made there. */
+  const first = deps.store;
+  const stores = deps.stores ?? oneInbox(first);
   const now = deps.now ?? Date.now;
   const log = deps.log ?? (() => {});
   const iso = () => new Date(now()).toISOString();
+  /** The Inbox holding routine `id` (live or deleted): its thread and its runs are there. The first when none does. */
+  const homeOf = (id: string): InboxStore => {
+    const every = stores.everywhere("clock");
+    if (every.length === 1) return first;
+    return every.find((one) => one.scheduledThread(id) ?? one.deletedScheduledThread(id)) ?? first;
+  };
+  /** Every Inbox's routines, the first's first. */
+  const everyRoutine = (): InboxScheduledThread[] => {
+    const every = stores.everywhere("clock");
+    return every.length === 1 ? first.scheduledThreads() : every.flatMap((one) => one.scheduledThreads());
+  };
 
   const found = (id: string): InboxScheduledThread => {
-    const record = store.scheduledThread(id);
+    const record = homeOf(id).scheduledThread(id);
     if (!record) throw new InboxError("routine_not_found", `No routine ${id}.`);
     return record;
   };
-  const save = (record: InboxScheduledThread, patch: Partial<InboxScheduledThread>): InboxScheduledThread => store.putScheduledThread({ ...record, ...patch, updated_at: iso() });
+  const save = (record: InboxScheduledThread, patch: Partial<InboxScheduledThread>): InboxScheduledThread => homeOf(record.id).putScheduledThread({ ...record, ...patch, updated_at: iso() });
   /** Its thread, while it is there: one that is gone counts as none, and the next line starts a new one. */
-  const threadOf = (record: InboxScheduledThread): string | null => (record.thread_id && store.message(record.thread_id) ? record.thread_id : null);
+  const threadOf = (record: InboxScheduledThread): string | null => (record.thread_id && homeOf(record.id).message(record.thread_id) ? record.thread_id : null);
 
   // ── Runs, read from the thread ──
 
@@ -99,20 +118,23 @@ export function createInboxScheduled(deps: {
     JSON.stringify(before.schedule) === JSON.stringify(after.schedule);
 
   /** Every run's divider, oldest first (the detail's run list reads it; the clock and the list read only the newest). */
-  const dividersOf = (record: InboxScheduledThread): InboxMessage[] =>
-    record.thread_id
+  const dividersOf = (record: InboxScheduledThread): InboxMessage[] => {
+    const store = homeOf(record.id);
+    return record.thread_id
       ? store.threadMessageIds(record.thread_id).flatMap((id) => {
           const message = store.message(id);
           return message?.scheduled_run?.scheduled_id === record.id && message.scheduled_run.run !== undefined ? [message] : [];
         })
       : [];
-  const lastDividerOf = (record: InboxScheduledThread): InboxMessage | null => store.scheduledLines(record.id).run;
+  };
+  const lastDividerOf = (record: InboxScheduledThread): InboxMessage | null => homeOf(record.id).scheduledLines(record.id).run;
   /** Where the clock counts from: the record's, or the newest due time it wrote a line for. */
   const handledThrough = (record: InboxScheduledThread): string | null => {
-    const due = store.scheduledLines(record.id).due;
+    const due = homeOf(record.id).scheduledLines(record.id).due;
     return record.handled_through === null ? null : due && due > record.handled_through ? due : record.handled_through;
   };
   const summaryOf = (divider: InboxMessage): InboxScheduledRunSummary => {
+    const store = stores.forMessage(divider.id);
     const run = divider.scheduled_run!;
     const line = divider.launch ? launch.runOfMessage(divider.id) : null;
     const session = inboxLaunchedSession(divider);
@@ -143,6 +165,7 @@ export function createInboxScheduled(deps: {
   };
 
   const folderShown = (record: InboxScheduledThread): { folder_shown: string; project_name: string | null } => {
+    const store = homeOf(record.id);
     if ("scratch" in record.folder) return { folder_shown: "New scratch folder", project_name: null };
     if ("path" in record.folder) return { folder_shown: deps.displayFolder(record.folder.path), project_name: store.listProjects().find((p) => p.root === (record.folder as { path: string }).path)?.name ?? null };
     const project = store.project(record.folder.project_id);
@@ -150,6 +173,7 @@ export function createInboxScheduled(deps: {
   };
 
   const lastChangeOf = (record: InboxScheduledThread): InboxScheduledRow["last_change"] => {
+    const store = homeOf(record.id);
     const ids = record.thread_id ? store.threadMessageIds(record.thread_id) : [];
     for (let i = ids.length - 1; i >= 0; i--) {
       const m = store.message(ids[i]!);
@@ -160,6 +184,7 @@ export function createInboxScheduled(deps: {
   };
 
   const rowOf = ({ create_key: _key, ...record }: InboxScheduledThread): InboxScheduledRow => {
+    const store = homeOf(record.id);
     const last = lastDividerOf(record);
     const lastRun = last ? summaryOf(last) : null;
     const running = lastRun?.outcome === "running";
@@ -199,7 +224,8 @@ export function createInboxScheduled(deps: {
     if (refused) throw new InboxError(refused.code, refused.error, { field: "schedule", ...(refused.every_minutes ? { every_minutes: refused.every_minutes } : {}) });
     return schedule;
   };
-  const folderOf = async (value: unknown): Promise<InboxScheduledFolder> => {
+  /** `store`: the Inbox the routine is (or will be) in: its project must be there. */
+  const folderOf = async (value: unknown, store: InboxStore): Promise<InboxScheduledFolder> => {
     const v = value as { project_id?: unknown; scratch?: unknown; path?: unknown } | null;
     if (v && typeof v === "object" && v.scratch === true) return { scratch: true };
     if (v && typeof v === "object" && typeof v.project_id === "string") {
@@ -223,7 +249,7 @@ export function createInboxScheduled(deps: {
   };
 
   /** The fields an input sets, checked; nothing is written when one is refused. */
-  const fieldsOf = async (input: InboxScheduledInput, creating: boolean): Promise<Partial<InboxScheduledThread>> => {
+  const fieldsOf = async (input: InboxScheduledInput, creating: boolean, store: InboxStore): Promise<Partial<InboxScheduledThread>> => {
     const out: Partial<InboxScheduledThread> = {};
     if (creating || input.name !== undefined) out.name = text(input.name, "name", NAME_MAX);
     if (creating || input.prompt !== undefined) out.prompt = text(input.prompt, "prompt", 100_000);
@@ -231,7 +257,7 @@ export function createInboxScheduled(deps: {
       if (input.if_missed !== "run_once" && input.if_missed !== "skip") throw new InboxError("validation_error", "if_missed: run_once or skip.", { field: "if_missed" });
       out.if_missed = input.if_missed;
     }
-    if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
+    if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder, store);
     if (creating || input.agent !== undefined) {
       if (typeof input.agent !== "string" || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode or pi.", { field: "agent" });
       out.agent = input.agent;
@@ -245,7 +271,7 @@ export function createInboxScheduled(deps: {
   // ── What an agent's change says in its thread ──
 
   const linkOf = (record: InboxScheduledThread) => `[${routineLineText(record.name.replace(/[[\]]/g, ""))}](#routine=${record.id})`;
-  const folderWords = (folder: InboxScheduledFolder) => {
+  const folderWords = (folder: InboxScheduledFolder, store: InboxStore) => {
     if ("scratch" in folder) return "a new scratch folder";
     const words = "path" in folder ? deps.displayFolder(folder.path) : store.project(folder.project_id) && deps.displayFolder(store.project(folder.project_id)!.root);
     return words ? routineLineText(words, "path") : "a folder that is gone";
@@ -266,10 +292,16 @@ export function createInboxScheduled(deps: {
    */
   const tell = async (by: InboxScheduledBy, record: InboxScheduledThread, body: string, change: Omit<InboxScheduledChange, "scheduled_id" | "name">): Promise<string | null> => {
     if (by.kind !== "agent") return null;
+    const store = homeOf(record.id);
     const own = threadOf(record);
-    const thread = (by.thread_id ? store.message(by.thread_id) : null) ?? (own ? store.message(own) : null);
+    // The thread the agent named, in the Inbox holding it; else the routine's own, in the routine's Inbox.
+    const named = by.thread_id ? stores.forMessage(by.thread_id) : store;
+    const thread = (by.thread_id ? named.message(by.thread_id) : null) ?? (own ? store.message(own) : null);
     const line = { author: { kind: "agent" as const, host: by.host, session: by.session, name: by.name }, body, scheduled_change: { scheduled_id: record.id, name: record.name, ...change } };
-    if (thread) return store.sendMessage({ ...line, project_id: thread.project_id, reply_to: store.threadMessageIds(thread.thread_id).at(-1) ?? thread.thread_id }).message.id;
+    if (thread) {
+      const there = stores.forMessage(thread.id);
+      return there.sendMessage({ ...line, project_id: thread.project_id, reply_to: there.threadMessageIds(thread.thread_id).at(-1) ?? thread.thread_id }).message.id;
+    }
     const project = projectOf(record) ?? (await firstProject(record));
     if (!project) return null;
     const sent = store.sendMessage({ ...line, project_id: project, subject: record.name }).message;
@@ -281,7 +313,7 @@ export function createInboxScheduled(deps: {
   const changeLines = (before: InboxScheduledThread, after: InboxScheduledThread, fields: (keyof InboxScheduledThread)[], turnedOff: boolean): string => {
     const out: string[] = [];
     if (fields.includes("schedule")) out.push(`It now runs ${scheduleSentence(after.schedule)} (was ${scheduleSentence(before.schedule)}).`);
-    if (fields.includes("folder")) out.push(`It now works in ${folderWords(after.folder)} (was ${folderWords(before.folder)}).`);
+    if (fields.includes("folder")) out.push(`It now works in ${folderWords(after.folder, homeOf(after.id))} (was ${folderWords(before.folder, homeOf(after.id))}).`);
     if (fields.includes("agent")) out.push(`It now uses ${agentWords(after.agent)} (was ${agentWords(before.agent)}).`);
     if (fields.includes("name")) out.push(`Its name was ${routineLineText(before.name)}.`);
     const rest = fields.filter((f) => !["schedule", "folder", "agent", "name", "prompt"].includes(f));
@@ -294,6 +326,7 @@ export function createInboxScheduled(deps: {
   // ── Starting a run ──
 
   const projectOf = (record: InboxScheduledThread): string | null => {
+    const store = homeOf(record.id);
     const project = threadOf(record) ? store.message(record.thread_id!)?.project_id : "project_id" in record.folder ? record.folder.project_id : null;
     return project && store.project(project) ? project : null;
   };
@@ -304,10 +337,11 @@ export function createInboxScheduled(deps: {
    * else where a scratch thread goes, the scratch folders' own folder. A folder that isn't there never becomes a project.
    */
   const firstProject = async (record: InboxScheduledThread): Promise<string | null> => {
+    const store = homeOf(record.id);
     const path = "path" in record.folder ? record.folder.path : null;
     const resolved = path && existsSync(path) ? await deps.resolveProject(path).catch(() => null) : null;
     if (resolved) return resolved.id;
-    const madeIn = record.made_by?.thread_id ? store.message(record.made_by.thread_id)?.project_id : null;
+    const madeIn = record.made_by?.thread_id ? stores.forMessage(record.made_by.thread_id).message(record.made_by.thread_id)?.project_id : null;
     if (madeIn && store.project(madeIn)) return madeIn;
     const scratch = launch.settingsState().scratch_dir;
     return typeof scratch === "string" ? store.ensureProject({ name: basename(scratch) || scratch, root: scratch }).id : null;
@@ -322,6 +356,8 @@ export function createInboxScheduled(deps: {
     if (starting.has(id)) throw new InboxError("routine_running", `${found(id).name} is running now.`);
     starting.add(id);
     try {
+      // The routine's Inbox: its run's line, thread and files are written there.
+      const store = homeOf(id);
       const first = found(id);
       const currentForRun = (): InboxScheduledThread => {
         const record = found(id);
@@ -374,7 +410,7 @@ export function createInboxScheduled(deps: {
       const record = live();
       let attachments: InboxAttachment[] = [];
       try {
-        attachments = record.attachments.length > 0 ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root) : [];
+        attachments = record.attachments.length > 0 ? await deps.recordAttachments(record.attachments, prepared.project, prepared.project.root, store.dir) : [];
       } catch (error) {
         log(`Inbox scheduled ${id}: an attachment was left out (${error instanceof InboxError ? error.code : "error"})`);
       }
@@ -406,6 +442,7 @@ export function createInboxScheduled(deps: {
 
   /** A skip line: a note in the thread, delivered to no session. A scratch one with no run yet has no thread: false. */
   const writeSkip = (record: InboxScheduledThread, skipped: NonNullable<InboxScheduledRun["skipped"]>): boolean => {
+    const store = homeOf(record.id);
     const project = projectOf(record);
     if (!project || !record.schedule) return false;
     const tz = record.schedule.tz;
@@ -450,9 +487,9 @@ export function createInboxScheduled(deps: {
     lastCheck = at;
     checking = true;
     try {
-      for (const { id } of store.scheduledThreads()) {
+      for (const { id } of everyRoutine()) {
         if (!deps.on() || !deps.launchOn()) break;
-        const record = store.scheduledThread(id);
+        const record = homeOf(id).scheduledThread(id);
         if (!record?.enabled || record.done_at || !record.approved_at || !record.schedule) continue;
         const running = starting.has(record.id) || runningOf(record) !== null;
         const decision = inboxScheduledDecide({ schedule: record.schedule, if_missed: record.if_missed, handled_through: handledThrough(record), now: new Date(at), why, running });
@@ -464,7 +501,7 @@ export function createInboxScheduled(deps: {
           // The code only: a message can name a folder.
           log(`Inbox scheduled ${record.id}: ${error instanceof InboxError ? error.code : error instanceof Error ? error.name : "error"}`);
         }
-        const after = store.scheduledThread(record.id);
+        const after = homeOf(record.id).scheduledThread(record.id);
         if (!after || !deps.on() || !deps.launchOn() || !sameSchedule(record, after)) continue;
         const once = "at" in record.schedule;
         const behind = (handledThrough(after) ?? "") < decision.handled_through;
@@ -479,23 +516,22 @@ export function createInboxScheduled(deps: {
   function fromNow(): void {
     lastCheck = null;
     const at = iso();
-    for (const record of store.scheduledThreads()) if (record.enabled) save(record, { handled_through: at });
+    for (const record of everyRoutine()) if (record.enabled) save(record, { handled_through: at });
   }
 
   return {
     rowOf,
     /** The thread an agent's change line went to. */
-    threadOfLine: (id: string): string => store.message(id)?.thread_id ?? id,
+    threadOfLine: (id: string): string => stores.forMessage(id).message(id)?.thread_id ?? id,
     list: (): InboxScheduledRow[] =>
-      store
-        .scheduledThreads()
+      everyRoutine()
         .map(rowOf)
         .sort((a, b) => {
           const rank = (row: InboxScheduledRow) => (row.state === "done" ? 2 : row.enabled || row.state === "running" ? 0 : 1);
           return rank(a) - rank(b) || (a.next_run ?? "~").localeCompare(b.next_run ?? "~") || a.created_at.localeCompare(b.created_at);
         }),
     /** The window's routine made with this create key, if it is still there. */
-    withCreateKey: (key: string): InboxScheduledThread | null => store.scheduledThreads().find((record) => record.create_key === key) ?? null,
+    withCreateKey: (key: string): InboxScheduledThread | null => everyRoutine().find((record) => record.create_key === key) ?? null,
     get: (id: string) => {
       const record = found(id);
       return { scheduled: rowOf(record), runs: dividersOf(record).slice(-20).reverse().map(summaryOf) };
@@ -508,12 +544,13 @@ export function createInboxScheduled(deps: {
      * just before the routine is saved: a throw after it may have left the routine written.
      */
     async create(input: InboxScheduledInput, by: InboxScheduledBy, createKey?: string, asked = false, checked?: () => void): Promise<{ record: InboxScheduledThread; told: string | null }> {
-      const fields = await fieldsOf(input, true);
+      // A new routine is made in the first Inbox (where a routine goes is step 5's placement).
+      const fields = await fieldsOf(input, true, first);
       const schedule = scheduleOf(input.schedule);
       checked?.();
       const on = (by.kind === "person" && input.enabled === true) || (by.kind === "agent" && asked);
       const at = iso();
-      const record = store.putScheduledThread({
+      const record = first.putScheduledThread({
         id: inboxId("sch"),
         name: fields.name!,
         enabled: on,
@@ -540,7 +577,7 @@ export function createInboxScheduled(deps: {
 
     async update(id: string, input: InboxScheduledInput, by: InboxScheduledBy): Promise<{ record: InboxScheduledThread; changed: boolean; told: string | null }> {
       found(id);
-      const fields = await fieldsOf(input, false);
+      const fields = await fieldsOf(input, false, homeOf(id));
       // Folder validation can yield to a concurrent edit or delete. Apply only the fields
       // this caller sent to the record that still exists when validation finishes.
       const before = found(id);
@@ -612,7 +649,7 @@ export function createInboxScheduled(deps: {
 
     /** The window's Undo of a delete: back as it was, counting from now (nothing due meanwhile is caught up). */
     restore(id: string): InboxScheduledThread {
-      const record = store.deletedScheduledThread(id) ?? found(id);
+      const record = homeOf(id).deletedScheduledThread(id) ?? found(id);
       return record.deleted_at ? save(record, { deleted_at: undefined, ...(record.enabled ? { handled_through: iso() } : {}) }) : record;
     },
 
@@ -629,7 +666,7 @@ export function createInboxScheduled(deps: {
      */
     checkReply(messageId: string, picked: unknown): void {
       // The Inbox holding the message: an unknown message here would skip this check without a word.
-      const own = deps.stores?.forMessage(messageId) ?? store;
+      const own = stores.forMessage(messageId);
       const message = own.message(messageId);
       const root = message ? own.message(message.thread_id) : null;
       if (!message || !root?.scheduled_run || picked !== undefined) return;

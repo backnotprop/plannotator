@@ -5707,7 +5707,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rexStatus: (session) => rexStatusOf(session),
     placeOf: (session) => live.placeOf(session),
     store,
-    feed: stores,
+    stores,
     live,
     dataDir,
     serverSession,
@@ -5781,7 +5781,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: scheduledCap.on,
     launchOn: () => launch.enabled(),
     resolveProject,
-    recordAttachments: (paths, project, base) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
+    recordAttachments: (paths, project, base, dir) => recordInboxAttachments(dir, paths, { base, at: new Date().toISOString() }),
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     log: (line) => process.stderr.write(`${line}\n`),
   });

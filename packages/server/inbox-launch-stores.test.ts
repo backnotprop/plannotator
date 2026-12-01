@@ -1,0 +1,129 @@
+/**
+ * Multiple Inboxes: a routine, its run's launch and the run line, for a routine held in an Inbox other than the
+ * first, on a real launch engine and routine clock over a temp data dir with the fake host (no Inbox running). What
+ * can regress: the routine clock never seeing that Inbox's routine; the run's launch settled in the first Inbox (where
+ * the root is not), so the agent never gets its session; the thread's run line, `resumes` and `gone` reading the
+ * first Inbox and answering "no launch" without a word.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inboxId } from "@plannotator/core/inbox-types";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { createInboxLaunch } from "./inbox-launch";
+import { createInboxScheduled } from "./inbox-scheduled";
+
+const restore: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of restore.splice(0).reverse()) undo();
+});
+
+function setEnv(name: string, value: string) {
+  const before = process.env[name];
+  process.env[name] = value;
+  restore.push(() => {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
+  });
+}
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
+  expect(check()).toBe(true);
+}
+
+const BOX = "box_01KWRN2222222222222222222Z";
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-stores-")));
+  restore.push(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, "data");
+  const home = join(root, "home");
+  const folder = join(root, "project");
+  for (const dir of [dataDir, home, folder]) mkdirSync(dir, { recursive: true });
+  setEnv("PLANNOTATOR_DATA_DIR", dataDir);
+  setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  const clock = { now: Date.parse("2026-11-16T13:59:00.000Z") };
+  const stores = openInboxStores(dataDir, { now: () => new Date(clock.now) });
+  const box = stores.of(BOX);
+  const project = box.ensureProject({ name: "project", root: folder });
+  const fake = fakeLaunchHost();
+  const launch = createInboxLaunch({
+    store: stores.first,
+    stores,
+    live: { runStateOf: () => null },
+    dataDir,
+    serverSession: "srv",
+    homeDir: home,
+    platform: "darwin",
+    loginEnv: async () => ({ HOME: home, PATH: "" }),
+    ownEnv: () => ({ HOME: home, PATH: "" }),
+    installDirs: [],
+    displayFolder: (path) => path,
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+    onChange: () => {},
+    selfCommand: ["plannotator"],
+    hosts: () => [fake.host],
+    now: () => clock.now,
+    processListing: async () => "",
+  });
+  restore.push(() => launch.stop());
+  const scheduled = createInboxScheduled({
+    store: stores.first,
+    stores,
+    launch,
+    on: () => true,
+    launchOn: () => launch.settingsState().enabled,
+    resolveProject: async () => project,
+    recordAttachments: async () => [],
+    displayFolder: (path) => path,
+    now: () => clock.now,
+  });
+  restore.push(() => scheduled.stop());
+  // A routine held in the second Inbox (as a move or placement leaves it), on and approved, due at 14:00 UTC.
+  const at = new Date(clock.now).toISOString();
+  const routine = box.putScheduledThread({
+    id: inboxId("sch"),
+    name: "Morning triage",
+    enabled: true,
+    approved_at: at,
+    prompt: "Triage the new issues.",
+    schedule: { cron: "0 14 * * *", tz: "UTC" },
+    if_missed: "run_once",
+    runs_on: "this_computer",
+    folder: { project_id: project.id },
+    agent: FAKE,
+    attachments: [],
+    thread_id: null,
+    handled_through: at,
+    created_at: at,
+    updated_at: at,
+  });
+  return { stores, box, clock, fake, launch, scheduled, routine };
+}
+
+test("a routine in a second Inbox runs there: its run's launch starts and settles there, and its thread's run line reads it", async () => {
+  const w = world();
+  expect(w.scheduled.list().map((row) => row.id)).toEqual([w.routine.id]);
+  w.clock.now = Date.parse("2026-11-16T14:00:10.000Z");
+  await w.scheduled.check();
+  const thread = w.box.scheduledThread(w.routine.id)!.thread_id!;
+  expect(thread).not.toBeNull();
+  const divider = w.box.threadMessageIds(thread).map((id) => w.box.message(id)!).find((m) => m.scheduled_run)!;
+  // The start settled on the root, in the Inbox holding it: the agent has its session.
+  await until(() => !!w.box.message(divider.id)!.launch!.session_ref);
+  expect(w.fake.calls.filter((call) => call.startsWith("start "))).toHaveLength(1);
+  const session = w.box.message(divider.id)!.to!.session;
+  expect(session.startsWith("launch:")).toBe(false);
+  // Nothing of it in the first Inbox.
+  expect(w.stores.first.listRows()).toEqual([]);
+  // The thread's run line and the reply's checks (`resumes`, `gone`) read the launch in its own Inbox.
+  expect((await w.launch.runOf(thread))?.state).toBe("starting");
+  expect(w.launch.resumes(thread, session)).toBe(true);
+  expect(w.launch.gone(thread, session)).toBe(false);
+  expect(w.scheduled.rowOf(w.box.scheduledThread(w.routine.id)!)).toMatchObject({ runs: 1, thread_id: thread, state: "running" });
+});

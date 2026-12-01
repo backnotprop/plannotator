@@ -1,0 +1,123 @@
+/**
+ * The store the launch engine (inbox-launch.ts), its hosts' permission questions and notes, and a routine's runs read
+ * (multiple Inboxes, shared/inbox/stores.ts): the first Inbox's store, with each lookup by a message or thread id made
+ * in the Inbox holding it, the launch lists over every Inbox, and a line in a thread written in that thread's Inbox.
+ *
+ * With one Inbox every call is the first store's own call, with the same arguments, so nothing changes. What stays on
+ * the first store on purpose: `dir` (a launch's folder `<inbox>/launch/<id>` and its start log are this computer's, as
+ * pending uploads and markups are), and New message's own reads and writes (`listProjects`, `ensureProject`,
+ * `deleteProject`, `listRows`): where a new thread is placed is step 5, the list is step 7.
+ */
+
+import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { inboxStopNoticeReply } from "@plannotator/shared/inbox/connection";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+
+type InboxSendInput = Parameters<InboxStore["sendMessage"]>[0];
+
+/** Every store's waiting replies for `sessions`, each session's in seq order across the stores; one store: its own answer. */
+export function pendingRepliesEverywhere(stores: InboxRouter, sessions: ReadonlySet<string>, options?: { tags?: boolean }): Map<string, InboxMessage[]> {
+  const [one, ...more] = stores.everywhere("wake");
+  const out = one!.pendingRepliesFor(sessions, options);
+  if (more.length === 0) return out;
+  for (const other of more) {
+    for (const [session, items] of other.pendingRepliesFor(sessions, options)) out.set(session, [...(out.get(session) ?? []), ...items]);
+  }
+  const seqOf = (item: InboxMessage) => stores.forMessage(item.id).messageCursor(item.id) ?? 0;
+  for (const [session, items] of out) out.set(session, [...items].sort((a, b) => seqOf(a) - seqOf(b)));
+  return out;
+}
+
+export function launchStoreOf(stores: InboxRouter): InboxStore {
+  const first = stores.first;
+  const all = () => stores.everywhere("clock");
+  /** A delivery id's store: a stop notice's id is its reply's. */
+  const deliveryStore = (id: string) => stores.forMessage(inboxStopNoticeReply(id) ?? id);
+
+  const handover: InboxStore["handover"] = {
+    hand: (item, session, way) => stores.forMessage(item.id).handover.hand(item, session, way),
+    asked: (items, session) => {
+      if (all().length === 1) return first.handover.asked(items, session);
+      const byStore = new Map<InboxStore, InboxMessage[]>();
+      for (const item of items) {
+        const own = stores.forMessage(item.id);
+        (byStore.get(own) ?? byStore.set(own, []).get(own)!).push(item);
+      }
+      for (const [own, mine] of byStore) own.handover.asked(mine, session);
+    },
+    giveBack: (id, session) => stores.forMessage(id).handover.giveBack(id, session),
+    holder: (message) => stores.forMessage(message.id).handover.holder(message),
+    handedTo: (session) => all().flatMap((one) => one.handover.handedTo(session)),
+  };
+
+  const overrides: Partial<Record<keyof InboxStore, unknown>> = {
+    // By message: the Inbox holding it (the first when none does: a deleted root reads as none there too).
+    message: (id: string) => stores.forMessage(id).message(id),
+    settleLaunch: (id: string, ...rest: unknown[]) => (stores.forMessage(id).settleLaunch as (id: string, ...rest: unknown[]) => unknown)(id, ...rest),
+    questionsOf: (id: string) => stores.forMessage(id).questionsOf(id),
+    sendAgain: (id: string, session: string) => stores.forMessage(id).sendAgain(id, session),
+    recordDelivery: (id: string, by: Parameters<InboxStore["recordDelivery"]>[1]) => deliveryStore(id).recordDelivery(id, by),
+    appendPersonNote: (id: string, body: string) => stores.forMessage(id).appendPersonNote(id, body),
+    // By thread: the Inbox holding it.
+    thread: (threadId: string) => stores.forThread(threadId).thread(threadId),
+    threadMessageIds: (threadId: string) => stores.forThread(threadId).threadMessageIds(threadId),
+    threadVersion: (threadId: string) => stores.forThread(threadId).threadVersion(threadId),
+    scheduledRunOf: (threadId: string) => stores.forThread(threadId).scheduledRunOf(threadId),
+    endSnooze: (threadId: string) => stores.forThread(threadId).endSnooze(threadId),
+    // A line in a thread (a permission question, a launch note) is written in the thread's Inbox; a new thread in the first.
+    sendMessage: (input: InboxSendInput) => (input.reply_to ? stores.forMessage(input.reply_to) : first).sendMessage(input),
+    // A project by id: the first Inbox that holds it (a routine's or a thread's project may be another Inbox's).
+    project: (id: string) => {
+      const every = all();
+      if (every.length === 1) return first.project(id);
+      for (const one of every) {
+        const project = one.project(id);
+        if (project) return project;
+      }
+      return null;
+    },
+    // Every Inbox's launches, the first's first.
+    launchedRoots: () => {
+      const every = all();
+      return every.length === 1 ? first.launchedRoots() : every.flatMap((one) => one.launchedRoots());
+    },
+    scheduledRunLaunches: () => {
+      const every = all();
+      return every.length === 1 ? first.scheduledRunLaunches() : every.flatMap((one) => one.scheduledRunLaunches());
+    },
+    // A session's first thread: the earliest of every Inbox's (the first Inbox's on a tie).
+    firstThreadsBySession: () => {
+      const [one, ...more] = all();
+      const out = one!.firstThreadsBySession();
+      for (const other of more) {
+        for (const [session, found] of other.firstThreadsBySession()) {
+          const had = out.get(session);
+          if (!had || found.at < had.at) out.set(session, found);
+        }
+      }
+      return out;
+    },
+    pendingReplies: (session: string, options?: { tags?: boolean }) => {
+      const every = all();
+      if (every.length === 1) return first.pendingReplies(session, options);
+      const seqOf = (item: InboxMessage) => stores.forMessage(item.id).messageCursor(item.id) ?? 0;
+      return every.flatMap((one) => one.pendingReplies(session, options)).sort((a, b) => seqOf(a) - seqOf(b));
+    },
+    pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => pendingRepliesEverywhere(stores, sessions, options),
+    handover,
+  };
+
+  const routed: InboxStore = new Proxy(first, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && Object.hasOwn(overrides, prop)) {
+        // One Inbox: the first store's own handover object, so nothing is wrapped.
+        if (prop === "handover" && all().length === 1) return target.handover;
+        return overrides[prop as keyof InboxStore];
+      }
+      const value = Reflect.get(target, prop, receiver === routed ? target : receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return routed;
+}

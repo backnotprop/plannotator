@@ -102,6 +102,8 @@ import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { launchStoreOf } from "./inbox-launch-stores";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
@@ -270,8 +272,11 @@ interface HostState {
 
 export function createInboxLaunch(options: {
   store: InboxStore;
-  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
-  feed?: Pick<InboxStore, "subscribe">;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): each launch is read and settled in the Inbox holding it,
+   * the launch lists span every Inbox, and the feed is every Inbox's lines (inbox-launch-stores.ts). `store` alone by default.
+   */
+  stores?: InboxRouter;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
   dataDir: string;
@@ -337,7 +342,9 @@ export function createInboxLaunch(options: {
   now?: () => number;
   log?: (line: string) => void;
 }) {
-  const { store, json } = options;
+  const { json } = options;
+  /** The first store, with every lookup by id routed to the Inbox holding it (inbox-launch-stores.ts). */
+  const store = options.stores ? launchStoreOf(options.stores) : options.store;
   const now = options.now ?? Date.now;
   /**
    * When this Inbox started: a launch from before it may have been waiting already (`waitedFromBefore`), and a wait
@@ -1761,7 +1768,7 @@ ${result.text}`);
     }
     respawn(root, host, newest.id);
   };
-  const unsubscribe = (options.feed ?? store).subscribe((line) => {
+  const unsubscribe = (options.stores ?? options.store).subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record;
     if (message.author.kind !== "person" || message.id === message.thread_id || message.delivery) return;
@@ -2695,15 +2702,20 @@ ${result.text}`);
      * folder it made goes, and the project made for it while no thread is in it.
      */
     abandon(launch: InboxLaunchRecord, project: InboxProject): void {
+      // The project, removed from the Inbox holding it (a routine's run prepared in another Inbox's project).
+      const dropEmpty = () => {
+        const own = (options.stores?.everywhere("clock") ?? [options.store]).find((one) => one.project(project.id));
+        if (own && own.listRows({ projectId: project.id }).length === 0) own.deleteProject(project.id);
+      };
       // Create a folder: the folder this Send made goes again while it is the same one and still empty.
       if (launch.made_folder && launch.made_inode) {
         removeMadeFolder(launch.folder, launch.made_inode);
-        if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+        if (project.root === launch.folder) dropEmpty();
         return;
       }
       if (!launch.scratch) return;
       if (scratchIntact(launch.folder, launch.scratch_inode)) rmSync(launch.folder, { recursive: true, force: true });
-      if (project.root === launch.folder && store.project(project.id) && store.listRows({ projectId: project.id }).length === 0) store.deleteProject(project.id);
+      if (project.root === launch.folder) dropEmpty();
     },
 
     /**
