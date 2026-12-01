@@ -2,11 +2,13 @@ import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'rea
 import { StatusMark } from './StatusMark';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxCardColumn, InboxCardWire, InboxInitiative, InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxCardPriorityOf, type InboxCardColumn, type InboxCardWire, type InboxInitiative, type InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { useContextMenuTrigger, type MenuSlot } from '../components/useContextMenuTrigger';
 import { cardMenuItems, youThread, type CardMenuItem } from './model';
 import { CardInitiativeItems } from './BoardFilter';
+import { PriorityGlyph, PriorityItems } from './PriorityMark';
+import type { PriorityControl } from './cardPriority';
 
 export interface CardMenuProps {
   className: string;
@@ -24,6 +26,7 @@ export interface CardMenuProps {
   /** The live initiatives (approval "board-initiatives"): an Initiative submenu above Cancel… once one exists. */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (card: InboxCardWire, initiative: string | null) => void;
+  priority?: PriorityControl;
   children: ReactNode;
 }
 
@@ -132,10 +135,12 @@ export function CardMenu(props: CardMenuProps) {
               groups.map((group, index) => {
                 if (group[0]?.kind === 'column' && index !== firstColumns) return null;
                 // The Initiative submenu: its own group, just above Cancel….
-                const initiativeGroup = group[0]?.kind === 'drop' && props.onInitiative && (props.initiatives?.length ?? 0) > 0 && (
+                const tags = group[0]?.kind === 'drop' && props.onInitiative && (props.initiatives?.length ?? 0) > 0;
+                const prioritized = group[0]?.kind === 'drop' && props.priority?.takes(card);
+                const initiativeGroup = (tags || prioritized) && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
-                    <Menu.SubmenuRoot>
+                    {tags && <Menu.SubmenuRoot>
                       <Menu.SubmenuTrigger className="ib-pmi" label="Tag" data-card-menu-action="initiative">
                         <Icon name="hash" size={15} />
                         <span className="ib-pmi-l">Tag</span>
@@ -151,7 +156,28 @@ export function CardMenu(props: CardMenuProps) {
                           </Menu.Popup>
                         </Menu.Positioner>
                       </Menu.Portal>
-                    </Menu.SubmenuRoot>
+                    </Menu.SubmenuRoot>}
+                    {prioritized && (
+                      <Menu.SubmenuRoot>
+                        <Menu.SubmenuTrigger className="ib-pmi" label="Priority" data-card-menu-action="priority">
+                          <span className="ib-prio" data-priority={inboxCardPriorityOf(card) ?? 'none'} aria-hidden="true">
+                            <PriorityGlyph priority={inboxCardPriorityOf(card) ?? 'high'} size={15} />
+                          </span>
+                          <span className="ib-pmi-l">Priority</span>
+                          <Icon name="chevR" size={14} className="ib-pmi-check" />
+                        </Menu.SubmenuTrigger>
+                        <Menu.Portal container={portal ?? undefined}>
+                          <Menu.Positioner className="ib-pm-pos" side="right" align="start" sideOffset={2}>
+                            <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-card-priority-menu="">
+                              <PriorityItems value={inboxCardPriorityOf(card)} onPick={(next) => {
+                                menu.follow(card.id);
+                                props.priority?.set(card, next);
+                              }} />
+                            </Menu.Popup>
+                          </Menu.Positioner>
+                        </Menu.Portal>
+                      </Menu.SubmenuRoot>
+                    )}
                   </>
                 );
                 return (

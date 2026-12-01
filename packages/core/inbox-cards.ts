@@ -50,6 +50,25 @@ import type { InboxAuthor } from "./inbox-types";
  */
 export const INBOX_CARD_ACTION_ON: boolean = true;
 
+export const INBOX_CARD_PRIORITIES = ["urgent", "high", "medium", "low"] as const;
+
+export type InboxCardPriority = (typeof INBOX_CARD_PRIORITIES)[number];
+
+export const INBOX_CARD_PRIORITY_LABELS: Readonly<Record<InboxCardPriority, string>> = {
+  urgent: "Urgent",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+export function isInboxCardPriority(value: unknown): value is InboxCardPriority {
+  return typeof value === "string" && (INBOX_CARD_PRIORITIES as readonly string[]).includes(value);
+}
+
+export function inboxCardPriorityOf(card: { priority?: unknown }): InboxCardPriority | null {
+  return isInboxCardPriority(card.priority) ? card.priority : null;
+}
+
 /** Every column a card can be in, in the Board's order. */
 export const INBOX_CARD_COLUMNS = ["backlog", "todo", "in_progress", "in_review", "done", "dropped"] as const;
 
@@ -355,6 +374,7 @@ export interface InboxCard {
    * deleted initiative reads as none on the wire.
    */
   initiative?: string | null;
+  priority?: InboxCardPriority | null;
 }
 
 /** An automatic ship: when, and the URLs of the PRs that had all merged. */
@@ -602,6 +622,7 @@ export type InboxCardHistoryEntry =
   | { at: string; by: InboxAuthor; kind: "notes" }
   /** Put in an initiative (its `ini_` id; the window names it), or taken out of one (null). */
   | { at: string; by: InboxAuthor; kind: "initiative"; initiative: string | null }
+  | { at: string; by: InboxAuthor; kind: "priority"; priority: InboxCardPriority | null }
   | { at: string; by: InboxAuthor; kind: "sent"; to: InboxAuthor; thread_id: string; /** Sent into a thread the card already linked (Start), not a new one. */ existing_thread: boolean };
 
 /**
@@ -636,6 +657,7 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
     if (card.title !== before.title) out.push({ at, by, kind: "renamed", title: card.title });
     if ((card.notes ?? null) !== (before.notes ?? null)) out.push({ at, by, kind: "notes" });
     if ((card.initiative ?? null) !== (before.initiative ?? null)) out.push({ at, by, kind: "initiative", initiative: card.initiative ?? null });
+    if ((card.priority ?? null) !== (before.priority ?? null)) out.push({ at, by, kind: "priority", priority: card.priority ?? null });
     if (card.column !== before.column) {
       if (card.column === "dropped") out.push({ at, by, kind: "dropped", reason: card.dropped?.reason ?? null });
       else if (card.column === "done" && card.auto_shipped && card.auto_shipped.at !== before.auto_shipped?.at) {

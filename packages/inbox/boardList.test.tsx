@@ -110,7 +110,7 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onView: () => {},
     onMove: async (target, move) => {
       drawn.moves.push({ id: target.id, move });
-      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, moved_at: new Date().toISOString() };
+      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, ...(move.op === 'priority' ? { priority: move.priority } : { moved_at: new Date().toISOString() }) };
       props.model = { ...props.model!, cards: props.model!.cards.map((c) => (c.id === moved.id ? moved : c)) };
       root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>);
       return moved;
@@ -191,4 +191,23 @@ test.if(hasDom)('a card the menu moves into a folded group leaves focus on that 
   await wait(50);
   expect(row('crd_todo')!.closest('ul')!.hidden).toBe(true);
   expectFocusOn($('[data-board-list-fold="done"]'), 'the Done heading');
+});
+
+test.if(hasDom)('a row’s menu sets its priority: the row shows the mark in its slot, says it, and sorts first in its group', async () => {
+  stored.set(BOARD_LAYOUT_COOKIE, 'list');
+  const drawn = draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS, card('crd_second', { title: 'Second idea', column: 'backlog' })], dropped_unseen: 0, seen_seq: 10 } });
+  expect($$('[data-list-group="backlog"] .ib-bcard').map((el) => el.dataset.cardId)).toEqual(['crd_idea', 'crd_second']);
+  expect(row('crd_second')!.querySelector('.ib-prio:not([data-priority])')).not.toBeNull();
+  const open = row('crd_second')!.querySelector<HTMLElement>('[data-card-open]')!;
+  act(() => void open.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })));
+  await wait(20);
+  act(() => $('[data-card-menu-action="priority"]')!.click());
+  await wait(20);
+  expect($$('[data-card-priority-option]').map((el) => el.textContent)).toEqual(['Urgent', 'High', 'Medium', 'Low', 'No priority']);
+  act(() => $('[data-card-priority-option="high"]')!.click());
+  await wait(20);
+  expect(drawn.moves).toEqual([{ id: 'crd_second', move: { op: 'priority', priority: 'high' } }]);
+  expect(row('crd_second')!.querySelector('.ib-prio')!.getAttribute('data-priority')).toBe('high');
+  expect(row('crd_second')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('High priority');
+  expect($$('[data-list-group="backlog"] .ib-bcard').map((el) => el.dataset.cardId)).toEqual(['crd_second', 'crd_idea']);
 });

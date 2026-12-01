@@ -205,6 +205,7 @@ import {
   inboxCardColumnIndex,
   inboxCardColumnOf,
   readInboxCard,
+  isInboxCardPriority,
   isInboxCardSentWaiting,
   normalizeInboxCardNotes,
   inboxCardHistory,
@@ -9199,7 +9200,8 @@ export class InboxStore {
     // A raw line an older Inbox wrote has no field: it reads the initiative the store kept (apply carries it).
     const held = card.initiative === undefined ? this.cards.get(card.id)?.initiative : card.initiative;
     const initiative = held ? (this.initiativesById.get(held)?.deleted_at === null ? held : null) : null;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
+    const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
+    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
   }
 
   // ─────────────────────────── initiatives ───────────────────────────
@@ -9617,6 +9619,17 @@ export class InboxStore {
     if (this.threadTags(threadId).includes(tag.id) === on) return this.threadTags(threadId);
     this.commitThreadTagMarks([{ thread_id: threadId, tag: tag.id, on, seq: this.seq, at: this.stamp() }]);
     return this.threadTags(threadId);
+  }
+
+  setCardPriority(id: string, priority: unknown, by: InboxAuthor): InboxCard {
+    if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person sets a card's priority.");
+    const card = this.cards.get(id);
+    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    if (priority !== null && !isInboxCardPriority(priority)) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
+    if (priority === (card.priority ?? null)) return card;
+    const at = this.stamp();
+    this.appendCard({ ...card, priority, heard_at: at, heard_by: by }, at);
+    return this.cards.get(id) ?? card;
   }
 
   /**
@@ -10190,7 +10203,8 @@ export class InboxStore {
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i]!.card;
       const kept = i > 0 && raw.initiative === undefined ? lines[i - 1]!.card.initiative : raw.initiative;
-      lines[i] = { seq: lines[i]!.seq, card: readInboxCard({ ...raw, initiative: kept }) };
+      const priority = i > 0 && raw.priority === undefined ? lines[i - 1]!.card.priority : raw.priority;
+      lines[i] = { seq: lines[i]!.seq, card: readInboxCard({ ...raw, initiative: kept, ...(priority === undefined ? {} : { priority }) }) };
     }
     return inboxCardHistory(lines.length > 0 ? lines.map((line) => line.card) : [card]);
   }

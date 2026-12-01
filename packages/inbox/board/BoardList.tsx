@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { StatusMark } from './StatusMark';
+import { PriorityMark } from './PriorityMark';
 import type { InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
@@ -109,6 +110,7 @@ function ListRow({
       }}
       onDragEnd={onDragEnd}
     >
+      <PriorityMark card={card} slot />
       <StatusMark column={card.column} />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
@@ -130,7 +132,7 @@ function ListRow({
           </bdi>
         </Tip>
       )}
-      <CardMeta card={card} mark={mark} now={common.now} />
+      <CardMeta card={card} mark={mark} now={common.now} priority={false} />
     </li>
   );
 }
