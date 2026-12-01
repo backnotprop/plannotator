@@ -196,7 +196,7 @@ import { listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectA
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
-import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
+import { archiveProjectEverywhere, markProjectReadEverywhere, unarchiveProjectEverywhere, unmarkProjectReadEverywhere } from "./inbox-project-batch-stores";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
 import {
   INBOX_ASK_BRIDGE_PREFIX,
@@ -8639,7 +8639,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const projectId = projectBatchMatch[1]!;
         if (!isInboxId("prj", projectId)) throw new InboxError("validation_error", "A project id (prj_).", { field: "project" });
-        if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
+        // Multiple Inboxes: a project only another Inbox keeps is found there (inbox-project-batch-stores.ts).
+        if (!projectAnywhere(stores, projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
         const action = projectBatchMatch[2]!;
         const batchId = batchIdOf(body);
         const route = `${action}:${projectId}:${action === "resolve" ? String(body.resolved !== false) : ""}`;
@@ -8648,7 +8649,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (seen && seen.route !== route) throw new InboxError("batch_id_reused", "This batch_id answered another request.");
           if (seen) return json({ ...(seen.answer as object), replayed: true });
         }
-        const rows = (ids: readonly string[]) => ids.map((id) => store.listRow(id)).filter((row): row is InboxListRow => row !== null);
+        const rows = (ids: readonly string[]) => ids.map((id) => listRowWhereHeld(stores, id)).filter((row): row is InboxListRow => row !== null);
         const folder = () => projectFolders().find((p) => p.id === store.canonicalProjectId(projectId)) ?? null;
         let answer: Record<string, unknown>;
         // A batch that stopped partway (a write failed): the threads it changed get their notes, and the
@@ -8661,20 +8662,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         // Multiple Inboxes: a window names the Inbox it shows, and only that Inbox's threads change. Without it (the
         // phone, an older window): every Inbox's, as before.
-        const batchInbox = inboxes.batchOf(body);
+        const batchInbox = { inbox: inboxes.batchOf(body), inboxOfThread: (threadId: string) => inboxes.inboxOfThread(threadId) };
         if (action === "read") {
-          const { error, ...batch } = markProjectRead(store, projectId, batchInbox);
+          const { error, ...batch } = markProjectReadEverywhere(stores, projectId, batchInbox);
           for (const id of batch.read) scheduleSetAside(id);
           answer = { project: folder(), batch, threads: rows([...batch.read, ...batch.looked]), ...incomplete(error) };
         } else if (action === "unread") {
           const ids = threadIdList(body.threads, "threads");
           const looked = body.looked === undefined ? [] : threadIdList(body.looked, "looked");
-          const result = unmarkProjectRead(store, projectId, ids, looked);
+          const result = unmarkProjectReadEverywhere(stores, projectId, ids, looked);
           answer = { project: folder(), threads: rows(result.done), skipped: result.skipped };
         } else {
           if (body.resolved !== undefined && typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: must be a boolean.", { field: "resolved" });
           if (body.resolved !== false) {
-            const { error, ...batch } = archiveProject(store, projectId, batchInbox);
+            const { error, ...batch } = archiveProjectEverywhere(stores, projectId, batchInbox);
             // A came-back thread sent back by Mark read: its set-aside note, as for the single action.
             for (const id of batch.read) scheduleSetAside(id);
             answer = { project: folder(), batch, threads: rows([...batch.resolved, ...batch.read]), ...incomplete(error) };
@@ -8685,7 +8686,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             }
             const { resolved, read } = named as Record<string, unknown>;
             const undo = { resolved: threadIdList(resolved, "threads.resolved"), read: threadIdList(read, "threads.read") };
-            const result = unarchiveProject(store, projectId, undo);
+            const result = unarchiveProjectEverywhere(stores, projectId, undo);
             // Unarchived: a Mark read's set-aside note an archive held back is due again (as for the single Unarchive).
             for (const id of undo.resolved) if (result.done.includes(id)) scheduleSetAside(id);
             // An action item's Done an archive held back is sent once the thread is open again.
