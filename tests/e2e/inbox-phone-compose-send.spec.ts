@@ -752,7 +752,7 @@ for (const engine of ENGINES) {
 }
 
 test.describe('Chromium at 1440 x 900 (the desktop)', () => {
-  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps Delete draft', async ({ page }) => {
+  test('none of it applies: the foot keeps Send (its ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps Delete draft', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(world.url);
@@ -769,8 +769,8 @@ test.describe('Chromium at 1440 x 900 (the desktop)', () => {
     await sheet.locator(`[data-compose-session="${SESSION}"]`).click();
     const send = sheet.locator('.ib-cp-foot [data-compose-send]');
     await expect(send).toHaveClass('ib-btn ib-pri');
-    // No ⌘↵ on Send (approval "inbox-send-no-shortcut-hint"); the key is named in aria-keyshortcuts.
-    await expect(send.locator('kbd, [data-shortcut-hint]')).toHaveCount(0);
+    // New message's Send shows its key on a computer (approval "new-message-launcher-v3", V3 · Panel); named in aria-keyshortcuts too.
+    await expect(send.locator('kbd[data-shortcut-hint]')).toHaveAttribute('data-keycap', /^(⌘↵|Ctrl ↵)$/);
     await expect(send).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/);
     await expect(sheet.locator('.ib-cp-sendl')).toHaveCount(0);
 

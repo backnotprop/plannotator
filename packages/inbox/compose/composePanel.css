@@ -43,6 +43,9 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-act.ib-hl .ib-pnl-act-hint { color: var(--muted-foreground); }
 .ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
 
+/* Send shows its key (⌘↵), a keycap quiet on the primary fill. */
+.pn-inbox .ib-btn.ib-pri .ib-kbd.ib-cp-sendk { margin-left: 2px; border-color: color-mix(in oklch, var(--primary-foreground) 35%, transparent); background: color-mix(in oklch, var(--primary-foreground) 14%, transparent); color: var(--primary-foreground); }
+
 /* What a new session runs (ModelMenu.tsx): one quiet button by Send, "opus max" (the effort muted), and its menu, opening
    upward from the foot; the models as a list, each other setting a row opening a short list beside it. */
 .ib-mm-at { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }

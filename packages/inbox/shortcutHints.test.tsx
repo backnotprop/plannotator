@@ -63,8 +63,9 @@ test('no keycap or aria-keyshortcuts is written by hand anywhere in the Inbox', 
 
 // The owner: "Nobody needs to see command enter for send. That's intuitive" (approval "inbox-send-no-shortcut-hint").
 // No Send in the Inbox draws ⌘↵ (no keycap, no tooltip naming it); the key still acts, the shortcut map still lists it,
-// and each Send names it in `aria-keyshortcuts`.
-test('no Send button shows its ⌘↵: no keycap, no tooltip with the key; aria-keyshortcuts names it', () => {
+// and each Send names it in `aria-keyshortcuts`. One exception, approved later: New message's Send shows its key
+// (approval "new-message-launcher-v3", V3 · Panel, 2026-12-01: "Send shows its key"), the keycap `ib-cp-sendk`.
+test('no Send button but New message\'s shows its ⌘↵: no keycap, no tooltip with the key; aria-keyshortcuts names it', () => {
   const shown: string[] = [];
   const unnamed: string[] = [];
   for (const file of sources(import.meta.dir)) {
@@ -73,7 +74,8 @@ test('no Send button shows its ⌘↵: no keycap, no tooltip with the key; aria-
     const lines = readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, i) => {
       if (/^\s*(\*|\/\/)/.test(line)) return;
-      if (/action="send"/.test(line) || /(withShortcut|TipKeys)\b.*action: 'send'/.test(line) || /<Tip content=.*⌘↵/.test(line)) shown.push(`${name}:${i + 1}: ${line.trim()}`);
+      const newMessageKey = name === join('compose', 'ComposeDialog.tsx') && /className="ib-kbd ib-cp-sendk"/.test(line);
+      if (!newMessageKey && /action="send"/.test(line) || /(withShortcut|TipKeys)\b.*action: 'send'/.test(line) || /<Tip content=.*⌘↵/.test(line)) shown.push(`${name}:${i + 1}: ${line.trim()}`);
       if (!/data-(reply|compose|pulls-reply|rf)-send=""/.test(line)) return;
       // The Send button's tag so far: from its `<button` to the end of this line.
       const upTo = lines.slice(0, i + 1).join('\n');
