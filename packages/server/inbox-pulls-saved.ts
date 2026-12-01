@@ -6,7 +6,9 @@
  * Per host and CLI: the person's own lists (scoped to the projects, and everywhere) and Others, each as the reader
  * kept it. No token, no command output: the PRs as the window gets them, their authors' picture URLs, and when they
  * were read. Bounds: `SAVED_HOSTS_MAX` hosts, `SAVED_PULLS_MAX` PRs a list, and an answer older than `SAVED_MAX_AGE_MS`
- * is not taken back. Written only when it changed (temp file, then rename; 0600).
+ * is not taken back. Written only when it changed (temp file, then rename; 0600); a read that changed nothing but its
+ * time writes at most once per `SAVED_TIME_ONLY_MS`. A host signed out, or Code review turned off, takes its lists off
+ * the file (`drop`, `clear`: written over through the same writer).
  */
 
 import type { InboxPull } from "@plannotator/core/inbox-types";
@@ -16,6 +18,11 @@ import { dirname } from "node:path";
 export const SAVED_HOSTS_MAX = 8;
 export const SAVED_PULLS_MAX = 400;
 export const SAVED_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+/** Answers that changed only their read time are written at most this often (their time still says how old they are). */
+export const SAVED_TIME_ONLY_MS = 10 * 60_000;
+
+/** The file's text with every read time left out: what says whether anything but the time changed. */
+const withoutTimes = (text: string) => text.replace(/"at":\d+/g, '"at":0');
 
 /** One list's answer as kept: `at` (ms) and the PRs, with whatever else the reader keeps beside them (kept as it was). */
 export interface SavedAnswer {
@@ -57,9 +64,32 @@ export function createSavedPullLists(options: { file?: string; now: () => number
   const file = options.file ?? null;
   const hosts = new Map<string, SavedHost>();
   let written = "";
+  let writtenAt = 0;
+  /** The file is there (read or written): only then does taking lists off it write. */
+  let onDisk = false;
+  const write = (force: boolean) => {
+    if (!file) return;
+    const text = `${JSON.stringify({ v: 1, hosts: Object.fromEntries(hosts) })}\n`;
+    if (text === written) return;
+    if (!force && withoutTimes(text) === withoutTimes(written) && options.now() - writtenAt < SAVED_TIME_ONLY_MS) return;
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, text, { mode: 0o600 });
+      chmodSync(temp, 0o600);
+      renameSync(temp, file);
+      written = text;
+      writtenAt = options.now();
+      onDisk = true;
+    } catch {
+      // A read-only folder: kept in memory only.
+    }
+  };
   if (file) {
     try {
-      const saved = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; hosts?: unknown };
+      const raw = readFileSync(file, "utf8");
+      onDisk = true;
+      const saved = JSON.parse(raw) as { v?: unknown; hosts?: unknown };
       const entries = saved.v === 1 && saved.hosts && typeof saved.hosts === "object" ? Object.entries(saved.hosts as Record<string, unknown>) : [];
       for (const [host, value] of entries.slice(0, SAVED_HOSTS_MAX)) {
         const h = value as Partial<SavedHost> | null;
@@ -88,19 +118,17 @@ export function createSavedPullLists(options: { file?: string; now: () => number
       hosts.delete(host);
       hosts.set(host, next);
       while (hosts.size > SAVED_HOSTS_MAX) hosts.delete(hosts.keys().next().value!);
-      if (!file) return;
-      const text = `${JSON.stringify({ v: 1, hosts: Object.fromEntries(hosts) })}\n`;
-      if (text === written) return;
-      try {
-        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-        const temp = `${file}.${process.pid}.tmp`;
-        writeFileSync(temp, text, { mode: 0o600 });
-        chmodSync(temp, 0o600);
-        renameSync(temp, file);
-        written = text;
-      } catch {
-        // A read-only folder: kept in memory only.
-      }
+      write(false);
+    },
+    /** A host no CLI here is signed in to any more: its lists leave the file. */
+    drop(host: string): void {
+      if (!hosts.delete(host) || !onDisk) return;
+      write(true);
+    },
+    /** Code review is off: every list leaves the file (written over empty; nothing is read back from it). */
+    clear(): void {
+      hosts.clear();
+      if (onDisk) write(true);
     },
   };
 }

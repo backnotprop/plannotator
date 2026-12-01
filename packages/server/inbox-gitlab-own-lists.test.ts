@@ -67,6 +67,16 @@ function gitlab() {
 
 const numbers = (answer: { pulls: { number: number }[] }) => answer.pulls.map((p) => p.number).sort();
 
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
+};
+/** With an answer on screen a read is not waited for: list, let the read land, and list again from the cache. */
+async function listLanded(pulls: ReturnType<typeof createInboxPulls>, options?: { refresh?: boolean }) {
+  await pulls.list(repos, options);
+  await settle();
+  return pulls.list(repos);
+}
+
 describe("GitLab: the person's own lists", () => {
   test("each list is its own query to the host, asked together, and the answers merge into one list", async () => {
     const g = gitlab();
@@ -96,7 +106,7 @@ describe("GitLab: the person's own lists", () => {
     now += INBOX_PULLS_FRESH_MS + 1;
     LISTS.authored = { count: 2, nodes: [MR(62), MR(64)] };
     g.failing.set("requested", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
-    const second = await pulls.list(repos);
+    const second = await listLanded(pulls);
     expect(g.calls).toHaveLength(8);
     // 64 is the authored list's new MR; 61, asked of the person, is the requested list's last answer.
     expect(numbers(second)).toEqual([61, 62, 63, 64, 90]);
@@ -108,7 +118,7 @@ describe("GitLab: the person's own lists", () => {
     // That list answers again: the host is whole, and nothing is held from before.
     now += REF_FAILURE_MS + 1;
     g.failing.clear();
-    const third = await pulls.list(repos, { refresh: true });
+    const third = await listLanded(pulls, { refresh: true });
     expect(third.hosts[0]!.error).toBeUndefined();
     expect(numbers(third)).toEqual([61, 62, 63, 64, 90]);
     LISTS.authored = { count: 1, nodes: [MR(62)] };
@@ -139,7 +149,7 @@ describe("GitLab: the person's own lists", () => {
       now += INBOX_PULLS_FRESH_MS + 1;
       LISTS.assigned = { count: 2, nodes: [MR(63), { ...MR(65), headPipeline: { status: "FAILED" } }] };
       g.failing.set("requested", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
-      const second = await pulls.list(repos);
+      const second = await listLanded(pulls);
       expect(second.hosts[0]!.error).toBeUndefined();
       const row = second.pulls.find((p) => p.number === 65)!;
       expect(row.checks).toBe("failure");
@@ -148,7 +158,7 @@ describe("GitLab: the person's own lists", () => {
       // Now neither can be read: the assigned list's answer is the newer of the two kept.
       now += REF_FAILURE_MS + 1;
       g.failing.set("assigned", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
-      const third = await pulls.list(repos, { refresh: true });
+      const third = await listLanded(pulls, { refresh: true });
       expect(g.calls).toHaveLength(12);
       // Two failures in a row, the last answer recent: still nothing told.
       expect(third.hosts[0]!.error).toBeUndefined();
@@ -175,7 +185,7 @@ describe("GitLab: the person's own lists", () => {
       LISTS.authored = { count: 1, nodes: [MR(62)] };
       LISTS.merged = { nodes: [MR(90), { ...mine, state: "merged", mergedAt: "2026-11-03T11:00:00Z" }] };
       g.failing.set("requested", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
-      const second = await pulls.list(repos);
+      const second = await listLanded(pulls);
       expect(second.hosts[0]!.error).toBeUndefined();
       expect(second.pulls.find((p) => p.number === 66)).toMatchObject({ state: "merged", merged_at: "2026-11-03T11:00:00Z" });
     } finally {
@@ -190,7 +200,7 @@ describe("GitLab: the person's own lists", () => {
     await pulls.list(repos);
     now += INBOX_PULLS_FRESH_MS + 1;
     g.failing.set("merged", { stderr: "glab: 429 Too Many Requests", exitCode: 1 });
-    const limited = await pulls.list(repos);
+    const limited = await listLanded(pulls);
     // One rate limit with a recent answer: the answer stands, nothing told; the host is held all the same.
     expect(limited.hosts[0]!.error).toBeUndefined();
     expect(numbers(limited)).toEqual([61, 62, 63, 90]);

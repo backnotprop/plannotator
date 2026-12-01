@@ -5,18 +5,21 @@
  * stands in for GitHub: it pages by cursor and answers each search from its own rows.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxReviewMove, type InboxReviewThread } from "@plannotator/core/inbox-types";
 import type { RefCommandResult, RefRunner } from "@plannotator/shared/ref-cards";
 import { REF_TIMEOUT_MS } from "@plannotator/shared/ref-cards";
 import {
   createInboxPulls,
   GITHUB_SEARCH_MAX_CHARS,
   githubPullSearches,
+  INBOX_PULLS_FRESH_MS,
   INBOX_PULLS_LIST_TIMEOUT_MS,
   INBOX_PULLS_OTHERS_CEILING,
   INBOX_PULLS_OTHERS_DEADLINE_MS,
+  INBOX_PULLS_RATE_FLOOR,
 } from "./inbox-pulls";
 import { backoffMs, INBOX_PULLS_BACKOFF_MS, INBOX_PULLS_GOOD_RECENT_MS } from "./inbox-pulls-health";
 
@@ -59,6 +62,12 @@ interface Gh {
   details: boolean;
   /** Fail a call when this says so (its args); null answers. */
   fail: ((args: string[]) => RefCommandResult | null) | null;
+  /** Hold a call until the promise this gives settles (its args); undefined answers at once. */
+  gate: ((args: string[]) => Promise<void> | undefined) | null;
+  /** A search GitHub refuses (a repository renamed or deleted): its alias answers null with an error naming it. */
+  refuse: ((search: string) => boolean) | null;
+  /** The GraphQL points left that each answer reports. */
+  remaining: number;
   delayMs: number;
   /** Paged answers: false answers with no cursor at all, as older scripted answers do. */
   paged: boolean;
@@ -72,6 +81,9 @@ function gh(): Gh {
     others: [],
     details: true,
     fail: null,
+    gate: null,
+    refuse: null,
+    remaining: 4000,
     delayMs: 0,
     paged: true,
     queries: (name) => g.calls.filter((args) => args.some((a) => a.startsWith(`query=query ${name}`))),
@@ -80,6 +92,8 @@ function gh(): Gh {
       if (args[0] === "auth") return { stdout: JSON.stringify({ hosts: { [HOST]: [{ login: "dana", active: true, state: "success" }] } }), stderr: "", exitCode: 0 };
       g.calls.push(args);
       if (g.delayMs) await Bun.sleep(g.delayMs);
+      const held = g.gate?.(args);
+      if (held) await held;
       const failed = g.fail?.(args);
       if (failed) return failed;
       const query = args.find((a) => a.startsWith("query="))!.slice(6);
@@ -87,11 +101,17 @@ function gh(): Gh {
       if (query.startsWith("query InboxPullsDetails")) {
         const ids = [...query.matchAll(/"(PR_[^"]+)"/g)].map((m) => m[1]!);
         const nodes = ids.map((id) => ({ id, reviewDecision: "APPROVED", mergeable: "MERGEABLE", reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: g.details ? "SUCCESS" : "FAILURE" } } }] } }));
-        return { stdout: JSON.stringify({ data: { rateLimit: { remaining: 4000, resetAt: "2026-12-01T01:00:00Z" }, nodes } }), stderr: "", exitCode: 0 };
+        return { stdout: JSON.stringify({ data: { rateLimit: { remaining: g.remaining, resetAt: "2026-12-01T01:00:00Z" }, nodes } }), stderr: "", exitCode: 0 };
       }
-      const data: Record<string, unknown> = { viewer: { login: "dana" }, rateLimit: { cost: 1, remaining: 4000, resetAt: "2026-12-01T01:00:00Z" } };
+      const data: Record<string, unknown> = { viewer: { login: "dana" }, rateLimit: { cost: 1, remaining: g.remaining, resetAt: "2026-12-01T01:00:00Z" } };
+      const errors: unknown[] = [];
       for (const [, alias] of query.matchAll(/\n {2}(\w+): search\(/g)) {
         const search = arg(alias!) ?? "";
+        if (g.refuse?.(search)) {
+          data[alias!] = null;
+          errors.push({ type: "INVALID", path: [alias], message: "The listed users and repositories cannot be searched." });
+          continue;
+        }
         const kind = /review-requested/.test(search) ? "requested" : /assignee/.test(search) ? "assigned" : /is:merged/.test(search) ? "merged" : /author:@me/.test(search) ? "authored" : null;
         const inScope = [...search.matchAll(/repo:(\S+)/g)].map((m) => m[1]!);
         const pool = kind ? g.own[kind] : g.others;
@@ -101,6 +121,8 @@ function gh(): Gh {
         const more = from + 25 < rows.length;
         data[alias!] = { issueCount: rows.length, nodes: page, ...(g.paged ? { pageInfo: { hasNextPage: more, endCursor: more ? `c${from + 25}` : null } } : {}) };
       }
+      // As gh does: an answer with errors still prints, and gh exits 1.
+      if (errors.length > 0) return { stdout: JSON.stringify({ data, errors }), stderr: "gh: The listed users and repositories cannot be searched.", exitCode: 1 };
       return { stdout: JSON.stringify({ data }), stderr: "", exitCode: 0 };
     },
   };
@@ -262,12 +284,17 @@ describe("calm failures", () => {
     const g = gh();
     let now = Date.parse("2026-12-01T00:00:00Z");
     const pulls = createInboxPulls({ run: g.run, now: () => now });
-    await pulls.list(repos);
+    // With an answer on screen a read is not waited for: each list here lets its read land before the clock moves.
+    const list = async (options?: { refresh?: boolean }) => {
+      await pulls.list(repos, options);
+      await settle();
+    };
+    await list();
     const reads = () => g.calls.filter(isOwn).length;
     expect(reads()).toBe(1);
     g.fail = (args) => (isOwn(args) ? timedOut : null);
     now += 61_000;
-    await pulls.list(repos); // failure 1
+    await list(); // failure 1
     expect(reads()).toBe(2);
     for (const [wait, expected] of [
       [29_000, 2],
@@ -281,18 +308,18 @@ describe("calm failures", () => {
       [300_000, 7], // and every 5 min from then
     ] as const) {
       now += wait;
-      await pulls.list(repos);
+      await list();
       expect(reads()).toBe(expected);
     }
     g.fail = null;
     now += 300_000;
-    await pulls.list(repos); // answers: the backoff starts over
+    await list(); // answers: the backoff starts over
     expect(reads()).toBe(8);
     g.fail = (args) => (isOwn(args) ? timedOut : null);
     now += 61_000;
-    await pulls.list(repos);
+    await list();
     now += 30_000;
-    await pulls.list(repos);
+    await list();
     expect(reads()).toBe(10);
   });
 
@@ -300,23 +327,27 @@ describe("calm failures", () => {
     const g = gh();
     let now = Date.parse("2026-12-01T00:00:00Z");
     const pulls = createInboxPulls({ run: g.run, now: () => now });
-    await pulls.list(repos);
+    const list = async (options?: { refresh?: boolean }) => {
+      await pulls.list(repos, options);
+      await settle();
+    };
+    await list();
     g.fail = (args) => (isOwn(args) ? timedOut : null);
     for (let i = 0; i < 3; i++) {
       now += 300_000;
-      await pulls.list(repos);
+      await list();
     }
     const reads = () => g.calls.filter(isOwn).length;
     const before = reads();
     now += 1_000;
-    await pulls.list(repos, { refresh: true });
+    await list({ refresh: true });
     expect(reads()).toBe(before + 1);
     now += 1_000;
-    await pulls.list(repos, { refresh: true });
-    await pulls.list(repos, { refresh: true });
+    await list({ refresh: true });
+    await list({ refresh: true });
     expect(reads()).toBe(before + 1);
     now += 60_000;
-    await pulls.list(repos, { refresh: true });
+    await list({ refresh: true });
     expect(reads()).toBe(before + 2);
   });
 
@@ -418,5 +449,309 @@ describe("calm failures", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^Inbox: pull requests \(others\) on github\.com not read: http_502 after \d+ ms; failure 1 in a row, next try in 30 s$/);
     expect(lines.join("\n")).not.toContain("Secret title");
+  });
+
+  test("a held read (GitHub's budget nearly spent) asks nothing and counts as a failure: told once sustained", async () => {
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    g.remaining = INBOX_PULLS_RATE_FLOOR - 1;
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const lines: string[] = [];
+    const pulls = createInboxPulls({ run: g.run, now: () => now, log: (l) => lines.push(l) });
+    await settled(pulls);
+    const reads = () => g.calls.filter(isOwn).length;
+    expect(reads()).toBe(1);
+    // GitHub fills the budget again at 01:00: until then every read is held.
+    for (const wait of [INBOX_PULLS_FRESH_MS + 1, 60_000, 120_000]) {
+      now += wait;
+      await pulls.list(repos);
+      await settle();
+    }
+    expect(reads()).toBe(1);
+    expect(lines.filter((l) => /\(own\) on github\.com not read: held after/.test(l))).toHaveLength(3);
+    // Three in a row, the answer still recent: nothing told yet.
+    expect((await pulls.list(repos)).hosts[0]!.error).toBeUndefined();
+    now += INBOX_PULLS_GOOD_RECENT_MS;
+    await pulls.list(repos);
+    await settle();
+    const told = await pulls.list(repos);
+    expect(told.hosts[0]).toMatchObject({ error: "rate_limited", last_read: "2026-12-01T00:00:00.000Z" });
+    expect(told.pulls.map((p) => p.number)).toEqual([1]);
+    expect(reads()).toBe(1);
+  });
+});
+
+const isDetails = (args: string[]) => args.some((a) => a.startsWith("query=query InboxPullsDetails"));
+const isLaterPage = (args: string[]) => args.some((a) => /^\w+_after=/.test(a));
+/** A gate a test opens. */
+function latch() {
+  let open: () => void = () => {};
+  const p = new Promise<void>((done) => (open = done));
+  return { p, open };
+}
+/** What `promise` settles to within `ms`, or "still waiting". */
+const within = <T>(promise: Promise<T>, ms = 300): Promise<T | "still waiting"> => Promise.race([promise, Bun.sleep(ms).then(() => "still waiting" as const)]);
+const DETAILS_OK = (id: string) => ({ id, reviewDecision: "APPROVED", mergeable: "MERGEABLE", reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } });
+
+describe("served at once, read behind", () => {
+  test("after a restart the kept answer is served at once while GitHub hangs, marked pending; the read's rows land after", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    g.others = [node(7)];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    await settled(createInboxPulls({ run: g.run, now: () => now, dir }));
+
+    // A restart; every call to GitHub hangs until let go.
+    const slow = gh();
+    slow.own.authored = [node(1, { author: { login: "dana" } }), node(2, { author: { login: "dana" } })];
+    slow.others = [node(7)];
+    const gate = latch();
+    slow.gate = () => gate.p;
+    now += 60_000;
+    const after = createInboxPulls({ run: slow.run, now: () => now, dir });
+    const served = await within(after.list(repos));
+    expect(served).not.toBe("still waiting");
+    if (served === "still waiting") return;
+    expect(served.pulls.map((p) => p.number).sort()).toEqual([1, 7]);
+    expect(served.hosts[0]!.others_pending).toBe(true);
+    expect(served.hosts[0]!.error).toBeUndefined();
+    // The read did start.
+    expect(slow.calls.filter(isOwn)).toHaveLength(1);
+    gate.open();
+    expect((await settled(after)).pulls.map((p) => p.number).sort()).toEqual([1, 2, 7]);
+  });
+
+  test("with nothing to show, the first list waits for its read", async () => {
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    g.delayMs = 20;
+    const listed = await createInboxPulls({ run: g.run }).list(repos);
+    expect(listed.pulls.map((p) => p.number)).toEqual([1]);
+  });
+
+  test("one read of the person's own lists at a time: a read asked while the later pages run waits for them, so an older answer never lands on a newer one", async () => {
+    const g = gh();
+    g.own.authored = Array.from({ length: 40 }, (_, i) => node(200 + i, { author: { login: "dana" } }));
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    const gate = latch();
+    g.gate = (args) => (isOwn(args) && isLaterPage(args) ? gate.p : undefined);
+    await pulls.list(repos);
+    await settle();
+    const firstPages = () => g.calls.filter((a) => isOwn(a) && !isLaterPage(a)).length;
+    expect(firstPages()).toBe(1);
+    // The newest PR merges while the first read's later page is still out; the list is due, and refreshed.
+    g.own.authored = g.own.authored.map((n) => (n.number === 239 ? { ...n, state: "MERGED", mergedAt: "2026-12-01T00:01:00Z" } : n));
+    now += INBOX_PULLS_FRESH_MS + 1;
+    await pulls.list(repos, { refresh: true });
+    await settle();
+    expect(firstPages()).toBe(1);
+    gate.open();
+    await settled(pulls);
+    // The later pages are in; the next read is the newer one, and it stands.
+    now += INBOX_PULLS_FRESH_MS + 1;
+    await pulls.list(repos);
+    const listed = await settled(pulls);
+    expect(firstPages()).toBe(2);
+    expect(listed.pulls.find((p) => p.number === 239)?.state).toBe("merged");
+    expect(listed.pulls.filter((p) => p.mine)).toHaveLength(40);
+  });
+
+  test("the window polls for the own lists' later pages only while no earlier rows stand in for them", async () => {
+    const g = gh();
+    g.own.authored = Array.from({ length: 40 }, (_, i) => node(200 + i, { author: { login: "dana" } }));
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    const first = latch();
+    g.gate = (args) => (isOwn(args) && isLaterPage(args) ? first.p : undefined);
+    await pulls.list(repos);
+    await settle();
+    // The first read ever: the rows past the first page are not on screen yet.
+    expect((await pulls.list(repos)).hosts[0]!.others_pending).toBe(true);
+    first.open();
+    await settled(pulls);
+    // A later read: the last answer's rows stand in while its later pages run, so nothing asks the window to poll.
+    const second = latch();
+    g.gate = (args) => (isOwn(args) && isLaterPage(args) ? second.p : undefined);
+    now += INBOX_PULLS_FRESH_MS + 1;
+    await pulls.list(repos);
+    await settle();
+    const listed = await pulls.list(repos);
+    expect(listed.pulls.filter((p) => p.mine)).toHaveLength(40);
+    expect(listed.hosts[0]!.others_pending).toBeUndefined();
+    second.open();
+    await settle();
+  });
+});
+
+describe("rows whose details are not read", () => {
+  test("a details batch that fails: after a restart a row keeps its last details (same head), one whose head moved or that is new reads its checks as running, and one line is logged", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.others = [node(7), node(8)];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    await settled(createInboxPulls({ run: g.run, now: () => now, dir }));
+
+    const down = gh();
+    down.others = [node(7), node(8, { headRefOid: "b".repeat(40) }), node(9)];
+    down.fail = (args) => (isDetails(args) ? timedOut : null);
+    const lines: string[] = [];
+    now += 60_000;
+    const listed = await settled(createInboxPulls({ run: down.run, now: () => now, dir, log: (l) => lines.push(l) }));
+    const row = (n: number) => listed.pulls.find((p) => p.number === n)!;
+    expect(row(7)).toMatchObject({ checks: "success", review: "approved", conflicts: false });
+    // Its reviews are the PR's; its checks and conflicts were of the old head.
+    expect(row(8)).toMatchObject({ checks: "pending", review: "approved" });
+    expect(row(8).conflicts).toBeUndefined();
+    expect(row(9)).toMatchObject({ checks: "pending", review: null });
+    expect(lines.filter((l) => /\(others\) on github\.com: the details of 3 of 3 not read \(timeout after \d+ ms\)/.test(l))).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain("Secret title");
+  });
+
+  test("an approved PR of the person's whose details are not known is never ready to land", async () => {
+    const g = gh();
+    g.own.authored = [node(5, { author: { login: "dana" } })];
+    g.fail = (args) => (isDetails(args) ? timedOut : null);
+    const listed = await settled(createInboxPulls({ run: g.run }));
+    const pull = listed.pulls.find((p) => p.number === 5)!;
+    expect(pull.checks).toBe("pending");
+    const approved = { answered: { message_id: "m1", at: "2026-12-01T00:00:00Z" }, verdict: { verdict: "approved" }, reviewed_at: "2026-12-01T00:00:00Z" } as unknown as InboxReviewThread;
+    expect(inboxReviewMove(approved, [pull]).move).not.toBe("ready");
+  });
+
+  test("one id GitHub no longer finds fails only itself: the batch's other rows get their details", async () => {
+    const g = gh();
+    g.others = [node(7), node(8)];
+    g.fail = (args) =>
+      isDetails(args)
+        ? {
+            stdout: JSON.stringify({ data: { nodes: [DETAILS_OK("PR_n7"), null] }, errors: [{ type: "NOT_FOUND", path: ["nodes", 1], message: "Could not resolve to a node." }] }),
+            stderr: "gh: Could not resolve to a node.",
+            exitCode: 1,
+          }
+        : null;
+    const lines: string[] = [];
+    const listed = await settled(createInboxPulls({ run: g.run, log: (l) => lines.push(l) }));
+    expect(listed.pulls.find((p) => p.number === 7)).toMatchObject({ checks: "success", review: "approved" });
+    expect(listed.pulls.find((p) => p.number === 8)!.checks).toBe("pending");
+    expect(lines.some((l) => /the details of 1 of 2 not read/.test(l))).toBe(true);
+  });
+});
+
+describe("one repository GitHub refuses", () => {
+  const many = Array.from({ length: 20 }, (_, i) => `northwind/service-number-${i}`);
+  const projects = many.map((repo) => ({ host: HOST, repo, project_id: "prj_1" }));
+  const gone = many[0]!;
+  const live = many.at(-1)!;
+  const names = (gone: string) => (search: string) => new RegExp(`(^|\\s)repo:${gone}(\\s|$)`).test(search);
+
+  test("fails only its search group: the other groups' rows are read, its repositories keep their last rows, nothing is told", async () => {
+    const g = gh();
+    g.own.authored = [node(1, { repo: gone, author: { login: "dana" } }), node(2, { repo: live, author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const lines: string[] = [];
+    const pulls = createInboxPulls({ run: g.run, now: () => now, log: (l) => lines.push(l) });
+    expect((await settled(pulls, projects)).pulls.map((p) => p.number).sort()).toEqual([1, 2]);
+    // The repository is renamed: GitHub refuses every search naming it, and finds its PR nowhere else.
+    g.refuse = names(gone);
+    g.own.authored = [node(2, { repo: live, author: { login: "dana" } }), node(3, { repo: live, author: { login: "dana" } })];
+    now += INBOX_PULLS_FRESH_MS + 1;
+    await pulls.list(projects);
+    const listed = await settled(pulls, projects);
+    expect(listed.pulls.map((p) => p.number).sort()).toEqual([1, 2, 3]);
+    expect(listed.hosts[0]!.error).toBeUndefined();
+    expect(lines.some((l) => /\(own\) on github\.com read in part: 4 searches failed/.test(l))).toBe(true);
+  });
+
+  test("Others too: the refused group's repositories are not covered, the others' rows are read", async () => {
+    const g = gh();
+    // Others' groups follow activity: six repositories newer than the refused one fill the first group, so it is in
+    // the second.
+    const busy = [live, ...many.slice(14, 19)].map((repo, i) => node(8 + i, { repo }));
+    g.others = [node(7, { repo: gone }), ...busy];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    await settled(pulls, projects);
+    g.refuse = names(gone);
+    g.others = [...busy, node(20, { repo: live })];
+    now += 6 * 60_000;
+    await pulls.list(projects);
+    const listed = await settled(pulls, projects);
+    expect(listed.pulls.map((p) => p.number).sort((a, b) => a - b)).toEqual([7, 8, 9, 10, 11, 12, 13, 20]);
+    expect(listed.hosts[0]!.others_error).toBeUndefined();
+    const covered = pulls.othersCovered(listed);
+    expect(covered).toContain(`${HOST}/${live}`);
+    expect(covered).not.toContain(`${HOST}/${gone}`);
+  });
+});
+
+describe("failures told at once when the answer shown does not stand for the list", () => {
+  test("a new project: Others' answer of the old set does not hold its PRs, so Others' first failure is told", async () => {
+    const g = gh();
+    g.others = [node(7)];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    await settled(pulls);
+    g.fail = (args) => (isOthers(args) ? timedOut : null);
+    const more = [...repos, { host: HOST, repo: "northwind/fern-api", project_id: "prj_2" }];
+    now += 1_000;
+    await pulls.list(more);
+    expect((await settled(pulls, more)).hosts[0]!.others_error).toBe("unavailable");
+  });
+
+  test("an answer kept from before a restart and older than 10 minutes: the first failure is told, with its time", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    await settled(createInboxPulls({ run: g.run, now: () => now, dir }));
+    const down = gh();
+    down.fail = (args) => (args[0] === "api" ? timedOut : null);
+    now += INBOX_PULLS_GOOD_RECENT_MS + 60_000;
+    const after = createInboxPulls({ run: down.run, now: () => now, dir });
+    await after.list(repos);
+    await settle();
+    const listed = await after.list(repos);
+    expect(listed.pulls.map((p) => p.number)).toEqual([1]);
+    expect(listed.hosts[0]).toMatchObject({ error: "unavailable", last_read: "2026-12-01T00:00:00.000Z" });
+  });
+});
+
+describe("the lists kept on disk", () => {
+  test("Others still paging when the own lists are kept: the file keeps Others' last answer", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.others = Array.from({ length: 60 }, (_, i) => node(100 + i));
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now, dir });
+    await settled(pulls);
+    const kept = () => JSON.parse(readFileSync(join(dir, "pull-lists.json"), "utf8")).hosts[HOST];
+    expect(kept().others.pulls).toHaveLength(60);
+    // The next read: Others' later pages held, the own lists read (and kept) meanwhile, with a change so they are written.
+    const gate = latch();
+    g.gate = (args) => (isOthers(args) && isLaterPage(args) ? gate.p : undefined);
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    now += 6 * 60_000;
+    await pulls.list(repos);
+    await settle();
+    expect(kept().own.pulls.map((p: { number: number }) => p.number)).toEqual([1]);
+    expect(kept().others.pulls).toHaveLength(60);
+    gate.open();
+    await settled(pulls);
+  });
+
+  test("a host signed out takes its lists off the file", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    await settled(createInboxPulls({ run: g.run, dir }));
+    const file = join(dir, "pull-lists.json");
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).hosts)).toEqual([HOST]);
+    const signedOut: RefRunner = async (cli, args, env) => (args[0] === "auth" ? { stdout: JSON.stringify({ hosts: {} }), stderr: "", exitCode: 0 } : g.run(cli, args, env));
+    const listed = await createInboxPulls({ run: signedOut, dir }).list(repos);
+    expect(listed.unsigned).toEqual([HOST]);
+    expect(listed.pulls).toEqual([]);
+    expect(JSON.parse(readFileSync(file, "utf8")).hosts).toEqual({});
   });
 });

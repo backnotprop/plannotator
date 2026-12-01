@@ -61,12 +61,22 @@ export function noteSuccess(health: ReadHealth): void {
   health.failedAt = 0;
 }
 
-/** The error the window is told of, or null: only a sustained failure, or one with nothing at all to show. */
+/**
+ * The error the window is told of, or null: only a sustained failure, or one with nothing at all to show. `answerAt`:
+ * the shown answer's time, null when it does not stand for this list (another set of repositories, or kept from
+ * before a restart and older than `INBOX_PULLS_GOOD_RECENT_MS`): a failure is then told at once.
+ */
 export function reportedError(health: ReadHealth, answerAt: number | null, now: number): PullsReadError | null {
   if (!health.error) return null;
   if (answerAt === null) return health.error;
   if (health.failures < INBOX_PULLS_FAILING_AFTER) return null;
   return now - answerAt > INBOX_PULLS_GOOD_RECENT_MS ? health.error : null;
+}
+
+/** The time `reportedError` takes for a shown answer (see there): null when it does not stand for the list asked. */
+export function reportedAnswerAt(answer: { at: number; repos: string; restored?: true } | null, reposKey: string, now: number): number | null {
+  if (!answer || answer.repos !== reposKey) return null;
+  return answer.restored && now - answer.at > INBOX_PULLS_GOOD_RECENT_MS ? null : answer.at;
 }
 
 /** What went wrong, in a word for the log: from the runner's answer, never its output. */
@@ -85,8 +95,10 @@ export function failureKind(result: { exitCode: number; stderr: string; timedOut
  * failure 2 in a row, next try in 60 s` (`partial`: a later page failed, the pages before it kept). Names no PR and
  * nothing the forge answered.
  */
-export function healthLogLine(input: { list: "own" | "others"; host: string; kind: string; ms: number; health: ReadHealth; partial?: boolean }): string {
+export function healthLogLine(input: { list: "own" | "others"; host: string; kind: string; ms: number; health: ReadHealth; partial?: boolean; groups?: number; details?: { missing: number; of: number } }): string {
   const host = input.host.replace(/[^A-Za-z0-9.:-]/g, "").slice(0, 120);
+  if (input.details) return `Inbox: pull requests (${input.list}) on ${host}: the details of ${input.details.missing} of ${input.details.of} not read (${input.kind} after ${Math.round(input.ms)} ms); those rows keep their last`;
+  if (input.groups) return `Inbox: pull requests (${input.list}) on ${host} read in part: ${input.groups} search${input.groups === 1 ? "" : "es"} failed (${input.kind} after ${Math.round(input.ms)} ms); their repositories keep their last rows`;
   if (input.partial) return `Inbox: pull requests (${input.list}) on ${host} read in part: a later page failed (${input.kind} after ${Math.round(input.ms)} ms); the pages before it are kept`;
   const next = Math.round(backoffMs(input.health.failures) / 1000);
   return `Inbox: pull requests (${input.list}) on ${host} not read: ${input.kind} after ${Math.round(input.ms)} ms; failure ${input.health.failures} in a row, next try in ${next} s`;

@@ -32,10 +32,11 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_REPO_TTL_MS, inboxId, PULL_DETAILS_START, PULL_THREAD_STEP, type InboxPullHidden, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewsAnswer } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { INBOX_PULLS_GOOD_RECENT_MS } from "./inbox-pulls-health";
 import { startInboxServer, type InboxServer } from "./inbox";
 import {
   compareBranch,
-  createInboxPulls,
+  createInboxPulls as createReader,
   type InboxPulls,
   GITHUB_SEARCH_MAX_CHARS,
   githubPullSearches,
@@ -65,6 +66,18 @@ import type { RefRunner } from "./ref-cards";
 import type { PRRuntime } from "@plannotator/shared/pr-provider";
 import type { PullAvatarOptions } from "./inbox-pull-avatars";
 import type { PullRiskOptions, RiskRun } from "./inbox-pull-risk";
+
+/**
+ * The reader, its lists waiting for a due read: these tests are of what the forge answers now (a list with an answer
+ * to show otherwise serves it at once and its read lands later: inbox-pulls-reads.test.ts). The Inbox's own routes
+ * below use the real one.
+ */
+function createInboxPulls(...args: Parameters<typeof createReader>) {
+  const pulls = createReader(...args);
+  const list = pulls.list.bind(pulls);
+  pulls.list = (repos, options) => list(repos, { ...options, wait: true });
+  return pulls;
+}
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -650,8 +663,14 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
       answer.data.everyMerged = structuredClone(answer.data.merged);
       later();
       const before = w.forge.graphql().length;
-      const merged = await listed(w, "?refresh=1");
+      await listed(w, "?refresh=1");
       expect(w.forge.graphql().length).toBeGreaterThan(before);
+      // The last answer is served while the read runs; once it lands, the next list sees the PR merged.
+      let merged = await listed(w);
+      for (let i = 0; i < 100 && merged.hosts.some((h) => h.others_pending); i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        merged = await listed(w);
+      }
       expect(merged.hidden ?? []).toEqual([]);
     } finally {
       setSystemTime();
@@ -1885,7 +1904,7 @@ describe("the whole stack's diff (finding C and merged layers)", () => {
 describe("the worst case (break-ui on #2590)", () => {
   const repos = [{ host: "github.com", repo: "northwind/billing-svc", project_id: "prj_1" }];
 
-  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, one failure keeps it with nothing told", async () => {
+  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, failures keep it, told with that answer's time once sustained", async () => {
     let now = 1_000_000;
     const f = forge();
     // gh stopped at the list's time limit: nothing it said names a cause.
@@ -1902,10 +1921,16 @@ describe("the worst case (break-ui on #2590)", () => {
     f.fail = "GraphQL: API rate limit already exceeded for user ID 48213.";
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    // Told only once sustained (three in a row, no answer in 10 min): inbox-pulls-reads.test.ts.
+    // Told only once sustained: three in a row (the host held meanwhile counts) and no answer in the last 10 minutes.
     expect(limited.hosts[0]!.error).toBeUndefined();
     expect(limited.hosts[0]!.last_read).toBeUndefined();
-    expect(readAt).toBeTruthy();
+    for (const wait of [60_000, 120_000, INBOX_PULLS_GOOD_RECENT_MS]) {
+      now += wait;
+      await pulls.list(repos);
+    }
+    const told = await pulls.list(repos);
+    expect(told.pulls).toHaveLength(3);
+    expect(told.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
   });
 
   test("gh not installed is told apart from gh signed out; the host it would have asked is listed as unsigned", async () => {
@@ -1927,7 +1952,8 @@ describe("the worst case (break-ui on #2590)", () => {
     const listed = await createInboxPulls({ run: f.run }).list(repos);
     // The searches were limited to the project's repository (`repo:`): every PR they found is the project's.
     expect(f.graphql()[0]!.args.some((a) => a.startsWith("authored=") && a.includes(" repo:northwind/billing-svc"))).toBe(true);
-    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133 });
+    // Its link: the cut search, on the project's own pull requests page.
+    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133, url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=.*review-requested/) });
     // Nothing left out: no count said.
     expect(parseGithubPulls(JSON.stringify(GH_ANSWER), "github.com")!.capped).toBeUndefined();
     expect((await createInboxPulls({ run: forge().run }).list(repos)).hosts[0]!.capped).toBeUndefined();
@@ -2454,7 +2480,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const own = { data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412)] }, assigned: { nodes: [] }, merged: { nodes: [] } } };
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
-    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     const all = forge(own);
     all.othersAnswer = othersOf(2, [ghPull(900, { author: { login: "mei" } }), ghPull(412)]);
     expect((await listSettled(createInboxPulls({ run: all.run }), repos)).hosts[0]!.capped).toBeUndefined();
@@ -2466,12 +2492,12 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
     const pulls = createInboxPulls({ run: f.run });
-    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     f.othersFail = "HTTP 502: Bad Gateway";
     const more = [...repos, { host: "github.com", repo: "northwind/web-app", project_id: "prj_2" }];
     const after = await listSettled(pulls, more);
-    // One failure, the old set's answer recent: nothing told, and no count from the old set.
-    expect(after.hosts[0]!.others_error).toBeUndefined();
+    // The old set's answer holds nothing of the new project: its first failure is told, with no count from the old set.
+    expect(after.hosts[0]!.others_error).toBe("unavailable");
     expect(f.others()).toHaveLength(2);
     expect(after.hosts[0]!.capped).toBeUndefined();
   });
