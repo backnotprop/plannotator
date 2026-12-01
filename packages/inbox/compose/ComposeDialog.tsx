@@ -92,7 +92,7 @@ import {
   folderProject,
   untildePath,
   SCRATCH_PICK,
-  sendThreadName,
+  sendThreadName, joinThreadKey,
   suggestThreadName,
   threadNameStateOf,
   type ThreadNameState,
@@ -956,7 +956,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const words = body.trim();
       const feedback = withSkillsBlock('', await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE));
       await inboxApi.reply(holder.messageId, {
-        idempotency_key: sendKey.current,
+        idempotency_key: joinThreadKey(sendKey.current),
         words,
         questions: [],
         ...(feedback ? { feedback } : {}),

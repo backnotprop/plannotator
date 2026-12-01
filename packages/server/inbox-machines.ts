@@ -173,6 +173,8 @@ export interface InboxMachinesContext {
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
+  /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
   sentFrom?: (req: Request, via: "local" | "tailnet") => InboxSentFrom | null;
   /** Tests: the links' clocks. */
@@ -772,6 +774,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       onDeliveries: ({ sessions, agents, labels }) => emit({ event: "deliveries", data: { ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(labels ? { labels: true } : {}) } }),
       onRevoked: () => forget(link.id),
+      onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
       canvasOn: context.canvasOn,
     });

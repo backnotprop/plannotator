@@ -624,13 +624,18 @@ export class InboxOutbox {
   /**
    * A held answer's file that stalled or met a server error there: counted as a 5xx is. Nothing of the answer reached
    * that machine, so after OUTBOX_MAX_SERVER_ERRORS it ends refused (its notice says why), never "may have been delivered".
+   * True when this try ended it so.
    */
-  filesFailed(key: string, answer: { status: number; body: unknown }): void {
+  filesFailed(key: string, answer: { status: number; body: unknown }): boolean {
     const entry = this.entries.get(key);
-    if (!entry || !pending(entry)) return;
+    if (!entry || !pending(entry)) return false;
     const errors = entry.errors + 1;
-    if (errors >= OUTBOX_MAX_SERVER_ERRORS) this.settle({ ...entry, errors }, answer, "refused");
-    else this.save({ ...entry, errors });
+    if (errors < OUTBOX_MAX_SERVER_ERRORS) {
+      this.save({ ...entry, errors });
+      return false;
+    }
+    this.settle({ ...entry, errors }, answer, "refused");
+    return true;
   }
 
   /** A held answer's file that machine refused (or that is no longer here): the answer is refused, a notice. */

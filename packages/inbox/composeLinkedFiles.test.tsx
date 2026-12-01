@@ -5,22 +5,23 @@
  * outbox carries the files there. Here: a restored draft's picture stays on its tile and rides a Send to a running
  * agent on the other computer, To picked after the file was there; a new session there takes files too (no "Files
  * can't go" stop); a refusal from there shows its words and keeps the message and its files; a Send held while that
- * computer sleeps, then cancelled, puts the files back in Drafts with the words.
+ * computer sleeps, then cancelled, puts the files back in Drafts with the words; "Send to that thread" into a thread
+ * there, after the Send was refused for its name, goes under its own key with the files.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxComposeLaunch, InboxComposeProject } from '@plannotator/core/inbox-types';
+import type { InboxComposeLaunch, InboxComposeProject, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { DraftView, MachineView } from './api';
-import type { ComposeHeld, ComposeSent } from './compose/ComposeDialog';
+import type { ComposeHeld, ComposeJoined, ComposeSent } from './compose/ComposeDialog';
 import type { InboxToastModel } from './components/Toast';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
 const { heldLaunchToast } = (hasDom ? await import('./compose/heldLaunch') : {}) as typeof import('./compose/heldLaunch');
-const { setSelfMachine, resetMachineRoutes } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
+const { setSelfMachine, resetMachineRoutes, rememberMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 const { resetMachineLaunchesForTests } = (hasDom ? await import('./compose/useMachineLaunches') : {}) as typeof import('./compose/useMachineLaunches');
 
 const SELF = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV';
@@ -48,13 +49,26 @@ const DRAFT = {
   status: 'none',
 } as unknown as DraftView;
 
+/** Laptop's open thread named "Export": the person started it with the running agent there, which answered. */
+const ROOT_ID = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FR1';
+const ANSWER_ID = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FR2';
+function holderThread(): InboxThread {
+  const project = { id: 'prj_hb', key: 'harbor-abcdef', name: 'harbor', root: '/Users/laptop/harbor', created_at: '2026-11-30T08:00:00.000Z' };
+  const base = { project_id: project.id, thread_id: ROOT_ID, subject_question: null, resolved_at: null };
+  const first = { ...base, id: ROOT_ID, reply_to: null, author: { kind: 'person' }, subject: 'Export', body: 'Fix the export.', created_at: '2026-11-30T08:30:00.000Z', idempotency_key: 'e1', to: { host: 'claude-code', session: 'ses_certs' }, started_by_person: true, thread_name: 'Export' } as InboxMessageWire;
+  const answer = { ...base, id: ANSWER_ID, reply_to: ROOT_ID, author: { kind: 'agent', host: 'claude-code', session: 'ses_certs', name: null }, subject: null, body: 'On it.', created_at: '2026-11-30T08:31:00.000Z', idempotency_key: 'e2' } as InboxMessageWire;
+  return { thread_id: ROOT_ID, project, subject: 'Export', thread_name: 'Export', resolved_at: null, messages: [first, answer] };
+}
+
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let requests: { method: string; path: string; body: Record<string, any> | null }[] = [];
 let sendAnswer: () => Response;
+let replyAnswer: () => Response;
 let sent: ComposeSent[] = [];
 let held: ComposeHeld[] = [];
+let joined: ComposeJoined[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -65,7 +79,9 @@ beforeEach(() => {
   requests = [];
   sent = [];
   held = [];
+  joined = [];
   sendAnswer = () => Response.json({ thread_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT1' });
+  replyAnswer = () => Response.json({ reply: {}, questions: [], replayed: false });
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -74,10 +90,12 @@ beforeEach(() => {
     requests.push({ method, path, body });
     if (method === 'POST') {
       if (path === `/api/inbox/m/${ATLAS}/messages`) return sendAnswer();
+      if (path === `/api/inbox/m/${ATLAS}/messages/${ANSWER_ID}/reply`) return replyAnswer();
       if (path.startsWith('/api/inbox/outbox/')) return Response.json({ entry: { key: 'k1', state: 'cancelled' } });
       if (/^\/api\/inbox\/drafts\/[^/]+$/.test(path)) return Response.json({ draft: { ...DRAFT, ...body, id: path.split('/').pop(), updated_at: '2026-11-30T09:05:00.000Z' } });
       return Response.json({ ok: true });
     }
+    if (path.startsWith(`/api/inbox/m/${ATLAS}/threads/${ROOT_ID}`)) return Response.json({ serverSession: 't', cursor: 2, thread: holderThread() });
     if (path.startsWith('/api/inbox/machines')) return Response.json({ self: SELF, machines: [SELF_VIEW, view(ATLAS, 'Laptop')] });
     if (path.startsWith(`/api/inbox/m/${ATLAS}/sessions`)) return Response.json({ serverSession: 't', home: '/Users/laptop', projects: ATLAS_LIVE, launch: ATLAS_LAUNCH });
     if (path.startsWith('/api/inbox/sessions')) return Response.json({ serverSession: 's', home: '/Users/me', projects: [], launch: HERE_LAUNCH });
@@ -119,7 +137,7 @@ async function openDraft() {
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ComposeDialog request={{ draft: DRAFT }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={(s) => sent.push(s)} onHeld={(h) => held.push(h)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+    root.render(<ComposeDialog request={{ draft: DRAFT }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={(s) => sent.push(s)} onHeld={(h) => held.push(h)} onJoined={(j) => joined.push(j)} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   });
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
   await until(() => requests.some((r) => r.path.startsWith(`/api/inbox/m/${ATLAS}/sessions`)), "Laptop's read");
@@ -187,4 +205,31 @@ test.skipIf(!hasDom)('held while the other computer sleeps, then cancelled: the 
   const saved = requests.slice(before).find((r) => r.method === 'POST' && /^\/api\/inbox\/drafts\/drf_/.test(r.path));
   expect(saved!.body).toMatchObject({ body: 'The chart is off by one.', files: [UPLOAD] });
   expect(shown[0]!.lead).toBe('Cancelled. Nothing was sent; your words are in Drafts.');
+});
+
+test.skipIf(!hasDom)("Send to that thread into the other computer's thread: the press has its own key, not the refused Send's (which that computer's outbox holds for the Send's route), the same again on a retry, and the picture goes with it", async () => {
+  // The window's list already placed Laptop's thread, as it does for every linked computer's thread.
+  rememberMachine([ROOT_ID, ANSWER_ID], ATLAS);
+  sendAnswer = () => Response.json({ code: 'thread_name_taken', error: 'Another open thread in this project is already named "Export".', field: 'thread_name', thread_id: ROOT_ID }, { status: 409 });
+  let fails = 1;
+  replyAnswer = () => (fails-- > 0 ? Response.json({ code: 'machine_unreachable', error: 'Laptop did not answer.' }, { status: 503 }) : Response.json({ reply: {}, questions: [], replayed: false }));
+  await openDraft();
+  await pickOnLaptop();
+  const name = inDialog('input[aria-label="Thread name"]') as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Export');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  click(inDialog('[data-compose-send]'));
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer');
+  click(inDialog('[data-compose-thread-name-join]'));
+  await until(() => inDialog('[data-compose-error]') !== null, 'the failed press');
+  click(inDialog('[data-compose-thread-name-join]'));
+  await until(() => joined.length === 1, 'the retried press');
+  const sendKey = messagePosts()[0]!.body!.idempotency_key as string;
+  const replies = requests.filter((r) => r.method === 'POST' && r.path === `/api/inbox/m/${ATLAS}/messages/${ANSWER_ID}/reply`);
+  expect(replies.map((r) => r.body!.uploads)).toEqual([[UPLOAD], [UPLOAD]]);
+  const keys = replies.map((r) => r.body!.idempotency_key as string);
+  expect(keys[0]).not.toBe(sendKey);
+  expect(keys[1]).toBe(keys[0]);
 });

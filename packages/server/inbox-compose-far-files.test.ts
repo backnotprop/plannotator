@@ -16,6 +16,7 @@ import { INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/s
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { joinThreadKey } from "../inbox/compose/model";
 
 type Json = Record<string, any>;
 
@@ -87,7 +88,7 @@ describe("files in a New message to another computer", () => {
     // New message: two files uploaded to A's own Inbox, then Send to B's running session through A's forward.
     const shot = await upload(a, "shot.png", PNG);
     const notes = await upload(a, "notes.md", "# Notes\n\nThe export.");
-    const sent = await windowPost(a, `/api/inbox/m/${B}/messages`, { to: { host: "pi", session: "ses-far" }, body: "See the files.", idempotency_key: "far-files-1", uploads: [shot, notes] });
+    const sent = await windowPost(a, `/api/inbox/m/${B}/messages`, { to: { host: "pi", session: "ses-far" }, body: "See the files.", thread_name: "Export", idempotency_key: "far-files-1", uploads: [shot, notes] });
     const answer = (await sent.json()) as { thread_id: string; message: InboxMessage };
     expect([sent.status, sent.headers.get("x-plannotator-outbox")]).toEqual([200, "delivered"]);
     // On B: the same names and bytes, as B's own attachments.
@@ -104,12 +105,15 @@ describe("files in a New message to another computer", () => {
     expect(onB.attachments![0]!.path.startsWith(realpathSync(join(dataB, "inbox", "uploads")))).toBe(true);
     expect(wake!.body).toContain(`Attached: shot.png (${onB.attachments![0]!.path})\nAttached: notes.md (${onB.attachments![1]!.path})`);
 
-    // Send to that thread (compose, the name taken by B's thread): A's upload goes as a reply's; the reply box's own
-    // upload, made on B, goes as it is.
+    // Send to that thread, as compose does it: a Send whose name B's open thread holds is refused (409, with that
+    // thread), then the press sends the reply under the key compose makes from the Send's (`joinThreadKey`): the Send's
+    // own is held for the messages route. A's upload goes as a reply's; the reply box's own upload, made on B, goes as it is.
     const seen = (await getJson(a, `/api/inbox/m/${B}/threads/${answer.thread_id}`)).cursor as number;
     const more = await upload(a, "more.png", PNG);
     const own = await upload(a, "own.txt", "made on B", B);
-    const replied = await windowPost(a, `/api/inbox/m/${B}/messages/${onB.id}/reply`, { idempotency_key: "far-files-2", words: "And these.", questions: [], seen_through_seq: seen, uploads: [more, own] });
+    const taken = await windowPost(a, `/api/inbox/m/${B}/messages`, { to: { host: "pi", session: "ses-far" }, body: "And these.", thread_name: "Export", idempotency_key: "far-files-2", uploads: [more, own] });
+    expect([taken.status, ((await taken.json()) as Json).code]).toEqual([409, "thread_name_taken"]);
+    const replied = await windowPost(a, `/api/inbox/m/${B}/messages/${onB.id}/reply`, { idempotency_key: joinThreadKey("far-files-2"), words: "And these.", questions: [], seen_through_seq: seen, uploads: [more, own] });
     expect([replied.status, replied.headers.get("x-plannotator-outbox")]).toEqual([200, "delivered"]);
     const replyOnB = () => getJson(b, `/api/inbox/threads/${answer.thread_id}`).then((read) => (read.thread.messages as InboxMessage[]).filter((m) => m.author.kind === "person"));
     expect((await replyOnB())[1]!.attachments!.map((f) => [f.name, f.sent_sha256])).toEqual([
