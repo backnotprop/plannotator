@@ -91,8 +91,8 @@ export function gridStretchReader(
   };
 }
 
-/** `409 nudge_sent`'s sentence, in this one place (the owner's final words for it are pending). */
-export const GRID_NUDGE_SENT_WORDS = "That session already took this.";
+/** `409 nudge_sent`'s sentence, in this one place (the owner's words, 2026-12-01). */
+export const GRID_NUDGE_SENT_WORDS = "Already nudged since its agent last wrote.";
 const MOVED_ON_WORDS = "The work moved on after this nudge was pressed, so it was not sent.";
 
 /**
