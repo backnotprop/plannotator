@@ -1084,7 +1084,7 @@
         ]
       ],
       "at": 1,
-      "offered": false
+      "offered": true
     },
     {
       "name": "a reply with comments on files",

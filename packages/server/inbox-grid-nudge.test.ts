@@ -100,7 +100,7 @@ describe("a nudge on the store", () => {
     // `seq`: the thread's newest, which the nudge sends as what the person saw.
     expect(read(rowOf())).toMatchObject({ to: answer.id, seq: store.messageCursor(answer.id)!, last: { at: nudge.created_at, quiet_from: asked.created_at, answered_at: answer.created_at } });
 
-    const decorated = gridRowDecorator({ get: () => undefined }, null, read)(rowOf());
+    const decorated = gridRowDecorator({ get: () => undefined }, null, { hidden: () => false }, read)(rowOf());
     expect(decorated.grid_nudge?.to).toBe(answer.id);
     expect("grid_nudge" in gridRowStripped(decorated)).toBe(false);
   });

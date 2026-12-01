@@ -40,7 +40,7 @@ const PHONE = "dev_01M4H6G73M9H3Z32T859E72DPY";
  * `topic`: the phone's app registered its topic through relay 1.1 (the new app), as the relay's `hello` says;
  * false is a phone in use before (the app in the field today, which names none).
  */
-async function world(options: { topic?: boolean } = {}) {
+async function world(options: { topic?: boolean; now?: () => Date } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-relay-push-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const pushes: { collapse_id: string; ciphertext: string }[] = [];
@@ -73,7 +73,7 @@ async function world(options: { topic?: boolean } = {}) {
     },
   });
   cleanup.push(() => relay.stop(true));
-  const store = InboxStore.open(dataDir);
+  const store = InboxStore.open(dataDir, options.now ? { now: options.now } : {});
   const devices = InboxDevices.open(dataDir);
   const secret = randomBytes(32).toString("base64url");
   const device = devices.add({ id: PHONE, name: "Phone", platform: "ios", token: "tok_x", secret, at: new Date().toISOString() });
@@ -362,6 +362,26 @@ test("a replacement pushes the new open question on the same collapse id", async
   expect(replaced.summary.message_id).toBe(second.id);
   expect(replaced.summary.question).toMatchObject({ key: second.questions![0]!.key, prompt: "How many retries before dead-letter?" });
   expect(replaced.summary.subject).toBe("How many retries before dead-letter?");
+});
+
+// A message is pushed once, on its first line. A later line for the same
+// message (a look, here) written within the same millisecond carries the same
+// timestamp as the message's creation, and must not push it again.
+test("one push per message, even when the person sees it in the same millisecond; a new message in that millisecond still pushes", async () => {
+  let clock = Date.parse("2026-11-30T09:00:00.000Z");
+  const w = await world({ now: () => new Date(clock) });
+  const first = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  w.store.markSeen(first.thread_id);
+  expect(w.store.message(first.id)!.person_seen_seq).not.toBeNull();
+  expect((await w.nextPush(0)).summary.message_id).toBe(first.id);
+  expect(await w.settled()).toBe(1);
+  // A genuinely new message in that same millisecond pushes.
+  const second = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Bump the SDK?") }).message;
+  expect((await w.nextPush(1)).summary.message_id).toBe(second.id);
+  // A look at a later time does not push it again either.
+  clock += 5_000;
+  w.store.markSeen(second.thread_id);
+  expect(await w.settled()).toBe(2);
 });
 
 // A thread that came back from the archive: the agent's reply_to after the

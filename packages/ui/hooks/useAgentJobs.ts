@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { AgentJobInfo, AgentJobEvent, AgentCapabilities } from '../types';
 import { noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '../utils/serverSession';
+import { SharedEventSource } from '../utils/sharedEventSource';
 
 const POLL_INTERVAL_MS = 500;
 const STREAM_URL = '/api/agents/jobs/stream';
@@ -174,7 +175,7 @@ export function useAgentJobs(
     fallbackRef.current = false;
 
     // --- SSE primary transport ---
-    const es = new EventSource(STREAM_URL);
+    const es = new SharedEventSource(STREAM_URL);
 
     es.onmessage = (event) => {
       if (cancelled) return;

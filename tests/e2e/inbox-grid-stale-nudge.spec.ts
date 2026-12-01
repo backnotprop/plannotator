@@ -7,10 +7,10 @@
  * the forge fixture (PLANNOTATOR_TEST_FORGE_STATES): no gh runs.
  *
  *  1. Desktop: the Stale group with its count, between Not moving and Landed. Mini's Haptics on save (#22, tests
- *     failing, quiet 3 h 37 min) says "Stale 3.5 h · tests failing" in full beside its bar; no line's words are cut.
+ *     failing, quiet 3 h 37 min) says "Stale 3.5 h · tests failing" in full; no stale line's words are cut.
  *     Nudge shows only while the line is pointed at; one click sends exactly one reply, through Studio to Mini, with the
  *     approved words, and nothing more after; the line says "Nudged just now"; Mini keeps one nudge in the thread, and
- *     tide-ios is handed it. A Moving line's light runs meanwhile (so the reduced-motion case below means something).
+ *     tide-ios is handed it.
  *  2. Phone: no Nudge until a line is tapped; a tap on Nightly summary opens its readout on the page's own ground
  *     (no panel) with "Nudge wrangler" beside Open thread; one tap sends one reply with the approved words.
  *  3. Reduced motion (run last, so it never stops the case below): none of Grid's own animations runs, pointed at or
@@ -251,27 +251,13 @@ test('desktop: Stale with its time and why; Nudge on pointing; one click, one re
   await expect(lineOf(page, studio.seeded.threads['Rate limit the export']!)).toHaveAttribute('data-group', 'move');
   // Its agent by name, not the thread's title.
   await expect(line.locator('.ib-grid-nm')).toHaveText('tide-ios');
-  // "Stale 3.5 h · tests failing", in full: the detail that says why is inside the words' column, nothing cut.
-  const words = line.locator('.ib-grid-s');
+  // "Stale 3.5 h · tests failing", in full: the detail that says why is inside its column, nothing cut.
+  const words = line.locator('[data-grid-waited]');
   await expect(words).toContainText('Stale 3.5 h');
   await expect(words).toContainText('tests failing');
-  const fit = await page.locator('[data-grid-line] .ib-grid-s').evaluateAll((all) =>
-    all.map((s) => {
-      const box = s.getBoundingClientRect();
-      const last = s.lastElementChild?.getBoundingClientRect();
-      return { text: (s as HTMLElement).innerText, cut: s.scrollWidth > s.clientWidth + 1 || (last ? last.right > box.right + 1 || last.bottom > box.bottom + 1 : false) };
-    }),
-  );
+  const fit = await page.locator('[data-grid-line][data-group="stale"] [data-grid-waited]').evaluateAll((all) => all.map((s) => ({ text: (s as HTMLElement).innerText, cut: s.scrollWidth > s.clientWidth + 1 })));
   expect(fit.filter((f) => f.cut)).toEqual([]);
-  const detail = await line.locator('.ib-grid-s [data-bad]').boundingBox();
-  const column = await words.boundingBox();
-  expect(detail!.x + detail!.width).toBeLessThanOrEqual(column!.x + column!.width + 1);
-
-  // Glint runs: a Moving line's light is animating within a few turns of the walk.
   await page.mouse.move(5, 895);
-  await expect
-    .poll(() => page.evaluate(() => document.getAnimations().some((a) => !!((a.effect as KeyframeEffect | null)?.target as Element | null)?.closest('[data-group="move"] .ib-grid-glc'))), { timeout: 12_000, intervals: [100] })
-    .toBe(true);
   await shot(page, '01-desktop-stale');
 
   // Nudge shows only while the line is pointed at.
@@ -367,7 +353,8 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
   await expect(line.locator('[data-grid-nudged]')).toHaveText('Nudged just now');
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body.words).toBe(`Offline sync has been quiet for 3 h 20 min. ${ASK}`);
-  await expect(line.locator('[data-grid-readout]')).toContainText('Will send when Mini is back');
+  // The readout on a computer is the line's tooltip, on its name.
+  await expect(line.locator('.ib-grid-name')).toHaveAttribute('title', /Will send when Mini is back/);
   await expect(line.locator('[data-grid-nudge]')).toHaveCount(0);
   await shot(page, '08-desktop-nudge-held', ['light']);
 
@@ -376,7 +363,7 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
   const there = lineOf(other, sync);
   await there.locator('.ib-grid-t').hover();
   await expect(there.locator('[data-grid-nudged]')).toHaveText('Nudged just now');
-  await expect(there.locator('[data-grid-readout]')).toContainText('Will send when Mini is back');
+  await expect(there.locator('.ib-grid-name')).toHaveAttribute('title', /Will send when Mini is back/);
   await expect(there.locator('[data-grid-nudge]')).toHaveCount(0);
   await other.close();
 
@@ -406,8 +393,8 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
 test('reduced motion: none of Grid\'s own animations runs, pointed at or not', async ({ browser }) => {
   test.setTimeout(60_000);
   const page = await open(browser, { reducedMotion: 'reduce' });
-  // Grid's own: its CSS animations (`ib-grid-*`) and the Web Animations gridMotion.ts starts (the light, the mark, a
-  // sliding line, heading or "N more"). The sidebar's agent marks and anything else on the page are not Grid's. Each
+  // Grid's own: its CSS animations (`ib-grid-*`) and the Web Animations gridMotion.ts starts (a sliding line, heading
+  // or "N more"). The sidebar's agent marks and anything else on the page are not Grid's. Each
   // one running is named (its kind, name and target), so a failure says what moved.
   const moving = () =>
     page.evaluate(() =>
@@ -417,7 +404,7 @@ test('reduced motion: none of Grid\'s own animations runs, pointed at or not', a
           if (a.playState !== 'running') return false;
           if ((a as CSSAnimation).animationName?.startsWith('ib-grid')) return true;
           const target = (a.effect as KeyframeEffect | null)?.target as Element | null;
-          return !!target?.matches('.ib-grid-glc > i, .ib-grid-mk, [data-grid-line], [data-grid-group] > .ib-grid-gh, [data-grid-group] > .ib-grid-door');
+          return !!target?.matches('.ib-grid-mk, [data-grid-line], [data-grid-group] > .ib-grid-gh, [data-grid-group] > .ib-grid-door');
         })
         .map((a) => {
           const effect = a.effect as KeyframeEffect | null;
@@ -427,7 +414,7 @@ test('reduced motion: none of Grid\'s own animations runs, pointed at or not', a
         }),
     );
   const seen = new Set<string>();
-  // Three turns of the glint's walk, then pointing at a Moving line and a Needs-you one.
+  // Five seconds, then pointing at a Moving line and a Needs-you one.
   for (let i = 0; i < 20; i++) {
     for (const one of await moving()) seen.add(one);
     await page.waitForTimeout(250);

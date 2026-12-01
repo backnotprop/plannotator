@@ -32,7 +32,7 @@ import { getPlanVersion, getVersionCount, listVersions } from "../generated/stor
 import { computeAnnotateHistory, deriveAnnotateHistorySlug, persistAnnotateSubmission, type AnnotateHistoryResult } from "../generated/annotate-history.ts";
 import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLiveVersion } from "../generated/annotate-live-version.ts";
 import { htmlDiff } from "../generated/html-diff.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, type PromptRuntime } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "../generated/feedback-archive.ts";
 import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
@@ -62,6 +62,8 @@ import {
 	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleLaunchSwitchRequest,
+	piLaunchSwitch,
 	handleReferenceSkillsRequest,
 	handleReferenceSkillContentRequest,
 	readDraftGenerationFromBody,
@@ -339,6 +341,11 @@ export async function startAnnotateServer(options: {
 	rawHtml?: string;
 	renderHtml?: boolean;
 	convertHtml?: boolean;
+	/**
+	 * The Pi session's folder (`ctx.cwd`), which can differ from the folder Pi
+	 * was started in (#2438): the agent terminal, the Files tab, relative links
+	 * and images resolve against it; absent, the process's folder.
+	 */
 	agentCwd?: string;
 	/** Project name for keying per-file version history (powers the annotate version diff). */
 	project?: string;
@@ -356,6 +363,7 @@ export async function startAnnotateServer(options: {
 		annotationCss: string;
 	};
 }): Promise<AnnotateServerResult> {
+	const sessionRoot = (): string => options.agentCwd ?? process.cwd();
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	schedulePiDailyPing(options.mode === "annotate-last" ? "last" : "annotate");
 	// Remote hard-off, defense in depth behind the command-side check: a live
@@ -706,17 +714,17 @@ export async function startAnnotateServer(options: {
 
 	// Repo identity follows the annotated source when it is on disk and in a repo.
 	// A source outside any repo and rootless sessions (URLs, agent messages, live
-	// apps) keep the launch directory.
+	// apps) keep the session's folder.
 	const repoInfoCwd =
 		options.mode === "annotate-folder" && options.folderPath
 			? options.folderPath
 			: bundleRoot ?? (draftFilePath ? dirname(draftFilePath) : undefined);
-	const repoInfo = getSourceRepoInfo(repoInfoCwd);
+	const repoInfo = getSourceRepoInfo(repoInfoCwd, sessionRoot());
 
 	const externalAnnotations = createExternalAnnotationHandler("plan");
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
-	const aiRuntime = resolveAIEnabled() ? await createPiAIRuntime({ sessionBridge: options.sessionBridge, getServerPort: () => boundPort, ...(options.liveApp ? { localHostname: null } : {}) }) : null;
+	const aiRuntime = resolveAIEnabled() ? await createPiAIRuntime({ cwd: sessionRoot(), sessionBridge: options.sessionBridge, getServerPort: () => boundPort, ...(options.liveApp ? { localHostname: null } : {}) }) : null;
 	const htmlAssets = createHtmlAssetRegistry(
 		options.mode === "annotate-folder" ? options.folderPath : undefined,
 		(htmlFilePath) => isPathAllowed(htmlFilePath, getReferenceRootPaths()),
@@ -910,6 +918,7 @@ export async function startAnnotateServer(options: {
 	};
 
 	const getReferenceRootPaths = () => getAnnotateReferenceRootPaths({
+		cwd: sessionRoot(),
 		mode: options.mode || "annotate",
 		filePath: options.filePath,
 		folderPath: options.folderPath,
@@ -926,6 +935,8 @@ export async function startAnnotateServer(options: {
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
+	// The launch switch's reader (generated/launch-switch.ts): in the background, never awaited.
+	piLaunchSwitch().start();
 	const server = createServer(async (req, res) => {
 		// Host allowlist first, before any route (request-host-guard.ts).
 		if (requestHostGuard.refuse(req, res)) return;
@@ -998,7 +1009,7 @@ export async function startAnnotateServer(options: {
 				sharingEnabled: false,
 				convertHtml: false,
 				repoInfo,
-				projectRoot: process.cwd(),
+				projectRoot: sessionRoot(),
 				serverConfig: getServerConfig(gitUser, currentPiHost(), { cookieHost: !isRemoteSession() }),
 				...piUpdateAdvert(options.origin),
 				agentTerminal: agentTerminalCapabilityFor(req),
@@ -1070,7 +1081,7 @@ export async function startAnnotateServer(options: {
 				shareBaseUrl,
 				pasteApiUrl,
 				repoInfo,
-				projectRoot: options.folderPath || bundleRoot || process.cwd(),
+				projectRoot: options.folderPath || bundleRoot || sessionRoot(),
 				// The bundle's files in review order (annotate-bundle only).
 				...(bundleFiles ? { bundle: bundleFiles } : {}),
 				...(notionAvailable ? { notion: true } : {}),
@@ -1241,8 +1252,11 @@ export async function startAnnotateServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "annotate", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (url.pathname.startsWith("/api/launch-switch/")) {
+			// The launch switch's one-time dialog (generated/launch-switch.ts).
+			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
 		} else if (url.pathname === "/api/image") {
-			handleImageRequest(res, url);
+			handleImageRequest(res, url, sessionRoot());
 		} else if (url.pathname === "/api/annotate-media" && req.method === "GET") {
 			handleAnnotateMediaRequest(req, res, url, servedMediaDocuments);
 		} else if (htmlAssets.handle(req, res, url)) {
@@ -1598,7 +1612,7 @@ export async function startAnnotateServer(options: {
 	try {
 		agentTerminal = await createNodeAgentTerminalBridge({
 			enabled: supportsAnnotateAgentTerminalMode(options.mode || "annotate"),
-			cwd: options.agentCwd ?? process.cwd(),
+			cwd: sessionRoot(),
 			server,
 		});
 	} catch (error) {
@@ -1629,6 +1643,8 @@ export async function startAnnotateServer(options: {
 					annotationCss: options.liveApp.annotationCss,
 					bridgeBootstrap: options.liveApp.bridgeBootstrap,
 					bridgeScript: options.liveApp.bridgeScript,
+					// Each page load starts in the mode Settings → Display names.
+					startInteract: resolveHtmlStartsInInteract(loadConfig()),
 				}),
 			});
 			// Advertise the proxy under the LOCALHOST spelling, carrying the
@@ -1645,7 +1661,7 @@ export async function startAnnotateServer(options: {
 	}
 
 	// Mirror the Bun server: bind first, then warm through the async shared walk.
-	void warmFileListCache(process.cwd(), "code");
+	void warmFileListCache(sessionRoot(), "code");
 
 	return {
 		port,

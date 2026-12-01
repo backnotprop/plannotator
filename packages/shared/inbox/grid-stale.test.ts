@@ -3,7 +3,7 @@
  * case is a thread as the window passes it and the time.
  */
 import { describe, expect, test } from "bun:test";
-import { GRID_HOUR, GRID_MIN, gridExact, gridModel, gridPlace, gridSaid, type GridAction, type GridNudgeIn, type GridPullIn, type GridThreadIn } from "./grid";
+import { GRID_HOUR, GRID_MIN, gridExact, gridModel, gridPlace, gridWaited, gridWaitedWords, type GridAction, type GridNudgeIn, type GridPullIn, type GridThreadIn } from "./grid";
 import { GRID_NUDGE_ASK, gridNudgeWords } from "./grid-nudge";
 import { gridNudgeKey, gridNudgeKeyRead } from "./grid-nudge-key";
 
@@ -35,6 +35,8 @@ function thread(over: Partial<GridThreadIn> = {}): GridThreadIn {
     pulls: [],
     steps: null,
     seen: null,
+    rowPull: null,
+    hidden: false,
     nudge: nudgeIn(),
     ...over,
   };
@@ -48,27 +50,25 @@ const line = (t: GridThreadIn, now = NOW) => gridPlace(t, now)!.line;
 const nudgeOf = (t: GridThreadIn, now = NOW) => line(t, now).actions.find((a): a is Extract<GridAction, { kind: "nudge" }> => a.kind === "nudge") ?? null;
 
 describe("Stale", () => {
-  test("open work quiet 2 h 59 min is Not moving; at 3 h it is Stale, its whole quiet stretch drawn and said as Stale", () => {
+  test("open work quiet 2 h 59 min is Not moving; at 3 h it is Stale, its whole quiet stretch a Stale piece, said as Stale", () => {
     expect(line(thread({ last_agent_at: ago(179) })).group).toBe("quiet");
     const stale = line(thread({ last_agent_at: ago(180) }));
     expect(stale.group).toBe("stale");
     expect(stale.staleFrom).toBe(NOW - 180 * GRID_MIN);
     expect(stale.pieces.map((p) => [p.kind, p.from])).toEqual([["work", NOW - 300 * GRID_MIN], ["stale", NOW - 180 * GRID_MIN]]);
-    expect(gridSaid(stale).pieces.map((p) => `${p.name} ${p.length}`)).toEqual(["Working 2 h", "Stale 3 h"]);
+    expect(gridWaitedWords(gridWaited(stale, NOW))).toBe("Stale 3 h");
   });
 
-  test("the words after the bar make room for why it is stale: the oldest pieces go, never the detail", () => {
-    // "Working 50 min › PR 1 h › Stale 3.5 h · tests failing" is past the room: Working goes to "…".
+  test("a stale line says how long it has been quiet and why: failing tests, or a plan never started", () => {
     const failing = line(thread({ created_at: ago(330), last_agent_at: ago(210), pulls: [pull({ checks: "failing", added_at: ago(270) })] }));
+    expect(gridWaitedWords(gridWaited(failing, NOW))).toBe("Stale 3.5 h");
     expect(failing.detail?.words).toBe("tests failing");
-    const said = gridSaid(failing);
-    expect(said.cut).toBe(true);
-    expect(said.pieces.map((p) => p.name)).toEqual(["PR", "Stale"]);
-    // A tighter room keeps the last piece alone, still with its detail after it.
-    expect(gridSaid(failing, { phone: false, room: 30 }).pieces.map((p) => p.name)).toEqual(["Stale"]);
-    // A stale plan says "Planned 7:20 PM" before its piece; with its detail it still fits.
+    // A plan not started 14 h on: Stale since it was made, not "Planned 14 h ago"; the readout keeps its plan time.
     const plan = line(thread({ created_at: ago(14 * 60), last_agent_at: null, sent: { at: ago(14 * 60), checked_at: null } }));
-    expect(gridSaid(plan)).toEqual({ cut: false, pieces: [expect.objectContaining({ name: "Stale" })] });
+    expect(plan.group).toBe("stale");
+    expect(gridWaitedWords(gridWaited(plan, NOW))).toBe("Stale 14 h");
+    expect(plan.detail?.words).toBe("not started");
+    expect(plan.planned).toBe(NOW - 14 * 60 * GRID_MIN);
   });
 
   test("anything happening brings it back to Moving: a PR put on, a check run seen to start or end, a step, a message", () => {
@@ -194,7 +194,7 @@ describe("Nudge", () => {
     expect(gridNudgeKeyRead("reply-1234")).toBeNull();
   });
 
-  test("the agent answers: Moving again, and the nudged stretch stays on the bar as Stale up to the answer", () => {
+  test("the agent answers: Moving again, and the nudged stretch stays in its pieces as Stale up to the answer", () => {
     const answered = thread({
       last_agent_at: ago(1),
       pulls: [pull({ added_at: ago(250), checks: "running" })],

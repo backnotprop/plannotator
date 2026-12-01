@@ -26,6 +26,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -183,7 +184,10 @@ async function renderApp(hash: string) {
   return host;
 }
 
-const heading = (el: ParentNode) => el.querySelector('.ib-spg > h1')?.textContent ?? null;
+// A section's own heading, the one the page focuses (tabindex -1), on its own or in a title row beside a control;
+// never another h1 inside the section's content.
+const headingEl = (el: ParentNode) => el.querySelector<HTMLElement>('[data-settings-section] h1[tabindex="-1"]');
+const heading = (el: ParentNode) => headingEl(el)?.textContent ?? null;
 const navLink = (el: ParentNode, section: string) => el.querySelector(`.ib-snav a[data-settings-link="${section}"]`) as HTMLAnchorElement;
 const sidebarState = (el: ParentNode) => el.querySelector('[data-collapsible]')?.getAttribute('data-state') ?? null;
 const switchNamed = (el: ParentNode, name: string) =>
@@ -226,7 +230,7 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
     await until(() => window.location.hash === `#settings/${section}`, `#settings/${section}`);
     await until(() => navLink(el, section).getAttribute('aria-current') === 'page', `${section} marked current`);
     expect(el.querySelectorAll('.ib-snav a[aria-current]').length).toBe(1);
-    expect(document.activeElement).toBe(el.querySelector('.ib-spg > h1'));
+    expectFocusOn(headingEl(el), `the ${section} heading`);
   }
   act(() => root?.unmount());
   host?.remove();
@@ -464,8 +468,10 @@ test.skipIf(!hasDom)('Capabilities: the Checklist switch, off by default under t
   const group = el.querySelector('[data-settings-capabilities]')!;
   const rows = [...group.querySelectorAll('.ib-prow')].map((row) => row.querySelector('.ib-l')?.textContent);
   // Code review shows to everyone, off (the owner, 2026-11-17). Decision mode is an ordinary capability now, under
-  // the Checklist. The window has no Shape row.
+  // the Checklist. The window has no Shape row, and no Canvas row: the canvas has no switch in Settings
+  // (inbox-canvas.md "The switch"; config.json `inboxCanvas` and `plannotator inbox capability` turn it on and off).
   expect(rows).toEqual(['Board', 'Checklist', 'Decision mode', ...SCHEDULED_ROW, 'Code review']);
+  expect(switchNamed(el, 'Canvas')).toBeNull();
   // Peers: each switch has its own element, so the Board's selector finds one switch (e2e inbox-board, inbox-tailnet-owner).
   expect(el.querySelectorAll('[data-settings-board] [role="switch"]').length).toBe(1);
   expect(el.querySelector('[data-settings-steps]')?.contains(switchNamed(el, 'Checklist'))).toBe(true);

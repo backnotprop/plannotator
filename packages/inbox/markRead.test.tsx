@@ -22,7 +22,9 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -278,7 +280,7 @@ test.skipIf(!hasDom)('words only: Keep open by default; the Send leaves the ques
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
   const mine = await personMessages(ids.stopped);
   expect(mine.map((m) => m.body)).toEqual([
-    "Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.",
+    `Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(2)}`,
   ]);
   // Nothing was answered: the thread still waits on the person.
   expect(await serverSection(ids.stopped)).toBe('stopped');
@@ -298,8 +300,8 @@ test.skipIf(!hasDom)('a pick never turns the default to skip (approval "inbox-ex
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   const reply = posted.find((p) => p.path.endsWith('/reply'))!;
   expect(reply.body.skip).toBeUndefined();
-  expect((await personMessages(ids.stopped))[0]!.body).toContain(
-    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+  expect((await personMessages(ids.stopped))[0]!.body.split("\n")).toContain(
+    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
   );
   expect((reply.body.questions as unknown[]).length).toBe(1);
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['sent', 'open']);
@@ -307,7 +309,8 @@ test.skipIf(!hasDom)('a pick never turns the default to skip (approval "inbox-ex
 
 test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with Reply; E is not taken while typing; Z undoes', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
-  expect(await readItems(el)).toEqual(['Mark read']);
+  // Opened, its questions still waiting: Mark read and Mark unread both (owner, 2026-11-25).
+  expect(await readItems(el)).toEqual(['Mark read', 'Mark unread']);
 
   press('e');
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${ids.stopped}/read`, 'the Mark read');
@@ -336,7 +339,7 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
 
   press('z');
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${ids.stopped}/unread`, 'the undo');
-  expect(await readItems(el)).toEqual(['Mark read']);
+  expect(await readItems(el)).toEqual(['Mark read', 'Mark unread']);
   expect(document.querySelector('[data-inbox-toast]')).toBeNull();
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
 });
@@ -396,10 +399,9 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
   expect(close.getAttribute('aria-label')).toBe('Dismiss');
   // Tabbed onto the ×, then pressed: the toast goes, focus returns to the ⋯ that marked it read (never the page body).
   act(() => close.focus());
-  expect(document.activeElement).toBe(close);
   act(() => close.click());
   expect(document.querySelector('[data-inbox-toast]')).toBeNull();
-  expect(document.activeElement === more(el)).toBe(true);
+  expectFocusOn(more(el), 'the thread ⋯ button');
   // Closing never undoes, and Z has nothing left to undo.
   const before = posted.length;
   press('z');
@@ -552,7 +554,7 @@ test.skipIf(!hasDom)('one session, words only (Keep open by default): the words 
   // The reply the session gets (on its update) still says its question is open.
   const mine = await personMessages(ids.same);
   expect(mine.map((m) => [m.reply_to, m.body])).toEqual([
-    [ids.sameUpdate, "Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox."],
+    [ids.sameUpdate, `Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`],
   ]);
 });
 

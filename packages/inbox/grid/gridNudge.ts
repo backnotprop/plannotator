@@ -47,9 +47,9 @@ export function sendGridNudge(line: GridLine, action: GridNudgeAction, words: st
 
 /**
  * The nudges this window sent, by line, and the press. `at` says a time as the line does; `clockOf` gives a computer's
- * clock against this one's; `onSent` is told as the press goes (the motion's nudge along the bar).
+ * clock against this one's.
  */
-export function useGridNudge(at: (ms: number) => string, clockOf: (machine: string | null) => number, onSent: (line: string) => void) {
+export function useGridNudge(at: (ms: number) => string, clockOf: (machine: string | null) => number) {
   const [sent, setSent] = useState<ReadonlyMap<string, GridNudgeSent>>(() => new Map());
   const put = (id: string, value: GridNudgeSent) => setSent((was) => new Map(was).set(id, value));
   const nudge = useCallback(
@@ -59,7 +59,6 @@ export function useGridNudge(at: (ms: number) => string, clockOf: (machine: stri
       const now = Date.now();
       const mark: GridNudgeSent = { at: now, press: gridNudgePress(action), held: null, failed: null };
       put(line.id, mark);
-      onSent(line.id);
       sendGridNudge(line, action, gridNudgeWords(line, now, at), clockOf(line.machine)).then(
         () => undefined,
         (cause: unknown) => {
@@ -68,7 +67,7 @@ export function useGridNudge(at: (ms: number) => string, clockOf: (machine: stri
         },
       );
     },
-    [at, clockOf, onSent],
+    [at, clockOf],
   );
   return { sent, nudge };
 }

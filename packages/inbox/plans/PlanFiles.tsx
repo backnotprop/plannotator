@@ -14,6 +14,7 @@ import { Icon } from '../icons';
 import { hashOf, writeRoute } from '../app/writeRoute';
 import { artifactKind, artifactName, byName, noFileMatches, PLAN_FILES_WORDS, type PlanArtifactKind, type PlanDecisionTone } from './words';
 import { DecisionMark } from './parts';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** The file on screen: a document (the main page when it is the plan's own) or an artifact. */
 export type PlanFileRef = { kind: 'doc'; id: string } | { kind: 'artifact'; path: string };
@@ -115,6 +116,18 @@ export function PlanRailHead({ name, project, decision }: { name: string; projec
   );
 }
 
+/**
+ * The rail head's back arrow, in the top bar before the crumbs on a computer (approval P2: the panel has no head, Pages
+ * comes first). It goes to Spaces, so it is named for where it goes: "Back to Spaces", the plan rail's own words.
+ */
+export function PlanBackLink() {
+  return (
+    <a className="ib-plan-crumb-back" href={hashOf(plansRoute)} onClick={routeClick(() => writeRoute(plansRoute))} aria-label={PLAN_FILES_WORDS.back} data-plan-crumb-back="">
+      <Icon name="back" />
+    </a>
+  );
+}
+
 export interface PlanFilesProps {
   plan: string;
   primary: string;
@@ -143,6 +156,7 @@ export function PlanFiles({ plan, primary, documents, artifacts, onScreen, onPic
     onPicked?.();
   };
   const onFieldKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (holdsImeEscape(e) || isImeCompositionKey(e)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();

@@ -22,6 +22,7 @@ import {
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
   inboxCardLine,
+  inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
   isInboxCardSentWaiting,
@@ -190,9 +191,6 @@ export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.n
   }));
 }
 
-/** The Inbox sections that say a thread waits on the person (Stopped on you, Holding up work, Waiting on you). */
-const WAITING_SECTIONS: ReadonlySet<string> = new Set(['stopped', 'holding', 'waiting']);
-
 /**
  * "Waiting on you" (display only): a card on the lanes before In review with a
  * linked thread the Inbox already lists as waiting on the person (an agent's
@@ -202,7 +200,8 @@ const WAITING_SECTIONS: ReadonlySet<string> = new Set(['stopped', 'holding', 'wa
  */
 export function waitingThread(card: Pick<InboxCardWire, 'column' | 'threads'>, rowOf: (threadId: string) => { section?: string } | null | undefined): string | null {
   if (!INBOX_CARD_LIVE_COLUMNS.includes(card.column) || isInboxCardPersonColumn(card.column)) return null;
-  return card.threads.find((threadId) => WAITING_SECTIONS.has(rowOf(threadId)?.section ?? '')) ?? null;
+  // The sections that say a thread waits on the person (core's `inboxGroupWaitsOnPerson`: Stopped on you, Holding up work, Waiting on you, Tagged you).
+  return card.threads.find((threadId) => inboxGroupWaitsOnPerson(rowOf(threadId)?.section)) ?? null;
 }
 
 /**
@@ -453,32 +452,17 @@ export function columnChoices(card: InboxCardWire): { column: InboxCardColumn; l
 }
 
 /**
- * What a card sent to an agent says (owner's amendment: its notes are the
- * agent's message; the title when there are none), with one line naming the
- * card so the agent finds it in `card list` and moves it as the work goes.
+ * The messages the Board sends from a card (core, where the server knows them again: a card's words are not the
+ * person's typing, so their pictures are not read from this computer): what a card sent to an agent says, "Ask for
+ * an update", and Start.
  */
-export function cardMessageBody(title: string, notes: string | null, cardId: string | null): string {
-  const text = notes?.trim() ? notes.trim() : title;
-  const which = cardId ? `, card ${cardId}` : "";
-  return `${text}\n\n(This is “${title}” on my Board${which}. It is yours now: move it there as the work goes.)`;
-}
+export { inboxCardMessageBody as cardMessageBody, inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
 
 /** An idempotency key for one message a dialog sends: its key, the session and the words, so a retry with the same words replays and a changed one is a new message. */
 export function messageKey(key: string, session: string, body: string): string {
   let hash = 5381;
   for (let i = 0; i < body.length; i += 1) hash = ((hash << 5) + hash + body.charCodeAt(i)) >>> 0;
   return `${key}:${session}:${hash.toString(36)}`;
-}
-
-/** "Where is this?": the message "Ask for an update" sends to the card's agent. */
-export function askWhereBody(card: Pick<InboxCardWire, 'id' | 'title'>): string {
-  return `Where is “${card.title}”? (Board card ${card.id}) Move the card, or say where it stands with the card action.`;
-}
-
-/** Start (a Backlog or Todo card that has an agent): the short message telling it to begin, with the card's title and notes. */
-export function startBody(card: Pick<InboxCardWire, 'id' | 'title' | 'notes'>): string {
-  const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : '';
-  return `Please start on “${card.title}” (Board card ${card.id}).${notes}\n\nMove the card as the work goes.`;
 }
 
 /** `owner/repo#12` or `group/project!7` from a PR or MR URL (the history keeps URLs); the URL itself when it is neither. */

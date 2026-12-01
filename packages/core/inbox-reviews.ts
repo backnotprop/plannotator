@@ -250,8 +250,11 @@ export interface InboxReviewStart {
   pull?: InboxReviewLinkPull;
   branch: string | null;
   base: string | null;
-  /** The words decide: none is a guided review, the person's own make it a custom curation. */
-  ask: "guide" | "custom" | "picture_it";
+  /**
+   * The words decide: none is a guided review, the person's own make it a custom curation. `comments` (local only): the
+   * person sent their own comments on the diff for the agent to act on; it asked for no review, so nobody is curating.
+   */
+  ask: "guide" | "custom" | "picture_it" | "comments";
   /** The agent it went to, and the project it works in. */
   host: string;
   project_id: string;
@@ -275,7 +278,7 @@ export function inboxReviewStartOf(value: unknown, where: Pick<InboxReviewStart,
   if (review.kind === "walkthrough") return { kind: "walkthrough", changes: null, branch: null, base: null, ask: "custom", ...where };
   if (review.kind !== "local" || (review.changes !== "uncommitted" && review.changes !== "last" && review.changes !== "branch")) return null;
   const ref = (ref: unknown) => (typeof ref === "string" && ref.length > 0 && ref.length <= 200 ? ref : null);
-  return { kind: "local", changes: review.changes, branch: ref(review.branch), base: ref(review.base), ask: review.ask === "custom" || review.ask === "picture_it" ? review.ask : "guide", ...where };
+  return { kind: "local", changes: review.changes, branch: ref(review.branch), base: ref(review.base), ask: review.ask === "custom" || review.ask === "picture_it" || review.ask === "comments" ? review.ask : "guide", ...where };
 }
 
 /**
@@ -662,7 +665,10 @@ export function inboxReviewRows(input: {
     // A thread started from the PR's page asked for no review: nobody is curating, so the PR stays where its own state puts it.
     // Its ship merged, its stack gone with the merge: not reviewed, where its own PR's row was while open.
     const talk = !review && own?.link.via === "owner" && own.link.ask === "thread" ? (stacks[0] ? inboxReviewPullMove(stacks[0], input.posted) : shipMerged ? { move: "not_reviewed" as const, reason: "not_reviewed" as const } : null) : null;
-    const move = reported ? { move: "on_you" as const, reason: "branch_ready" as const } : (talk ?? inboxReviewMove(review, open, !!review && open.every((pull) => (input.posted?.get(pull.key)?.at ?? "") >= review.reviewed_at)));
+    // The person's own comments went to the agent, with no review asked for: nobody is curating; the agent has their
+    // feedback, as after an answer to a review (With your agents), until a review comes back or the agent ends.
+    const sent = !review && input.started?.get(threadId)?.ask === "comments" ? { move: "agents" as const, reason: "feedback_sent" as const } : null;
+    const move = reported ? { move: "on_you" as const, reason: "branch_ready" as const } : (talk ?? sent ?? inboxReviewMove(review, open, !!review && open.every((pull) => (input.posted?.get(pull.key)?.at ?? "") >= review.reviewed_at)));
     rows.push({
       id: threadId,
       reviewed: true,

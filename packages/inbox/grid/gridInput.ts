@@ -57,6 +57,8 @@ function pullOwners(rows: readonly InboxListRow[]): Map<string, string> {
 
 export interface GridInputs {
   sections: readonly InboxListSection[];
+  /** `gridRows(sections)` when the caller has it already. */
+  rows?: readonly InboxListRow[];
   groups: readonly InboxAgentsGroup[] | null;
   machines: MachinesModel;
   labels?: Readonly<Record<string, string>>;
@@ -64,6 +66,8 @@ export interface GridInputs {
   seenOf: (row: InboxListRow) => InboxListRow['grid_seen'] | undefined;
   /** The writes this Inbox holds for other machines (the window's outbox): a held nudge counts as nudged. */
   outbox?: ReadonlyMap<string, OutboxView>;
+  /** The person hid the thread from Grid (its row's `grid_hidden`, or a Hide or Unhide on its way; grid/gridHide.ts). */
+  hiddenOf?: (row: InboxListRow) => boolean;
 }
 
 /**
@@ -102,8 +106,8 @@ function outboxNudges(outbox: ReadonlyMap<string, OutboxView> | undefined, machi
   return out;
 }
 
-export function gridThreads({ sections, groups, machines, labels, seenOf, outbox }: GridInputs): GridThreadIn[] {
-  const rows = gridRows(sections);
+export function gridThreads({ sections, rows: given, groups, machines, labels, seenOf, outbox, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
+  const rows = given ?? gridRows(sections);
   const find = agentFinder({ sections, groups, machines, labels });
   const nudgeAgentOf = nudgeAgents(groups, machines);
   const outboxOf = outboxNudges(outbox, machines);
@@ -160,6 +164,7 @@ export function gridThreads({ sections, groups, machines, labels, seenOf, outbox
         sent: row.sent ? { at: local(row.sent.at), checked_at: local(row.sent.checked_at) } : null,
         session_ended: row.session_ended === true,
         pulls,
+        rowPull: row.pulls?.headline.state ?? null,
         steps: steps ? { done: steps.done, total: steps.total, doing: steps.doing, at: local(steps.at) } : null,
         seen: seen ? { through: seen.through - clock, at: seen.at - clock } : null,
         nudge: nudge
@@ -174,6 +179,7 @@ export function gridThreads({ sections, groups, machines, labels, seenOf, outbox
               refused: held?.refused && refusedKey ? { words: held.words(held.refused), quiet_from: refusedKey.quietFrom - clock } : null,
             }
           : null,
+        hidden: hiddenOf(row),
       },
     ];
   });

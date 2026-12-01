@@ -32,7 +32,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
-import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { placeKey, readAgentFile, samePlace } from "./agent-files";
@@ -58,14 +58,27 @@ import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchS
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
-/** The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered. */
+/**
+ * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
+ * the plugin's mod is on and Claude Code is below the mod's own floor too (CLAUDE_CODE_MOD_MIN_VERSION, 2.1.287, lower):
+ * then the row is held (`held`), and it names the higher of the two floors, the one that makes Start work.
+ */
 export const CLAUDE_LAUNCH_MIN_VERSION = "2.1.314";
+
+/** What a held Claude Code must update to: the higher of the mod's floor and launch's (`held.needs`). */
+const CLAUDE_HELD_NEEDS = versionAtLeast(CLAUDE_CODE_MOD_MIN_VERSION, CLAUDE_LAUNCH_MIN_VERSION) ? CLAUDE_CODE_MOD_MIN_VERSION : CLAUDE_LAUNCH_MIN_VERSION;
 
 /** What decides where Claude's own files are (`claudeConfigDir`, `claudeGlobalConfigPath`). */
 const CLAUDE_FILES_ENV = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_CUSTOM_OAUTH_URL"] as const;
 
 const START_TIMEOUT_MS = 30_000;
 const COMMAND_TIMEOUT_MS = 15_000;
+/**
+ * What is kept of `claude agents --json --all`'s output. `--all` lists every session Claude ever ran in the background
+ * that was not removed, about 260 bytes each: 274 of them made 72 KB on one machine, past the 64 Ki every
+ * other call keeps, and the cut JSON read as no host at all. 32 Mi is about 120 000 sessions.
+ */
+export const CLAUDE_AGENTS_OUTPUT_CAP = 32 * 1024 * 1024;
 /** How long a signed-in (or unreadable) `claude auth status` answer is kept. */
 export const CLAUDE_AUTH_TTL_MS = 30_000;
 /** A signed-out one, briefly: compose's reads don't run the CLI each time, and signing in shows within seconds. */
@@ -453,19 +466,37 @@ export function createClaudeHost(options: {
   environment: () => Promise<AgentEnvironment>;
   /** Where the person's own Claude files are (their HOME and CLAUDE_CONFIG_DIR): the trust read. */
   files: () => AgentEnvironment;
+  /** Where a host read that could not be used is told (default: stderr): never silently "no host". */
+  log?: (line: string) => void;
 }) {
-  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment) => {
+  const log = options.log ?? ((line: string) => console.error(line));
+  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, outputCap?: number) => {
     const e = environment ?? (await options.environment());
     // A start's own env may not reach `claude` (its shell read failed): the plain env also searches Claude's install folders.
     const claude = e.which("claude") ?? (environment ? (await options.environment()).which("claude") : null);
     if (!claude) return { result: { exitCode: 127, timedOut: false, stdout: "", stderr: "claude is not on PATH" } as AgentRunResult, missing: true };
-    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}) }), missing: false };
+    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...(outputCap ? { outputCap } : {}) }), missing: false };
   };
 
-  /** Every session Claude's supervisor knows (`--all`), or null when it could not be read. */
+  /**
+   * Every session Claude's supervisor knows (`--all`), or null when it could not be read (logged, with what came back).
+   * `--all` stays: a stopped or finished session must read as such, not as removed ("absent"). Its output grows with
+   * every session not removed, so it keeps far more than other calls (`CLAUDE_AGENTS_OUTPUT_CAP`).
+   */
   const agents = async (cwd?: string): Promise<ClaudeAgent[] | null> => {
-    const { result } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd);
-    return result.exitCode === 0 ? parseAgentsJson(result.stdout) : null;
+    const { result, missing } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd, COMMAND_TIMEOUT_MS, undefined, CLAUDE_AGENTS_OUTPUT_CAP);
+    const where = cwd ? ` --cwd ${cwd}` : "";
+    const bytes = Buffer.byteLength(result.stdout, "utf8");
+    if (result.exitCode !== 0) {
+      if (!missing) log(`claude agents --json --all${where}: exit ${result.exitCode}${result.timedOut ? " (timed out)" : ""}, ${bytes} bytes of stdout; no host read (${result.stderr.trim().split("\n")[0] ?? ""})`);
+      return null;
+    }
+    const parsed = parseAgentsJson(result.stdout);
+    if (!parsed) {
+      const cut = result.stdout.length >= CLAUDE_AGENTS_OUTPUT_CAP ? `, cut at the ${CLAUDE_AGENTS_OUTPUT_CAP}-character cap` : "";
+      log(`claude agents --json --all${where}: ${bytes} bytes of stdout that are not a JSON list${cut}; no host read`);
+    }
+    return parsed;
   };
 
   return {
@@ -580,7 +611,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     }
     return createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
   };
-  const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles });
+  const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles, log: ctx.log });
   /** Launch folders' real paths, for the turn-error read (`claudeFolderReals`). */
   const folderReal = claudeFolderReals();
   /**
@@ -690,16 +721,25 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /**
      * `claude` on the plain env's PATH (the Inbox's, the last login PATH, Claude's install folders), new enough, the
-     * plugin's mod and its Inbox tool on. With `folders`, the plugin is on for at least one of them, with that
+     * plugin's mod and its Inbox tool on, and new enough for that mod (below it: `too_old` with `held`, so New message
+     * holds Start and says why; the mod's floor is the lower one, so such a Claude Code is below launch's too). With `folders`, the plugin is on for at least one of them, with that
      * folder's project settings (a project can turn it on, or off, for itself).
      */
     async available(folders: readonly string[] = []): Promise<LaunchAvailability> {
       const e = await ctx.environment();
       const path = e.which("claude");
       if (!path) return { ok: false, missing: true, reason: "claude is not on the Inbox's PATH or in ~/.local/bin or ~/.claude/local", code: "missing" };
-      const found = parseClaudeVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
+      const ran = await agentVersionRun(e, path, { timeoutMs: 10_000 });
+      const found = parseClaudeVersion(ran.stdout);
       version = found ? `${path}@${found}` : null;
-      if (!found || !versionAtLeast(found, CLAUDE_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Claude Code ${found ?? "?"} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, code: "too_old" };
+      // Too old for the plugin's mod (CLAUDE_CODE_MOD_MIN_VERSION), read from this same answer as Settings → Agents
+      // reads it: a session started now would never poll, so it never gets its first turn. Held, with the plugin, the
+      // mod and its Inbox tool on (below). Anything unknown (a timeout, a failure, another program's line) is not.
+      const modLine = ran.timedOut || ran.exitCode !== 0 ? "" : (ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "");
+      const modTooOld = claudeCodeTooOldForMod(modLine) ? /^(\d+\.\d+\.\d+)/.exec(modLine)![1]! : null;
+      const below = !found || !versionAtLeast(found, CLAUDE_LAUNCH_MIN_VERSION);
+      const tooOld: LaunchAvailability = { ok: false, missing: false, reason: `Claude Code ${found ?? "?"} is older than ${CLAUDE_LAUNCH_MIN_VERSION}`, code: "too_old" };
+      if (!found || (below && !modTooOld)) return tooOld;
       // In the Claude folder a launched session will use: CLAUDE_CONFIG_DIR may be set only in the person's shell.
       const configDir = ctx.shell()?.CLAUDE_CONFIG_DIR;
       const files = configDir ? createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env: { ...e.env, CLAUDE_CONFIG_DIR: configDir } }) : e;
@@ -707,8 +747,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         folders.length === 0
           ? claudeCodePluginEnabled(files)
           : folders.some((folder) => claudeCodePluginEnabled(files, claudeProjectSettingsDirs(folder, ctx.homeDir, ctx.platform)));
-      if (!pluginOn) return { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "plugin_off" };
-      if (!claudeCodeInboxToolOn(files)) return { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "tool_off" };
+      if (!pluginOn) return below ? tooOld : { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "plugin_off" };
+      if (!claudeCodeInboxToolOn(files)) return below ? tooOld : { ok: false, missing: false, reason: "Plannotator's Claude Code plugin or its Inbox tool is off", code: "tool_off" };
+      if (modTooOld) return { ok: false, missing: false, reason: `Claude Code ${modTooOld} is older than ${CLAUDE_HELD_NEEDS}`, code: "too_old", held: { version: modTooOld, needs: CLAUDE_HELD_NEEDS } };
       // Signed in, as a launched session will be (its Claude folder). Over SSH macOS keeps the login locked, so this
       // reads as signed out; the launch block says the Inbox was started over SSH.
       if ((await authState(files, path, configDir ?? null)) === "signed_out" && !signsInOtherwise(files)) return { ok: false, missing: false, reason: "Claude Code isn't signed in", code: "signed_out" };

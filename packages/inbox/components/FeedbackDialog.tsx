@@ -19,7 +19,7 @@ export function forgetUnsentFeedback() {
   unsent = NOTHING_TYPED;
 }
 
-type FeedbackTab = 'message' | 'questions';
+export type FeedbackTab = 'message' | 'questions';
 const TABS: { id: FeedbackTab; label: string }[] = [
   { id: 'message', label: 'Message' },
   { id: 'questions', label: 'Common questions' },
@@ -45,6 +45,8 @@ export interface FeedbackDialogProps {
   simpleListOn?: boolean;
   /** Known answers this Inbox can't follow (no such switch here, as starting agents on Windows): never shown. */
   hiddenAnswers?: readonly string[];
+  /** The tab it opens on (the sidebar's Help menu: Feedback is Message, Common questions is its own); Message when absent. */
+  tab?: FeedbackTab;
   onClose: () => void;
 }
 
@@ -68,7 +70,7 @@ function lengthOf(value: string): number {
  * Send. No shortcut (owner rule); Escape and the backdrop close it, as every
  * Inbox dialog. On a phone it is a bottom sheet.
  */
-export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction, simpleListOn = false, hiddenAnswers, onClose }: FeedbackDialogProps) {
+export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction, simpleListOn = false, hiddenAnswers, tab: firstTab = 'message', onClose }: FeedbackDialogProps) {
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const [message, setMessage] = useState(unsent.message);
   const [category, setCategory] = useState(unsent.category);
@@ -77,7 +79,7 @@ export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction,
   const [error, setError] = useState<string | null>(null);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [known, setKnown] = useState<KnownAnswer | null>(null);
-  const [tab, setTab] = useState<FeedbackTab>('message');
+  const [tab, setTab] = useState<FeedbackTab>(firstTab);
   const [openItem, setOpenItem] = useState<string | null>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const doneRef = useRef<HTMLButtonElement>(null);
@@ -173,9 +175,11 @@ export function FeedbackDialog({ version, phone, onSend, onCopyPrompt, onAction,
       labelledBy={`ib-fbk-t-${uid}`}
       describedBy={phase === 'sent' || tab !== 'message' ? undefined : `ib-fbk-what-${uid}`}
       testId="feedback"
+      // Opened on Common questions: focus on its tab, as the Message tab's Send would take it.
+      initialFocus={firstTab === 'questions' ? '[data-feedback-tab="questions"]' : undefined}
       onClose={() => (sending ? undefined : close())}
       ownKeys
-      // On a phone the opener (the Feedback row) was in the drawer, which closed: focus goes to the page heading, not <body>.
+      // On a phone the opener (Feedback in the Help menu) was in the drawer, which closed: focus goes to the page heading, not <body>.
       fallbackFocus={pageHeading}
       className={`ib-fbk${phone ? ' ib-fbk-phone' : ''}`}
     >

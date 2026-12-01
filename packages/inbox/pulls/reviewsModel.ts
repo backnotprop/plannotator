@@ -121,6 +121,8 @@ function statusOf(row: InboxReviewRow): { status: Words; tone: ReviewRowLine['to
       return { status: [row.started?.ask === 'picture_it' ? 'Making a Picture page…' : 'Curating…'], tone: null };
     case 'feedback_sent': {
       const verdict = row.review?.verdict;
+      // The person's own comments went with no review asked for (`comments`): nothing was answered yet.
+      if (!row.review && row.started?.ask === 'comments') return { status: ['Comments sent'], tone: null };
       if (verdict?.verdict !== 'changes_requested') return { status: ['You answered'], tone: null };
       return { status: [verdict.comments > 0 ? `Changes requested · ${plural(verdict.comments, 'comment')}` : 'Changes requested'], tone: 'warn' };
     }
@@ -354,7 +356,8 @@ export function reviewViewOf(
   const started = row.link?.via === 'owner' || !!row.started;
   // A reported branch's first message is the agent's report, no New review request.
   const pullThread = isPullThread(row.link);
-  const ask = row.started?.kind === 'branch' || pullThread ? null : (row.started?.ask ?? (row.link?.via === 'owner' ? row.link.ask : null));
+  // Nor do the person's own comments (`comments`): they asked for no review, as a PR page's thread asks for none.
+  const ask = row.started?.kind === 'branch' || pullThread || row.started?.ask === 'comments' ? null : (row.started?.ask ?? (row.link?.via === 'owner' ? row.link.ask : null));
   const first = row.review?.first_review_id ?? null;
   const earlier = first ? thread.messages.findIndex((message) => message.id === first) : -1;
   const folds = !started && first !== null && earlier > 0;

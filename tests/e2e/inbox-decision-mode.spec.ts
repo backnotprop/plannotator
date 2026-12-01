@@ -61,6 +61,7 @@ const CLAUDE_BODY = [
   '',
   ':::question',
   LAYOUT,
+  'The switch follows [the rollout plan](notes/rollout.md).',
   'Stakes: every search in harbor uses it from Thursday.',
   '',
   '- [ ] A · Compact list — ![Compact list](shots/layout-a.png) closest to today',
@@ -258,6 +259,8 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await openDecide(page, run.thread);
   await goToCard(page, PLAIN);
   await expect(card(page).locator('fieldset[data-question-key]')).toHaveCount(1);
+  // The message's three files are one quiet line, never chips.
+  await expect(card(page).locator('[data-decision-files]')).toHaveText('3 files in this message');
   await expect(send).toBeVisible();
   await expect(send).toBeDisabled();
   await shot(page, tag, '01-dialog-plain-question');
@@ -297,9 +300,12 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await expect(proto).toHaveCount(0);
   await expect(dialog).toBeVisible();
 
-  // 06 · The attached file opens beside the thread; the dialog waits in its pill.
+  // 06 · An attached file the question links to opens beside the thread; the dialog waits in its pill. The card draws
+  // no file chips: the message's other files are one line (its prototype pages, drawn in place, are not counted).
   const cardId = await card(page).getAttribute('data-decision-card');
-  await card(page).locator('[data-decision-file]', { hasText: 'rollout.md' }).click();
+  await expect(card(page).locator('.ib-dm-refs button')).toHaveCount(2);
+  await expect(card(page).locator('[data-decision-files]')).toHaveText('1 file in this message');
+  await card(page).locator('[data-decision-question]').getByText('the rollout plan', { exact: true }).click();
   const pane = page.locator('[data-attachment-pane]');
   await expect(pane).toBeVisible();
   await expect(page.locator('[data-decision-pill]')).toBeVisible();

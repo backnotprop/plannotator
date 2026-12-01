@@ -29,6 +29,8 @@ export interface MessageBodyProps {
   message: InboxMessageWire;
   /** The thread's project root: relative links start there or at the message's own folder. */
   projectRoot: string;
+  /** The files the thread's messages attached, newest send each (links.ts `threadLinkAttachments`): a link opens one. Absent: this message's only. */
+  threadAttachments?: readonly InboxAttachment[];
   /** Code review is on: a link to a file of the project that is not attached offers Open in. */
   openInFiles?: boolean;
   /** The project's git `origin` (the thread payload's `project.repo`): bare `#123` refs link into it. */
@@ -43,6 +45,11 @@ export interface MessageBodyProps {
    * that is a path, a bare path, a picture that did not load) opens beside the thread. Absent: as before.
    */
   onOpenFileRef?: (ref: FileRef) => void;
+  /**
+   * A skill the person's sent message used (its chip in the words, its name on the skills line) opens its file
+   * beside the thread (SkillFilePane). Absent: the chips and names are plain, as before.
+   */
+  onOpenSkill?: (name: string) => void;
   /** An image the body shows was clicked (or pressed): its captured file (`inline_images`) opens in the viewer. */
   onOpenInlineImage?: (image: InboxInlineImage) => void;
   /**
@@ -95,6 +102,7 @@ export interface MessageBodyProps {
    */
   comments?: {
     annotations: readonly Annotation[];
+    onDelete?: (id: string) => Promise<boolean>;
     onSave: (annotation: Annotation) => Promise<boolean>;
     onUnanchored?: (report: { attempted: readonly string[]; unanchored: readonly string[] }) => void;
     onPainted?: () => void;
