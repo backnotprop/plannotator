@@ -5463,6 +5463,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
      saved time and the state move under them as one quiet line, so whom it is for keeps the whole width. The title
      is the three-line row's unread title (`.ib-nrow.ib-u .ib-title`, 15 px 600). Delete is a finger's 44 px. */
   .pn-inbox .ib-draft-open { grid-template-columns: var(--ib-mark-20) minmax(0, 1fr); padding: 14px 0 14px 16px; }
+  /* A reply draft's row has no Delete after it: its words keep the page's edge. */
+  .pn-inbox .ib-draft[data-reply-draft] > .ib-draft-open { padding-right: 16px; }
   .ib-draft-s { font-size: var(--ib-fs-15, 15px); }
   .ib-draft-sn { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; }
   .ib-draft-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 8px; margin-top: 6px; }
