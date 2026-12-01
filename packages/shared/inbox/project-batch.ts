@@ -73,8 +73,11 @@ function projectRows(store: InboxStore, projectId: string, inbox: string | "all"
   return store.rowsIn({ inbox, projectId });
 }
 
-/** Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on, in the Inbox shown. */
-export function markProjectRead(store: InboxStore, projectId: string, inbox: string | "all"): ProjectReadBatch {
+/**
+ * Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on, in the Inbox shown. With no
+ * Inbox (Multiple Inboxes off, and every caller from before the feature) it reads every thread of the project.
+ */
+export function markProjectRead(store: InboxStore, projectId: string, inbox: string | "all" = "all"): ProjectReadBatch {
   const read: string[] = [];
   const looked: string[] = [];
   // A batch never ends a snooze: those threads are out of the list the person is clearing.
@@ -97,8 +100,8 @@ export function markProjectRead(store: InboxStore, projectId: string, inbox: str
   return { read, looked };
 }
 
-/** Archive all: resolve every listed open thread in the Inbox shown; Mark read on one that came back. */
-export function archiveProject(store: InboxStore, projectId: string, inbox: string | "all"): ProjectArchiveBatch {
+/** Archive all: resolve every listed open thread in the Inbox shown (every Inbox when none is given); Mark read on one that came back. */
+export function archiveProject(store: InboxStore, projectId: string, inbox: string | "all" = "all"): ProjectArchiveBatch {
   const resolved: string[] = [];
   const read: string[] = [];
   const snoozed = store.snoozedThreads();

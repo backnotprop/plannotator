@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_FIRST_ID, type InboxWithWaits } from '@plannotator/core/inbox-inboxes';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
@@ -146,7 +147,7 @@ test.skipIf(!hasDom)('one Inbox: the wordmark, and a + hidden at rest that is st
   expect(rest.opacity).toBe('0');
   // Focus in the row shows it (the keyboard's way to it).
   act(() => button.focus());
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button);
   expect(getComputedStyle(button).opacity).toBe('1');
 });
 
@@ -167,7 +168,7 @@ test.skipIf(!hasDom)('pressing the + opens the card at New Inbox with its name f
   await settle(10);
   expect(card()).not.toBeNull();
   expect(nameField()).not.toBeNull();
-  expect(document.activeElement).toBe(nameField());
+  expectFocusOn(nameField(), 'the name field');
 });
 
 test.skipIf(!hasDom)('"?" → New Inbox opens the card at New Inbox with its name field focused', async () => {
@@ -180,7 +181,7 @@ test.skipIf(!hasDom)('"?" → New Inbox opens the card at New Inbox with its nam
   await settle(20);
   expect(one('[data-help-menu]')).toBeNull();
   expect(card()).not.toBeNull();
-  expect(document.activeElement).toBe(nameField());
+  expectFocusOn(nameField(), 'the name field');
 });
 
 test.skipIf(!hasDom)('two Inboxes: no +; the header is the name with the switch arrow; "?" still has New Inbox', async () => {
@@ -193,7 +194,7 @@ test.skipIf(!hasDom)('two Inboxes: no +; the header is the name with the switch 
   await act(async () => one<HTMLButtonElement>('[data-help-button]')!.click());
   await act(async () => one<HTMLElement>('[data-help-menu] [data-help-item="new-inbox"]')!.click());
   await settle(20);
-  expect(document.activeElement).toBe(nameField());
+  expectFocusOn(nameField(), 'the name field');
 });
 
 test.skipIf(!hasDom)('the tip: once, in its words, under the header; its close takes it away for the load', async () => {
@@ -222,7 +223,7 @@ test.skipIf(!hasDom)('the tip goes when the + is pressed, and the card opens at 
   await act(async () => plus()!.click());
   await settle(20);
   expect(tipCard()).toBeNull();
-  expect(document.activeElement).toBe(nameField());
+  expectFocusOn(nameField(), 'the name field');
 });
 
 test.skipIf(!hasDom)('the tip: not when the page was not offered it, not while another one-time thing showed on this load, not on a no', async () => {

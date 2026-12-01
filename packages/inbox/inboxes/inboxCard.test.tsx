@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_FIRST_ID, type InboxWithWaits } from '@plannotator/core/inbox-inboxes';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxSwitcher, MoveToInboxItem, MoveToInboxList } = (hasDom ? await import('./InboxSwitcher') : {}) as typeof import('./InboxSwitcher');
@@ -132,7 +133,7 @@ test.skipIf(!hasDom)('New Inbox makes one with its name and colour and the windo
   await press(head());
   await press(card()!.querySelector('[data-ibx-new-open]')!);
   const field = card()!.querySelector<HTMLInputElement>('input[aria-label="New Inbox"]')!;
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the name field');
   expect(card()!.querySelector<HTMLButtonElement>('[data-ibx-create]')!.disabled).toBe(true);
   await type(field, 'Home lab');
   await press(card()!.querySelector('[data-ibx-colour="teal"]')!);
@@ -214,10 +215,10 @@ test.skipIf(!hasDom)('the keyboard reaches every row and action; Escape closes t
     await key(document.activeElement!, 'ArrowDown');
   }
   expect(seen).toEqual([INBOX_FIRST_ID, OPEN_SOURCE, PERSONAL, 'New Inbox', 'Edit Inboxes…']);
-  expect(document.activeElement).toBe(items[0]!);
+  expectFocusOn(items[0], 'the first item');
   await key(document.activeElement!, 'ArrowUp');
-  expect(document.activeElement).toBe(items[4]!);
+  expectFocusOn(items[4], 'the last item');
   await key(document.activeElement!, 'Escape');
   expect(card()).toBeNull();
-  expect(document.activeElement).toBe(head());
+  expectFocusOn(head());
 });

@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_FIRST_ID } from '@plannotator/core/inbox-inboxes';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxPhoneTitle } = (hasDom ? await import('./InboxPhone') : {}) as typeof import('./InboxPhone');
@@ -87,7 +88,7 @@ test.skipIf(!hasDom)('sidebar closed: the chevron after the name opens the card;
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await settle();
   expect(host!.querySelector('[data-ibx-card]')).toBeNull();
-  expect(document.activeElement).toBe(chevron);
+  expectFocusOn(chevron);
 });
 
 test.skipIf(!hasDom)('sidebar open: no chevron; the title is as before', async () => {
