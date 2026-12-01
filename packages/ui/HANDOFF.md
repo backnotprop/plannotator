@@ -1877,6 +1877,7 @@ Everything below is opt-in and byte-identical when a host passes none of it.
 
 ## Publishing & versioning
 
+- **Unreleased: core (after 0.25.38; needs the next core number before it is published).** `INBOX_RECENT_ACTIVITY_HOURS` (`./inbox-types`) changes value from `3` to `8`: the Inbox list's Recent activity view reaches back 8 hours. No name or type changes; a host that reads it gets the wider reach.
 - **ui 0.70.1: core 0.25.38 first, as for 0.70.0.** ui 0.70.1 pins `@plannotator/core` `0.25.38` and `@plannotator/diagrams` `0.1.0` exactly, the same pins as 0.70.0; core and diagrams do not change. One `exports` subpath is added, `./components/diagram/diagramMarks` (the light pin finder); none is removed or renamed. Four opt-in additions, each a no-op for a host that passes none of it (Plannotator's apps and the Inbox pass none); see their sections below:
   - A mark before the author's name on a comment card's "author · time" line: `configurePlannotatorUI({ commentCard: { bylineMark } })`, `AnnotationCardByline` `lead` and `AnnotationCard` `bylineLead`.
   - Native diagrams with the host's own comment cards: `Viewer` `onNativeDiagramPinsMove`, `nativeDiagramNotes`, `nativeDiagramMatch`, `nativeDiagramPopoutContainer`, `renderNativeDiagramAside` and `onNativeDiagramHostDraft`, and `nativeDiagramPinInContainer` and `nativeDiagramSpecId` from `@plannotator/ui/components/diagram` (the pin finder also from the light `@plannotator/ui/components/diagram/diagramMarks`). Every host gets one inert attribute: a comment pin also carries `data-native-comment`.
