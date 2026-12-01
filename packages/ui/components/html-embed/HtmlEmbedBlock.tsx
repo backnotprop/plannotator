@@ -451,7 +451,8 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
   const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
   const live = !showCode && url !== null;
   const penShown = annotate !== undefined && index > 0 && !commentsReadOnly;
-  const penOn = armed && live;
+  // `commentsReadOnly` turned on with the pen on: the pen goes off with it.
+  const penOn = armed && live && !commentsReadOnly;
   // The pen is off with the page: its code, or no page yet.
   useEffect(() => {
     if (!live) setArmed(false);

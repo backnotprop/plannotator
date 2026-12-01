@@ -3528,7 +3528,7 @@ import { nativeDiagramPinInContainer, nativeDiagramSpecId } from "@plannotator/u
     nativeDiagramNotes="host"
     selectedAnnotationId={selectedId}
     onSelectAnnotation={setSelectedId}      // a pin press selects your card
-    nativeDiagramMatch={({ annotation }, fences) =>
+    nativeDiagramMatch={({ annotation }, fences) => // inline is safe; asked again each render, so keep it cheap
       fences.find((f) => f.specId === mySpecIdFor(annotation.id))?.blockId}
     onNativeDiagramPinsMove={() => realignCards()}
     nativeDiagramPopoutContainer={themeRoot}

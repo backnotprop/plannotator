@@ -1074,3 +1074,4 @@ packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
+packages/ui/components/Viewer.nativeDiagramMatch.test.tsx

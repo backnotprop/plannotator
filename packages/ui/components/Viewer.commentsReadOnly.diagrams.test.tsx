@@ -5,7 +5,8 @@
  *
  * Failures to catch: a click on a diagram part opens a comment composer or a Comment action for a reader who may
  * not comment; a saved comment's note on a native diagram offers Edit or Delete; the saved comment's pin is lost
- * (the reader must still see and open it).
+ * (the reader must still see and open it); with host-owned notes and a host composer, a part still sends the host a
+ * draft, or a pin press no longer selects its comment.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -111,7 +112,9 @@ async function render(element: React.ReactElement): Promise<HTMLElement> {
   return host;
 }
 
-function viewer(props: { commentsReadOnly?: boolean; markdown?: string; blocks?: Block[]; annotations?: Annotation[]; added: Annotation[] }) {
+type HostOptions = Partial<Pick<React.ComponentProps<typeof import('./Viewer')['Viewer']>, 'nativeDiagramNotes' | 'onHostDraft' | 'onSelectAnnotation'>>;
+
+function viewer(props: { commentsReadOnly?: boolean; markdown?: string; blocks?: Block[]; annotations?: Annotation[]; added: Annotation[]; host?: HostOptions }) {
   const Viewer = viewerModule!.Viewer;
   const markdown = props.markdown ?? '';
   return (
@@ -129,6 +132,7 @@ function viewer(props: { commentsReadOnly?: boolean; markdown?: string; blocks?:
       stickyActions={false}
       disableCodePathValidation
       commentsReadOnly={props.commentsReadOnly}
+      {...props.host}
     />
   );
 }
@@ -157,11 +161,11 @@ function nativeComment(): Annotation {
   };
 }
 
-async function mountNative(commentsReadOnly: boolean | undefined, added: Annotation[]): Promise<HTMLElement> {
+async function mountNative(commentsReadOnly: boolean | undefined, added: Annotation[], host?: HostOptions): Promise<HTMLElement> {
   const { NativeDiagramProvider } = nativeProvider!;
   const el = await render(
     <NativeDiagramProvider>
-      {viewer({ commentsReadOnly, blocks: [NATIVE_BLOCK], markdown: '```plannotator-diagram\n' + NATIVE_SOURCE + '\n```\n', annotations: [nativeComment()], added })}
+      {viewer({ commentsReadOnly, blocks: [NATIVE_BLOCK], markdown: '```plannotator-diagram\n' + NATIVE_SOURCE + '\n```\n', annotations: [nativeComment()], added, host })}
     </NativeDiagramProvider>,
   );
   await until(() => el.querySelector('[data-diagram-block="plannotator-diagram"] [data-native-hit]'), 'the native diagram');
@@ -222,5 +226,39 @@ describe.if(hasDom)('commentsReadOnly on diagrams', () => {
     const note = await until(() => el.querySelector<HTMLElement>('.ndr-card'), 'the note');
     expect(buttonNamed(note, 'Edit')).not.toBeNull();
     expect(buttonNamed(note, 'Delete')).not.toBeNull();
+  });
+
+  test('native, with host-owned notes and a host composer: a part offers no Comment and sends no draft; a pin press still selects', async () => {
+    const added: Annotation[] = [];
+    const drafts: unknown[] = [];
+    const selected: (string | null)[] = [];
+    const el = await mountNative(true, added, {
+      nativeDiagramNotes: 'host', onHostDraft: (d) => drafts.push(d), onSelectAnnotation: (id) => selected.push(id),
+    });
+    const card = await openPart(el, 'panel Client');
+    expect(buttonNamed(card, 'Comment')).toBeNull();
+    await act(async () => card.querySelector<HTMLElement>('[aria-label="Close references"]')?.click());
+    await settle();
+
+    const pin = await until(() => buttonNamed(el, 'Comment 1 on Client'), 'the saved pin');
+    await act(async () => pin.click());
+    await settle();
+    expect(selected.at(-1)).toBe('saved-note');
+    expect(pin.getAttribute('aria-pressed')).toBe('true');
+    // Host-owned notes: the note is the host's to show, never one in the frame.
+    expect(el.querySelector('.ndr-card')).toBeNull();
+    // `null` only ever clears a draft; none is ever started.
+    expect(drafts.filter((d) => d !== null)).toEqual([]);
+    expect(added).toEqual([]);
+  });
+
+  test('native, the same host without it: the part’s Comment sends the host a draft (the fixture can fail)', async () => {
+    const added: Annotation[] = [];
+    const drafts: unknown[] = [];
+    const el = await mountNative(undefined, added, { nativeDiagramNotes: 'host', onHostDraft: (d) => drafts.push(d) });
+    const card = await openPart(el, 'panel Client');
+    await act(async () => buttonNamed(card, 'Comment')!.click());
+    await settle();
+    expect(drafts.filter((d) => d !== null)).toHaveLength(1);
   });
 });

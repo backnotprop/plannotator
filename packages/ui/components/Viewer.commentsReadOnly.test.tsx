@@ -299,6 +299,46 @@ describe.if(hasDom)('commentsReadOnly: a reader who may not comment', () => {
       (globalThis as Record<string, unknown>).IntersectionObserver = saved;
     }
   });
+
+  test('an html block whose pen is on stops taking comments when the host turns it on', async () => {
+    gateModule!.resetEmbedGateForTests();
+    const saved = (globalThis as Record<string, unknown>).IntersectionObserver;
+    delete (globalThis as Record<string, unknown>).IntersectionObserver;
+    try {
+      const Viewer = viewerModule!.Viewer;
+      const markdown = ['Signups by plan:', '', '```html', '<svg><rect id="pro-3"/></svg>', '```', ''].join('\n');
+      const blocks = parserModule!.parseMarkdownToBlocks(markdown);
+      const embeds: HtmlEmbedHost = {
+        frameUrl: async () => '/api/inbox/embeds/0123456789abcdef0123456789abcdef',
+        annotate: { frameUrl: async () => '/api/inbox/embed-pages/served', indexOf: () => 1, annotations: [], onAdd: () => true },
+      };
+      const draw = (commentsReadOnly: boolean) => (
+        <Viewer blocks={blocks} markdown={markdown} annotations={[]} onAddAnnotation={() => {}} onSelectAnnotation={() => {}}
+          selectedAnnotationId={null} mode="selection" taterMode={false} disableCodePathValidation htmlEmbeds={embeds}
+          commentsReadOnly={commentsReadOnly} />
+      );
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      await act(async () => {
+        root = createRoot(host!);
+        root.render(draw(false));
+      });
+      await settle(30);
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-html-embed-annotate]')!.click());
+      await settle(60);
+      await settle(60);
+      const frame = () => document.querySelector('[data-html-embed-annotatable]');
+      expect(frame()?.getAttribute('data-html-embed-annotatable')).toBe('annotate');
+
+      await act(async () => root!.render(draw(true)));
+      await settle(30);
+      expect(document.querySelector('[data-html-embed-annotate]')).toBeNull();
+      // The page still shows (and its comments with it), but a press in it starts nothing.
+      expect(frame()?.getAttribute('data-html-embed-annotatable')).toBe('interact');
+    } finally {
+      (globalThis as Record<string, unknown>).IntersectionObserver = saved;
+    }
+  });
 });
 
 describe.if(hasDom)('commentsReadOnly absent: every host as before', () => {

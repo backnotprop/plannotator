@@ -2062,6 +2062,10 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       .filter((b) => b.type === 'code' && isNativeDiagramLanguage(b.language))
       .map((b) => ({ blockId: b.id, specId: nativeDiagramSpecId(b.content) }));
   }, [blocks, matchesNativeFences]);
+  // The last answer, kept while the answers stay the same: a host that writes
+  // its function inline hands a new one every render, and a new map each time
+  // would re-run the restore report below, and anything the host does there.
+  const lastNativeFenceOf = useRef<Map<string, string> | null>(null);
   const nativeFenceOf = useMemo(() => {
     if (!nativeDiagramMatch || !nativeFences) return null;
     const ids = new Set(nativeFences.map((f) => f.blockId));
@@ -2072,6 +2076,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       const blockId = nativeDiagramMatch({ annotation: ann, anchor, blockId: ann.blockId }, nativeFences);
       if (blockId !== undefined && ids.has(blockId)) owner.set(ann.id, blockId);
     }
+    const last = lastNativeFenceOf.current;
+    if (last && last.size === owner.size && [...owner].every(([id, blockId]) => last.get(id) === blockId)) return last;
+    lastNativeFenceOf.current = owner;
     return owner;
   }, [annotations, nativeFences, nativeDiagramMatch]);
   const nativeFenceMatch = useMemo(
