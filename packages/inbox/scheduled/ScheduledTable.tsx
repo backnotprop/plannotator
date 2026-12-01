@@ -41,12 +41,21 @@ const stopClick = (fn: () => void) => (event: MouseEvent) => {
   fn();
 };
 
-/** "Changed by Night shift": a cloud agent's change waits for the person (changed.ts). Its Turn on and Run open the change. */
-function ChangedMark({ row }: { row: InboxScheduledRow }) {
+/**
+ * "Changed by Night shift": a cloud agent's change waits for the person (changed.ts). Its Turn on and Run open the change.
+ * The agent's name moves to the next line whole rather than truncating (the short row's line wraps, like its name).
+ */
+function ChangedMark({ row, after }: { row: InboxScheduledRow; after?: string | null }) {
+  const words = changedByWords(row);
+  const by = row.cloud_change?.by ?? '';
   return (
-    <span className="st-changedby" data-routine-changed-by="">
+    <span className="st-changedby" title={after ? `${words}${after}` : words} data-routine-changed-by="">
       <Icon name="pen" size={13} />
-      <span>{changedByWords(row)}</span>
+      <span>
+        {words.slice(0, words.length - by.length)}
+        <span className="st-who">{by}</span>
+        {after}
+      </span>
     </span>
   );
 }
@@ -161,9 +170,8 @@ function ShortRow({ row, acts, now, selected }: { row: InboxScheduledRow; acts: 
           {row.name}
         </button>
         {cloudChanged(row) ? (
-          <span className="st-when">
-            <ChangedMark row={row} />
-            {computer && ` · ${computer}`}
+          <span className="st-when st-when-changed">
+            <ChangedMark row={row} after={computer && ` · ${computer}`} />
           </span>
         ) : (
           <span className="st-when">{computer ? `${shortScheduleWords(row)} · ${computer}` : shortScheduleWords(row)}</span>

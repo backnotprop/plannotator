@@ -155,6 +155,10 @@ test.skipIf(!hasDom)("the table: a changed row says who, and its Turn on and Run
     const marks = [...host.querySelectorAll('[data-routine-changed-by]')].map((el) => el.textContent);
     expect([short, marks]).toEqual([short, ['Changed by Night shift', 'Made by Night shift']]);
   }
+  // A narrow row may wrap the mark: its whole words, with the routine's computer, stay in the row's tooltip.
+  act(() => root!.render(<ScheduledTable rows={[changed()]} acts={{ ...acts, computer: () => 'Studio' }} short selected={null} />));
+  const mark = host.querySelector('[data-routine-changed-by]')!;
+  expect([mark.textContent, mark.getAttribute('title')]).toEqual(['Changed by Night shift · Studio', 'Changed by Night shift · Studio']);
   act(() => root!.render(<ScheduledTable rows={[changed(), plainOff()]} acts={acts} short={false} selected={null} />));
   await click(host.querySelector('[data-scheduled-row="sch_nightly"] [data-scheduled-run]'));
   await click(host.querySelector('[data-scheduled-row="sch_nightly"] [data-scheduled-menu]'));
