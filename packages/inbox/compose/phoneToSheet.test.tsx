@@ -115,7 +115,11 @@ test.skipIf(!hasDom)("words naming another computer offer that computer's agents
   type('laptop');
   expect(agents().map((a) => a.getAttribute('data-compose-start-machine'))).toEqual([LAPTOP]);
   expect(footCaps()).toEqual(['New session in ledger on Laptop']);
-  expect(document.querySelector('[data-compose-to-foot] [data-compose-start-missing="codex"]')).not.toBeNull();
+  const codex = document.querySelector('[data-compose-to-foot] [data-compose-start-missing="codex"]')!;
+  // Why on its own line, the help under it with its commands as code (the who panel's way), no stray backticks.
+  expect(codex.querySelector('.ib-to-nrline')!.textContent).toBe("Codex isn't signed in on Laptop");
+  expect([...codex.querySelectorAll('.ib-to-nrfix code')].map((c) => c.textContent)).toEqual(['codex login', 'plannotator inbox restart']);
+  expect(codex.textContent).not.toContain('`');
   // No words: the chips choose the computer, and the foot is this computer's, as before.
   type('');
   expect(agents().map((a) => a.getAttribute('data-compose-start-machine'))).toEqual([HERE, HERE, HERE]);

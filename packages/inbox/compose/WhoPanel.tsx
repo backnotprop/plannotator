@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
 import { HostMark, Icon } from '../icons';
 import { shortTime, tildePath, whenTime } from '../format';
 import { Tip } from '../components/Tip';
@@ -23,6 +24,9 @@ import { knownPlace, PlaceMark } from './PlaceMark';
  * would read the same name their folder (or computer); a cut title shows whole in a tooltip.
  * Words in the filter: the first row that can be picked is highlighted (type, then Enter), new-session rows come from
  * every computer the words match, one caption per computer and project, naming the computer while the rail is aside.
+ * An agent that can't start: beside the running sessions its reason and help sit under the columns, across the panel,
+ * so core's help reads in two or three lines rather than six in the narrow column (the phone sheet's foot has them the
+ * same way); in the one "Nothing running" column, which is wide, they stay in it. Their commands read as code.
  * A computer's To list (ComposeDialog); a phone keeps its To sheet, and the Board's New card keeps ToPicker.
  */
 export function WhoPanel({
@@ -53,7 +57,10 @@ export function WhoPanel({
   const railShown = machines.length > 1 && !typing;
   const one = items.none;
   const sessionKeys = items.sessions.map((s) => s.key);
-  const startKeys = items.starts.map((s) => s.key);
+  // Beside the running sessions, the agents that can't start leave the narrow column for the panel's foot.
+  const notReady = one ? [] : items.starts.filter((s): s is Extract<WhoStart, { type: 'notReady' }> => s.type === 'notReady');
+  const startKeys = items.starts.filter((s) => one || s.type === 'start').map((s) => s.key);
+  const startGroups = one ? items.groups : items.groups.map((g) => ({ ...g, starts: g.starts.filter((s) => s.type === 'start') })).filter((g) => g.starts.length > 0);
   const byKey = new Map<string, WhoSession | WhoStart>([...items.sessions.map((s) => [s.key, s] as const), ...items.starts.map((s) => [s.key, s] as const)]);
   const isOn = (key: string, item: WhoSession | WhoStart) => whoOn(key, item, selected, typing);
   const currentOf = (keys: readonly string[]) => keys.find((key) => isOn(key, byKey.get(key)!)) ?? null;
@@ -124,7 +131,20 @@ export function WhoPanel({
   };
 
   return (
-    <ComposePanel kind="who" placeholder="Find an agent or project" query={query} onQuery={setQuery} columns={columns} cursor={cursor} onCursor={onCursor} onEnter={onEnter} onClose={onClose} opener="[data-compose-to]" attrs={{ 'data-compose-picker': '' }}>
+    <ComposePanel
+      kind="who"
+      placeholder="Find an agent or project"
+      query={query}
+      onQuery={setQuery}
+      columns={columns}
+      cursor={cursor}
+      onCursor={onCursor}
+      onEnter={onEnter}
+      onClose={onClose}
+      opener="[data-compose-to]"
+      attrs={{ 'data-compose-picker': '' }}
+      foot={notReady.length > 0 ? <NotReadyRows rows={notReady} /> : undefined}
+    >
       {(api) => {
         const on = (col: string, key: string) => cursor.col === col && cursor.key === key;
         const startRow = (s: WhoStart, col: string) =>
@@ -152,7 +172,7 @@ export function WhoPanel({
               disabled
               mark={<HostMark host={s.agent} />}
               title={s.line}
-              sub={s.fix ? s.fix.replace(/`/g, '') : undefined}
+              sub={s.fix ? <NotReadyFix fix={s.fix} /> : undefined}
               label={s.line}
               description={s.fix ? s.fix.replace(/`/g, '') : undefined}
               className="ib-pnl-wrap"
@@ -195,13 +215,13 @@ export function WhoPanel({
         };
         const groupName = (g: WhoStartGroup | undefined) => `${captionWords(g)}${items.named && g ? ` on ${g.machine.name}` : ''}`;
         const startList = (col: string) => (
-          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : items.groups.length > 1 ? 'New session' : groupName(items.groups[0])}>
+          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : startGroups.length > 1 ? 'New session' : groupName(startGroups[0])}>
             {one ? (
               <PanelCaption>
                 <span className="ib-pnl-cut">Nothing running</span>
               </PanelCaption>
             ) : (
-              caption(items.groups[0])
+              caption(startGroups[0])
             )}
             {/* The rail computer's words: with words typed the captions can be another computer's, so not there. */}
             {items.notice && (!typing || items.groups.length === 0) && (
@@ -209,7 +229,7 @@ export function WhoPanel({
                 {items.notice}
               </div>
             )}
-            {items.groups.map((g, i) => (
+            {startGroups.map((g, i) => (
               <Fragment key={g.key}>
                 {i > 0 && !one && caption(g)}
                 {g.starts.map((s) => startRow(s, col))}
@@ -286,5 +306,40 @@ export function WhoPanel({
         );
       }}
     </ComposePanel>
+  );
+}
+
+/** Core's help for an agent that can't start, its commands (`codex login`) as code, as the folder menu's notice has them. */
+export function NotReadyFix({ fix }: { fix: string }) {
+  return (
+    <>
+      {inboxPermissionCodeSpans(fix).map((part, i) => (part.code ? <code key={i}>{part.text}</code> : <Fragment key={i}>{part.text}</Fragment>))}
+    </>
+  );
+}
+
+/**
+ * The agents that can't start, under the who panel's columns: the agent's faded mark, what is wrong, how to fix it under
+ * it. Words to read, never a row to pick, so not options of a list.
+ */
+function NotReadyRows({ rows }: { rows: readonly Extract<WhoStart, { type: 'notReady' }>[] }) {
+  return (
+    <div className="ib-pnl-nrs" data-compose-not-ready="">
+      {rows.map((n) => (
+        <div key={n.key} className="ib-pnl-nr" data-compose-start-missing={n.agent}>
+          <span className="ib-pnl-mark" aria-hidden="true">
+            <HostMark host={n.agent} />
+          </span>
+          <span className="ib-pnl-nrtext">
+            <span className="ib-pnl-nrline">{n.line}</span>
+            {n.fix && (
+              <span className="ib-pnl-nrfix">
+                <NotReadyFix fix={n.fix} />
+              </span>
+            )}
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }

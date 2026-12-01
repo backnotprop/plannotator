@@ -5,7 +5,8 @@
  * and one "Nothing running" column. The failures this catches: a first row filled at rest (Enter would send to it), a
  * not-ready agent started anyway, the panel not following the rail; and, with words typed, a new-session row in another
  * project taken for To's choice (the pick kept the old project), another computer's name answered with this computer's
- * agents, type-then-Enter doing nothing, and ⌘↵ in the panel sending to the To being changed. Running rows keep their
+ * agents, type-then-Enter doing nothing, and ⌘↵ in the panel sending to the To being changed; an agent that can't start
+ * squeezed into the narrow column beside running sessions (its help wrapped to six lines). Running rows keep their
  * Rex place, tell two worktrees of one project apart and show a cut title whole in a tooltip; an empty panel says so.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -140,8 +141,53 @@ test.skipIf(!hasDom)("linked: a Computer rail; on Laptop, nothing running there 
   const codex = host!.querySelector<HTMLElement>('[data-compose-start-missing="codex"]')!;
   expect(codex.querySelector('.ib-pnl-title')!.textContent).toBe("Codex isn't signed in on Laptop");
   expect(codex.getAttribute('aria-disabled')).toBe('true');
+  // In the one wide column it stays a row; its commands still read as code.
+  expect([...codex.querySelectorAll('.ib-pnl-sub code')].map((c) => c.textContent)).toEqual(['codex login', 'plannotator inbox restart']);
   act(() => codex.click());
   expect(did).toEqual([]);
+});
+
+test.skipIf(!hasDom)("beside running sessions, an agent that can't start says why under the columns, across the panel, its commands as code, never a row to pick", () => {
+  const busyLaptop: ToMachine = {
+    ...laptop,
+    groups: composeGroups([{ project: { id: 'prj_l', name: 'ledger', root: '/Users/ada/ledger' }, sessions: [s('claude-code', 'ses_l', 'Release prep', '2026-12-01T09:30:00.000Z')] }] as never, null),
+    notReady: [
+      { agent: 'pi', name: 'Pi', code: 'unknown' },
+      { agent: 'codex', name: 'Codex', code: 'signed_out' },
+    ],
+  };
+  mount([studio, busyLaptop], null);
+  act(() => host!.querySelector<HTMLElement>(`[data-compose-rail="${LAPTOP}"]`)!.click());
+  expect(caps()).toEqual(['Computer', 'Running sessions', 'New session in ledger']);
+  // The narrow new-session column holds the agents that start there, and only them.
+  const side = host!.querySelector<HTMLElement>('.ib-pnl-side')!;
+  expect([...side.querySelectorAll('[data-compose-start]')].map((r) => r.getAttribute('data-compose-start'))).toEqual(['claude-code']);
+  expect(side.querySelector('[data-compose-start-missing]')).toBeNull();
+  // The ones that can't: in the panel's foot, under every column, in the order core gives.
+  const missing = [...host!.querySelectorAll<HTMLElement>('[data-compose-start-missing]')];
+  expect(missing.map((m) => m.getAttribute('data-compose-start-missing'))).toEqual(['pi', 'codex']);
+  for (const m of missing) {
+    expect(m.closest('.ib-pnl-foot')).not.toBeNull();
+    expect(m.closest('.ib-pnl-col')).toBeNull();
+    // Words to read, not options: never in a listbox, never picked.
+    expect(m.closest('[role="listbox"]')).toBeNull();
+    expect(m.getAttribute('role')).toBeNull();
+  }
+  const codex = missing[1]!;
+  // What is wrong on its own line, how to fix it under it, the commands as code and no stray backticks.
+  expect(codex.querySelector('.ib-pnl-nrline')!.textContent).toBe("Codex isn't signed in on Laptop");
+  const fix = codex.querySelector('.ib-pnl-nrfix')!;
+  expect([...fix.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['codex login', 'plannotator inbox restart']);
+  expect(fix.textContent).not.toContain('`');
+  expect(missing[0]!.querySelector('.ib-pnl-nrfix')).toBeNull();
+  act(() => codex.click());
+  // The keys walk the new-session column and never land on them: → then ↓ ↓ then Enter starts the one agent there.
+  key('ArrowRight');
+  key('ArrowRight');
+  key('ArrowDown');
+  key('ArrowDown');
+  key('Enter');
+  expect(did).toEqual(['start:claude-code']);
 });
 
 const harborBilling: ToMachine = {

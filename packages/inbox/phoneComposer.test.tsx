@@ -467,3 +467,52 @@ test('New message\'s row on a phone: "✓ Saved" gives way before To\'s pill, do
   expect(shared).toContain('overflow: hidden');
   expect(shared).toContain('min-width: 14px');
 });
+
+test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claude Code" whole beside "Trust and start", and beside the round Send', () => {
+  // The row cut it to "Claude …" (8 px gaps, a spacer adding a gap of its own, the saved check's 6 px margin, Send's
+  // 16 px padding). The text widths were measured in Chromium in the Inbox's own font (Inter Variable): "Claude Code"
+  // at the pill's 14 px / 500, 86.4 px; "Trust and start" at Send's, 106.2 px. Rounded up.
+  const NAME = 87;
+  const TRUST = 107;
+  const CHEVRON = 11; // AgentPill.tsx's chevron
+  const ruleIn = (css: string, selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    if (at < 0) throw new Error(`no rule for ${selector}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const px = (rule: string, prop: string) => {
+    const m = new RegExp(`(?:^|[;{\\s])${prop}: ([^;]+)`).exec(rule);
+    if (!m) throw new Error(`no ${prop} in ${rule.slice(0, 80)}`);
+    // A variable counts as its fallback ("var(--ib-mark-20, 20px)" is 20).
+    const value = m[1]!.trim().replace(/var\(--[\w-]+,\s*([^)]+)\)/g, '$1');
+    return value.split(/\s+/).map((v) => (v === '0' ? 0 : Number(/^(-?[\d.]+)px$/.exec(v)?.[1] ?? NaN)));
+  };
+  const phone = CSS.slice(CSS.indexOf(`@media ${PHONE_QUERY}`));
+  const P = '.pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot';
+  const card = ruleIn(phone, 'dialog.ib-cp[data-phone] .ib-cp-pcard');
+  const [, cardSide] = px(card, 'margin');
+  const [border] = px(card, 'border');
+  const foot = ruleIn(phone, P);
+  const [gap] = px(foot, 'gap');
+  const [, footRight, , footLeft = footRight] = px(foot, 'padding');
+  const [spacer] = px(ruleIn(phone, `${P} > .ib-sp`), 'margin-left');
+  const [savedMargin] = px(ruleIn(phone, `${P} > .ib-cp-savedline`), 'margin-left');
+  const [savedMin] = px(ruleIn(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8'), '.ib-cp-foot > .ib-cp-savedline'), 'min-width');
+  const [, sendX] = px(ruleIn(phone, `${P} .ib-cp-send`), 'padding');
+  const [clip] = px(ruleIn(phone, `${P} :is(.ib-cp-clip, .ib-vmic)`), 'width');
+  const pill = ruleIn(CSS, '.ib-apill');
+  const [, pillRight, , pillLeft] = px(pill, 'padding');
+  const [pillGap] = px(pill, 'gap');
+  const [mark] = px(ruleIn(CSS, '.ib-apill-m .ib-mk, .ib-apill-m .ib-mk > :is(svg, img)'), 'width');
+  const inner = 390 - 2 * (cardSide! + border!) - footLeft! - footRight!;
+  const needs = pillLeft! + mark! + pillGap! + NAME + pillGap! + CHEVRON + pillRight!;
+  // Trust and start: the paperclip, To, the saved check, the spacer, Send with its words (Skills gives its room to them).
+  const besideTrust = inner - clip! - (savedMin! + savedMargin!) - (2 * sendX! + TRUST) - 4 * gap! - spacer!;
+  expect(besideTrust).toBeGreaterThanOrEqual(needs);
+  // Plain Send: the round arrow, Skills back in the row.
+  const besideSend = inner - clip! - clip! - (savedMin! + savedMargin!) - clip! - 5 * gap! - spacer!;
+  expect(besideSend).toBeGreaterThanOrEqual(needs);
+  // The touch areas stay 44 px tall (36 px controls, 4 px more each way).
+  expect(px(ruleIn(phone, `${P} .ib-cp-send`), 'height')[0]).toBe(36);
+  expect(ruleIn(phone, `${P} .ib-cp-send::after`)).toContain('inset: -4px');
+});

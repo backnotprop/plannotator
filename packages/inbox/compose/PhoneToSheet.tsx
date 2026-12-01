@@ -24,6 +24,7 @@ import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type Compose
 import { MachineChips } from './MachineSwitch';
 import { HERE, type ToMachine } from './toMachines';
 import { whoItems, whoOn, whoTwins, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
+import { NotReadyFix } from './WhoPanel';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export function PhoneToSheet({
@@ -238,7 +239,12 @@ export function PhoneToSheet({
                     <div key={n.key} className="ib-to-notready" data-compose-start-missing={n.agent}>
                       {/* What is wrong on its own line, how to fix it under it (the who panel's not-ready rows). */}
                       <span className="ib-to-nrline">{n.line}</span>
-                      {n.fix && <span className="ib-to-nrfix"> {n.fix.replace(/`/g, '')}</span>}
+                      {n.fix && (
+                        <span className="ib-to-nrfix">
+                          {' '}
+                          <NotReadyFix fix={n.fix} />
+                        </span>
+                      )}
                     </div>
                   ))}
                 </Fragment>

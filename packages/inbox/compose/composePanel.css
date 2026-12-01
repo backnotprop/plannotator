@@ -64,7 +64,7 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 .ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
 
 /* The who panel (WhoPanel.tsx): the dot between an agent and its session's name is muted; an agent that can't start
-   there wraps core's words in the narrow column. */
+   there wraps core's words in the one wide "Nothing running" column (beside running sessions they go under the columns). */
 .ib-pnl-dot { color: var(--muted-foreground); }
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
@@ -73,6 +73,19 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { font-size: var(--ib-fs-12, 12px); line-height: 1.35; }
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-mark { opacity: 0.55; margin-top: 1px; }
 .ib-pnl-row.ib-pnl-wrap .ib-cp-check { display: none; }
+/* Its help is running text with commands in it, not a row of parts. */
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { display: block; }
+/* Beside the running sessions (WhoPanel.tsx NotReadyRows): under the columns, across the panel, the mark where a row's
+   is; the help keeps a comfortable line, two lines or three, never the narrow column's six. */
+.ib-pnl-foot:has(> .ib-pnl-nrs) { padding-block: 4px; }
+.ib-pnl-nrs { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.ib-pnl-nr { display: flex; align-items: flex-start; gap: 10px; padding: 6px 10px 6px 8px; }
+.ib-pnl-nr > .ib-pnl-mark { opacity: 0.55; margin-top: 1px; }
+.ib-pnl-nrtext { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 72ch; line-height: 1.35; }
+.ib-pnl-nrline { color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-pnl-nrfix { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+/* A command in the help reads as code: the folder menu's notice style (mono, the text's own colour, never split). */
+.ib-pnl-nrfix code, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub code { font-family: var(--font-mono); font-size: 0.92em; color: var(--foreground); white-space: nowrap; }
 /* A computer in the rail is never checked: its row gives the check's room to "this computer". */
 .ib-pnl-rail .ib-pnl-row .ib-cp-check { display: none; }
 /* A running session that lives in Rex: Rex's logo before the project on the second line (Rex's own line its tooltip). */
