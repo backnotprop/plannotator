@@ -207,6 +207,7 @@ import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
 import { keepEqualByKey } from '../thread/keepEqual';
 import { useKeptScroll } from '../thread/keptScroll';
+import { latestInViewTop } from '../threadPlace';
 import { sentActionsOf } from '../thread/sentActions';
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
@@ -1885,8 +1886,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     return () => body.removeEventListener('scroll', shrinkRoom);
   }, [thread.thread_id, shrinkRoom]);
 
-  // Where the thread opens: at the "New since you looked" or "Back from snooze"
-  // line with the last read line just above it, or at the top when neither shows. Once per thread.
+  // Where the thread opens, once per thread: at the "New since you looked" or "Back from snooze" line with the last read line just above it; with nothing new, at its latest message (latestInViewTop).
   const landed = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!foldState || foldState.threadId !== thread.thread_id || landed.current === thread.thread_id) return;
@@ -1897,7 +1897,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const previous = divider?.previousElementSibling as HTMLElement | null | undefined;
     // The back line must be on screen: the message above it (held open by an unsent pick, say) stays in view only if the line still fits below it.
     const above = previous && (!divider!.hasAttribute('data-snooze-back-line') || previous.offsetHeight + divider!.offsetHeight + 12 <= body.clientHeight) ? previous : null;
-    body.scrollTop = divider ? Math.max(0, (above ? above.offsetTop : divider.offsetTop) - 6) : 0;
+    body.scrollTop = divider ? Math.max(0, (above ? above.offsetTop : divider.offsetTop) - 6) : latestInViewTop(body);
   }, [foldState, thread.thread_id]);
 
   // After a fold or an open: the message the person acted on stays where it

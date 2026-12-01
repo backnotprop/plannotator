@@ -197,7 +197,7 @@ async function waitInAct(ms: number) {
   });
 }
 
-function pane(thread: InboxThread, lookSeq?: number | null) {
+function pane(thread: InboxThread, lookSeq?: number | null, phone = false) {
   return (
     <div className="pn-inbox">
       <ThreadPane
@@ -210,17 +210,18 @@ function pane(thread: InboxThread, lookSeq?: number | null) {
         onOpenFile={() => {}}
         onOpenGuide={() => {}}
         lookSeq={lookSeq}
+        phone={phone}
       />
     </div>
   );
 }
 
-async function render(thread: InboxThread, lookSeq?: number | null) {
+async function render(thread: InboxThread, lookSeq?: number | null, phone = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(thread, lookSeq));
+    root.render(pane(thread, lookSeq, phone));
   });
   await settle();
   return host;
@@ -369,7 +370,7 @@ test.skipIf(!hasDom)("a message's head is one row folded or open: the mark, the 
   expect(cells(article(el, 'msg_A3')!.querySelector('.ib-fline')!)).toEqual(['ib-mk ib-big', 'ib-fl-nm', 'ib-fl-sn', 'ib-fl-chips', 'ib-fl-tm']);
 });
 
-test.skipIf(!hasDom)('the thread opens at the divider with the last read line above it; with nothing new it opens at the top', async () => {
+test.skipIf(!hasDom)('the thread opens at the divider with the last read line above it; with nothing new and all of it in view it opens at the top', async () => {
   // Every top-level element of the thread is 50px under the one before it.
   stub(HTMLElement.prototype, 'offsetTop', {
     get(this: HTMLElement) {
@@ -386,11 +387,123 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
 
   act(() => root!.unmount());
   host!.remove();
+  // Folded, the read thread fits a 787 px view: nothing to scroll, so it stays at the top.
+  layOut(787);
   const read = await render(seven({ lookAt: 15 }));
+  const readBody = read.querySelector<HTMLElement>('.ib-pbody')!;
   expect(read.querySelector('[data-new-divider]')).toBeNull();
   expect(read.querySelector('.ib-newtag')).toBeNull();
   expect(read.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
-  expect(read.querySelector<HTMLElement>('.ib-pbody')!.scrollTop).toBe(0);
+  expect(readBody.scrollHeight).toBeLessThanOrEqual(readBody.clientHeight);
+  expect(readBody.scrollTop).toBe(0);
+});
+
+/**
+ * A layout for where the thread opens: the body's view is `view` px tall; its children stack from 18 px down, a
+ * message `heights[id]` px tall (else 40), what takes no room in a browser (the tick rail's sticky pin, the
+ * screen-reader lines, the fold's borrowed room at 0) 0, anything else 30; the thread ends 18 px under the last child.
+ */
+function layOut(view: number, heights: Record<string, number> = {}) {
+  const tall = (el: Element) => {
+    const id = el.getAttribute('data-message-article');
+    if (id) return heights[id] ?? 40;
+    return el.matches('.ib-ticks-pin, .ib-sr, [data-fold-room]') ? 0 : 30;
+  };
+  const inBody = (el: HTMLElement) => el.parentElement?.classList.contains('ib-pbody') === true;
+  const isBody = (el: HTMLElement) => el.classList.contains('ib-pbody');
+  stub(HTMLElement.prototype, 'offsetTop', {
+    get(this: HTMLElement) {
+      if (!inBody(this)) return 0;
+      let y = 18;
+      for (let sibling = this.previousElementSibling; sibling; sibling = sibling.previousElementSibling) y += tall(sibling);
+      return y;
+    },
+  });
+  stub(HTMLElement.prototype, 'offsetHeight', {
+    get(this: HTMLElement) {
+      return inBody(this) ? tall(this) : 0;
+    },
+  });
+  stub(HTMLElement.prototype, 'clientHeight', {
+    get(this: HTMLElement) {
+      return isBody(this) ? view : 0;
+    },
+  });
+  stub(HTMLElement.prototype, 'scrollHeight', {
+    get(this: HTMLElement) {
+      return isBody(this) ? Math.max(view, 36 + [...this.children].reduce((sum, child) => sum + tall(child), 0)) : 0;
+    },
+  });
+}
+
+const RUN_CARD = ['The index build failed on a cold cache. Run this, then tell me what it printed:', '', ':::run', 'Rebuild the search index', '```sh', 'bun run build:search --clean', '```', ':::'].join('\n');
+
+/** Thirteen messages, all read: the agent's msg_4 holds a run card (so it stays open), the agent's msg_12 is the latest. */
+function longRead(): InboxThread {
+  const messages = Array.from({ length: 13 }, (_, i) =>
+    message(i === 0 ? ROOT : `msg_${i}`, i % 2 === 0 ? AGENT : PERSON, i * 2 + 2, i === 4 ? RUN_CARD : `Note ${i} on the search index.`, i === 0 ? { person_seen_seq: 26 } : {}),
+  );
+  return { thread_id: ROOT, project: PROJECT, subject: 'Search for the docs site', thread_name: null, resolved_at: null, messages };
+}
+
+/** The latest message is wholly inside the body's view. */
+function latestInView(body: HTMLElement, id: string) {
+  const latest = body.querySelector<HTMLElement>(`[data-message-article="${id}"]`)!;
+  expect(latest.offsetTop).toBeGreaterThanOrEqual(body.scrollTop);
+  expect(latest.offsetTop + latest.offsetHeight).toBeLessThanOrEqual(body.scrollTop + body.clientHeight);
+}
+
+test.skipIf(!hasDom)('with nothing new and more than the view holds, the thread opens at its latest message, not at the top where an old run card is held open', async () => {
+  // The owner's report: the old run card (476 px) filled the view at the top and the latest message sat below it.
+  layOut(787, { msg_4: 476, msg_12: 106 });
+  const el = await render(longRead());
+  const body = el.querySelector<HTMLElement>('.ib-pbody')!;
+  expect(el.querySelector('[data-new-divider]')).toBeNull();
+  expect(shown(el)).toEqual(['msg_A1:line', 'fold', 'msg_2:line', 'msg_3:line', 'msg_4:open', 'msg_5:line', 'fold', 'msg_10:line', 'msg_11:line', 'msg_12:open']);
+  expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);
+  // At the end of the thread: the latest message shows in full, with the thread's bottom padding under it.
+  expect(body.scrollTop).toBe(body.scrollHeight - body.clientHeight);
+  latestInView(body, 'msg_12');
+
+  // Never looked at (every message new, so no line above the first): the top, as before, though it is as long.
+  act(() => root!.unmount());
+  host!.remove();
+  const unread = longRead();
+  unread.messages = unread.messages.map((m, i) => (i === 0 ? { ...m, person_seen_seq: 0 } : { ...m, author: AGENT }));
+  const fresh = await render(unread);
+  const freshBody = fresh.querySelector<HTMLElement>('.ib-pbody')!;
+  expect(fresh.querySelector('[data-new-divider]')).toBeNull();
+  expect(article(fresh, 'msg_12')!.hasAttribute('data-new')).toBe(true);
+  expect(freshBody.scrollHeight).toBeGreaterThan(freshBody.clientHeight);
+  expect(freshBody.scrollTop).toBe(0);
+
+  // One message taller than the view: its top is the thread's top, so it opens there with its subject, as before.
+  act(() => root!.unmount());
+  host!.remove();
+  layOut(787, { [ROOT]: 1400 });
+  const single = longRead();
+  single.messages = single.messages.slice(0, 1);
+  const alone = await render(single);
+  expect(alone.querySelector<HTMLElement>('.ib-pbody')!.scrollTop).toBe(0);
+});
+
+test.skipIf(!hasDom)("on a phone the thread opens at its latest message too; a latest message taller than the view lands at its top", async () => {
+  // The phone's view (731 px): the run card alone (615 px) nearly fills it.
+  layOut(731, { msg_4: 615, msg_12: 106 });
+  const el = await render(longRead(), undefined, true);
+  const body = el.querySelector<HTMLElement>('.ib-pbody')!;
+  expect(body.scrollTop).toBe(body.scrollHeight - body.clientHeight);
+  latestInView(body, 'msg_12');
+
+  // Taller than the view (900 px): the end would show only its foot, so its top lands near the top of the view.
+  act(() => root!.unmount());
+  host!.remove();
+  layOut(731, { msg_4: 615, msg_12: 900 });
+  const tall = await render(longRead(), undefined, true);
+  const tallBody = tall.querySelector<HTMLElement>('.ib-pbody')!;
+  const latest = article(tall, 'msg_12')!;
+  expect(tallBody.scrollTop).toBe(latest.offsetTop - 6);
+  expect(tallBody.scrollTop).toBeLessThan(tallBody.scrollHeight - tallBody.clientHeight);
 });
 
 test.skipIf(!hasDom)('the "↓ 1 new" pill shows while the first new message is below the view, and goes to it', async () => {
