@@ -80,7 +80,7 @@ export function inboxSwarmContext(deps: {
           const response = await peer.request(FAR_SWARM_ROUTE, "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), timeoutMs: FAR_SWARM_WAIT_MS });
           return { status: response.status, json: (await response.json().catch(() => null)) as Record<string, unknown> | null };
         } catch {
-          return { status: 409, json: { code: "machine_offline", error: `${name} cannot be reached now: the swarm lives there. Try again when ${name} is back.` } };
+          return { status: 409, json: { code: "machine_offline", error: `${name} cannot be reached now: the squad lives there. Try again when ${name} is back.` } };
         }
       },
     },

@@ -50,8 +50,8 @@ describe("Swarm in plannotator inbox capability", () => {
     // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
     Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on: false, env: null } } }));
     expect(w.here.swarm).toEqual({ on: false });
-    expect((await w.call({})).content[0]!.text).toContain("swarm off");
-    const turned = await w.call({ capability: "swarm", on: true, thread_id: "msg_work" });
+    expect((await w.call({})).content[0]!.text).toContain("squad off");
+    const turned = await w.call({ capability: "squad", on: true, thread_id: "msg_work" });
     expect(turned.content[0]!.text).toBe("Turned on Squad. The person sees it in thread msg_work.");
     expect(w.turns).toEqual(["here swarm true"]);
   });

@@ -32,26 +32,26 @@ const JOIN_GHOST_CHARS = 400;
 
 /** Every line an agent reads from `plannotator inbox swarm` (DRAFT, awaiting the owner). */
 export const SWARM_WORDS = {
-  off: "Swarm is off in this Inbox (experimental: PLANNOTATOR_EXPERIMENTAL=swarm).",
+  off: "Squad is off in this Inbox (experimental: PLANNOTATOR_EXPERIMENTAL=squad).",
   notSwarm: (thread: string) => `Thread ${thread} has no squad. The person starts a squad from New message.`,
   turnedOff: (thread: string) => `The person turned off the squad of thread ${thread}.`,
-  notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
-  several: (threads: string[]) => `You are in ${threads.length} swarms: add --thread <id> (one of ${threads.join(", ")}).`,
-  nameTaken: (name: string) => `${name} is taken in this swarm: pick another with --as.`,
+  notJoined: "You have not joined a squad. Join first: plannotator inbox squad join <thread>.",
+  several: (threads: string[]) => `You are in ${threads.length} squads: add --thread <id> (one of ${threads.join(", ")}).`,
+  nameTaken: (name: string) => `${name} is taken in this squad: pick another with --as.`,
   noSuchMember: (name: string, names: string[]) => `No member is named ${name}.${names.length ? ` Members: ${names.join(", ")}.` : ""}`,
   notYourself: "--to names another member, not you.",
   emptySay: "Write what to say.",
   tooLong: `Too long: at most ${SWARM_SAY_MAX} characters.`,
   emptyDoing: "Write one line of what you are doing.",
-  joined: (name: string, thread: string, again: boolean) => `${again ? "Already in" : "Joined"} the swarm of thread ${thread} as ${name}.`,
-  next: 'Next: `swarm propose "<plan>"` puts the plan, or your part of it, in the thread; `swarm doing "<one line>"` now and when it changes; `swarm status` shows every member; `swarm say "<text>" [--to <name>]` talks to them; `swarm leave` when you are done.',
+  joined: (name: string, thread: string, again: boolean) => `${again ? "Already in" : "Joined"} the squad of thread ${thread} as ${name}.`,
+  next: 'Next: `squad propose "<plan>"` puts the plan, or your part of it, in the thread; `squad doing "<one line>"` now and when it changes; `squad status` shows every member; `squad say "<text>" [--to <name>]` talks to them; `squad leave` when you are done.',
   said: (to: string) => `Said to ${to} in the ghost thread.`,
   saidAlone: "Said in the ghost thread. No other agent has joined yet: they read it when they join.",
   doing: (line: string) => `Your status: ${line}`,
-  left: (thread: string) => `You left the swarm of thread ${thread}.`,
-  notIn: (thread: string) => `You were not in the swarm of thread ${thread}. Nothing changed.`,
+  left: (thread: string) => `You left the squad of thread ${thread}.`,
+  notIn: (thread: string) => `You were not in the squad of thread ${thread}. Nothing changed.`,
   /** The refusal for an agent the person removed from the swarm's thread, on any swarm command there (approved as a CLI refusal line). */
-  removed: "The person removed you from this swarm, so nothing was written. You are back in it only if the person adds you again.",
+  removed: "The person removed you from this squad, so nothing was written. You are back in it only if the person adds you again.",
   ghostNone: "Ghost thread: no messages yet.",
   ghostLatest: (shown: number, all: number) => (shown === all ? `Ghost thread (${all}):` : `Ghost thread, the latest ${shown} of ${all}:`),
   /** The wake's first line for a ghost message (one line, at most 300 characters). */
@@ -62,8 +62,8 @@ export const SWARM_WORDS = {
   emptyPlan: 'Write the plan: one line per agent, "- <name>: <what it will do>", an indented line for a sub-agent.',
   planLine: (n: number) => `Line ${n}: write "- <name>: <what it will do>".`,
   planFull: (max: number) => `A plan holds at most ${max} lines.`,
-  wake: (from: string, to: string = from) => `${from} wrote in the swarm's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox swarm say "<text>" --to ${to}. Never reply only to acknowledge.`,
-  wakePerson: "The person wrote to the swarm in the ghost thread. Answer with plannotator inbox swarm say; ask the person in the thread itself.",
+  wake: (from: string, to: string = from) => `${from} wrote in the squad's ghost thread. Answer only if it asks something or you have something they need: plannotator inbox squad say "<text>" --to ${to}. Never reply only to acknowledge.`,
+  wakePerson: "The person wrote to the squad in the ghost thread. Answer with plannotator inbox squad say; ask the person in the thread itself.",
 };
 
 const refuse = (code: string, message: string) => new InboxError(code, message);
@@ -373,7 +373,7 @@ function ago(at: string, now: number): string {
 
 /** `swarm status`'s text. */
 export function swarmStatusText(threadId: string, wire: InboxThreadSwarm, now = Date.now()): string {
-  return [`Swarm of thread ${threadId}${wire.on ? "" : " (turned off)"}: ${wire.members.length} member${wire.members.length === 1 ? "" : "s"}.`, ...wire.members.map((m) => memberLine(m, now))].join("\n");
+  return [`Squad of thread ${threadId}${wire.on ? "" : " (turned off)"}: ${wire.members.length} member${wire.members.length === 1 ? "" : "s"}.`, ...wire.members.map((m) => memberLine(m, now))].join("\n");
 }
 
 /** `swarm join`'s text: who is in, the ghost thread's latest words, and what to run next. */

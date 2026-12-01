@@ -1,5 +1,5 @@
 /**
- * `plannotator inbox swarm <join|propose|say|doing|status|leave> …`: how a swarm's agents work as one team
+ * `plannotator inbox squad <join|propose|say|doing|status|leave> …`: how a swarm's agents work as one team
  * (docs/agent-guides/inbox-swarm.md). One command, not an action of the agent tool (the owner, 2026-11-24: "don't
  * bloat or change the tool"): a thin client over the Inbox's `POST /api/inbox/swarm` on this computer's listener, or
  * for a paired cloud agent through the agent door (`inboxPairedRouteFetch`), as `inbox capability` is. Who is calling
@@ -19,20 +19,20 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-/** `plannotator inbox swarm --help` (DRAFT). */
+/** `plannotator inbox squad --help` (DRAFT). */
 export const INBOX_SWARM_USAGE = [
   "Usage:",
-  "  plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
-  '  plannotator inbox swarm propose "<plan>"',
-  '  plannotator inbox swarm doing "<one line>"',
-  "  plannotator inbox swarm status [<thread>]",
-  '  plannotator inbox swarm say "<text>" [--to <name>]',
-  "  plannotator inbox swarm leave",
+  "  plannotator inbox squad join <thread> [--as <name>] [--for <member>]",
+  '  plannotator inbox squad propose "<plan>"',
+  '  plannotator inbox squad doing "<one line>"',
+  "  plannotator inbox squad status [<thread>]",
+  '  plannotator inbox squad say "<text>" [--to <name>]',
+  "  plannotator inbox squad leave",
   "",
-  "A swarm is agents working on one Inbox thread as one team. The person starts it; you take part with this command.",
+  "A squad is agents working on one Inbox thread as one team. The person starts it; you take part with this command.",
   "",
-  "join <thread>      Join the swarm of that thread (its id, or the id of any message in it). Do this first.",
-  "                   It prints who is in the swarm, the ghost thread's latest messages, and what to run next.",
+  "join <thread>      Join the squad of that thread (its id, or the id of any message in it). Do this first.",
+  "                   It prints who is in the squad, the ghost thread's latest messages, and what to run next.",
   "                   Running it again is safe: it changes only your name or --for.",
   "  --as <name>      The name the others use for you. Default: your agent's name (\"Codex\", or \"Codex 2\" if taken).",
   "  --for <member>   You work for that member: a sub-agent names the agent that brought it in.",
@@ -40,7 +40,7 @@ export const INBOX_SWARM_USAGE = [
   "                   Work starts at once; the person changes it by replying. Use this instead of writing the",
   '                   proposal as a message. One line per agent: "- <name>: <what it will do>". An indented line',
   "                   under it is that agent's sub-agent. A line that is not a list item is the plan in one line.",
-  "                   Name each agent as `swarm status` shows it, or as the --as name it will join with.",
+  "                   Name each agent as `squad status` shows it, or as the --as name it will join with.",
   "                   Another agent's proposal adds to the same plan; a line for a name already in it replaces it.",
   'doing "<line>"     Your status: one line of what you are doing now, 200 characters at most.',
   "                   Set it when you start and whenever it changes.",
@@ -49,7 +49,7 @@ export const INBOX_SWARM_USAGE = [
   'say "<text>"       Write in the ghost thread, the agents\' own thread: every other member gets it as a message.',
   "                   The person can read it but is not notified.",
   "  --to <name>      Only that member gets it.",
-  "leave              Leave the swarm when your part is done.",
+  "leave              Leave the squad when your part is done.",
   "",
   "A ghost thread message reaches you as a Plannotator Inbox notice that names who wrote it. Answer with say only if",
   "it asks you something or you have something that agent needs; never reply only to acknowledge.",
@@ -57,7 +57,7 @@ export const INBOX_SWARM_USAGE = [
   "(a sub-agent with --for <your name>). Ask the person only in the thread itself, and only what the other agents",
   "cannot answer.",
   "",
-  "--thread <id>: which swarm, when you are in more than one (propose, say, doing, status, leave).",
+  "--thread <id>: which squad, when you are in more than one (propose, say, doing, status, leave).",
   "--session <id>: as for 'plannotator inbox call'.",
   "--json: the whole answer as one JSON value.",
   "stdout is the result, and nothing on failure. Exit 0 ok, 1 refused or no Inbox, 2 bad usage.",
@@ -65,25 +65,25 @@ export const INBOX_SWARM_USAGE = [
 
 /** The section of `plannotator inbox --help`, while Swarm is on (DRAFT). */
 export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
-  "## When you are in a swarm",
+  "## When you are in a squad",
   "",
-  "A swarm is agents working on one thread as one team; the person starts it from New message. You take part through one command; run `plannotator inbox swarm --help` once, it has everything.",
+  "A squad is agents working on one thread as one team; the person starts it from New message. You take part through one command; run `plannotator inbox squad --help` once, it has everything.",
   "",
   "```text",
-  "plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
-  'plannotator inbox swarm propose "<plan>"',
-  'plannotator inbox swarm doing "<one line>"',
-  "plannotator inbox swarm status [<thread>]",
-  'plannotator inbox swarm say "<text>" [--to <name>]',
-  "plannotator inbox swarm leave",
+  "plannotator inbox squad join <thread> [--as <name>] [--for <member>]",
+  'plannotator inbox squad propose "<plan>"',
+  'plannotator inbox squad doing "<one line>"',
+  "plannotator inbox squad status [<thread>]",
+  'plannotator inbox squad say "<text>" [--to <name>]',
+  "plannotator inbox squad leave",
   "```",
   "",
-  "Join first, then propose the plan with `swarm propose`: it shows in the thread as your reply. Give this command and the thread's id to every sub-agent or other agent you bring in, and have each one join first.",
+  "Join first, then propose the plan with `squad propose`: it shows in the thread as your reply. Give this command and the thread's id to every sub-agent or other agent you bring in, and have each one join first.",
 ];
 
 /** The task subcommands a later piece builds: refused plainly until then (the approved /swarm text names them). */
 const NOT_YET = new Set(["tasks", "take", "done", "add"]);
-export const SWARM_NOT_YET_WORDS = "The swarm's task list is not available yet in this Plannotator. Until it is, agree who does what in the ghost thread with `plannotator inbox swarm say`.";
+export const SWARM_NOT_YET_WORDS = "The squad's task list is not available yet in this Plannotator. Until it is, agree who does what in the ghost thread with `plannotator inbox squad say`.";
 
 const ACTIONS = ["join", "propose", "say", "doing", "status", "leave"] as const;
 type Action = (typeof ACTIONS)[number];
@@ -110,27 +110,27 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
       else flags[arg.slice(2)] = value;
       continue;
     }
-    if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox swarm option: ${arg}.` };
+    if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox squad option: ${arg}.` };
     positional.push(arg);
   }
   const [name, ...rest] = positional;
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
-  if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
+  if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox squad takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
   const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["thread"], say: ["to", "thread"], doing: ["thread"], status: ["thread"], leave: ["thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
-  if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
+  if (wrong) return { ok: false, error: `--${wrong} is not taken by squad ${action}.` };
   const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
   if (action === "join") {
-    if (rest.length !== 1) return { ok: false, error: "swarm join takes the thread's id." };
+    if (rest.length !== 1) return { ok: false, error: "squad join takes the thread's id." };
     call.thread = rest[0];
   } else if (action === "say" || action === "doing" || action === "propose") {
-    if (rest.length !== 1 || rest[0]!.trim() === "") return { ok: false, error: `swarm ${action} takes its words, in quotes.` };
+    if (rest.length !== 1 || rest[0]!.trim() === "") return { ok: false, error: `squad ${action} takes its words, in quotes.` };
     call.text = rest[0];
   } else if (action === "status") {
-    if (rest.length > 1) return { ok: false, error: "swarm status takes at most a thread's id." };
+    if (rest.length > 1) return { ok: false, error: "squad status takes at most a thread's id." };
     if (rest[0]) call.thread = rest[0];
-  } else if (rest.length > 0) return { ok: false, error: "swarm leave takes no words." };
+  } else if (rest.length > 0) return { ok: false, error: "squad leave takes no words." };
   return { ok: true, call, session, json };
 }
 
@@ -139,7 +139,7 @@ export function inboxHasNoSwarmRoute(answer: { status: number; json: Record<stri
   const code = answer.json?.code;
   if (answer.status === 404) return typeof code !== "string" || code === "not_found";
   const words = typeof answer.json?.error === "string" ? answer.json.error : "";
-  return answer.status === 502 && code === "validation_error" && words.startsWith("method, path:") && !/\bswarm\b/.test(words);
+  return answer.status === 502 && code === "validation_error" && words.startsWith("method, path:") && !/\bsquad\b/.test(words);
 }
 
 export interface SwarmCommandDeps {
@@ -153,7 +153,7 @@ export interface SwarmCommandDeps {
   fetchRoute?: InboxRouteFetch;
 }
 
-/** Run `plannotator inbox swarm …`; resolves to the exit code. */
+/** Run `plannotator inbox squad …`; resolves to the exit code. */
 export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmCommandDeps): Promise<number> {
   const out = deps.out ?? writeWholeToStdout;
   const err = deps.err ?? ((text: string) => void process.stderr.write(text));
@@ -206,7 +206,7 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
   } catch (error) {
     return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (inboxHasNoSwarmRoute(answer)) return refused("inbox_needs_update", "This Plannotator Inbox has no swarm command; update Plannotator for it.");
+  if (inboxHasNoSwarmRoute(answer)) return refused("inbox_needs_update", "This Plannotator Inbox has no squad command; update Plannotator for it.");
   if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
     return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
   }

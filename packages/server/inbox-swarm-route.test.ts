@@ -75,7 +75,7 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   startSwarm(store, thread);
   const joined = await ask(ctx, { action: "join", thread, by: CLAUDE });
   expect(joined.status).toBe(200);
-  expect(joined.json.text).toContain(`Joined the swarm of thread ${thread} as Claude Code.`);
+  expect(joined.json.text).toContain(`Joined the squad of thread ${thread} as Claude Code.`);
   // Codex is named by the thread and not joined yet.
   expect(joined.json.text).toContain("- Codex, on the thread's computer, not joined yet");
   expect((await ask(ctx, { action: "join", thread, by: CLAUDE })).json.text).toContain("Already in the swarm");
@@ -85,7 +85,7 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "doing", text: "Berth screen", by: CLAUDE })).json.text).toBe("Your status: Berth screen");
   const status = await ask(ctx, { action: "status", by: CODEX });
   expect(status.json.text).toContain("- Claude Code, on the thread's computer, state not known: Berth screen (just now)");
-  expect((await ask(ctx, { action: "leave", by: CODEX })).json.text).toBe(`You left the swarm of thread ${thread}.`);
+  expect((await ask(ctx, { action: "leave", by: CODEX })).json.text).toBe(`You left the squad of thread ${thread}.`);
   expect((await ask(ctx, { action: "say", text: "x", by: CODEX })).json.code).toBe("not_in_swarm");
   expect((await ask(ctx, { action: "take", by: CLAUDE })).status).toBe(422);
   expect((await ask(ctx, { action: "say", text: "x", by: CLAUDE, extra: 1 })).status).toBe(422);
@@ -143,7 +143,7 @@ test("a ghost message is a notice naming who wrote it; the swarm's first message
   const said = saySwarm(store, thread, { session: "ses_claude", host: "claude-code", name: null }, "Shape?").message;
   const wake = swarmWakeOf(store, said, base(said.id), true);
   expect(wake.moved).toBe(true);
-  expect(wake.notice).toStartWith("Claude Code wrote in the swarm's ghost thread.");
+  expect(wake.notice).toStartWith("Claude Code wrote in the squad's ghost thread.");
   expect(wake.notice!.length).toBeLessThanOrEqual(300);
   expect(wake.body).toBe("Shape?");
   const root = store.message(thread)!;

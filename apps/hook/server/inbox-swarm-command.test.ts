@@ -95,7 +95,7 @@ test("the agent tool does not grow: no swarm action, and no swarm words in its t
 
 test("the help names every subcommand that exists and none that does not", () => {
   for (const text of [INBOX_SWARM_USAGE, INBOX_SWARM_HELP_SECTION.join("\n")]) {
-    for (const sub of ["join", "propose", "doing", "status", "say", "leave"]) expect(text).toContain(`plannotator inbox swarm ${sub}`);
-    for (const sub of ["add", "take", "done", "tasks"]) expect(text).not.toContain(`swarm ${sub}`);
+    for (const sub of ["join", "propose", "doing", "status", "say", "leave"]) expect(text).toContain(`plannotator inbox squad ${sub}`);
+    for (const sub of ["add", "take", "done", "tasks"]) expect(text).not.toContain(`squad ${sub}`);
   }
 });

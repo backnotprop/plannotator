@@ -16,7 +16,7 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
   // An experimental one: the settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`.
-  { key: "swarm", name: "Squad", agent: "swarm" },
+  { key: "swarm", name: "Squad", agent: "squad" },
 ] as const;
 
 export type InboxCapabilitySwitchKey = (typeof INBOX_CAPABILITY_SWITCHES)[number]["key"];

@@ -9162,7 +9162,7 @@ export class InboxStore {
     // Only a member speaks in it: an agent's words there reach the members they tag (`pendingFor`).
     const parent = this.ghostParents.get(ghostId)!;
     if (author.kind === "agent" && !this.swarmsByThread.get(parent)?.members.some((member) => member.session === author.session)) {
-      throw new InboxError("not_in_swarm", "Only a member of the swarm writes in its ghost thread.");
+      throw new InboxError("not_in_swarm", "Only a member of the squad writes in its ghost thread.");
     }
     const at = this.stamp();
     const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: ghostId, reply_to: ghostId, author, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, ...(to.length > 0 ? { tags: to } : {}) };

@@ -125,7 +125,7 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       return { text: SWARM_WORDS.proposed(threadId, proposed.lines, proposed.first), swarm: wire(threadId), thread_id: threadId };
     }
     case "join": {
-      if (!ask.thread) throw new InboxError("validation_error", "thread: the thread's id (plannotator inbox swarm join <thread>).");
+      if (!ask.thread) throw new InboxError("validation_error", "thread: the thread's id (plannotator inbox squad join <thread>).");
       const threadId = swarmThreadOf(store, ask.thread);
       const joined = joinSwarm(store, threadId, caller, { as: ask.as, for: ask.for });
       const swarm = wire(threadId);
@@ -210,7 +210,7 @@ export async function swarmRoute(req: Request, url: URL, ctx: SwarmRouteContext,
 export function farSwarmAnswer(ctx: SwarmRouteContext, machine: string, body: Record<string, unknown>): Record<string, unknown> {
   if (!ctx.on()) throw new InboxError("swarm_off", SWARM_WORDS.off);
   const raw = body.ask && typeof body.ask === "object" && !Array.isArray(body.ask) ? (body.ask as Record<string, unknown>) : null;
-  if (!raw) throw new InboxError("validation_error", "ask: the swarm command.");
+  if (!raw) throw new InboxError("validation_error", "ask: the squad command.");
   const session = typeof body.session === "string" ? body.session.trim() : "";
   if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(session)) throw new InboxError("validation_error", "session: a session id.");
   // As the far tags' `asSession` (inbox-far-tags.ts): the session must be the calling computer's. Not one of this
@@ -231,8 +231,8 @@ export function farSwarmAnswer(ctx: SwarmRouteContext, machine: string, body: Re
 
 /** What Add an agent hands the agent: `/swarm` and the approved skill text, as a Send pastes it (never a skill of the person's own). */
 export function swarmAddBody(): string {
-  const block = inboxSkillsBlockFor(["swarm"], { codeReview: false, routines: false, diagrams: false, swarm: true }, { discovered: () => [], read: () => null });
-  return ["/swarm", block].filter((part) => part !== "").join("\n\n");
+  const block = inboxSkillsBlockFor(["squad"], { codeReview: false, routines: false, diagrams: false, swarm: true }, { discovered: () => [], read: () => null });
+  return ["/squad", block].filter((part) => part !== "").join("\n\n");
 }
 
 /**

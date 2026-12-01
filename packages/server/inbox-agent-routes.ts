@@ -55,7 +55,7 @@ export async function inboxAgentRouteAction(
   if (extra) throw refuse(`${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
   const { method, path } = args;
   if (typeof method !== "string" || typeof path !== "string" || !ROUTES.some((route) => route.method === method && route.path.test(path))) {
-    throw refuse("method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas, swarm and export-decisions make.");
+    throw refuse("method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas, squad and export-decisions make.");
   }
   if (!handle) throw new InboxError("internal_error", "This Inbox cannot answer that here.");
   let body: Record<string, unknown> | undefined;
