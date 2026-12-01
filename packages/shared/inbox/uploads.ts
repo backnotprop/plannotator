@@ -435,8 +435,12 @@ export async function inboxUploadFromAttachment(
  * window shows as the version sent. Every id is checked before anything is
  * written. `removeInboxAttachmentFiles` takes them back when the message is
  * not written after all.
+ *
+ * `into` (multiple Inboxes): the folder of the Inbox the message lands in, when it is not the one the uploads were
+ * received in. The attachment folders and each blob are written there, so that Inbox's sweeps keep them and the
+ * receiving Inbox's sweep (which keeps only its own messages' files) never removes them. Default: `inboxDirPath`.
  */
-export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string): Promise<InboxAttachment[]> {
+export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into: string = inboxDirPath): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -446,14 +450,23 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
   });
   const made: string[] = [];
   const attachments: InboxAttachment[] = [];
-  const blobsDir = inboxBlobsDir(inboxDirPath);
+  const blobsDir = inboxBlobsDir(into);
   let temp: string | null = null;
   try {
+    if (into !== inboxDirPath) ensureDir(blobsDir);
     for (const upload of uploads) {
       const id = inboxAttachmentId();
-      const dir = join(uploadsDir(inboxDirPath), id);
+      const dir = join(uploadsDir(into), id);
       const target = join(dir, upload.name);
       const blob = inboxBlobPath(inboxDirPath, upload.sha256);
+      // Another Inbox's message: its blob (the version sent, as the window shows it) is that Inbox's own copy.
+      const landed = inboxBlobPath(into, upload.sha256);
+      if (into !== inboxDirPath && !existsSync(landed)) {
+        temp = join(blobsDir, `.upload.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}.tmp`);
+        await copyFile(blob, temp, constants.COPYFILE_FICLONE);
+        renameSync(temp, landed);
+        temp = null;
+      }
       // A clone where the disk has them, else a full copy. Never a hard link: the read-only mode stops no agent that
       // chmods the file and writes it in place, and with a link that write would change the blob and every other
       // message's copy of these bytes, in any project (uploads-reuse.test.ts).
@@ -504,10 +517,10 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
  * Whether these uploads are still pending after their files were copied. A Send that took them while this one
  * copied has them, so this one refuses, as it would have had the copy not left the event loop.
  */
-export function assertInboxUploadsPending(inboxDirPath: string, ids: readonly unknown[], attachments: readonly InboxAttachment[]): void {
+export function assertInboxUploadsPending(inboxDirPath: string, ids: readonly unknown[], attachments: readonly InboxAttachment[], into: string = inboxDirPath): void {
   const gone = ids.findIndex((id) => !readInboxUpload(inboxDirPath, id));
   if (gone < 0) return;
-  removeInboxAttachmentFiles(inboxDirPath, attachments);
+  removeInboxAttachmentFiles(into, attachments);
   throw new InboxError("upload_not_found", `uploads[${gone}]: that file was just sent; attach it again.`, { field: `uploads[${gone}]` });
 }
 
