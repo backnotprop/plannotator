@@ -2551,13 +2551,18 @@ ${result.text}`);
       // In the folder it will start in, with that folder's own settings (a project can turn Claude Code's plugin on or
       // off for itself). A scratch folder or one still to be made has none: the machine's own setup.
       const startsIn = chosen ? chosen.root : toMake ? null : folderTarget;
+      // The login shell first when no read ever finished (a routine's run, a start nothing warmed): the check reads where
+      // the agent's files are and how it signs in (CLAUDE_CONFIG_DIR, a token exported there) from it, as the start will.
+      if (shell === null) await readLogin();
       const ok = startsIn ? await availableIn(host, [startsIn]) : await available(host, true);
       stateOf(host).lastAvailable = ok;
       if (!ok.ok) {
-        // Sent from another machine: say it with this machine's name, as that machine's start row does.
-        const machine = input.from ? (options.machineName?.() ?? null) : null;
-        if (machine && ok.code) {
-          const overSsh = ok.code === "signed_out" && options.startedOverSsh === true;
+        // An Inbox started over SSH reads "signed out" for any start, a routine's included: the SSH cause, said wherever
+        // the thread is read, so with this machine's name when it has one. Sent from another machine: that name, as
+        // that machine's start row does.
+        const overSsh = ok.code === "signed_out" && options.startedOverSsh === true;
+        const machine = input.from || overSsh ? (options.machineName?.() ?? null) : null;
+        if ((machine || overSsh) && ok.code) {
           const words = inboxLaunchNotReadyWords({ agent: host.name, code: ok.code, machine, overSsh });
           throw new InboxError("agent_unavailable", `${words.line}.${words.fix ? ` ${words.fix}` : ""} Nothing was sent.`, {
             not_ready: ok.code,
