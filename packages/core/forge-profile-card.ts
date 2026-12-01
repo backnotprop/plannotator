@@ -5,6 +5,9 @@
  * anything (packages/shared/profile-cards.ts). Only the forge's API tells a user from an organisation or a group; a
  * link that names neither (a site page the list below misses, a name nobody has) answers `not_found` and the link
  * stays plain.
+ *
+ * X profile links (`https://x.com/<handle>`) get a card too (`parseXProfileUrl`), drawn from the link alone with no
+ * lookup (ui `utils/xProfileCards.ts`).
  */
 
 import { classifyForgeHost } from "./forge-refs";
@@ -111,6 +114,52 @@ export function forgeLoginOk(platform: "github" | "gitlab", name: string): boole
 
 /** An X handle: 1–15 letters, digits or underscores. */
 export const X_HANDLE = /^[A-Za-z0-9_]{1,15}$/;
+
+/**
+ * An X profile, as its link names it (shaped like a `ForgeRef`, as a forge profile is). Its card is drawn from the
+ * link alone: nothing is fetched (the owner, 2026-12-01: "A small card with the handle, X's mark and an Open button,
+ * no lookup").
+ */
+export interface XProfileRef {
+  platform: "x";
+  host: "x.com";
+  owner: string;
+  repo: "";
+  number: 0;
+  kind: "profile";
+}
+
+const X_HOSTS = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"]);
+
+/** X's own pages at one path segment: never a profile. */
+const X_SITE_PAGES = new Set(
+  "home explore search i notifications messages settings compose intent hashtag login logout signup tos privacy share jobs about download".split(" "),
+);
+
+/**
+ * Read an X profile link, or null: `https://(www.|mobile.)(x|twitter).com/<handle>` with exactly one path segment (a
+ * trailing slash, a `?query` or a `#fragment` is ignored). `/<handle>/status/<id>` is a post, not a profile, and X's
+ * own pages (`/home`, `/search`, `/i/…`) are not one either.
+ */
+export function parseXProfileUrl(href: string): XProfileRef | null {
+  const url = url0(href);
+  if (!url || url.port || !X_HOSTS.has(url.hostname.toLowerCase())) return null;
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (parts.length !== 1) return null;
+  const handle = parts[0]!;
+  if (!X_HANDLE.test(handle) || X_SITE_PAGES.has(handle.toLowerCase())) return null;
+  return { platform: "x", host: "x.com", owner: handle, repo: "", number: 0, kind: "profile" };
+}
+
+/** What an X profile's card shows: the handle and its page, from the link alone. */
+export interface XProfileCardData {
+  platform: "x";
+  handle: string;
+  /** `https://x.com/<handle>`. */
+  url: string;
+  /** The card's accessible title: `@handle`. */
+  title: string;
+}
 
 /** The ref as the hover card's seam carries it (a `ForgeRef` whose `kind` is "profile" at runtime). */
 export function profileAsForgeRef(ref: ForgeProfileRef): ForgeRef {

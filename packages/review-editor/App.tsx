@@ -40,6 +40,7 @@ import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/util
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { CompletionOverlay } from '@plannotator/ui/components/CompletionOverlay';
 import { useStarAskDoneScreen } from '@plannotator/ui/components/StarAskDoneScreen';
 import { useLaunchAnnouncement } from '@plannotator/ui/components/LaunchAnnouncement';
@@ -940,6 +941,8 @@ const ReviewApp: React.FC = () => {
   useEffect(() => registerRefCardProvider(linearLinkCardProvider), []);
   // A person's or an organisation's link on GitHub or GitLab: their card, only once the forge answered (ui profileLinkCards).
   useEffect(() => registerRefCardProvider(profileLinkCardProvider), []);
+  // An X profile link: a small card from the link alone, nothing fetched (ui xProfileCards).
+  useEffect(() => registerRefCardProvider(xProfileCardProvider), []);
 
   // Settings → General → "Hide the repository owner": the tab title and the
   // header's repository label; the header's hover keeps the full owner/repo.

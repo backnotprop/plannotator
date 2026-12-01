@@ -18,6 +18,7 @@ const { MessageBody } = (hasDom ? await import('./components/Thread') : { Messag
 const { setRefCardTransport } = (hasDom ? await import('@plannotator/ui/utils/refCard') : {}) as typeof import('@plannotator/ui/utils/refCard');
 const { registerRefCardProvider } = (hasDom ? await import('@plannotator/ui/utils/refCardProviders') : {}) as typeof import('@plannotator/ui/utils/refCardProviders');
 const { profileLinkCardProvider } = (hasDom ? await import('@plannotator/ui/utils/profileLinkCards') : {}) as typeof import('@plannotator/ui/utils/profileLinkCards');
+const { xProfileCardProvider } = (hasDom ? await import('@plannotator/ui/utils/xProfileCards') : {}) as typeof import('@plannotator/ui/utils/xProfileCards');
 
 const PERSON = 'https://github.com/charlie-dunn';
 const ORG = 'https://github.com/harbor-labs';
@@ -34,16 +35,24 @@ const ANSWERS: Record<string, ForgeRefCardResult> = {
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let asked: string[] = [];
+let fetched: string[] = [];
 let undo: (() => void)[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
+  fetched = [];
   setRefCardTransport(async (href) => {
     asked.push(href);
     return ANSWERS[href] ?? null;
   });
-  undo = [registerRefCardProvider(profileLinkCardProvider), () => setRefCardTransport(null)];
+  // Any request the page makes at all (an X card must make none).
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetched.push(String(input));
+    return Response.json({});
+  }) as typeof fetch;
+  undo = [registerRefCardProvider(profileLinkCardProvider), registerRefCardProvider(xProfileCardProvider), () => setRefCardTransport(null), () => (globalThis.fetch = savedFetch)];
 });
 
 afterEach(() => {
@@ -63,10 +72,10 @@ async function settle(ms = 0) {
   }
 }
 
-async function render(body: string) {
+async function render(body: string, agentHost = 'claude-code') {
   host = document.createElement('div');
   document.body.appendChild(host);
-  const message = { id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', thread_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', project_id: 'prj_01K7ZZZZZZZZZZZZZZZZZZZZZZ', author: { kind: 'agent', host: 'claude-code', session: 'ses_1', name: 'Claude Code' }, body, attachments: [], questions: [] } as unknown as InboxMessageWire;
+  const message = { id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', thread_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', project_id: 'prj_01K7ZZZZZZZZZZZZZZZZZZZZZZ', author: { kind: 'agent', host: agentHost, session: 'ses_1', name: 'Claude Code' }, body, attachments: [], questions: [] } as unknown as InboxMessageWire;
   await act(async () => {
     root = createRoot(host!);
     root.render(<MessageBody message={message} projectRoot="/work/harbor" repo={{ display: 'harbor-labs/harbor', host: 'github.com' }} onOpenAttachment={() => {}} readOnly answers={new Map()} onPick={() => {}} footerFor={() => null} />);
@@ -122,4 +131,37 @@ test.skipIf(!hasDom)('a name nobody has opens nothing, not even a loading card',
     expect(document.querySelector('[data-ref-card]')).toBeNull();
   }
   expect(asked).toEqual([NOBODY]);
+});
+
+test.skipIf(!hasDom)("resting on an X profile link opens X's small card and asks nothing at all", async () => {
+  const X = 'https://x.com/harbor_pete';
+  await render(`Posted by ${X} and https://x.com/harbor_pete/status/2093419561077154287 today.`);
+  fetched = [];
+  await hover(X);
+  const shown = document.querySelector<HTMLElement>('[data-ref-card]');
+  expect(shown?.querySelector('[data-ref-card-x]')).not.toBeNull();
+  expect(shown?.getAttribute('aria-label')).toBe('X profile: @harbor_pete');
+  expect(shown?.querySelector('[data-ref-card-title]')?.textContent).toBe('@harbor_pete');
+  expect(shown?.querySelector('svg')).not.toBeNull();
+  const open = shown?.querySelector<HTMLAnchorElement>('[data-ref-card-open]');
+  expect(open?.textContent).toContain('Open on X');
+  expect(open?.getAttribute('href')).toBe(X);
+  // No transport read and no request of any kind.
+  expect(asked).toEqual([]);
+  expect(fetched).toEqual([]);
+});
+
+test.skipIf(!hasDom)('an X post link gets no card', async () => {
+  const POST = 'https://x.com/harbor_pete/status/2093419561077154287';
+  await render(`See ${POST} today.`);
+  await hover(POST);
+  expect(document.querySelector('[data-ref-card]')).toBeNull();
+  expect(asked).toEqual([]);
+});
+
+test.skipIf(!hasDom)("Grok Bot's bare @name links to X and gets the X card", async () => {
+  await render('Worth a look: @quill_jo posted it.', 'cloud-grok');
+  await hover('https://x.com/quill_jo');
+  expect(document.querySelector('[data-ref-card] [data-ref-card-title]')?.textContent).toBe('@quill_jo');
+  expect(asked).toEqual([]);
 });

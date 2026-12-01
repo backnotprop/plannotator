@@ -62,6 +62,7 @@ import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/util
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { Tooltip, TooltipProvider } from '@plannotator/ui/components/Tooltip';
 import { AnnotationToolstrip } from '@plannotator/ui/components/AnnotationToolstrip';
 import { StickyHeaderLane } from '@plannotator/ui/components/StickyHeaderLane';
@@ -2853,9 +2854,11 @@ const App: React.FC = () => {
     setRefCardTransport(refCardRouteTransport('/api/ref'));
     const removeLinearCards = registerRefCardProvider(linearLinkCardProvider);
     const removeProfileCards = registerRefCardProvider(profileLinkCardProvider);
+    const removeXCards = registerRefCardProvider(xProfileCardProvider);
     return () => {
       removeLinearCards();
       removeProfileCards();
+      removeXCards();
       setRefCardTransport(null);
     };
   }, [isApiMode, isSharedSession]);

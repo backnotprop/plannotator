@@ -16,7 +16,7 @@
  * Nothing is registered by default: every host is unchanged until it installs one.
  */
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
-import type { ForgeRef } from '@plannotator/core/forge-ref-card';
+import type { ForgeRef, ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import type { RefCardViewProps } from '../components/RefHoverCard';
 
 export interface RefCardProvider {
@@ -33,6 +33,11 @@ export interface RefCardProvider {
    * failure card, and a click or tap follows the link as before (profile links: a name nobody has stays a plain link).
    */
   onlyWithData?: boolean;
+  /**
+   * Its card's answer, made here from the link alone: the host's transport is never asked and nothing is fetched
+   * (X profiles: the handle is all the card shows). Absent: the transport answers.
+   */
+  local?: (ref: ForgeRef, href: string) => ForgeRefCardResult;
 }
 
 const providers: RefCardProvider[] = [];
@@ -62,6 +67,11 @@ export function providedRefCardView(ref: ForgeRef): ComponentType<RefCardViewPro
 /** The accessible name a provider gives its ref's card, or null (the forge's). */
 export function providedRefCardLabel(ref: ForgeRef): string | null {
   return providers.find((provider) => provider.owns(ref))?.label?.(ref) ?? null;
+}
+
+/** The answer a provider makes for its ref with no request (`RefCardProvider.local`), or null (the transport's). */
+export function providedRefCardLocal(ref: ForgeRef, href: string): ForgeRefCardResult | null {
+  return providers.find((provider) => provider.owns(ref))?.local?.(ref, href) ?? null;
 }
 
 /** A provider's ref whose card shows only with its data (`RefCardProvider.onlyWithData`). */

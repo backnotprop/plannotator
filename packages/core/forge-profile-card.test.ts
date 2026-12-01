@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { learnGitlabHosts } from "./forge-refs";
 import { parseForgeRefUrl } from "./forge-ref-card";
-import { parseForgeProfileUrl } from "./forge-profile-card";
+import { parseForgeProfileUrl, parseXProfileUrl } from "./forge-profile-card";
 
 afterEach(() => learnGitlabHosts([]));
 
@@ -59,5 +59,30 @@ describe("parseForgeProfileUrl", () => {
     expect(parseForgeProfileUrl("https://gitlab.com/harbor/fern-api")).toBeNull();
     expect(parseForgeProfileUrl("https://gitlab.com/charlie.git")).toBeNull();
     expect(parseForgeProfileUrl("https://gitlab.com/.charlie")).toBeNull();
+  });
+});
+
+describe("parseXProfileUrl", () => {
+  test("an X or Twitter profile, on any of their hosts, is the handle as written", () => {
+    for (const href of ["https://x.com/harbor_pete", "https://twitter.com/harbor_pete/", "https://www.x.com/harbor_pete?s=20", "https://mobile.twitter.com/harbor_pete"]) {
+      expect(parseXProfileUrl(href)).toEqual({ platform: "x", host: "x.com", owner: "harbor_pete", repo: "", number: 0, kind: "profile" });
+    }
+  });
+
+  test("a post is not a profile, nor is one of X's own pages", () => {
+    expect(parseXProfileUrl("https://x.com/harbor_pete/status/2093419561077154287")).toBeNull();
+    for (const page of ["home", "explore", "search", "i", "notifications", "messages", "settings", "compose", "intent", "hashtag", "login", "tos", "privacy", "Home"]) {
+      expect(parseXProfileUrl(`https://x.com/${page}`)).toBeNull();
+    }
+    expect(parseXProfileUrl("https://x.com/i/flow/login")).toBeNull();
+  });
+
+  test("a name X cannot have, another host, or a link that is not plain https is not one", () => {
+    expect(parseXProfileUrl("https://x.com/harbor-pete")).toBeNull();
+    expect(parseXProfileUrl("https://x.com/harborpetethesixth")).toBeNull();
+    expect(parseXProfileUrl("http://x.com/harbor_pete")).toBeNull();
+    expect(parseXProfileUrl("https://x.com:8443/harbor_pete")).toBeNull();
+    expect(parseXProfileUrl("https://x.com.evil.example/harbor_pete")).toBeNull();
+    expect(parseXProfileUrl("https://github.com/harbor-pete")).toBeNull();
   });
 });
