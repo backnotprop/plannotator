@@ -1,0 +1,77 @@
+/**
+ * Multiple Inboxes, linked computers: a thread held in an Inbox other than the first is read through the door
+ * (`agent-read`), its far-tagged agent is sent its wake, and that agent's delivery is recorded there (no Inbox
+ * running, the linked computer a stand-in). What can regress: a far read that answers "No thread" for a second Inbox's
+ * thread; a person's reply there that never wakes the agent tagged on the other computer; a delivery refused.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxAuthor } from "@plannotator/core/inbox-types";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { createInboxFarTags, FAR_WAKE_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
+import { agentReadDoorAnswer } from "./inbox-far-read";
+import type { PeerLink } from "./inbox-peer-link";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const BOX = "box_01KWRP5555555555555555555Z";
+const STUDIO = `ibx_01JZ${"0".repeat(20)}S1`;
+const LAPTOP = `ibx_01JZ${"0".repeat(20)}A1`;
+const FAR = "ses_far_agent";
+const OWNER: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "claude-code", session: "ses_owner", name: null };
+const laptopAgent = { session: FAR, host: "claude-code", kind: "live", name: null, project: null, started_at: "2026-11-30T09:00:00.000Z", last_at: "2026-11-30T09:10:00.000Z", busy: false, idle_since: null, taggable: true };
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-stores-")));
+  roots.push(root);
+  const stores = openInboxStores(join(root, "data"));
+  const box = stores.of(BOX);
+  const project = box.ensureProject({ name: "api", root: "/work/api" });
+  const asked = box.sendMessage({ project_id: project.id, author: OWNER, subject: "Retry queue", body: "Should the retry queue keep its order?", wakes: true }).message;
+  return { stores, box, asked };
+}
+
+test("a person's reply in a second Inbox's thread wakes the agent tagged on a linked computer, and its delivery is recorded there", async () => {
+  const w = world();
+  const laptop = { id: LAPTOP, state: "online", list: { marks: [TAG_ACROSS_MARK] }, request: async () => Response.json({ sessions: [laptopAgent] }) } as unknown as PeerLink;
+  const held: { machine: string; route: string; body: Record<string, unknown> }[] = [];
+  const keys = new Set<string>();
+  const far = createInboxFarTags({
+    store: w.stores.first,
+    stores: w.stores,
+    selfId: () => STUDIO,
+    selfName: () => "Studio",
+    peers: () => [laptop],
+    nameOf: () => "Laptop",
+    holdWrite: (machine, route, body) => {
+      held.push({ machine, route, body });
+      keys.add(String(body.idempotency_key));
+      return Promise.resolve(null);
+    },
+    heldWrite: (key) => (keys.has(key) ? ({ key } as never) : null),
+    commandFor: (reply) => ({ type: "reply", id: reply.id, thread_id: reply.thread_id, reply_to: reply.reply_to, subject: "Retry queue", body: reply.body, url: "http://studio/#thread" }),
+    sendAs: async () => ({ text: "", structured: {} }),
+    ownSession: () => false,
+  });
+  await far.rows(w.asked.thread_id, null, new Set());
+  const tag = far.targets([{ session: FAR, machine: LAPTOP }], () => [])[0]!;
+  const reply = w.box.sendReply(w.asked.id, { idempotency_key: "k1", words: "Laptop agent: check the order.", tags: [tag] }).reply;
+  far.onPersonMessage(reply);
+  const wakes = held.filter((h) => h.route === FAR_WAKE_ROUTE);
+  expect(wakes.map((h) => [h.machine, h.body.reply_id, h.body.session])).toEqual([[LAPTOP, reply.id, FAR]]);
+  expect(far.delivered(LAPTOP, { reply_id: reply.id, session: FAR })).toEqual({ ok: true, delivered: true, reply_id: reply.id });
+  expect(w.stores.first.changesSince(0)).toEqual([]);
+});
+
+test("a linked computer's read of a second Inbox's thread answers that thread", async () => {
+  const w = world();
+  const url = new URL(`http://studio/agent-read?thread_id=${w.asked.thread_id}`);
+  const response = agentReadDoorAnswer({ store: w.stores.first, stores: w.stores, stepsOn: () => false } as never, url);
+  expect(response.status).toBe(200);
+  expect(((await response.json()) as { thread_id: string }).thread_id).toBe(w.asked.thread_id);
+});

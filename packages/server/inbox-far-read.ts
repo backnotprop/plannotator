@@ -29,6 +29,7 @@ import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type Age
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
+import { onStoreOf, storeOfId, type InboxRoutedContext } from "./inbox-mcp-route";
 import { threadStepsText } from "./inbox-mcp-steps";
 
 /** The door's own route names (inbox-devices.ts `DOOR_OWN_ROUTES`). */
@@ -147,7 +148,9 @@ const refusal = (error: unknown): Response => {
  */
 export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""): Response {
   try {
-    const { store } = host;
+    // Multiple Inboxes: the read runs on the Inbox holding the thread (or the message it names); one Inbox: `host`.
+    const on = onStoreOf(host, url.searchParams.get("thread_id") || url.searchParams.get("message_id"));
+    const { store } = on;
     const ask = askOf(store, url);
     const threadId = threadOfAsk(store, ask);
     const farReader = inboxSentFromReader(reader, url.searchParams.get(FAR_READ_SHOWN_AS));
@@ -162,7 +165,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
     const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
-    const pulls = threadPullsText(host, threadId, null);
+    const pulls = threadPullsText(on, threadId, null);
     const answer: FarReadAnswer = {
       thread_id: threadId,
       result,
@@ -224,12 +227,13 @@ function pieceAsk(url: URL, size: number, name: string): { offset: number; lengt
 /**
  * `GET agent-file` on B: one file read_thread lists, its bytes, with its name and SHA-256 (the whole file's). With
  * `offset` (and `length`, at most 1 MiB): only that piece, said in `X-Plannotator-File-Offset`, so the person's
- * computer serves a cloud agent's pieces without reading the whole file each time.
+ * computer serves a cloud agent's pieces without reading the whole file each time. `host` (multiple Inboxes): the
+ * file is read in the Inbox holding the message; absent, in `store`.
  */
-export async function agentFileDoorAnswer(store: InboxStore, url: URL): Promise<Response> {
+export async function agentFileDoorAnswer(store: InboxStore, url: URL, host?: InboxRoutedContext): Promise<Response> {
   try {
     const args = { message_id: url.searchParams.get("message_id") ?? "", file: url.searchParams.get("file") ?? "" };
-    const opened = await openInboxAgentFile(store, null, args, "an agent on another computer");
+    const opened = await openInboxAgentFile(host ? storeOfId(host, args.message_id) : store, null, args, "an agent on another computer");
     let piece: { offset: number; length: number } | null;
     try {
       piece = pieceAsk(url, opened.size, opened.name);

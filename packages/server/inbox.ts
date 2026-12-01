@@ -5570,6 +5570,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Tag an agent on another computer, this Inbox as the thread's computer (inbox-far-tags.ts).
   const farTags = createInboxFarTags({
     store,
+    stores,
     selfId: () => machines?.selfId ?? null,
     selfName: () => phones?.machineDoor.computerName() ?? "This computer",
     peers: () => machines?.peerLinks() ?? [],
@@ -5579,7 +5580,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandFor: (reply, session, now) => replyCommand(reply, now, session),
     sendAs: (input) => farSendMessage(mcpContext, input),
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
-    knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
+    knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (stores.everywhere("feed").every((one) => one.sessionMachine(session) === null) && live.mcpAgents().some((agent) => agent.session === session)),
   });
   const unsubscribeFarTags = stores.subscribe((line) => {
     if (line.kind !== "message" || line.record.author.kind !== "person") return;
@@ -9412,7 +9413,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
       // A linked machine's agents read this Inbox's threads and their files (inbox-far-read.ts).
       // Each message's place is worded from the reading computer's side: who it is comes from its token (inbox-sent-from-reader.ts).
-      agentRead: { read: (url, device) => agentReadDoorAnswer(mcpContext, url, machines?.readerNameOfDevice(device.id, device.name) ?? ""), file: (url) => agentFileDoorAnswer(store, url) },
+      agentRead: { read: (url, device) => agentReadDoorAnswer(mcpContext, url, machines?.readerNameOfDevice(device.id, device.name) ?? ""), file: (url) => agentFileDoorAnswer(store, url, mcpContext) },
       // ...and search and list them (inbox-far-find.ts): a project named by its git remote (unknown while git has not said).
       agentFind: {
         search: (url) => agentSearchDoorAnswer({ store, searchIndex: search.index, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
@@ -9444,8 +9445,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       door: devices.machineDoor,
       readBody,
       json,
+      // Any Inbox's (multiple Inboxes; one Inbox: the first store's own answer).
       holds: (kind, id) =>
-        kind === "projects" ? store.project(id) !== null : kind === "attachments" ? store.attachment(id) !== null : kind === "annotations" ? store.annotation(id) !== null : kind === "cards" ? store.card(id) !== null : store.message(id) !== null,
+        stores
+          .everywhere("door")
+          .some((one) =>
+            kind === "projects" ? one.project(id) !== null : kind === "attachments" ? one.attachment(id) !== null : kind === "annotations" ? one.annotation(id) !== null : kind === "cards" ? one.card(id) !== null : one.message(id) !== null,
+          ),
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
