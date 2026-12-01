@@ -19,7 +19,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
+import { INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createInboxLaunch } from "./inbox-launch";
@@ -45,10 +45,10 @@ async function until(check: () => boolean) {
   expect(check()).toBe(true);
 }
 
-type OpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] };
+type OpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[]; place?: string };
 const opened: InboxRexOpened = { opened: true, session: "session:x", window: "window:y", block: "block:z", line: "Rex · my-app / Fake Agent" };
 
-function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequest) => Promise<InboxRexOpened>; attached?: boolean; scratch?: boolean; headless?: boolean; shared?: boolean } = {}) {
+function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequest) => Promise<InboxRexOpened>; attached?: boolean; scratch?: boolean; headless?: boolean; shared?: boolean; sessions?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-rex-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -101,6 +101,8 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
       ...(options.shared !== undefined ? { shared: () => options.shared === true } : {}),
       paneGone: async (place) => (panes.asked.push(`${place.session}/${place.block}`), await panes.hold, panes.gone),
       closePane: async (place) => (panes.closed.push(`${place.session}/${place.block}`), panes.closes),
+      // "Starts in"'s list of Rex sessions (the Send's check of a pick), the person's own.
+      ...(options.sessions ? { sessions: async () => options.sessions!.map((id) => ({ id, label: "ledger-ops", inbox: false, project: false })) } : {}),
     },
     placeOf: (session) => places.get(session) ?? null,
     rexStatus: (session) => statuses.get(session) ?? null,
@@ -115,9 +117,9 @@ function setup(options: { startIn?: "inbox" | "rex"; answer?: (request: OpenRequ
       `/api/inbox/launch/${id}/${action}`,
       "local",
     );
-  // `background`: a routine's run.
-  const send = async (words = "Tidy the changelog, then tell me.", background = false) => {
-    const target = launch.target({ launch: options.scratch ? { agent: FAKE, scratch: true } : { agent: FAKE, project_id: project.id } })!;
+  // `background`: a routine's run. `place`: a pick in New message's "Starts in".
+  const send = async (words = "Tidy the changelog, then tell me.", background = false, place?: Record<string, unknown>) => {
+    const target = launch.target({ launch: options.scratch ? { agent: FAKE, scratch: true } : { agent: FAKE, project_id: project.id, ...(place ? { start_in: "rex", place } : {}) } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body: words, resolveProject: async () => project, background });
     const message = store.startPersonThread({ project_id: project.id, body: words, to: prepared.to, idempotency_key: `send-${words.length}`, thread_name: "Tidy", launch: prepared.launch }).message;
     launch.begin(message);
@@ -577,6 +579,8 @@ describe("Start in Rex", () => {
     expect(fake.calls).not.toContain("resume session-r1");
     await until(() => opens.length === 2);
     expect(opens[1]!.command).toContain("--session session-r1");
+    // No pick ("Starts in"): the Inbox's own session for the project, as before the pick existed.
+    expect(opens.every((request) => !("place" in request))).toBe(true);
   });
 
   test("a reply while Rex is not here: no background restart of a Rex session; the failed line says Rex isn't open", async () => {
@@ -595,6 +599,112 @@ describe("Start in Rex", () => {
     expect(fake.calls).not.toContain("resume session-r1");
     clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
     expect(await launch.runOf(root.thread_id)).toMatchObject({ state: "failed", again: true, cause: INBOX_REX_NOT_HERE_AGAIN });
+  });
+});
+
+/**
+ * "Starts in": a Rex session picked for the message, or a new one. Its first start (and that start's Try again) goes
+ * there or nowhere; a restart goes to the session it ran in, and when the person closed that one, to a new session as
+ * a closed Inbox session does (never a conversation that fails on every reply).
+ */
+describe("Starts in Rex: a pick's restart", () => {
+  const LEDGER = "session:22222222-2222-4222-8222-222222222222";
+  /** A Rex that opens a tab in the session asked for, makes `session:new-N` for "new", and has closed `closed`. */
+  const rexWith = (closed: Set<string>, made = { n: 0 }) => async (request: OpenRequest): Promise<InboxRexOpened> => {
+    if (request.place && closed.has(request.place)) return { opened: false, sent: false, gone: true };
+    const session = request.place === "new" ? `session:new-${++made.n}` : (request.place ?? "session:x");
+    return { opened: true, session, window: "window:y", block: `block:${session}`, line: "Rex · ledger-ops / Fake Agent" };
+  };
+  /** The agent took the person's last message (`took`) and answered, then its tab's process ended; the person replies. */
+  const endThenReply = (t: ReturnType<typeof setup>, took: string, n: number): string => {
+    t.fake.poll("session-r1", false, t.clock.now);
+    t.store.recordDelivery(took, { host: FAKE, session: "session-r1" });
+    const answer = t.store.sendMessage({ project_id: t.project.id, author: { kind: "agent", host: FAKE, session: "session-r1", name: "Fake Agent" }, body: `Done ${n}.`, reply_to: took, idempotency_key: `answer-${n}` }).message;
+    t.fake.ended("session-r1");
+    t.clock.now += INBOX_REX_RESUME_AFTER_BOOT_MS + 10_000;
+    return t.store.sendReply(answer.id, { words: `One more thing ${n}.`, idempotency_key: `reply-${n}` }).reply.id;
+  };
+
+  test('a "new" pick: a reply starts it again in the session its first start made while that session is open, never another new one', async () => {
+    const t = setup({ answer: rexWith(new Set()) });
+    const { root } = await t.send("Keep the rollback steps.", false, { rex_new_session: true });
+    expect(t.opens[0]!.place).toBe("new");
+    expect(t.store.message(root.id)!.launch!.rex).toMatchObject({ place: "new", session: "session:new-1" });
+    endThenReply(t, root.id, 1);
+    await until(() => t.opens.length === 2);
+    expect(t.opens[1]).toMatchObject({ place: "session:new-1", command: expect.stringContaining("--session session-r1") });
+    await Bun.sleep(20);
+    expect(t.opens).toHaveLength(2);
+    expect(t.store.message(root.id)!.launch!.rex).toMatchObject({ place: "new", session: "session:new-1" });
+  });
+
+  test('a "new" pick whose first start Rex never answered (no session recorded): a reply starts it in a new session', async () => {
+    const t = setup({ answer: async (request) => (t.opens.length === 1 ? { opened: false, sent: true } : rexWith(new Set())(request)) });
+    const { root } = await t.send("Keep the rollback steps.", false, { rex_new_session: true });
+    expect(t.store.message(root.id)!.launch!.rex).toEqual({ place: "new" });
+    endThenReply(t, root.id, 1);
+    await until(() => t.opens.length === 2);
+    expect(t.opens[1]!.place).toBe("new");
+    await until(() => t.store.message(root.id)!.launch!.rex?.session === "session:new-1");
+  });
+
+  for (const [what, pick, first] of [
+    ['a "new" pick', { rex_new_session: true }, "session:new-1"],
+    ["a picked session", { rex_session: LEDGER }, LEDGER],
+  ] as const) {
+    test(`${what}: the session it ran in closed, a reply starts it in a new session, recorded, and the next reply goes there`, async () => {
+      const closed = new Set<string>();
+      const made = { n: 0 };
+      const t = setup({ sessions: [LEDGER], answer: rexWith(closed, made) });
+      const { root } = await t.send("Keep the Thursday window.", false, pick);
+      expect(t.store.message(root.id)!.launch!.rex?.session).toBe(first);
+      // The person closed that session once the agent ended.
+      closed.add(first);
+      const reply = endThenReply(t, root.id, 1);
+      await until(() => t.opens.length === 3);
+      expect(t.opens[1]!.place).toBe(first);
+      expect(t.opens[2]).toMatchObject({ place: "new", command: expect.stringContaining("--session session-r1") });
+      const now = `session:new-${made.n}`;
+      await until(() => t.store.message(root.id)!.launch!.rex?.session === now);
+      // The pick stays on the record; the run did not fail, and nothing started in the background.
+      expect(t.store.message(root.id)!.launch).toMatchObject({ error: null, rex: { place: first === LEDGER ? LEDGER : "new", session: now, block: `block:${now}` } });
+      expect(t.fake.calls.filter((call) => call.startsWith("resume "))).toEqual([]);
+      expect(await t.launch.runOf(root.thread_id)).toMatchObject({ state: "starting", again: true, rex: { line: "Rex · ledger-ops / Fake Agent" } });
+      // The next reply: the new session, open, takes it.
+      endThenReply(t, reply, 2);
+      await until(() => t.opens.length === 4);
+      expect(t.opens[3]!.place).toBe(now);
+      await Bun.sleep(20);
+      expect(t.opens).toHaveLength(4);
+    });
+  }
+
+  test("a restart of a pick with Rex not here fails as a restart with no pick does, and nothing is asked anew", async () => {
+    let here = true;
+    const t = setup({ sessions: [LEDGER], answer: async (request) => (here ? rexWith(new Set())(request) : { opened: false, sent: false }) });
+    const { root } = await t.send("Keep the Thursday window.", false, { rex_session: LEDGER });
+    here = false;
+    endThenReply(t, root.id, 1);
+    await until(() => t.fake.calls.includes("rexCommand resume"));
+    await until(() => t.opens.length === 2);
+    await Bun.sleep(20);
+    expect(t.opens).toHaveLength(2);
+    expect(t.fake.calls).not.toContain("resume session-r1");
+    t.clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+    expect(await t.launch.runOf(root.thread_id)).toMatchObject({ state: "failed", again: true, cause: INBOX_REX_NOT_HERE_AGAIN });
+  });
+
+  test("a first start whose picked session closed fails, and its Try again asks the same session again: never a new one", async () => {
+    const t = setup({ sessions: [LEDGER], answer: rexWith(new Set([LEDGER])) });
+    const { root, id } = await t.send("Keep the Thursday window.", false, { rex_session: LEDGER });
+    expect(t.store.message(root.id)!.launch!.error).toMatchObject({ code: "failed", text: INBOX_REX_REFUSED_AGAIN });
+    t.clock.now += 1_000;
+    const before = t.store.message(root.id)!.launch!.error!.at;
+    expect((await t.post(id, "retry")).status).toBe(200);
+    await until(() => t.store.message(root.id)!.launch!.error?.at !== before && !!t.store.message(root.id)!.launch!.error);
+    expect(t.store.message(root.id)!.launch!.error).toMatchObject({ text: INBOX_REX_REFUSED_AGAIN });
+    expect(t.opens.map((request) => request.place)).toEqual([LEDGER, LEDGER]);
+    expect(t.store.message(root.id)!.launch!.rex).toEqual({ place: LEDGER });
   });
 });
 

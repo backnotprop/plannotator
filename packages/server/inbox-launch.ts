@@ -1158,31 +1158,40 @@ export function createInboxLaunch(options: {
    * before the tab was asked for), or Rex said no to the ask (`refused`: an error answer, so it made nothing): the
    * caller starts it in the background. A tab asked for whose answer never came may be running: counted as started,
    * with no line (it connects, or the line says to look in Rex). A place picked in Rex for that message ("Starts in")
-   * is never `away`: the start fails instead, and nothing starts in the background.
+   * is never `away`: the start fails instead, and nothing starts in the background. `restart`: a reply's or a wake's
+   * start again of an agent that started once (`resumeInRex`), never a first start or its Try again.
    */
   type RexStart = { ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: RexAway };
-  const startInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }): Promise<RexStart> => {
-    const asked = await askRex(root, host, launch, input);
+  const startInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart = false): Promise<RexStart> => {
+    const asked = await askRex(root, host, launch, input, restart);
     // A place the person picked in Rex for this message ("Starts in"): there or not at all, never the background. The
-    // line says why in a reply's restart's words (nothing claims it started elsewhere).
+    // line says why in a reply's restart's words (nothing claims it started elsewhere); a restart's failure is main's.
     return launch.rex?.place && "away" in asked ? { ok: false, code: "failed", text: rexAwayText(asked.away) } : asked;
   };
-  const askRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }): Promise<RexStart> => {
+  const askRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart: boolean): Promise<RexStart> => {
     // Why Rex is not here: a Mac's app is not open; a headless Rex's server is not running.
     const absent = options.rex?.headless ? ("server" as const) : ("absent" as const);
     if (!options.rex || !host.rexCommand) return { away: absent };
     const made = await host.rexCommand(launch, input);
     if (!made.ok) return made;
-    const opened = await options.rex.open({
+    const request = {
       project: store.project(root.project_id)?.name ?? basename(launch.folder),
       projectKey: root.project_id ?? launch.folder,
       tab: host.name,
       command: made.command,
       pathPrepend: [...loginPath, ...options.installDirs],
-      // The session the person picked for this message, or a new one ("Starts in"); none: the Inbox's own. A restart
-      // of one that ran in a new session goes back to that session, never another new one.
-      ...(launch.rex?.place ? { place: launch.rex.place === "new" && input.resume && launch.rex.session ? launch.rex.session : launch.rex.place } : {}),
-    });
+    };
+    // The session the person picked for this message, or a new one ("Starts in"); none: the Inbox's own. A restart goes
+    // to the session it last ran in (Rex's answer to its last start, `rex.session`); with none recorded (Rex sent no
+    // pane, or never answered), to the pick: for a "new" pick, another new session.
+    const place = launch.rex?.place ? (restart && launch.rex.session ? launch.rex.session : launch.rex.place) : null;
+    let opened = await options.rex.open({ ...request, ...(place ? { place } : {}) });
+    // A restart whose session closed since (the person closed it after the agent ended): as the Inbox's own session
+    // gone, a new session runs it, and its record (`resumeInRex`) is where later restarts go. A first start never.
+    if (restart && place && !opened.opened && opened.gone) {
+      log(`Inbox launch ${launch.id}: the Rex session it ran in is gone: a new session`);
+      opened = await options.rex.open({ ...request, place: "new" });
+    }
     log(`Inbox launch ${launch.id}: Rex ${opened.opened ? "made the tab" : opened.sent ? "was asked, no answer" : !opened.opened && opened.refused ? "said no" : "is not here"}`);
     if (opened.opened) return { ok: true, session: made.session, ref: made.ref, line: opened.line, pane: opened.block ? { kind: "rex", session: opened.session, block: opened.block } : null };
     if (opened.sent) return { ok: true, session: made.session, ref: made.ref, line: null, pane: null };
@@ -1591,10 +1600,11 @@ ${result.text}`);
   const resumeInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null }> => {
     const login = await readLogin();
     const head = root.id === root.thread_id ? root : (store.message(root.thread_id) ?? root);
-    const made = await startInRex(root, host, launch, { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) });
+    const made = await startInRex(root, host, launch, { name: head.thread_name ?? head.subject ?? "Inbox", login, resume: true, ...(root.delivery ? {} : { fresh: true }) }, true);
     if ("away" in made) return { exitCode: 1, text: `rex: ${made.away}`, failure: { code: "failed", text: rexAwayText(made.away) } };
     if (made.ok) {
-      // Its new tab is where it runs now (Stop closes that pane). No answer: the old pane is not it any more.
+      // Its new tab is where it runs now (Stop closes that pane), in a new session if the one it ran in closed: later
+      // restarts go to that one (`askRex`). No answer: the old pane is not it any more.
       const now = store.message(root.id);
       if (now?.launch && now.to && now.launch.session_ref && !now.launch.deleted_at) {
         store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, rex: made.line ? rexRecord(made.line, made.pane) : {} });
