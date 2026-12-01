@@ -66,6 +66,7 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
 import type { InboxSearchReader } from "./inbox-search-stores";
+import { sendStoreNow } from "./inbox-mcp-send-store";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
@@ -1466,6 +1467,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
+        // Multiple Inboxes (inbox-mcp-send-store.ts): the thread's Inbox read again after the awaits above, and a thread
+        // name reaches its thread in whichever Inbox holds it. One Inbox: unchanged.
+        const sendStore = sendStoreNow(outer, { ...input, ...placed }, project.id, context.store);
+        if (sendStore !== context.store) {
+          context = onStore(outer, sendStore);
+          store = sendStore;
+        }
         const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...titled, working_folder: callerWorkingFolder(ctx) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
