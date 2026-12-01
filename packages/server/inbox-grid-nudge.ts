@@ -18,6 +18,7 @@
 import { inboxWordsMessage, inboxWordsRecipient, type InboxGridNudgeRow, type InboxListRow, type InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { gridNudgeKeyRead } from "@plannotator/shared/inbox/grid-nudge-key";
+import { gridPullInPlay, gridPullOwners, type GridPullIn } from "@plannotator/shared/inbox/grid";
 
 export interface GridNudgeStore {
   threadMessageIds(threadId: string): readonly string[];
@@ -59,7 +60,8 @@ const MOVED_SLACK_MS = 5_000;
 
 /**
  * Refuse a nudge (409 `thread_moved_on`, nothing written) whose work moved after its quiet stretch began: a step, a PR
- * put on the thread, or a check run this Inbox saw start or end (`checks_at`). A nudge held while this computer was
+ * put on the thread, or a check run this Inbox saw start or end (`checks_at`), by Grid's rule (only a PR the thread is
+ * the work of; a check run only on one still open, a draft or not read yet). A nudge held while this computer was
  * away is delivered hours after its press, and its words ("quiet for 3 h 48 min") would then be wrong. An agent's
  * message since is refused by `seen_through_seq` already. A replay of the same key answers what it wrote.
  */
@@ -67,7 +69,7 @@ export function gridNudgeRefusal(
   store: {
     message(id: string): InboxMessage | null;
     replyByKey(messageId: string, key: string): InboxMessage | null;
-    allThreadPulls(): readonly { thread_id: string; pull: string; added_at: string }[];
+    allThreadPulls(): readonly { thread_id: string; pull: string; added_at: string; state: GridPullIn["state"] }[];
     allSteps(): readonly { thread_id: string; steps: readonly { at: string }[] }[];
   },
   pulls: { live(key: string): { checks_at?: string | null } | undefined },
@@ -82,9 +84,14 @@ export function gridNudgeRefusal(
   if (key && store.replyByKey(messageId, key)) return;
   const thread = target.thread_id;
   const marks: string[] = [];
-  for (const pull of store.allThreadPulls()) {
-    if (pull.thread_id !== thread) continue;
+  // Grid's own rule for what moves a line: only the PRs this thread is the work of (`gridPullOwners`), and a check
+  // run only on one still in play (`gridPullInPlay`), so a press Grid offered is not refused for a PR it does not count.
+  const all = store.allThreadPulls();
+  const owners = gridPullOwners(all.map((pull) => ({ thread: pull.thread_id, key: pull.pull, added_at: pull.added_at })));
+  for (const pull of all) {
+    if (pull.thread_id !== thread || (owners.get(pull.pull) ?? thread) !== thread) continue;
     marks.push(pull.added_at);
+    if (!gridPullInPlay(pull.state)) continue;
     const checks = pulls.live(pull.pull)?.checks_at;
     if (checks) marks.push(checks);
   }

@@ -878,18 +878,36 @@ test.skipIf(!hasDom)('a hidden stale line (the Hidden list) offers no Nudge and 
 });
 
 /**
- * The page's layout as the motion reads it: each line, group heading and "N more" a 40 px row in the page's order (the
- * page and its list at 0), and every read and slide counted. Put back with `restore`.
+ * The page's layout as the motion reads it: each line, group heading and "N more" a row (`state.row` px, 40 at first) in
+ * the page's order, the page and its list at 0 and as tall as their rows; every read and slide counted. A stand-in
+ * ResizeObserver: `resize()` tells every one watching. Put back with `restore`.
  */
 function fakeLayout() {
   const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
-  const kept = { rect: Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect'), animate: Object.getOwnPropertyDescriptor(proto, 'animate') };
-  const state = { reads: 0, slides: [] as { key: string; frames: Keyframe[] }[] };
+  const kept = { rect: Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect'), animate: Object.getOwnPropertyDescriptor(proto, 'animate'), observer: globalThis.ResizeObserver };
+  const state = { reads: 0, row: 40, observers: 0, slides: [] as { key: string; frames: Keyframe[] }[] };
+  const watching = new Set<() => void>();
+  globalThis.ResizeObserver = class {
+    tell: () => void;
+    constructor(callback: () => void) {
+      state.observers++;
+      this.tell = () => callback();
+    }
+    observe() {
+      watching.add(this.tell);
+    }
+    unobserve() {}
+    disconnect() {
+      watching.delete(this.tell);
+    }
+  } as never;
   proto.getBoundingClientRect = function (this: HTMLElement) {
     state.reads++;
     const rows = [...document.querySelectorAll('[data-grid-line], [data-grid-group] > .ib-grid-gh, [data-grid-group] > .ib-grid-door')];
-    const top = Math.max(0, rows.indexOf(this)) * 40;
-    return { top, bottom: top + 40, left: 0, right: 800, width: 800, height: 40, x: 0, y: top, toJSON: () => ({}) };
+    const at = rows.indexOf(this);
+    const top = Math.max(0, at) * state.row;
+    const height = at < 0 ? rows.length * state.row : state.row;
+    return { top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) };
   };
   proto.animate = function (this: HTMLElement, frames: Keyframe[]) {
     state.slides.push({ key: this.dataset.gridLine ?? this.textContent ?? '', frames });
@@ -900,11 +918,13 @@ function fakeLayout() {
       if (descriptor) Object.defineProperty(proto, name, descriptor);
       else delete proto[name];
     }
+    globalThis.ResizeObserver = kept.observer;
   };
-  return { state, restore };
+  const resize = () => act(() => [...watching].forEach((tell) => tell()));
+  return { state, restore, resize };
 }
 
-test.skipIf(!hasDom)('motion: a line that changes group slides there; a read that moved nothing reads no place; with reduced motion nothing is read or moves', async () => {
+test.skipIf(!hasDom)('motion: a line that changes group slides there, from places read again when the list changed size; a draw that moved nothing reads no place; with reduced motion nothing is observed, read or moved', async () => {
   fakeScreen();
   requests();
   const layout = fakeLayout();
@@ -920,18 +940,24 @@ test.skipIf(!hasDom)('motion: a line that changes group slides there; a read tha
     await settle();
     expect(host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('move');
     expect(layout.state.reads).toBeGreaterThan(0);
-    // A list read that moved nothing draws again and reads no place.
+    // A list read that moved nothing between groups (a name changed) draws again and reads no place.
     layout.state.reads = 0;
-    act(() => put(baseRows()));
+    act(() => put(baseRows().map((r) => (r.thread_id === 'msg_push' ? { ...r, thread_name: 'Push settings' } : r))));
     await settle();
+    expect(host.querySelector('[data-grid-line="msg_push"] .ib-grid-t')!.textContent).toBe('Push settings');
     expect(layout.state.reads).toBe(0);
     expect(layout.state.slides).toEqual([]);
+    // The Inbox's font grows (rows of 60 px): the work list changed size, so the places are read again.
+    layout.state.row = 60;
+    layout.resize();
+    expect(layout.state.reads).toBeGreaterThan(0);
     act(() => put(asks()));
     await settle();
     expect(host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('you');
     // It slides up from where it was (below Moving's heading) to its place in Needs you; the line that did not move does not.
     const slide = layout.state.slides.find((s) => s.key === 'msg_rate');
-    expect(slide?.frames.map((f) => f.transform)).toEqual([expect.stringMatching(/^translateY\([1-9]\d*px\)$/), 'none']);
+    expect(slide?.frames.map((f) => f.transform)).toEqual([expect.stringMatching(/^translateY\((60|120)px\)$/), 'none']);
+    // Read at 40 px rows, the line that stayed would slide by the 20 px it never moved.
     expect(layout.state.slides.some((s) => s.key === 'msg_page')).toBe(false);
 
     // Reduced motion: the same change in place, no place read, nothing animated.
@@ -941,11 +967,14 @@ test.skipIf(!hasDom)('motion: a line that changes group slides there; a read tha
     reduce = true;
     layout.state.reads = 0;
     layout.state.slides = [];
+    const observers = layout.state.observers;
     const calm = mount({ on: true });
     await settle();
     act(() => calm.put(asks()));
     await settle();
     expect(calm.host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('you');
+    layout.resize();
+    expect(layout.state.observers).toBe(observers);
     expect(layout.state.reads).toBe(0);
     expect(layout.state.slides).toEqual([]);
   } finally {

@@ -257,7 +257,23 @@ function askWords(t: GridThreadIn): string | null {
   return null;
 }
 
-const inPlay = (state: GridPullIn["state"]) => state === "open" || state === "draft" || state === "unknown";
+/** A PR still in play (open, a draft, or not read yet): only its checks changing is movement (a push starts a run). */
+export const gridPullInPlay = (state: GridPullIn["state"]): boolean => state === "open" || state === "draft" || state === "unknown";
+const inPlay = gridPullInPlay;
+
+/**
+ * The thread each PR is the work of: the one it was put on first (then the lower thread id), so a PR on two threads is
+ * one line, counted once, and moves only that line. The window's Grid (gridInput.ts) and a nudge's refusal on the
+ * server (inbox-grid-nudge.ts) read movement by it alike.
+ */
+export function gridPullOwners(couplings: Iterable<{ thread: string; key: string; added_at: string }>): Map<string, string> {
+  const first = new Map<string, { thread: string; at: string }>();
+  for (const { thread, key, added_at } of couplings) {
+    const was = first.get(key);
+    if (!was || added_at < was.at || (added_at === was.at && thread < was.thread)) first.set(key, { thread, at: added_at });
+  }
+  return new Map([...first].map(([key, v]) => [key, v.thread]));
+}
 
 /** A line's PRs as one: open while any is; else merged (any merged) or closed, ended at the last end. */
 function prsOf(pulls: readonly GridPullIn[]): { label: string | null; at: number | null; state: "open" | "merged" | "closed"; mark: GridPrState; end: number | null; detail: GridLine["detail"] } | null {

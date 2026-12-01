@@ -151,14 +151,14 @@ describe("a nudge on the store", () => {
     const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
     const from = Date.parse(asked.created_at);
     const at = (minutes: number) => new Date(from + minutes * 60_000).toISOString();
-    let pulls: { thread_id: string; pull: string; added_at: string }[] = [];
+    let pulls: { thread_id: string; pull: string; added_at: string; state: "open" }[] = [];
     let steps: { thread_id: string; steps: { at: string }[] }[] = [];
     let checksAt: string | null = null;
     const fake = { message: (id: string) => store.message(id), replyByKey: (m: string, k: string) => store.replyByKey(m, k), allThreadPulls: () => pulls, allSteps: () => steps };
     const live = { live: () => (checksAt ? { checks_at: checksAt } : {}) };
     const check = (key = "grid-nudge-held") => refused(() => gridNudgeRefusal(fake, live, asked.id, { idempotency_key: key, nudge: { quiet_from: asked.created_at } }));
     // The movement that began the stretch, or before it, is not movement since.
-    pulls = [{ thread_id: asked.thread_id, pull: "github.com/ada/tide#22", added_at: at(0) }];
+    pulls = [{ thread_id: asked.thread_id, pull: "github.com/ada/tide#22", added_at: at(0), state: "open" }];
     steps = [{ thread_id: asked.thread_id, steps: [{ at: at(-5) }] }];
     expect(check()).toBe("not refused");
     checksAt = at(90);
@@ -167,10 +167,10 @@ describe("a nudge on the store", () => {
     steps = [{ thread_id: asked.thread_id, steps: [{ at: at(120) }] }];
     expect(check()).toBe("thread_moved_on");
     steps = [];
-    pulls = [...pulls, { thread_id: asked.thread_id, pull: "github.com/ada/tide#23", added_at: at(30) }];
+    pulls = [...pulls, { thread_id: asked.thread_id, pull: "github.com/ada/tide#23", added_at: at(30), state: "open" }];
     expect(check()).toBe("thread_moved_on");
     // Another thread's movement is not this one's.
-    pulls = [{ thread_id: "msg_other", pull: "github.com/ada/tide#23", added_at: at(30) }];
+    pulls = [{ thread_id: "msg_other", pull: "github.com/ada/tide#23", added_at: at(30), state: "open" }];
     expect(check()).toBe("not refused");
     // A key already written answers what it wrote, moved or not.
     store.sendReply(asked.id, nudgeReply("grid-nudge-written", asked.created_at));
@@ -202,6 +202,51 @@ describe("a nudge on the store", () => {
     await read();
     expect(states.live("github.com/ada/tide#22")?.checks).toBeNull();
     expect(check()).toBe("thread_moved_on");
+  });
+
+  test("by Grid's rule: a check run seen on a PR that later merged, or on a PR another thread is the work of, does not refuse a nudge on the still-open line", async () => {
+    const { store, clock, project } = setup();
+    const by = { kind: "agent", session: TIDE.session, host: TIDE.host, name: TIDE.name } as const;
+    const put = (thread: string, ...values: string[]) => {
+      const parsed = parseInboxThreadPullRefs(values, "add");
+      if ("error" in parsed) throw new Error(parsed.error);
+      store.changeThreadPulls({ thread_id: thread, add: parsed.refs, by });
+    };
+    // #24 was put on another thread first: it is that thread's work, and moves only that line.
+    const other = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Export retries", body: "Opened #24." }).message;
+    put(other.thread_id, "ada/tide#24");
+    clock.now += 60_000;
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22 and #23." }).message;
+    put(asked.thread_id, "ada/tide#22", "ada/tide#23", "ada/tide#24");
+    const pr = (state: "open" | "merged", checks: "running" | "failing") => ({ state, checks });
+    let fixture: ThreadPullFixture = { "ada/tide#22": pr("open", "running"), "ada/tide#23": pr("open", "running"), "ada/tide#24": pr("open", "running") };
+    const states = createThreadPullStates({ store, now: () => clock.now, fixture: () => fixture });
+    const read = async () => {
+      await states.refresh(store.threadPulls(asked.thread_id), { refresh: true, retry: true });
+      await states.refresh(store.threadPulls(other.thread_id), { refresh: true, retry: true });
+    };
+    const check = () => refused(() => gridNudgeRefusal(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } }));
+    clock.now += 60 * 60_000;
+    await read();
+    expect(check()).toBe("not refused");
+    // #24's run failed: seen, but it is the other thread's work.
+    clock.now += 4 * 60_000;
+    fixture = { ...fixture, "ada/tide#24": pr("open", "failing") };
+    await read();
+    expect(states.live("github.com/ada/tide#24")?.checks_at).toBeDefined();
+    expect(check()).toBe("not refused");
+    // #22's run failed: this line moved.
+    clock.now += 4 * 60_000;
+    fixture = { ...fixture, "ada/tide#22": pr("open", "failing") };
+    await read();
+    expect(check()).toBe("thread_moved_on");
+    // #22 merged since (#23 still open, so the line is still open work): Grid no longer counts #22's run, nor does the refusal.
+    clock.now += 60_000;
+    fixture = { ...fixture, "ada/tide#22": pr("merged", "failing") };
+    await read();
+    expect(store.threadPulls(asked.thread_id).find((p) => p.pull === "github.com/ada/tide#22")?.state).toBe("merged");
+    expect(states.live("github.com/ada/tide#22")?.checks_at).toBeDefined();
+    expect(check()).toBe("not refused");
   });
 
   test("the outbox holds one nudge per thread: a second press under another key (another window, a later turn) answers the held one", () => {
