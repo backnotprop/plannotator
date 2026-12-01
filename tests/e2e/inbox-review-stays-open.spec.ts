@@ -270,8 +270,10 @@ test('a merged PR’s diff stays open with the comment being written, and its he
   // forge again first (as the Reviews page's own refresh would), then the window's focus read brings that answer.
   listAs('MERGED');
   await page.waitForTimeout(FOCUS_READ_MS);
-  const served = (await (await page.request.get(`${url}api/inbox/pulls?refresh=1`)).json()) as { pulls: { key: string; state: string }[] };
-  expect(served.pulls.find((p) => p.key === KEY)?.state).toBe('merged');
+  await page.request.get(`${url}api/inbox/pulls?refresh=1`);
+  // The last answer is served at once while that read runs: ask until it has landed.
+  const stateOnServer = async () => ((await (await page.request.get(`${url}api/inbox/pulls`)).json()) as { pulls: { key: string; state: string }[] }).pulls.find((p) => p.key === KEY)?.state;
+  await expect.poll(stateOnServer, { timeout: 30_000, intervals: [250] }).toBe('merged');
   // Focus reads the list at most every 20 s (a background read may have just run): focus again until it lands.
   const mark = review.locator('[data-pull-review-title] .ib-refmark');
   await expect

@@ -905,6 +905,12 @@ describe("close and reopen (the board's Close and its Undo)", () => {
     try {
       await w.pulls();
       await w.pulls("?everywhere=1");
+      // The last answer is served while the read runs: list until it has landed (no read pending).
+      for (let i = 0; i < 100; i++) {
+        const shown = (await (await w.pulls()).json()) as InboxPullsAnswer;
+        if (!shown.hosts.some((h) => h.others_pending)) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
       expect(await stateOf(w)).toBeUndefined();
       const reopened = await call(w.base, "reopen", { key: KEY });
       expect(reopened.status).toBe(200);

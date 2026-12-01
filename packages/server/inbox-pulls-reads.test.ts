@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxReviewMove, type InboxReviewThread } from "@plannotator/core/inbox-types";
 import type { RefCommandResult, RefRunner } from "@plannotator/shared/ref-cards";
-import { REF_TIMEOUT_MS } from "@plannotator/shared/ref-cards";
+import { REF_AUTH_HOSTS_MS, REF_TIMEOUT_MS } from "@plannotator/shared/ref-cards";
 import {
   createInboxPulls,
   GITHUB_SEARCH_MAX_CHARS,
@@ -22,6 +22,7 @@ import {
   INBOX_PULLS_RATE_FLOOR,
 } from "./inbox-pulls";
 import { backoffMs, INBOX_PULLS_BACKOFF_MS, INBOX_PULLS_GOOD_RECENT_MS } from "./inbox-pulls-health";
+import { SAVED_MAX_AGE_MS } from "./inbox-pulls-saved";
 
 const HOST = "github.com";
 const REPO = "northwind/ledger";
@@ -530,7 +531,7 @@ describe("served at once, read behind", () => {
     expect(listed.pulls.map((p) => p.number)).toEqual([1]);
   });
 
-  test("one read of the person's own lists at a time: a read asked while the later pages run waits for them, so an older answer never lands on a newer one", async () => {
+  test("one read of the person's own lists at a time: a refresh while the later pages run starts a read after them, and the window is told to ask again", async () => {
     const g = gh();
     g.own.authored = Array.from({ length: 40 }, (_, i) => node(200 + i, { author: { login: "dana" } }));
     let now = Date.parse("2026-12-01T00:00:00Z");
@@ -544,14 +545,16 @@ describe("served at once, read behind", () => {
     // The newest PR merges while the first read's later page is still out; the list is due, and refreshed.
     g.own.authored = g.own.authored.map((n) => (n.number === 239 ? { ...n, state: "MERGED", mergedAt: "2026-12-01T00:01:00Z" } : n));
     now += INBOX_PULLS_FRESH_MS + 1;
-    await pulls.list(repos, { refresh: true });
+    const refreshed = await pulls.list(repos, { refresh: true });
     await settle();
+    // No second read over the first one's later pages (an older answer would land on a newer one)...
     expect(firstPages()).toBe(1);
+    // ...but the window is told to ask again, and a second refresh meanwhile queues nothing more.
+    expect(refreshed.hosts[0]!.others_pending).toBe(true);
+    now += 5_000;
+    expect((await pulls.list(repos, { refresh: true })).hosts[0]!.others_pending).toBe(true);
     gate.open();
-    await settled(pulls);
-    // The later pages are in; the next read is the newer one, and it stands.
-    now += INBOX_PULLS_FRESH_MS + 1;
-    await pulls.list(repos);
+    // The later pages are in; the read asked meanwhile starts then, on what GitHub says now, and it stands.
     const listed = await settled(pulls);
     expect(firstPages()).toBe(2);
     expect(listed.pulls.find((p) => p.number === 239)?.state).toBe("merged");
@@ -620,6 +623,24 @@ describe("rows whose details are not read", () => {
     expect(inboxReviewMove(approved, [pull]).move).not.toBe("ready");
   });
 
+  test("a force-push whose details are not read: the approved PR of the person's reads its checks as running, never ready to land", async () => {
+    const g = gh();
+    g.own.authored = [node(5, { author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    expect((await settled(pulls)).pulls.find((p) => p.number === 5)!.checks).toBe("success");
+    // A new head is pushed (its checks start); the next read's details call times out.
+    g.own.authored = [node(5, { author: { login: "dana" }, headRefOid: "b".repeat(40) })];
+    g.fail = (args) => (isDetails(args) ? timedOut : null);
+    now += INBOX_PULLS_FRESH_MS + 1;
+    await pulls.list(repos);
+    const pull = (await settled(pulls)).pulls.find((p) => p.number === 5)!;
+    expect(pull.head_sha).toBe("b".repeat(40));
+    expect(pull).toMatchObject({ checks: "pending", review: "approved" });
+    const approved = { answered: { message_id: "m1", at: "2026-12-01T00:00:00Z" }, verdict: { verdict: "approved" }, reviewed_at: "2026-12-01T00:00:00Z" } as unknown as InboxReviewThread;
+    expect(inboxReviewMove(approved, [pull]).move).not.toBe("ready");
+  });
+
   test("one id GitHub no longer finds fails only itself: the batch's other rows get their details", async () => {
     const g = gh();
     g.others = [node(7), node(8)];
@@ -662,6 +683,58 @@ describe("one repository GitHub refuses", () => {
     expect(listed.pulls.map((p) => p.number).sort()).toEqual([1, 2, 3]);
     expect(listed.hosts[0]!.error).toBeUndefined();
     expect(lines.some((l) => /\(own\) on github\.com read in part: 4 searches failed/.test(l))).toBe(true);
+  });
+
+  test("its kept rows are told (not every PR was read, linking the refused search) and go once a kept answer would have expired", async () => {
+    const g = gh();
+    g.own.authored = [node(1, { repo: gone, author: { login: "dana" } }), node(2, { repo: live, author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    expect((await settled(pulls, projects)).hosts[0]!.capped).toBeUndefined();
+    g.refuse = names(gone);
+    g.own.authored = [node(2, { repo: live, author: { login: "dana" } })];
+    const read = async (wait: number) => {
+      now += wait;
+      await pulls.list(projects);
+      return settled(pulls, projects);
+    };
+    let listed = await read(INBOX_PULLS_FRESH_MS + 1);
+    expect(listed.pulls.map((p) => p.number).sort()).toEqual([1, 2]);
+    expect(listed.hosts[0]!.capped).toMatchObject({ total: null, partly: true });
+    expect(listed.hosts[0]!.capped!.url).toContain(`https://github.com/pulls?q=`);
+    expect(decodeURIComponent(listed.hosts[0]!.capped!.url!)).toContain(`repo:${gone}`);
+    // Read again and again while GitHub keeps refusing it: each read renews the answer, never the kept row's age.
+    listed = await read(3 * 24 * 60 * 60_000);
+    expect(listed.pulls.map((p) => p.number).sort()).toEqual([1, 2]);
+    listed = await read(SAVED_MAX_AGE_MS - 3 * 24 * 60 * 60_000);
+    expect(listed.pulls.map((p) => p.number)).toEqual([2]);
+    expect(listed.hosts[0]!.capped).toMatchObject({ partly: true });
+    // GitHub answers for it again: the notice goes once both reads (Others is read every 5 min) have answered.
+    g.refuse = null;
+    listed = await read(6 * 60_000);
+    expect(listed.hosts[0]!.capped).toBeUndefined();
+  });
+
+  test("a first-page call that never answers (a timeout) is not a refusal: it fails the read, told once sustained", async () => {
+    const g = gh();
+    g.own.authored = [node(2, { repo: live, author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const pulls = createInboxPulls({ run: g.run, now: () => now });
+    await settled(pulls, projects);
+    // The call holding the second group's searches times out on every read; the first call answers.
+    g.fail = (args) => (isOwn(args) && !isLaterPage(args) && args.some((a) => a.startsWith("requested1=")) ? timedOut : null);
+    const read = async (wait: number) => {
+      now += wait;
+      await pulls.list(projects);
+      await settle();
+    };
+    await read(INBOX_PULLS_FRESH_MS + 1); // failure 1
+    await read(30_000); // failure 2
+    await read(60_000); // failure 3
+    await read(INBOX_PULLS_GOOD_RECENT_MS); // failure 4, the last whole answer past 10 min
+    const listed = await pulls.list(projects);
+    expect(listed.hosts[0]).toMatchObject({ error: "unavailable", last_read: "2026-12-01T00:00:00.000Z" });
+    expect(listed.pulls.map((p) => p.number)).toEqual([2]);
   });
 
   test("Others too: the refused group's repositories are not covered, the others' rows are read", async () => {
@@ -739,6 +812,61 @@ describe("the lists kept on disk", () => {
     expect(kept().others.pulls).toHaveLength(60);
     gate.open();
     await settled(pulls);
+  });
+
+  test("restarted offline: gh cannot check the token, the host reads signed out, the file keeps its lists, and they show at once when the network is back", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    await settled(createInboxPulls({ run: g.run, now: () => now, dir }));
+    const file = join(dir, "pull-lists.json");
+    // A restart before the network is up: gh has the login but cannot check it.
+    let online = false;
+    const gate = latch();
+    const run: RefRunner = async (cli, args, env) => {
+      if (cli === "gh" && args[0] === "auth" && !online) return { stdout: JSON.stringify({ hosts: { [HOST]: [{ login: "dana", active: true, state: "error", error: "network" }] } }), stderr: "", exitCode: 1 };
+      if (cli === "gh" && args[0] === "api") await gate.p;
+      return g.run(cli, args, env);
+    };
+    now += 60_000;
+    const after = createInboxPulls({ run, now: () => now, dir });
+    const offline = await after.list(repos);
+    expect(offline.unsigned).toEqual([HOST]);
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).hosts)).toEqual([HOST]);
+    // The network is back (the next sign-in check): the kept rows are served while GitHub is still being read.
+    online = true;
+    now += REF_AUTH_HOSTS_MS + 1;
+    const served = await within(after.list(repos));
+    expect(served).not.toBe("still waiting");
+    if (served === "still waiting") return;
+    expect(served.unsigned).toEqual([]);
+    expect(served.pulls.map((p) => p.number)).toEqual([1]);
+    expect(served.hosts[0]!.others_pending).toBe(true);
+    gate.open();
+    await settled(after);
+  });
+
+  test("Code review turned off while a read still pages: the cleared file is not written back when the read ends", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    g.others = Array.from({ length: 60 }, (_, i) => node(100 + i));
+    let on = true;
+    const pulls = createInboxPulls({ run: g.run, dir, keepOn: () => on });
+    const gate = latch();
+    g.gate = (args) => (isOthers(args) && isLaterPage(args) ? gate.p : undefined);
+    await pulls.list(repos);
+    await settle();
+    const file = join(dir, "pull-lists.json");
+    expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).hosts)).toEqual([HOST]);
+    // Turned off (the Inbox's switch clears the file), then Others' later pages land.
+    on = false;
+    pulls.forgetSaved();
+    gate.open();
+    await pulls.othersSettled();
+    await settle();
+    expect(JSON.parse(readFileSync(file, "utf8")).hosts).toEqual({});
   });
 
   test("a host signed out takes its lists off the file", async () => {

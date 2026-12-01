@@ -60,6 +60,8 @@ export interface SearchPages {
   /** The answer said whether there is more (a `pageInfo`). */
   paged: boolean;
   failed: boolean;
+  /** GitHub answered the call and refused this search by name (a renamed, deleted or no longer visible `repo:`). */
+  refused?: boolean;
 }
 
 const ALIAS = /^[a-z][A-Za-z0-9]{0,40}$/;
@@ -119,9 +121,11 @@ async function inTurns<T>(jobs: (() => Promise<T>)[], max: number): Promise<T[]>
 export interface GithubPager {
   /**
    * Every search's first page. `failed`: the first call that failed or answered a search with an error (those searches
-   * have nothing, `SearchPages.failed`), else null; `all`: every search failed.
+   * have nothing, `SearchPages.failed`), else null; `unanswered`: the first call with no answer at all (a timeout, an
+   * error naming no search), which fails the read as before; `failures`: every failed call (any may be a rate limit);
+   * `all`: every search failed.
    */
-  first(): Promise<{ failed: RefCommandResult | null; all: boolean }>;
+  first(): Promise<{ failed: RefCommandResult | null; unanswered: RefCommandResult | null; failures: RefCommandResult[]; all: boolean }>;
   /** The later pages, newest first, until each search's ceiling or `total` rows in all. `failed`: the page that ended it. */
   more(total: number): Promise<{ failed: RefCommandResult | null }>;
   searches: SearchPages[];
@@ -153,14 +157,16 @@ export function githubPager(o: { call: (args: string[]) => Promise<RefCommandRes
     search.hasNext = info?.hasNextPage === true && typeof cursor === "string" && CURSOR.test(cursor) && nodes.length > 0;
     search.cursor = search.hasNext ? (cursor as string) : null;
   };
-  const ask = async (batch: SearchPages[], after: boolean): Promise<RefCommandResult | null> => {
+  /** A call that failed: `answered` when GitHub answered it and refused some of its searches by name, else it had no answer. */
+  type Failure = { result: RefCommandResult; answered: boolean };
+  const ask = async (batch: SearchPages[], after: boolean): Promise<Failure | null> => {
     const query = githubPagedQuery(o.name, batch.map((s) => ({ alias: s.alias, after })));
     const args = ["api", "graphql", "--hostname", o.host, "-f", `query=${query}`, ...batch.flatMap((s) => ["-f", `${s.alias}=${s.query}`, ...(after ? ["-f", `${s.alias}_after=${s.cursor}`] : [])])];
     const result = await o.call(args).catch((): RefCommandResult => ({ stdout: "", stderr: "threw", exitCode: 1 }));
     const answer = answerOf(result);
     if (!answer) {
       for (const s of batch) s.failed = true;
-      return result;
+      return { result, answered: false };
     }
     const { data } = answer;
     viewer = (typeof obj(data.viewer).login === "string" ? (obj(data.viewer).login as string) : null) || viewer;
@@ -171,10 +177,11 @@ export function githubPager(o: { call: (args: string[]) => Promise<RefCommandRes
     for (const s of batch) {
       if (answer.failed.has(s.alias)) {
         s.failed = true;
+        s.refused = true;
         failed = true;
       } else take(s, data[s.alias]);
     }
-    return failed ? result : null;
+    return failed ? { result, answered: true } : null;
   };
   return {
     searches,
@@ -184,11 +191,18 @@ export function githubPager(o: { call: (args: string[]) => Promise<RefCommandRes
     async first() {
       const batches: SearchPages[][] = [];
       for (let at = 0; at < searches.length; at += o.perCall) batches.push(searches.slice(at, at + o.perCall));
-      const failures = await inTurns(
-        batches.map((batch) => () => ask(batch, false)),
-        GH_PAGES_AT_ONCE,
-      );
-      return { failed: failures.find((f) => f !== null) ?? null, all: searches.every((s) => s.failed) };
+      const failures = (
+        await inTurns(
+          batches.map((batch) => () => ask(batch, false)),
+          GH_PAGES_AT_ONCE,
+        )
+      ).filter((f): f is Failure => f !== null);
+      return {
+        failed: failures[0]?.result ?? null,
+        unanswered: failures.find((f) => !f.answered)?.result ?? null,
+        failures: failures.map((f) => f.result),
+        all: searches.every((s) => s.failed),
+      };
     },
     async more(total) {
       // A live `sort:updated-desc` search can move a PR between its pages while they are read (updated or closed in
@@ -207,7 +221,7 @@ export function githubPager(o: { call: (args: string[]) => Promise<RefCommandRes
           GH_PAGES_AT_ONCE,
         );
         const failed = failures.find((f) => f !== null);
-        if (failed) return { failed };
+        if (failed) return { failed: failed.result };
         // Past the read's own ceiling: the rows of the last round past it go, newest kept.
         const over = count() - total;
         if (over > 0) {
@@ -259,9 +273,13 @@ export async function readGithubDetails(call: (args: string[]) => Promise<RefCom
   return { details, failed: failures.find((f) => f !== null) ?? null, missing: unique.filter((id) => !details.has(id)).length, rate };
 }
 
-/** A raw row carries details (just read, or kept from an earlier read): without them its reviews and checks are not known. */
+/**
+ * A raw row carries the details of its head (just read, or kept for the same head): without them its checks are not
+ * known. Its reviews alone (kept while the head moved: a force-push) are not enough: a details answer always carries
+ * `commits`, so a PR with no checks at all still reads as such once its details are read.
+ */
 export function hasGithubDetails(node: Json): boolean {
-  return DETAIL_KEYS.some((key) => key in node);
+  return "commits" in node;
 }
 
 /** The detail fields that belong to a head commit: carried to a later read only while the head is the same. */

@@ -91,7 +91,7 @@ import { killGitTree, runtime as gitRuntime, trackIsolatedGitGroup } from "./git
 import { createBunRefCliRunner, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, readCliHosts, refCliRunner, refErrorOf, refRunnerKill, type RefCli, type RefCommandResult, type RefRunner } from "./ref-cards";
 import { backoffAllows, failureKind, freshHealth, healthLogLine, noteFailure, noteSuccess, reportedAnswerAt, reportedError, type ReadHealth } from "./inbox-pulls-health";
 import { createDetailsKeep, githubPagedQuery, githubPager, hasGithubDetails, nodeIdOf, readGithubDetails, type GithubPager, type PagedSearch, type SearchPages } from "./inbox-pulls-github-pages";
-import { createSavedPullLists } from "./inbox-pulls-saved";
+import { createSavedPullLists, SAVED_MAX_AGE_MS } from "./inbox-pulls-saved";
 import { cliAnsweredPlainly, createSignedKeep } from "./inbox-pull-signed-keep";
 import { createDepartedPulls } from "./inbox-pull-departed";
 import { type ForgePullRead, forgePullState, readForgePull, saysNotFound } from "./inbox-pull-forge";
@@ -707,6 +707,10 @@ interface HostAnswer {
   cut_url?: string;
   /** Kept from before a restart: shown until this Inbox's first read answers, which runs whatever its age. */
   restored?: true;
+  /** GitHub refused a search of this read by name: the forge's own page of it (the list says not every PR was read). */
+  refused_url?: string;
+  /** The rows kept from a refused search's earlier answers (`keptForFailed`), by key: when each was last read. */
+  carried?: Record<string, number>;
 }
 
 /** A host's last good Others answer: every open PR of the repositories it searched. */
@@ -726,6 +730,10 @@ interface OthersAnswer {
   paging?: true;
   /** Kept from before a restart (as `HostAnswer.restored`). */
   restored?: true;
+  /** As `HostAnswer.refused_url` (its repositories also leave `covered`). */
+  refused_url?: string;
+  /** As `HostAnswer.carried`. */
+  carried?: Record<string, number>;
 }
 
 /** The Others read of a host: separate from the person's own lists, which never fail with it. */
@@ -752,6 +760,8 @@ interface HostState extends OwnState {
   more: Promise<void> | null;
   /** The answer on screen has no earlier rows standing in for the later pages: the window asks again until they land. */
   moreTail?: boolean;
+  /** A read asked while `more` ran: it starts when they are in (with the newest repositories asked). */
+  again?: { cli: RefCli; repos: readonly string[] };
   /** GitLab: each of `GITLAB_PULLS_QUERIES`' last good answer and when it was read, in their order. */
   gitlabParts?: ({ stdout: string; at: number } | undefined)[];
   others: OthersState;
@@ -1170,12 +1180,44 @@ function searchRepos(search: { query: string }): string[] {
 /**
  * The rows of an earlier answer in the repositories whose searches failed this time (`lost`, from `searchRepos`) that
  * the new rows do not hold: they stay as last read, so one search GitHub refuses (a renamed or deleted repository)
- * never empties the others' repositories or reads as "nothing open" in its own.
+ * never empties the others' repositories or reads as "nothing open" in its own. Not for ever: a row last read longer
+ * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read.
  */
-function keptForFailed(before: readonly InboxPull[] | undefined, rows: readonly InboxPull[], lost: ReadonlySet<string>): InboxPull[] {
-  if (!before || lost.size === 0) return [];
+function keptForFailed(
+  before: { at: number; pulls: readonly InboxPull[]; carried?: Record<string, number> } | null | undefined,
+  rows: readonly InboxPull[],
+  lost: ReadonlySet<string>,
+  at: number,
+): { rows: InboxPull[]; carried: Record<string, number> } {
+  const carried: Record<string, number> = {};
+  if (!before || lost.size === 0) return { rows: [], carried };
   const have = new Set(rows.map((p) => p.key));
-  return before.filter((p) => !have.has(p.key) && (lost.has("*") || lost.has(p.repo.toLowerCase())));
+  const kept = before.pulls.filter((p) => {
+    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()))) return false;
+    const read = before.carried?.[p.key] ?? before.at;
+    if (at - read > SAVED_MAX_AGE_MS) return false;
+    carried[p.key] = read;
+    return true;
+  });
+  return { rows: kept, carried };
+}
+
+/** The forge's own page of the first search GitHub refused by name, or nothing. */
+function refusedUrl(host: string, searches: readonly SearchPages[]): { refused_url?: string } {
+  const refused = searches.find((s) => s.refused);
+  return refused ? { refused_url: searchPageUrl(host, "gh", refused.query) } : {};
+}
+
+/**
+ * Whether a GitHub read's first pages failed it, and with which call's result: a rate limit in any failed call (it
+ * holds the host), a call with no answer at all (a timeout: as before the searches were split, it fails the read, so a
+ * call that never answers is told once sustained), or every search failed. Null: at most some searches were refused.
+ */
+function firstPagesFailed(first: { failed: RefCommandResult | null; unanswered: RefCommandResult | null; failures: readonly RefCommandResult[]; all: boolean }): { result: RefCommandResult | null } | null {
+  const limited = first.failures.find((f) => refErrorOf("gh", { ...f, exitCode: f.exitCode || 1 }) === "rate_limited");
+  if (limited) return { result: limited };
+  if (first.unanswered) return { result: first.unanswered };
+  return first.all ? { result: first.failed } : null;
 }
 
 /** Each PR once, the first row of it kept. */
@@ -1184,7 +1226,7 @@ function oncePerKey(rows: readonly InboxPull[]): InboxPull[] {
   return rows.filter((p) => !seen.has(p.key) && !!seen.add(p.key));
 }
 
-/** The keys of the open rows no details read reached (none read now, none kept): their reviews and checks are not known. */
+/** The keys of the open rows no details read of their head reached (none read now, none kept for it): their checks are not known. */
 function detailsUnknown(host: string, nodes: readonly Record<string, unknown>[]): Set<string> {
   const keys = new Set<string>();
   for (const node of nodes) {
@@ -1232,6 +1274,8 @@ export function createInboxPulls(
     now?: () => number;
     hidden?: (key: string) => boolean;
     dir?: string;
+    /** Whether the lists may be kept on disk now (Code review is on): asked before each write, so a read still running when it is turned off never writes them back. */
+    keepOn?: () => boolean;
   } = {},
 ): InboxPulls {
   const run = options.run ?? refCliRunner;
@@ -1252,7 +1296,8 @@ export function createInboxPulls(
   const fileHoldUntil = new Map<string, number>();
   /** GitHub's GraphQL budget nearly spent: list reads of the host wait until `resetAt` (diffs do not). */
   const budgetHold = new Map<string, number>();
-  const signed =new Map<RefCli, { at: number; ttl: number; set: Promise<Set<string>>; missing: boolean }>();
+  /** `out`: whether the CLI's last check said for certain it has no login for a host (inbox-pull-signed-keep.ts). */
+  const signed = new Map<RefCli, { at: number; ttl: number; set: Promise<Set<string>>; missing: boolean; out: (host: string) => boolean }>();
   const signedKeep = createSignedKeep(now);
   const diffs = new Map<string, { at: number; answer: InboxPullDiffAnswer }>();
   const diffsInFlight = new Map<string, Promise<InboxPullDiffAnswer>>();
@@ -1441,7 +1486,7 @@ export function createInboxPulls(
     const hit = signed.get(cli);
     if (hit && now() - hit.at < hit.ttl) return hit.set;
     // The same calls `readSignedInHosts` makes, watched: a CLI that is not installed is told apart from one signed out.
-    const entry = { at: now(), ttl: REF_AUTH_HOSTS_MS, set: Promise.resolve(new Set<string>()), missing: false };
+    const entry = { at: now(), ttl: REF_AUTH_HOSTS_MS, set: Promise.resolve(new Set<string>()), missing: false, out: (_host: string) => false };
     const results: RefCommandResult[] = [];
     const watched: RefRunner = async (c, args, env) => {
       const result = await run(c, args, env);
@@ -1453,8 +1498,9 @@ export function createInboxPulls(
     const set = readCliHosts(watched, cli)
       .then((found) => signedKeep.settle(cli, found, cliAnsweredPlainly(results)))
       .catch(() => signedKeep.settle(cli, null, false))
-      .then(({ set: hosts, kept }) => {
+      .then(({ set: hosts, kept, out }) => {
         if (hosts.size === 0 || kept) entry.ttl = REF_FAILURE_MS;
+        entry.out = (host) => entry.missing || out(host);
         return hosts;
       });
     entry.set = set;
@@ -1475,6 +1521,9 @@ export function createInboxPulls(
     }
     return null;
   };
+
+  /** Every CLI that could read a host said for certain it has no login there (not installed, or plainly none). */
+  const signedOutForCertain = (host: string): boolean => (["gh", "glab"] as const).every((cli) => signed.get(cli)?.out(host) ?? false);
 
   // --- All files (the rail's "All files"): the forge's tree at a head this Inbox read ---
   const snapshot = (params: URLSearchParams): string => (params.get("snapshot") ?? "").toLowerCase();
@@ -1618,8 +1667,12 @@ export function createInboxPulls(
   const read = (host: string, cli: RefCli, state: HostState, repos: readonly string[]): Promise<void> => {
     if (state.pending) return state.pending;
     // The last read's later pages still run: a new read now would be overwritten by them (an older answer landing on a
-    // newer one), so it waits until they are in.
-    if (state.more) return state.more;
+    // newer one), so one is queued to start when they are in (`again`), and the window is told to ask again meanwhile.
+    // A caller that waits gets the queued read.
+    if (state.more) {
+      state.again = { cli, repos };
+      return state.more.then(() => state.pending ?? undefined);
+    }
     const wide = state.wide;
     const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ");
     const started = performance.now();
@@ -1660,6 +1713,8 @@ export function createInboxPulls(
    * (an Others answer is never left off the file only because a read of it runs).
    */
   const keep = (host: string, state: HostState) => {
+    // Code review turned off while this read ran: the file was cleared, and stays so.
+    if (options.keepOn && !options.keepOn()) return;
     const current = state.others.answer;
     const others = current && !current.paging ? current : (saved.get(host, state.cli)?.others ?? current ?? undefined);
     saved.put(host, { cli: state.cli, ...(state.answer ? { own: state.answer } : {}), ...(state.wide.answer ? { wide: state.wide.answer } : {}), ...(others ? { others } : {}) });
@@ -1707,10 +1762,12 @@ export function createInboxPulls(
     // Whether the answer on screen has earlier rows to stand in for the later pages (`moreTail`).
     const hadAnswer = !!state.answer && !!wide.answer;
     const first = await pages.first();
-    // Every search failed, or GitHub asked to slow down: the read failed. One search failing alone (a repository renamed,
-    // deleted or out of reach) fails only its group: the others' rows are read, its repositories keep their last rows.
-    if (first.all || (first.failed && refErrorOf("gh", { ...first.failed, exitCode: first.failed.exitCode || 1 }) === "rate_limited")) {
-      fail(host, state.health, "gh", first.failed, "own", performance.now() - started);
+    // Every search failed, a call had no answer at all (a timeout), or GitHub asked to slow down: the read failed. Only
+    // a search GitHub refuses by name (a repository renamed, deleted or out of reach) fails alone: the others' rows are
+    // read, its repositories keep their last rows.
+    const firstFailed = firstPagesFailed(first);
+    if (firstFailed) {
+      fail(host, state.health, "gh", firstFailed.result, "own", performance.now() - started);
       return;
     }
     const unanswered = pages.searches.filter((s) => s.failed);
@@ -1747,10 +1804,15 @@ export function createInboxPulls(
       const unknown = detailsUnknown(host, pages.searches.flatMap((s) => s.nodes));
       const scopedRows = carryDetails(every ? [...parsed.pulls, ...parsedWide.pulls.filter((p) => !parsed.pulls.some((q) => q.key === p.key))] : parsed.pulls, unknown, state.answer?.pulls);
       const wideFresh = carryDetails(parsedWide.pulls, unknown, wide.answer?.pulls);
-      const ownRows = oncePerKey([...scopedRows, ...notReachedYet(state.answer?.pulls, scopedRows, tailOf(() => true)), ...keptForFailed(state.answer?.pulls, scopedRows, lostOf(() => true))]);
-      const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf((s) => (every ? isEvery(s.alias) : true))), ...keptForFailed(wide.answer?.pulls, wideFresh, lostOf((s) => (every ? isEvery(s.alias) : true)))]);
-      state.answer = { at, login: parsed.login, pulls: ownRows, avatars: { ...parsedWide.avatars, ...parsed.avatars }, scoped, repos: reposKey, ...(ownCut && parsed.capped ? { capped: parsed.capped, cut_url: searchPageUrl(host, "gh", ownCut.query) } : {}) };
-      wide.answer = { at, login: parsedWide.login, pulls: wideRows, avatars: parsedWide.avatars, scoped: false, repos: "", ...(wideCut && parsedWide.capped ? { capped: parsedWide.capped, cut_url: searchPageUrl(host, "gh", wideCut.query) } : {}) };
+      const wideOf = (s: SearchPages) => (every ? isEvery(s.alias) : true);
+      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at);
+      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at);
+      const ownRows = oncePerKey([...scopedRows, ...notReachedYet(state.answer?.pulls, scopedRows, tailOf(() => true)), ...ownKept.rows]);
+      const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf(wideOf)), ...wideKept.rows]);
+      // A search GitHub refused: its rows are the last read, and the list says not every PR was read.
+      const refusedOf = (mine: (s: SearchPages) => boolean, kept: Record<string, number>) => ({ ...refusedUrl(host, pages.searches.filter(mine)), ...(Object.keys(kept).length > 0 ? { carried: kept } : {}) });
+      state.answer = { at, login: parsed.login, pulls: ownRows, avatars: { ...parsedWide.avatars, ...parsed.avatars }, scoped, repos: reposKey, ...(ownCut && parsed.capped ? { capped: parsed.capped, cut_url: searchPageUrl(host, "gh", ownCut.query) } : {}), ...refusedOf(() => true, ownKept.carried) };
+      wide.answer = { at, login: parsedWide.login, pulls: wideRows, avatars: parsedWide.avatars, scoped: false, repos: "", ...(wideCut && parsedWide.capped ? { capped: parsedWide.capped, cut_url: searchPageUrl(host, "gh", wideCut.query) } : {}), ...refusedOf(wideOf, wideKept.carried) };
       noteSuccess(state.health);
       if (done) keep(host, state);
       return true;
@@ -1761,20 +1823,25 @@ export function createInboxPulls(
       return;
     }
     if (!more) return;
-    const read = pages.searches.map((s) => s.nodes.length);
+    const firstRead = pages.searches.map((s) => s.nodes.length);
     // With earlier rows standing in for the later pages, the window need not ask again every 2 s until they land: the
     // next list (on focus, on its tick) brings them.
     state.moreTail = !hadAnswer;
     const background = (async () => {
       const t = performance.now();
       const rest = await pages.more(Number.POSITIVE_INFINITY);
-      await layDetails(host, "gh", pages, "own", state.health, read);
+      await layDetails(host, "gh", pages, "own", state.health, firstRead);
       publish(true);
       if (rest.failed) log(healthLogLine({ list: "own", host, kind: failureKind(rest.failed, "unavailable"), ms: performance.now() - t, health: state.health, partial: true }));
     })()
       .catch(() => {})
       .finally(() => {
-        if (state.more === background) state.more = null;
+        if (state.more !== background) return;
+        state.more = null;
+        // A read asked while these pages ran (a refresh, a merge on the board): it starts now, on what GitHub says now.
+        const again = state.again;
+        state.again = undefined;
+        if (again) void read(host, again.cli, state, again.repos);
       });
     state.more = background;
   };
@@ -1878,10 +1945,11 @@ export function createInboxPulls(
     const groups = plan.searches.map((q) => q.split(" ").filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase()));
     const pages = githubPager({ call: listCall("gh", true), host, name: "InboxPullsOthers", searches: plan.searches.map((query, i) => ({ alias: `others${i}`, query, ceiling: INBOX_PULLS_OTHERS_CEILING })), perCall: 2 });
     const first = await pages.first();
-    // As the person's own lists: only every search failing (or a rate limit) fails the read; one that fails alone keeps
-    // its repositories' last rows and leaves them out of `covered`.
-    if (first.all || (first.failed && refErrorOf("gh", { ...first.failed, exitCode: first.failed.exitCode || 1 }) === "rate_limited")) {
-      fail(host, others.health, "gh", first.failed, "others", performance.now() - started);
+    // As the person's own lists: only a search GitHub refuses by name fails alone (its repositories keep their last
+    // rows and leave `covered`); every search failing, a call with no answer, or a rate limit fails the read.
+    const firstFailed = firstPagesFailed(first);
+    if (firstFailed) {
+      fail(host, others.health, "gh", firstFailed.result, "others", performance.now() - started);
       return;
     }
     const lost = new Set(pages.searches.filter((s) => s.failed).flatMap(searchRepos));
@@ -1900,9 +1968,13 @@ export function createInboxPulls(
       const whole = groups.flatMap((group, i) => (cut[i] || pages.searches[i]!.failed || pages.searches[i]!.hasNext ? [] : group));
       const cutSearch = pages.searches.find((_, i) => cut[i]);
       const rows = carryDetails(parsed.pulls, detailsUnknown(host, pages.searches.flatMap((s) => s.nodes)), before?.pulls);
+      const at = now();
+      const kept = keptForFailed(before, rows, lost, at);
       others.answer = {
-        at: now(),
-        pulls: oncePerKey([...rows, ...notReachedYet(before?.pulls, rows, tail), ...keptForFailed(before?.pulls, rows, lost)]),
+        at,
+        pulls: oncePerKey([...rows, ...notReachedYet(before?.pulls, rows, tail), ...kept.rows]),
+        ...refusedUrl(host, pages.searches),
+        ...(Object.keys(kept.carried).length > 0 ? { carried: kept.carried } : {}),
         avatars: { ...(done ? {} : (before?.avatars ?? {})), ...parsed.avatars },
         total: all ? (parsed.open_total ?? 0) : null,
         repos: reposKey,
@@ -1972,8 +2044,10 @@ export function createInboxPulls(
           const cli = await cliFor(host, cliStates);
           if (!cli) {
             unsigned.push(host);
-            // Signed out: its lists kept past a restart leave the disk (never shown while it is signed out).
-            saved.drop(host);
+            // Signed out for certain: its lists kept past a restart leave the disk (never shown while it is signed out).
+            // A check that failed (offline right after a restart: `gh` cannot check the token) keeps them, so they are
+            // shown at once when the network is back.
+            if (signedOutForCertain(host)) saved.drop(host);
             return;
           }
           let state = hosts.get(host);
@@ -2062,8 +2136,13 @@ export function createInboxPulls(
       const cappedOfHost = (host: string, state: HostState, own: OwnState, reposKey: string): InboxPullHost["capped"] | undefined => {
         const { answer } = own;
         const others = state.others.answer?.repos === reposKey && !state.others.answer.paging ? state.others.answer : null;
-        if (!answer && !others) return undefined;
         const shown = pulls.filter((p) => p.host.toLowerCase() === host && (p.state === "open" || p.state === "draft")).length;
+        // GitHub refused a search by name (a renamed or deleted repository): its rows are the last read, kept a while, so
+        // the list says not every PR was read (`partly`: of the person's own lists too, not only Others).
+        if (answer?.refused_url) return { shown, total: null, partly: true, url: answer.refused_url };
+        const othersRefused = state.others.answer?.repos === reposKey ? state.others.answer.refused_url : undefined;
+        if (othersRefused) return { shown, total: null, of: "others", url: othersRefused };
+        if (!answer && !others) return undefined;
         const ownCut = !!answer?.capped && answer.capped.total > answer.capped.shown;
         // The search that stopped at its ceiling, on the forge: the notice's link (the window's own default without one).
         const ownUrl = answer?.cut_url ? { url: answer.cut_url } : {};
@@ -2096,8 +2175,9 @@ export function createInboxPulls(
             // Others failed on its own: the person's own lists stand; the window says Others is the last read, or missing.
             ...(othersError ? { others_error: othersError, ...(others.answer ? { others_last_read: new Date(others.answer.at).toISOString() } : {}) } : {}),
             // A read runs in the background whose answer the window waits for (Others; the person's own lists, served
-            // from their last answer meanwhile; their later pages when no earlier rows stand in): it asks again shortly.
-            ...(others.pending || state.pending || (state.more && state.moreTail) ? { others_pending: true as const } : {}),
+            // from their last answer meanwhile; their later pages when no earlier rows stand in, or when a read waits to
+            // start after them): it asks again shortly.
+            ...(others.pending || state.pending || (state.more && (state.moreTail || state.again)) ? { others_pending: true as const } : {}),
             ...(capped ? { capped } : {}),
           };
         }),

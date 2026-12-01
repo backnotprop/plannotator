@@ -92,7 +92,8 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
       // How many are left out is not known: Others searched only the most active repositories, or the person's own
       // searches were not limited to the projects' repositories (and found more than one read takes).
       const noun = h.cli === 'glab' ? 'merge request' : 'pull request';
-      const line = ofOthers ? `Not every ${noun} on ${h.host} was read.` : `Not every ${noun} on ${h.host} was read: it has more than one read takes.`;
+      // `partly`: a search the forge refused (a renamed or deleted repository), not one past what a read takes.
+      const line = ofOthers || h.capped.partly ? `Not every ${noun} on ${h.host} was read.` : `Not every ${noun} on ${h.host} was read: it has more than one read takes.`;
       out.push({ key: `capped:${h.host}`, head: `Not every ${noun} was read`, line, link });
     }
   }

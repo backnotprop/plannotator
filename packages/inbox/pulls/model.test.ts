@@ -218,6 +218,12 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(notice).toMatchObject({ line: 'Not every merge request on gitlab.com was read: it has more than one read takes.', link: { href: 'https://gitlab.com/dashboard/merge_requests' } });
     expect(pullsEmptyWords(model).kind).toBe('unread');
   });
+
+  test("a search of the person's own the forge refused: not every PR was read, said in Mine too, with no claim that there were too many", () => {
+    const url = 'https://github.com/pulls?q=repo%3Anorthwind%2Fledger';
+    const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 4, total: null, partly: true, url } }] });
+    expect(pullsNotices(model, 'mine')).toEqual([{ key: 'capped:github.com', head: 'Not every pull request was read', line: 'Not every pull request on github.com was read.', link: { href: url, label: 'Open on GitHub' } }]);
+  });
 });
 
 describe('stack shapes (#11, #16, #20, #22)', () => {

@@ -3,7 +3,7 @@
  * bounds (hosts, PRs a list, age), what a write is skipped for, and lists taken off it.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxPull } from "@plannotator/core/inbox-types";
@@ -50,6 +50,35 @@ describe("pull-lists.json", () => {
     expect(back?.own?.pulls.map((p) => p.number)).toEqual([1, 2]);
     // Another CLI's answer for the host is not this one's.
     expect(createSavedPullLists({ file, now: () => now }).get("github.com", "glab")).toBeNull();
+  });
+
+  test("read back field by field: only known keys of their type and length; a row with a bad field is left out", () => {
+    const file = tempFile();
+    const good = pull(2);
+    const hosts = {
+      "github.com": {
+        cli: "gh",
+        others: {
+          at: T0,
+          avatars: { mei: "https://avatars.example/mei", bob: "javascript:alert(1)" },
+          pulls: [{ ...pull(1), reviewers: "charlie" }, { ...good, extra: "x" }, { ...pull(3), title: "t".repeat(5_000) }, { ...pull(4), state: "weird" }],
+          covered: "northwind/ledger",
+          total: "12",
+          cut_url: "javascript:alert(1)",
+          refused_url: "https://github.com/pulls?q=repo%3Anorthwind%2Fledger",
+          carried: { [good.key]: T0 - 1_000, bad: "soon" },
+          unknown_field: { deep: true },
+        },
+      },
+    };
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, JSON.stringify({ v: 1, hosts }), { mode: 0o600 });
+    const back = createSavedPullLists({ file, now: () => T0 }).get("github.com", "gh")!.others as unknown as Record<string, unknown>;
+    expect(back.pulls).toEqual([good]);
+    expect(back.avatars).toEqual({ mei: "https://avatars.example/mei" });
+    for (const key of ["covered", "total", "cut_url", "unknown_field"]) expect(back[key]).toBeUndefined();
+    expect(back.refused_url).toBe("https://github.com/pulls?q=repo%3Anorthwind%2Fledger");
+    expect(back.carried).toEqual({ [good.key]: T0 - 1_000 });
   });
 
   test("a file that is not JSON keeps nothing, and the next write replaces it whole", () => {
