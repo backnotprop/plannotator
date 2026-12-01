@@ -1522,8 +1522,14 @@ export function createInboxPulls(
     return null;
   };
 
-  /** Every CLI that could read a host said for certain it has no login there (not installed, or plainly none). */
-  const signedOutForCertain = (host: string): boolean => (["gh", "glab"] as const).every((cli) => signed.get(cli)?.out(host) ?? false);
+  /**
+   * The CLI whose lists of a host are kept said for certain it has no login there (not installed, or plainly none),
+   * whatever the other forge's CLI answered (a glab whose own check is unclear never keeps gh's lists on disk).
+   */
+  const signedOutForCertain = (host: string): boolean => {
+    const kept = saved.get(host, "gh") ? "gh" : saved.get(host, "glab") ? "glab" : null;
+    return !!kept && (signed.get(kept)?.out(host) ?? false);
+  };
 
   // --- All files (the rail's "All files"): the forge's tree at a head this Inbox read ---
   const snapshot = (params: URLSearchParams): string => (params.get("snapshot") ?? "").toLowerCase();
@@ -1879,6 +1885,12 @@ export function createInboxPulls(
     const others = state.others;
     if (others.pending) return others.pending;
     const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ");
+    if (repos.length === 0) {
+      // No repositories (the board's host with no project): nothing to read, answered now, so no answer says a read runs.
+      others.answer = { at: now(), pulls: [], avatars: {}, total: 0, repos: reposKey, covered: [] };
+      noteSuccess(others.health);
+      return Promise.resolve();
+    }
     const started = performance.now();
     let firstDone: () => void = () => {};
     others.first = new Promise<void>((done) => (firstDone = done));
@@ -2140,8 +2152,8 @@ export function createInboxPulls(
         // GitHub refused a search by name (a renamed or deleted repository): its rows are the last read, kept a while, so
         // the list says not every PR was read (`partly`: of the person's own lists too, not only Others).
         if (answer?.refused_url) return { shown, total: null, partly: true, url: answer.refused_url };
-        const othersRefused = state.others.answer?.repos === reposKey ? state.others.answer.refused_url : undefined;
-        if (othersRefused) return { shown, total: null, of: "others", url: othersRefused };
+        // Others' only once its paging has ended (as its counts: no "Not every" line while it is still being read).
+        if (others?.refused_url) return { shown, total: null, of: "others", url: others.refused_url };
         if (!answer && !others) return undefined;
         const ownCut = !!answer?.capped && answer.capped.total > answer.capped.shown;
         // The search that stopped at its ceiling, on the forge: the notice's link (the window's own default without one).

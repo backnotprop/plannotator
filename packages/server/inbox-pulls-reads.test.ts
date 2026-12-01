@@ -523,6 +523,16 @@ describe("served at once, read behind", () => {
     expect((await settled(after)).pulls.map((p) => p.number).sort()).toEqual([1, 2, 7]);
   });
 
+  test("a host with no project repositories: Others has nothing to read, so the first answer says no read runs and asks gh nothing for it", async () => {
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    const pulls = createInboxPulls({ run: g.run });
+    const first = await pulls.list([], { everywhere: true });
+    expect(first.hosts.map((h) => h.host)).toEqual([HOST]);
+    expect(first.hosts[0]!.others_pending).toBeUndefined();
+    expect(g.calls.filter(isOthers)).toEqual([]);
+  });
+
   test("with nothing to show, the first list waits for its read", async () => {
     const g = gh();
     g.own.authored = [node(1, { author: { login: "dana" } })];
@@ -715,6 +725,25 @@ describe("one repository GitHub refuses", () => {
     expect(listed.hosts[0]!.capped).toBeUndefined();
   });
 
+  test("Others' refused search is told only once its paging has ended, as its counts", async () => {
+    const g = gh();
+    g.others = [node(7, { repo: gone }), ...Array.from({ length: 30 }, (_, i) => node(100 + i, { repo: live }))];
+    // Only Others' search naming it is refused (the person's own searches all name `@me`).
+    g.refuse = (search) => names(gone)(search) && !search.includes("@me");
+    const pulls = createInboxPulls({ run: g.run });
+    const gate = latch();
+    g.gate = (args) => (isOthers(args) && isLaterPage(args) ? gate.p : undefined);
+    await pulls.list(projects);
+    await settle();
+    const paging = await pulls.list(projects);
+    expect(paging.hosts[0]!.others_pending).toBe(true);
+    expect(paging.hosts[0]!.capped).toBeUndefined();
+    gate.open();
+    const listed = await settled(pulls, projects);
+    expect(listed.hosts[0]!.capped).toMatchObject({ total: null, of: "others" });
+    expect(decodeURIComponent(listed.hosts[0]!.capped!.url!)).toContain(`repo:${gone}`);
+  });
+
   test("a first-page call that never answers (a timeout) is not a refusal: it fails the read, told once sustained", async () => {
     const g = gh();
     g.own.authored = [node(2, { repo: live, author: { login: "dana" } })];
@@ -866,6 +895,20 @@ describe("the lists kept on disk", () => {
     gate.open();
     await pulls.othersSettled();
     await settle();
+    expect(JSON.parse(readFileSync(file, "utf8")).hosts).toEqual({});
+  });
+
+  test("gh signed out for certain takes its host's lists off the file even when glab's own check is unclear", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.own.authored = [node(1, { author: { login: "dana" } })];
+    await settled(createInboxPulls({ run: g.run, dir }));
+    const file = join(dir, "pull-lists.json");
+    const loggedOut: RefRunner = async (cli, args, env) => {
+      if (cli === "glab") return { stdout: "", stderr: "glab: timed out", exitCode: 1, timedOut: true };
+      return args[0] === "auth" ? { stdout: JSON.stringify({ hosts: {} }), stderr: "", exitCode: 0 } : g.run(cli, args, env);
+    };
+    expect((await createInboxPulls({ run: loggedOut, dir }).list(repos)).unsigned).toEqual([HOST]);
     expect(JSON.parse(readFileSync(file, "utf8")).hosts).toEqual({});
   });
 
