@@ -70,6 +70,11 @@ export function isInboxCombineRun(id: string | null | undefined): boolean {
   return typeof id === "string" && id.startsWith("cmb_");
 }
 
+/** A Nudge's run id (`ndg_` + ULID, Fallen behind): its note travels as a Tidy note does, but it is no Tidy run. */
+export function isInboxNudgeRun(id: string | null | undefined): boolean {
+  return typeof id === "string" && id.startsWith("ndg_");
+}
+
 /** The paragraph under the instruction: what tidying can mean, and how to write back. */
 export const INBOX_TIDY_HOW =
   "That can mean sending what you finished but held back, answering what the person wrote, withdrawing a question that no longer applies (its id in `supersedes`, with one line why), marking an action item you saw done (`done`), or moving a Board card whose work moved on. Check your own context too for anything you said you would send. Write in each thread with reply_to set to the id given. If you have a shell, do all of it in one script instead of one call at a time: `plannotator inbox call <action> '<json>'` runs any Inbox action (`card '{\"op\":\"list\"}'`, `send_message`, …) and prints its result as JSON, and `-` in place of the JSON reads it from stdin. Print only what you need back, and give each send_message and card create an idempotency_key, so a rerun cannot post twice. Send no summary.";

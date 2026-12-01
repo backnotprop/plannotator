@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_CODEX_MESSAGE_MAX_BYTES, codexQueueMessage, codexWakeText } from "./inbox-codex-wake";
-import { INBOX_TIDY_INSTRUCTION, codexCallWakes, codexCliQueues, codexThreadOfCall, codexTurnStartedAt, codexTurnTrigger, isCodexThreadId, parseCodexCliVersion, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
+import { behindNudgeText } from "@plannotator/shared/inbox/behind";
+import { INBOX_TIDY_INSTRUCTION, inboxId, codexCallWakes, codexCliQueues, codexThreadOfCall, codexTurnStartedAt, codexTurnTrigger, isCodexThreadId, parseCodexCliVersion, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
 import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_MESSAGE_INSTRUCTION,
@@ -437,6 +438,23 @@ describe("a reply to a Codex thread", () => {
     await Bun.sleep(5);
     await fromShell(w.client, w.project, { reply_to: asked.message_id, body: "Nothing else to do here.", idempotency_key: "s2" });
     expect(await stateOf()).toMatchObject({ state: "tidied", updated: 1 });
+  });
+
+  test("a queued nudge stays queued when the thread's background script calls the Inbox: the agent never read it", async () => {
+    const w = await world();
+    const sent = await codexSends(w.client, w.project, "Starting the ledger export.");
+    const { notes } = w.server.store.sendTidy({ run: inboxId("ndg"), to: { host: "codex", session: THREAD }, threadIds: [sent.thread_id], body: behindNudgeText("its checklist is at 3 of 6"), idempotency_key: "nudge-1" });
+    await w.server.codexWake.sweep();
+    const wake = argOf(queues(w.fake)[0]!.args, "message");
+    expect(wake).toContain("its checklist is at 3 of 6");
+    // The wake is titled with its thread, as a reply's is, never "Tidy".
+    const title = w.server.store.threadSubject(sent.thread_id);
+    expect(title).toBeTruthy();
+    expect(wake).toContain(`Plannotator Inbox: ${title} (${notes[0]!.id})`);
+    expect(wake).not.toContain("Plannotator Inbox: Tidy");
+    await fromShell(w.client, w.project, { body: "Export at 40%.", idempotency_key: "s1" });
+    await Bun.sleep(20);
+    expect(w.server.store.message(notes[0]!.id)?.delivery ?? null).toBeNull();
   });
 
   test("without a Codex CLI that queues, nothing wakes: the message is MCP-only and nothing is run", async () => {

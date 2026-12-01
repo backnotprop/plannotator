@@ -27,7 +27,7 @@ const D = INBOX_SIDEBAR_DEFAULT;
 const layout = (top: InboxSidebarItem[], bottom: InboxSidebarItem[], hidden: InboxSidebarItem[] = []): InboxSidebarLayout => ({ top, bottom, hidden });
 
 test('the default is today\'s sidebar: Search to Drafts at the top, Connect agent to Settings at the bottom, nothing hidden', () => {
-  expect(D).toEqual(layout(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], ['copy-prompt', 'usage', 'settings']));
+  expect(D).toEqual(layout(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], ['fallen-behind', 'copy-prompt', 'usage', 'settings']));
   // Every stack item is in it once; the logo and the Settings row's buttons are not stack items.
   const stackItems = INBOX_SIDEBAR_ITEMS.filter((spec) => spec.place === 'stack').map((spec) => spec.id);
   expect([...D.top, ...D.bottom].sort()).toEqual([...stackItems].sort());
@@ -43,7 +43,7 @@ describe('reading a saved layout', () => {
     [
       'a newer build\'s item and a typo are dropped; the rest keeps its order',
       { top: ['inbox', 'plans', 'later-item', 'search', 'new-message', 'board', 'scheduled', 'shape', 'reviews', 'artifacts', 'drafts'], bottom: ['settings', 'copy-prompt', 'usage', 'bogus'], hidden: ['later-item', 'usage'] },
-      layout(['inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage'], ['usage']),
+      layout(['inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts'], ['settings', 'fallen-behind', 'copy-prompt', 'usage'], ['usage']),
     ],
     [
       'a layout saved while the sidebar had a Shape row (gone) reads without it, the rest as saved',
@@ -53,7 +53,7 @@ describe('reading a saved layout', () => {
     [
       'an item named twice counts once, where it first appears',
       { top: ['search', 'new-message', 'inbox', 'plans', 'board', 'scheduled', 'shape', 'reviews', 'artifacts', 'drafts', 'usage'], bottom: ['copy-prompt', 'usage', 'settings'], hidden: [] },
-      layout(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts', 'usage'], ['copy-prompt', 'settings']),
+      layout(['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'reviews', 'artifacts', 'drafts', 'usage'], ['fallen-behind', 'copy-prompt', 'settings']),
     ],
     [
       'Inbox and Settings never read as hidden',
@@ -73,12 +73,12 @@ describe('reading a saved layout', () => {
     [
       'an item the layout does not name (one an older build never saved) takes its default place, after its default neighbour',
       { top: ['reviews', 'inbox', 'search', 'new-message', 'board', 'drafts'], bottom: ['settings', 'copy-prompt', 'usage'], hidden: [] },
-      layout(['reviews', 'inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'artifacts', 'drafts'], ['settings', 'copy-prompt', 'usage']),
+      layout(['reviews', 'inbox', 'grid', 'plans', 'search', 'new-message', 'board', 'scheduled', 'artifacts', 'drafts'], ['settings', 'fallen-behind', 'copy-prompt', 'usage']),
     ],
     [
       'a missing item whose default neighbours all moved to the other stack goes before the next one that stayed, else last',
       { top: ['inbox', 'drafts'], bottom: ['search', 'new-message', 'board', 'reviews', 'copy-prompt', 'usage', 'settings'], hidden: [] },
-      layout(['inbox', 'grid', 'plans', 'scheduled', 'artifacts', 'drafts'], ['search', 'new-message', 'board', 'reviews', 'copy-prompt', 'usage', 'settings']),
+      layout(['inbox', 'grid', 'plans', 'scheduled', 'artifacts', 'drafts'], ['search', 'new-message', 'board', 'reviews', 'fallen-behind', 'copy-prompt', 'usage', 'settings']),
     ],
     [
       'non-strings in a list are skipped',
@@ -102,7 +102,7 @@ describe('Help took the place of Feedback and Keyboard shortcuts (2026-11-30)', 
   });
   test('Feedback moved to the top stack is dropped; the rest keeps its order', () => {
     expect(inboxSidebarRead(before(['feedback', 'shortcuts'], ['feedback', ...D.top], ['settings', 'copy-prompt', 'usage']))).toEqual(
-      layout([...D.top], ['settings', 'copy-prompt', 'usage'], ['help']),
+      layout([...D.top], ['settings', 'fallen-behind', 'copy-prompt', 'usage'], ['help']),
     );
   });
   test('the old Minimal reads as the new Minimal', () => {
@@ -249,9 +249,9 @@ describe('moving', () => {
       [...D.bottom],
     ],
     ['Move to bottom: the start of the bottom stack', () => inboxSidebarToStack(D, 'board', 'bottom'), ['search', 'new-message', 'inbox', 'grid', 'plans', 'scheduled', 'artifacts', 'reviews', 'drafts'], ['board', ...D.bottom]],
-    ['Move to top: the end of the top stack', () => inboxSidebarToStack(D, 'settings', 'top'), [...D.top, 'settings'], ['copy-prompt', 'usage']],
+    ['Move to top: the end of the top stack', () => inboxSidebarToStack(D, 'settings', 'top'), [...D.top, 'settings'], ['fallen-behind', 'copy-prompt', 'usage']],
     ['Move to top of an item already there does nothing', () => inboxSidebarToStack(D, 'inbox', 'top'), [...D.top], [...D.bottom]],
-    ['a drag into the other stack at a place', () => inboxSidebarMove(D, 'search', 'bottom', 2), ['new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], ['copy-prompt', 'usage', 'search', 'settings']],
+    ['a drag into the other stack at a place', () => inboxSidebarMove(D, 'search', 'bottom', 3),['new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], ['fallen-behind', 'copy-prompt', 'usage', 'search', 'settings']],
     ['a drag past the end lands last', () => inboxSidebarMove(D, 'inbox', 'bottom', 99), ['search', 'new-message', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'], [...D.bottom, 'inbox']],
     ['the logo never moves', () => inboxSidebarMove(D, 'logo', 'bottom', 0), [...D.top], [...D.bottom]],
     ['the Settings row\'s buttons never move', () => inboxSidebarToStack(D, 'theme', 'top'), [...D.top], [...D.bottom]],

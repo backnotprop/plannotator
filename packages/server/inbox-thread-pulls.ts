@@ -89,14 +89,32 @@ export interface ThreadPullRead {
   head: string | null;
   checks: InboxThreadPullChecks | null;
   review: InboxThreadPullReview | null;
+  /** What Fallen behind reads beyond checks and review (GitHub's batch query only; absent from GitLab and Bitbucket reads). */
+  signals?: ThreadPullSignals;
 }
 
-/** The batch query for one repository's coupled PRs: what the mark, the stacks and the popover need, nothing else. */
+/** Fallen behind's PR facts (packages/shared/inbox/behind.ts). Each null when the forge did not say: unknown never lists. */
+export interface ThreadPullSignals {
+  /** It conflicts with its base (`mergeable: CONFLICTING`); false when mergeable; null while GitHub works it out. */
+  conflict: boolean | null;
+  /** The head commit's time (`committedDate`): the last push, near enough (a rebase or amend sets it anew). */
+  pushedAt: string | null;
+  /** When the latest review that requested changes was submitted; null with none. */
+  changesRequestedAt: string | null;
+}
+
+/**
+ * The batch query for one repository's coupled PRs: what the mark, the stacks and the popover need, and Fallen
+ * behind's facts (mergeable, the head commit's time, the latest changes-requested review). One query either way.
+ */
 export function githubThreadPullsQuery(numbers: readonly number[]): string {
   const items = numbers
     .map((n) => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error("thread pulls: a PR number is a whole number");
-      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
+      // Only long-standing fields: one a GitHub server does not know fails the whole answer, and with it every PR's
+      // state on the thread rows, not only Fallen behind (`mergeable: CONFLICTING` already says what `mergeStateStatus`
+      // would). A field GitHub leaves null comes back as partial data, read as "not known".
+      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergeable reviews(last: 1, states: CHANGES_REQUESTED) { nodes { submittedAt } } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } }`;
     })
     .join("\n    ");
   return `query ThreadPulls($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${items}\n  }\n}`;
@@ -112,12 +130,16 @@ export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
   const n = obj(node);
   const state: InboxThreadPullState | null = n.state === "MERGED" ? "merged" : n.state === "CLOSED" ? "closed" : n.state === "OPEN" ? (n.isDraft === true ? "draft" : "open") : null;
   if (!state) return null;
-  const rollup = obj(obj(obj(obj((obj(n.commits).nodes as unknown[] | undefined)?.[0]).commit).statusCheckRollup)).state;
+  const commit = obj(obj((obj(n.commits).nodes as unknown[] | undefined)?.[0]).commit);
+  const rollup = obj(commit.statusCheckRollup).state;
   const checks: InboxThreadPullChecks | null =
     rollup === "SUCCESS" ? "passing" : rollup === "FAILURE" || rollup === "ERROR" ? "failing" : rollup === "PENDING" || rollup === "EXPECTED" ? "running" : null;
   const review: InboxThreadPullReview | null =
     n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : n.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : null;
-  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review };
+  const conflict = n.mergeable === "CONFLICTING" ? true : n.mergeable === "MERGEABLE" ? false : null;
+  const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
+  const changesRequestedAt = iso(obj((obj(n.reviews).nodes as unknown[] | undefined)?.[0]).submittedAt);
+  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review, signals: { conflict, pushedAt: iso(commit.committedDate), changesRequestedAt } };
 }
 
 /** The hover card's data as a read (GitLab, Bitbucket). */
@@ -148,7 +170,7 @@ export interface ThreadPullStates {
    * the checks and review are null, unless `kept`: then the last answer's, for a surface that shows them beside the
    * problem (the window's card, `threadPullsAnswer`). An agent's text and Grid never take them as current.
    */
-  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; problem?: ThreadPullFailure["problem"] } | undefined;
+  live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; signals?: ThreadPullSignals | null; problem?: ThreadPullFailure["problem"]; at?: number } | undefined;
   /**
    * What another thread knows of these PRs, written now on the couplings that lack it (no read, no gh): an `unknown`
    * coupling takes the state another thread holds, and any coupling takes merged. The records as they now are.
@@ -375,7 +397,7 @@ export function createThreadPullStates(options: {
     land(
       pull.pull,
       named?.state
-        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null }
+        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null, ...(named.signals ? { signals: named.signals } : {}) }
         : null,
       undefined,
       { quiet: true },
@@ -403,7 +425,9 @@ export function createThreadPullStates(options: {
   return {
     live(key, { kept = false } = {}) {
       const hit = cache.get(key);
-      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review };
+      // Fallen behind's facts only from a current read: after a failure they are not known.
+      // `at`: when it was read, so "Nudge on its own" can leave an old read alone.
+      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review, signals: hit.read.signals ?? null, at: hit.at };
       if (!hit?.failure) return undefined;
       // A failed read: the last answer's checks and review only where why it failed is shown beside them.
       const last = kept ? hit.known : undefined;

@@ -135,6 +135,19 @@ test("a Settings save stamps a flip time for each switch it names, and keeps the
   expect(list.capability_set.bro).toEqual({ on: true, at: first.bro.at, by: first.bro.by });
 }, 60_000);
 
+test("Fallen behind's Nudge on its own: the settings route saves it, answers it, and gives it to a linked computer with its flip", async () => {
+  const w = await world();
+  const saved = await w.save({ behind_nudge: { on: true } });
+  expect(saved.status).toBe(200);
+  expect(((await saved.json()) as Json).behind_nudge).toEqual({ on: true });
+  expect(((await (await fetch(`${w.base}/api/inbox/settings`, { headers: w.windowHeaders })).json()) as Json).behind_nudge).toEqual({ on: true });
+  expect(((await (await fetch(`${w.base}/api/inbox/behind`, { headers: w.windowHeaders })).json()) as Json).auto).toBe(true);
+  expect((await w.save({ behind_nudge: { on: "yes" } })).status).toBe(422);
+  const machine = await w.pair("machine");
+  const list = (await (await fetch(`${w.base}/api/inbox/device/threads`, { headers: { Authorization: `Bearer ${machine}` } })).json()) as Json;
+  expect(list.capability_set.behind_nudge).toEqual({ on: true, at: w.flips()!.behind_nudge.at, by: w.flips()!.behind_nudge.by });
+}, 60_000);
+
 test("the set goes to a linked computer only: never in this computer's window, a phone's list, or a window's or a phone's stream", async () => {
   const w = await world();
   const phone = await w.pair("ios");

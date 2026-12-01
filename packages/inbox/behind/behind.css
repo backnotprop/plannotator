@@ -1,0 +1,119 @@
+/* Fallen behind (design M1, approved 2026-11-30): the sidebar pill and its one-sheet dialog. */
+.pn-inbox .ib-fb-pill { gap: 8px; }
+.pn-inbox .ib-fb-pill > .ib-ic { flex: none; color: var(--foreground); }
+.ib-fb-pn { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* The dialog: the search palette's width (680); the head and foot stay, the rows scroll past nine. */
+.pn-inbox dialog.ib-fb-dlg { width: min(680px, calc(100vw - 24px)); overflow: visible; }
+.pn-inbox dialog.ib-fb-dlg .ib-dlg-in { display: flex; flex-direction: column; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); position: relative; }
+.ib-fb-head { flex: none; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 12px 12px 0 20px; }
+.ib-fb-head h2 { margin: 0 4px 0 0; font-size: var(--ib-fs-15, 15px); font-weight: 600; }
+.ib-fb-sp { flex: 1 1 auto; }
+.pn-inbox .ib-fb-how { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); background: none; border: 0; padding: 4px 6px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.pn-inbox .ib-fb-how:hover, .pn-inbox .ib-fb-how[aria-expanded="true"] { color: var(--foreground); }
+/* About nine rows show (nine threads, an ended one among them, never scroll), then the list scrolls; a fade marks more
+   above or below, so a row cut at the edge reads as more to come. */
+/* `scroll-padding-block`: a row Tab brings in stops clear of the 28px fade, its Nudge and focus ring in full. */
+.ib-fb-body { flex: 1 1 auto; min-height: 0; max-height: 432px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 28px; padding: 8px 20px 6px; display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) auto auto; column-gap: 12px; align-content: start; }
+@property --ib-fb-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --ib-fb-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  .ib-fb-body { mask-image: linear-gradient(to bottom, transparent, #000 var(--ib-fb-fade-top), #000 calc(100% - var(--ib-fb-fade-end)), transparent); animation: ib-fb-fade linear both; animation-timeline: scroll(self); }
+}
+@keyframes ib-fb-fade { 0% { --ib-fb-fade-top: 0px; --ib-fb-fade-end: 28px; } 8% { --ib-fb-fade-top: 28px; } 92% { --ib-fb-fade-end: 28px; } 100% { --ib-fb-fade-top: 28px; --ib-fb-fade-end: 0px; } }
+
+/* Rows: signal | agent | thread | age | action. One grid for the list (each row a subgrid), so every column lines up and the
+   last two are as wide as their widest cell. */
+.ib-fb-r { position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 44px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; }
+/* The hairline between rows: a straight line across the row (a box-shadow would bend up with the row's corners). */
+.ib-fb-r + .ib-fb-r::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: var(--ib-hair, var(--border)); pointer-events: none; }
+/* Keyboard focus only (`:focus-visible`): the focus the dialog puts on the first name when opened by a press draws nothing. */
+.ib-fb-r:hover, .ib-fb-r:has(:focus-visible) { background: var(--muted); }
+.ib-fb-r:hover::before, .ib-fb-r:has(:focus-visible)::before, .ib-fb-r:hover + .ib-fb-r::before, .ib-fb-r:has(:focus-visible) + .ib-fb-r::before, .ib-fb-r[data-first-ended]::before { display: none; }
+.ib-fb-r[data-first-ended] { margin-top: 10px; }
+.ib-fb-sig { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-fb-num { color: var(--foreground); font-weight: 550; font-variant-numeric: tabular-nums; }
+.ib-fb-sig .ib-prc, .ib-fb-sig .ib-stpie { flex: none; }
+.ib-fb-mk { display: inline-flex; flex: none; }
+.ib-fb-mk .ib-atile { width: 18px; height: 18px; }
+.ib-fb-nm { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.pn-inbox .ib-fb-name { max-width: 100%; padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pn-inbox .ib-fb-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pn-inbox .ib-fb-name:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 3px; }
+.ib-fb-age { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.ib-fb-act { display: inline-flex; justify-content: flex-end; align-items: center; gap: 6px; }
+/* Nudge on every row, quiet at rest (the phone's muted fill, muted words); the row under the pointer or focus brings it up. */
+.pn-inbox .ib-fb-dlg:not(.ib-fb-phone) .ib-fb-nudge { background: var(--muted); border-color: transparent; color: var(--muted-foreground); transition: color 120ms ease-out, background-color 120ms ease-out; }
+.pn-inbox .ib-fb-dlg:not(.ib-fb-phone) .ib-fb-r:is(:hover, :has(:focus-visible)) .ib-fb-nudge { background: var(--card); border-color: var(--border); color: var(--foreground); }
+.ib-fb-done { display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-fb-done .ib-ic { color: var(--success, oklch(0.62 0.15 150)); }
+.ib-fb-done .ib-spin { width: 12px; height: 12px; }
+.ib-fb-stuck { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+/* Nudged 3×: the words before its Nudge, both always shown. */
+.ib-fb-r[data-stuck] .ib-fb-act { gap: 10px; }
+/* A session that ended: faded marks, the state under the name, its one action always shown. */
+.ib-fb-r[data-ended], .ib-fb-r[data-machine] { min-height: 52px; }
+[data-ended] .ib-fb-sig, [data-ended] .ib-fb-mk { opacity: 0.5; }
+[data-ended] .ib-fb-num { font-weight: 500; }
+.ib-fb-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.3; }
+.pn-inbox .ib-fb-resume { gap: 5px; white-space: nowrap; }
+
+/* The foot, one row: "Nudge on its own" at its left, the one primary at its right. */
+.ib-fb-foot { box-sizing: border-box; flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 2px 20px 14px; padding-top: 12px; box-shadow: 0 -1px 0 var(--ib-hair, var(--border)); }
+.ib-fb-auto { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ib-fb-auto-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.pn-inbox .ib-fb-auto-l { color: var(--foreground); font-size: var(--ib-fs-13, 13px); font-weight: 550; cursor: pointer; }
+.ib-fb-auto-d { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.pn-inbox .ib-fb-auto .ib-sw { cursor: pointer; }
+.pn-inbox .ib-fb-auto .ib-sw:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Off, on the dialog's surface (--popover, where the track's --muted all but vanishes in dark): the off track's outline
+   and its thumb in the muted text, as List options' switches (.ib-lo), so it reads as a switch and as off. On is the
+   window's own. */
+.pn-inbox .ib-fb-auto .ib-sw[aria-checked="false"] { border-color: color-mix(in oklch, var(--muted-foreground) 75%, var(--card)); }
+.ib-fb-auto .ib-sw[aria-checked="false"]::after { background: color-mix(in oklch, var(--muted-foreground) 85%, var(--card)); box-shadow: none; }
+.pn-inbox .ib-fb-all { height: 34px; padding: 0 16px; font-weight: 550; }
+.pn-inbox .ib-fb-sent { color: var(--muted-foreground); gap: 5px; }
+.pn-inbox .ib-fb-sent:disabled { opacity: 1; }
+.ib-fb-sent .ib-ic { color: var(--success, oklch(0.62 0.15 150)); }
+.ib-fb-dlg .ib-error { margin: 4px 20px 0; }
+
+/* "How this decides": a card under its link. */
+.ib-fb-head { position: relative; }
+.ib-fb-crit { position: absolute; z-index: 2; top: calc(100% + 6px); right: 12px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--popover, var(--card)); color: var(--muted-foreground); box-shadow: 0 12px 32px -8px oklch(0 0 0 / 0.22), 0 2px 6px -2px oklch(0 0 0 / 0.12); font-size: 12.5px; line-height: 1.45; text-align: left; }
+.ib-fb-crit b { display: block; color: var(--foreground); font-weight: 600; margin-bottom: 4px; }
+.ib-fb-crit ul { margin: 0; padding-left: 15px; list-style: disc; }
+.ib-fb-crit li + li { margin-top: 3px; }
+.ib-fb-crit-p { margin: 8px 0 0; }
+
+/* Phone: a sheet from the bottom; each row on two lines, Nudge always shown. */
+.pn-inbox dialog.ib-fb-dlg.ib-fb-phone { inset: auto 0 0 0; margin: 0; width: 100%; max-width: 100%; max-height: 88vh; max-height: 88dvh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; font-size: 15px; }
+.pn-inbox dialog.ib-fb-dlg.ib-fb-phone .ib-dlg-in { max-height: 88vh; max-height: 88dvh; }
+.pn-inbox dialog.ib-fb-dlg.ib-fb-phone .ib-dlg-in::before { content: ''; display: block; flex: none; width: 36px; height: 5px; border-radius: 3px; background: var(--border); margin: 8px auto 0; }
+.ib-fb-phone .ib-fb-head { padding: 6px 8px 0 16px; }
+.ib-fb-phone .ib-fb-body { padding: 6px 16px; max-height: none; }
+.ib-fb-phone .ib-fb-foot { margin: 2px 16px 22px; }
+.ib-fb-phone .ib-fb-r { grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 12px; row-gap: 1px; min-height: 58px; padding: 8px; }
+.ib-fb-phone .ib-fb-mk { grid-row: 1 / span 2; grid-column: 1; align-self: center; }
+.ib-fb-phone .ib-fb-nm { grid-row: 1; grid-column: 2; }
+.ib-fb-phone .ib-fb-c1 { grid-row: 2; grid-column: 2; display: flex; gap: 8px; align-items: center; }
+.ib-fb-phone .ib-fb-age { display: none; }
+.ib-fb-phone .ib-fb-c1::after { content: attr(data-age); color: var(--muted-foreground); font-size: 12.5px; }
+.ib-fb-phone .ib-fb-act { grid-row: 1 / span 2; grid-column: 3; }
+.ib-fb-phone [data-ended] .ib-fb-sub { display: none; }
+.ib-fb-phone [data-ended] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-ended-word); white-space: pre; }
+/* Nudge is always shown on a phone, so "Nudged 3×" moves to the second line, after the age. */
+.ib-fb-phone .ib-fb-stuck { display: none; }
+.ib-fb-phone [data-stuck] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-stuck-word); white-space: pre; }
+.ib-fb-phone .ib-fb-r:hover:not(:focus-within) { background: none; }
+.pn-inbox .ib-fb-phone .ib-fb-r .ib-fb-nudge { background: var(--muted); }
+.pn-inbox .ib-fb-phone .ib-btn.ib-sm { height: 34px; font-size: 14px; padding: 0 12px; }
+.ib-fb-phone .ib-fb-all, .ib-fb-phone .ib-fb-sent { flex: none; justify-content: center; height: 42px; font-size: 15px; }
+.ib-fb-phone .ib-fb-auto-l { font-size: 15px; }
+.ib-fb-phone .ib-fb-auto-d { font-size: 13px; }
+.ib-fb-phone .ib-fb-crit { grid-template-columns: 1fr; left: 10px; right: 10px; width: auto; }
+
+/* A Nudge in its thread: Tidy's quiet line, the words the agent got under it. */
+.ib-tidy-mark.ib-fb-note { align-items: flex-start; }
+.ib-tidy-mark.ib-fb-note > .ib-ic { margin-top: 2px; }
+.ib-fb-note > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ib-fb-note-words { color: var(--muted-foreground); overflow-wrap: anywhere; }

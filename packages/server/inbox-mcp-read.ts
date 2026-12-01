@@ -38,7 +38,7 @@
  * text alone; an older one appends this trimmed JSON as well.
  */
 
-import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
+import { INBOX_ROWS_ASK_BLOCK, isInboxNudgeRun } from "@plannotator/core/inbox-types";
 import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
@@ -643,8 +643,9 @@ export function windowedThread(
   const { farReader } = input;
   const listed = farReader ? kept.map((m) => inboxMessageForReader(m, farReader)) : kept;
   const all = listed.map((message) => {
-    // A Tidy note reads as one line here: its session had the whole list in its wake.
-    if (message.tidy) return { ...message, body: `Tidy: the person asked ${INBOX_HOST_NAMES[message.to?.host ?? ""] ?? "the agent"} to tidy its threads; this one was listed.` };
+    // A Tidy note reads as one line here: its session had the whole list in its wake. A Nudge's is about this thread
+    // alone: its words, as they went.
+    if (message.tidy && !isInboxNudgeRun(message.tidy.id)) return { ...message, body: `Tidy: the person asked ${INBOX_HOST_NAMES[message.to?.host ?? ""] ?? "the agent"} to tidy its threads; this one was listed.` };
     if (message.to || !(message as { tagged?: unknown }).tagged) return message;
     const stored = store.message(message.id);
     const owner = stored ? store.recipientOf(stored) : null;

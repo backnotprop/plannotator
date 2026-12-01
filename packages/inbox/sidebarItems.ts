@@ -23,6 +23,7 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   reviews: 'reviews',
   artifacts: 'artifacts',
   drafts: 'doc',
+  'fallen-behind': 'brush',
   'copy-prompt': 'copy',
   usage: 'user',
   settings: 'settings',
@@ -49,6 +50,8 @@ export interface SidebarFeatures {
   /** The "?" menu on the Settings row (components/HelpMenu.tsx): false in a sidebar drawn without it. */
   help?: boolean;
   copyPrompt?: boolean;
+  /** Fallen behind's pill (behind/BehindPill.tsx): only while a thread has fallen behind. Drawn on a phone's sheet too. */
+  fallenBehind?: boolean;
   /** The Agents section: absent in a sidebar that has none to draw (an Inbox whose list names no agents). */
   agents?: boolean;
   /** The Tags section (approval "inbox-thread-tags"): absent until a tag holds a thread or the person made one. */
@@ -65,7 +68,7 @@ export interface SidebarFeatures {
  * the Inbox, Artifacts, Agents, Projects, Board, Plans and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
  * and Grid stay as they are.
  */
-export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'];
+export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt', 'fallen-behind'];
 
 /** The items this Inbox draws now, in registry order. */
 export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxSidebarItem> {
@@ -85,6 +88,7 @@ export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxS
   if (features.agents === false) off.add('agents');
   if (features.tags !== true) off.add('tags');
   if (features.phone || features.copyPrompt === false) off.add('copy-prompt');
+  if (features.fallenBehind !== true) off.add('fallen-behind');
   // Nothing that waits on the person is ever hidden: the Inbox row comes back while its count says so.
   if (features.reviewOnly) for (const item of FULL_INBOX_ITEMS) if (item !== 'inbox' || !features.inboxWaits) off.add(item);
   return new Set(INBOX_SIDEBAR_ITEMS.map((spec) => spec.id).filter((id) => !off.has(id)));

@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -169,6 +169,8 @@ import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
+import { createInboxBehind, tidyWakeBody, tidyWakeSubject } from "./inbox-behind";
+import { BEHIND_AUTO_REAL_TIMERS, createBehindAuto, type BehindAutoTimers } from "./inbox-behind-auto";
 import { createInboxListVersions } from "./inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
@@ -695,6 +697,8 @@ export interface InboxServerOptions {
   steps?: boolean;
   /** Tests: routines on or off, over config.json `inboxScheduledThreads`. */
   scheduled?: boolean;
+  /** Tests: Fallen behind's "Nudge on its own" clock (inbox-behind-auto.ts). Absent under a test or the sandbox: no clock. */
+  behindNudgeTimers?: BehindAutoTimers;
   /** Code review, decided here instead of config.json `inboxCodeReview` (tests). Absent: config.json decides on every request. */
   codeReview?: boolean;
   /** The canvas, decided here instead of config.json `inboxCanvas` (tests). Absent: config.json decides on every request. */
@@ -4499,6 +4503,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     decision_mode: decisionModeWire(),
     /** Routines (config.json `inboxScheduledThreads`): off unless the person turned them on; absent on Windows. */
     ...scheduledCap.wire(),
+    /** Fallen behind's "Nudge on its own" (config.json `inboxBehindNudge`): off unless the person turned it on. */
+    ...behindAuto.wire(),
     /** Launch (config.json `inboxLaunch`, on unless `enabled` is false; off by default on Windows): Settings → Agents' "Start agents from New message" switch, and while on its full-permissions switch and scratch root. */
     // Rex is not asked here (every window load reads this): Settings → Agents reads its own, which asks (`rex_here`).
     launch: launch.settingsState(),
@@ -5005,9 +5011,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { ...ownerCommand(reply, sendNow, subject), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
   };
   const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
-    // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
+    // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything. A Nudge is about its
+    // one thread: titled with it, as a reply's wake is, so the agent knows which and answers there (`tidyWakeSubject`).
     if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
+      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: tidyWakeSubject(store, reply), body: tidyWakeBody(reply, reply.body), url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
     }
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.
@@ -5810,6 +5817,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   scheduled.sync();
   if (scheduledCap.on()) void scheduledCap.syncLogin();
+  // Fallen behind's "Nudge on its own" (inbox-behind-auto.ts): its clock starts once the server is listening (below).
+  const behindAuto = createBehindAuto({
+    saved: () => loadConfig().inboxBehindNudge,
+    save: (on) => saveConfig({ inboxBehindNudge: on }),
+    nudge: (all, key) => behind.autoNudge(all, key),
+    paused: () => reviewOnly.on(),
+    timers: options.behindNudgeTimers ?? (underTest ? null : BEHIND_AUTO_REAL_TIMERS),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:
@@ -5821,6 +5837,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       board: { on: boardOn, chosen: chosen((c) => c.inboxBoard), shared: () => INBOX_CARD_ACTION_ON && options.board === undefined, apply: (on) => saveBoard({ on }) },
       steps: { on: stepsOn, chosen: chosen((c) => c.inboxSteps), shared: () => options.steps === undefined, apply: (on) => saveSteps({ on }) },
       scheduled_threads: { on: scheduledCap.on, chosen: chosen((c) => c.inboxScheduledThreads), shared: () => options.scheduled === undefined && scheduledCap.wire().scheduled_threads !== undefined, apply: (on) => scheduledCap.answer({ scheduled_threads: { on } }) },
+      // Fallen behind's switch: each linked computer then nudges its own threads (inbox-behind-auto.ts).
+      behind_nudge: { on: behindAuto.on, chosen: chosen((c) => c.inboxBehindNudge), shared: () => true, apply: (on) => behindAuto.answer({ behind_nudge: { on } }) },
       // Code review only holds Code review on here: neither given nor taken then (inbox-review-only.ts), so a linked computer is never changed by it, nor ends it.
       code_review: { on: codeReviewOn, chosen: chosen((c) => c.inboxCodeReview), shared: () => options.codeReview === undefined && reviewOnlyShares("code_review", reviewOnly.on()), apply: (on) => saveCodeReview({ on }) },
       chapter_diagrams: { on: chapterDiagramsOn, chosen: chosen((c) => c.inboxChapterDiagrams), shared: () => options.chapterDiagrams === undefined, apply: (on) => saveChapterDiagrams({ on }) },
@@ -6399,6 +6417,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return store.projectGroup(projectId).flatMap((id) => index.byProject.get(id) ?? []);
   };
 
+  // Fallen behind (packages/server/inbox-behind.ts): the sidebar pill's list and its Nudge, over this Inbox's own rows.
+  const behind = createInboxBehind({
+    store,
+    rows: () => [...new Map(listModel(null, "exclude").sections.flatMap((section) => section.threads).map((row) => [row.thread_id, row])).values()],
+    stepsWaiting: (list) => inboxStepsWaitOnPerson(list, Date.now()),
+    stepsOn,
+    pullLive: (key) => threadPullStates.live(key),
+    isSessionLive: (session) => live.isSessionLive(session),
+    busy: (session) => live.deliveryConnectionOf(session)?.busy === true,
+    idleSince: (session) => live.lastIdleOf(session),
+    reachFor: () => tidy.reachFor(),
+    resumes: (threadId, session) => launch.resumes(threadId, session),
+    serverSession,
+    readBody,
+    json,
+    // `machines=1`: each online linked computer's rows, its rule run there (inbox-behind-merged.ts).
+    far: () => machines.farBehind.read(),
+    holds: (threadId) => !!store.thread(threadId),
+    auto: () => behindAuto.on(),
+  });
   // Tidy (packages/server/inbox-tidy.ts): the list header's and the Board's ⋮ menu.
   const tidy = createInboxTidy({
     store,
@@ -6927,16 +6965,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // From another machine a Combine, and a Tidy with the person's words, start only from a press in a window there
       // (`forwardsNow`): its Inbox checked that and marked it; this door trusts its token, never a bare call.
-      if (req.method === "POST" && (path === "/api/inbox/combine" || path === "/api/inbox/tidy")) {
+      if (req.method === "POST" && (path === "/api/inbox/combine" || path === "/api/inbox/tidy" || path === "/api/inbox/behind/nudge")) {
         const door = fromDeviceDoor.get(req);
         if (door && !door.window) {
-          const body = path === "/api/inbox/tidy" ? ((await req.clone().json().catch(() => null)) as Record<string, unknown> | null) : null;
+          const body = path === "/api/inbox/tidy" ?((await req.clone().json().catch(() => null)) as Record<string, unknown> | null) : null;
           if (doorRefusesBare(door, path.slice("/api/inbox/".length), body ?? {})) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
         }
       }
       // Tidy: who it would ask (GET) and asking them (POST).
       const tidied = await tidy.route(req, url);
       if (tidied) return tidied;
+      const behindAnswer = await behind.route(req, url);
+      if (behindAnswer) return behindAnswer;
       const combined = await combine.route(req, url);
       if (combined) return combined;
       const linearRefs = await linearRefsRoute(req, path, linearCards, serverSession, json);
@@ -7949,18 +7989,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.scheduled_threads === undefined &&
           body.chapter_diagrams === undefined &&
           body.canvas === undefined &&
+          body.behind_nudge === undefined &&
           !namesInboxCapability(capabilities, body) &&
           body.cookie_host === undefined &&
           body.voice === undefined &&
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, behind_nudge, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
         canvasCap.check(body);
         scheduledCap.check(body);
+        behindAuto.check(body);
         checkInboxCapabilities(capabilities, body);
         const promptsChange = body.prompts === undefined ? undefined : parseInboxPromptsChange(body.prompts);
         const rulesMisfit = promptsChange ? inboxRulesFitError(promptsChange, loadConfig(), promptWakes()) : null;
@@ -8056,6 +8098,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // and a linked computer's older flip read during that wait never undoes them (inbox-capability-set.ts).
         capabilitySet.flipped(capabilitySetKeysIn(body));
         const scheduledAnswer = await scheduledCap.answer(body);
+        const behindNudgeAnswer = behindAuto.answer(body);
         if (body.voice !== undefined) voice.save(body.voice);
         if (promptsChange) {
           saveInboxPromptsChange(promptsChange);
@@ -8067,7 +8110,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...behindNudgeAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {
@@ -9538,6 +9581,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const project of store.allProjects()) void repos.refresh(project.root).then(learnGitlabRemote);
     repoReadsBegun = true;
     startInboxCapabilities(capabilities);
+    // "Nudge on its own" (inbox-behind-auto.ts): its clock, and its one check at start, once everything its pass reads
+    // exists (Tidy's reach, the launch, the wakes a nudge note sets off). Run in the setup above, it read `tidy` before
+    // its declaration and threw on every start.
+    behindAuto.sync();
     // Once: an earlier Inbox's folder project for a checkouts folder goes into its repository's project, by
     // Combine projects' own write (inbox-checkout-folders.ts). One debug line per fold.
     void foldCheckoutFolderProjects({
@@ -9598,6 +9645,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     unsubscribeWaits();
     unsubscribeFarTags();
     scheduled.stop();
+    behindAuto.stop();
     launch.stop();
     rex.close();
     unsubscribeLaunchTip();

@@ -87,7 +87,7 @@ export { ulid } from "./ulid";
 import { ulid } from "./ulid";
 
 /** `upl`: a file the person uploaded for a message; `drf`: a draft of one (compose); `crd`: a Board card; `stp`: a session's steps in a thread; `ini`: a Board initiative; `lch`: a launch (an agent started from the Inbox); `sch`: a routine. */
-export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch";
+export type InboxIdPrefix = "msg" | "prj" | "ses" | "dec" | "dev" | "upl" | "drf" | "crd" | "tdy" | "lch" | "ibx" | "stp" | "ini" | "cmb" | "sch" | "ndg";
 
 export function inboxId(prefix: InboxIdPrefix, now?: number): string {
   return `${prefix}_${ulid(now)}`;
@@ -118,6 +118,8 @@ const ID_RE: Record<InboxIdPrefix, RegExp> = {
   ini: /^ini_[0-9A-HJKMNP-TV-Z]{26}$/,
   /** A routine (packages/server/inbox-scheduled.ts). */
   sch: /^sch_[0-9A-HJKMNP-TV-Z]{26}$/,
+  /** One Nudge from Fallen behind (packages/server/inbox-behind.ts): it travels as a Tidy note, but it is no Tidy run. */
+  ndg: /^ndg_[0-9A-HJKMNP-TV-Z]{26}$/,
 };
 
 export function isInboxId(prefix: InboxIdPrefix, value: unknown): value is string {
@@ -4021,8 +4023,11 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `canvases`; inbox-canvas.ts in the server). Not yet its writes: a window offers no pen on its threads until then.
  * `thread-name`: its threads are renamed from a linked machine's window (`threads/:id/name`), so that window offers
  * Rename… on them.
+ * `behind`: Fallen behind lists its threads in a linked machine's window: its door gives the rows its own rule gives
+ * (`GET behind`) and takes a press's Nudge or Resume there (`POST behind/nudge`; inbox-behind-merged.ts in the
+ * server). A machine without it is never asked: its threads are not listed.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "behind"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

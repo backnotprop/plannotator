@@ -395,6 +395,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // body's key, so a second copy answers the first; a Combine's Stop and Undo put a state.
   "POST tidy": "append",
   "POST combine": "now",
+  // Fallen behind's Nudge, Nudge all and Resume on a linked computer's rows (mark `behind`): a note to an agent there
+  // from a press, now or not at all (one held for days would nudge on a list nobody is looking at). That computer
+  // checks each thread again as for its own window.
+  "POST behind/nudge": "now",
   "POST combine/(cmb_[^/]+)/cancel": "set",
   "POST combine/(cmb_[^/]+)/undo": "set",
   // A Combine on a linked computer marks this Inbox's picked threads busy while it waits, and lets go: a state per
@@ -508,11 +512,12 @@ export function forwardsNow(route: string, body: Record<string, unknown>): boole
 }
 
 /**
- * The receiving side of `forwardsNow`: a Combine or a Tidy with words that came through this Inbox's door from
+ * The receiving side of `forwardsNow`: a Combine, a Tidy with words or a Fallen behind Nudge or Resume (a note to an
+ * agent here, and Resume starts its session again) that came through this Inbox's door from
  * another machine without the mark of a press in its window. `door` null: not through the door.
  */
 export function doorRefusesBare(door: { window: boolean } | null | undefined, route: string, body: Record<string, unknown>): boolean {
-  return !!door && !door.window && (route === "combine" || route === "tidy") && forwardsNow(route, body);
+  return !!door && !door.window && (route === "combine" || route === "tidy" || route === "behind/nudge") && forwardsNow(route, body);
 }
 
 /** Statuses a proxy in front of the owner answers when the owner itself never got the request (`tailscale serve` with the Inbox down). */

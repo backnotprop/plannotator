@@ -4892,7 +4892,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           }
           // A Tidy note, or Ship's note to the shipping agent: one quiet line in place of the message, never "You".
           if (message.tidy || message.ship_note) {
-            before.push(message.ship_note ? <ShipNote key={message.id} kind={message.ship_note.kind} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} /> : <TidyNote key={message.id} run={message.tidy!.id} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} />);
+            before.push(message.ship_note ? <ShipNote key={message.id} kind={message.ship_note.kind} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} /> : <TidyNote key={message.id} run={message.tidy!.id} agent={message.to ? toName(message, message.to) : 'the agent'} words={message.body} time={time} fullWhen={fullWhen} />);
             return before;
           }
           if (message.scheduled_run) {

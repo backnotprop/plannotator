@@ -24,6 +24,7 @@ import {
   inboxTidyWordsLine,
   isInboxCombineRun,
   isInboxNote,
+  isInboxNudgeRun,
   type InboxCard,
   type InboxCardColumn,
   type InboxMessage,
@@ -331,11 +332,13 @@ function cardLine(card: InboxCard, idle: number): string {
  * Whether `session` is not asked again now: its last wake is still
  * undelivered (one prompt at a time, whatever happened since), or it was
  * asked within the cool-down and the person has not written to it since.
+ * Exported for its test (inbox-tidy-cooling.test.ts).
  */
-function cooling(store: InboxStore, session: string, now: number): boolean {
+export function cooling(store: Pick<InboxStore, "tidyNotes" | "messageCursor" | "threadIds" | "threadMessageIds" | "message" | "recipientOf">, session: string, now: number): boolean {
   const last = store
     .tidyNotes()
-    .filter((m) => m.tidy?.wake && !isInboxCombineRun(m.tidy.id) && m.to?.session === session)
+    // A Combine's or a Nudge's wake is no Tidy: it never holds Tidy back.
+    .filter((m) => m.tidy?.wake && !isInboxCombineRun(m.tidy.id) && !isInboxNudgeRun(m.tidy.id) && m.to?.session === session)
     .pop();
   if (!last) return false;
   if (!last.delivery) return true;
@@ -452,8 +455,8 @@ export function inboxTidyRun(
   store: InboxStore,
   options: { now: number; idleSince: (session: string) => number | null; reachOf: (session: string) => InboxTidyReach | null },
 ): InboxTidyRun | null {
-  // A Combine's wake travels as a Tidy note (inbox-combine.ts) but is no Tidy run.
-  const notes = store.tidyNotes().filter((m) => !isInboxCombineRun(m.tidy?.id));
+  // A Combine's wake travels as a Tidy note (inbox-combine.ts) but is no Tidy run; nor is a Nudge's (inbox-behind.ts).
+  const notes = store.tidyNotes().filter((m) => !isInboxCombineRun(m.tidy?.id) && !isInboxNudgeRun(m.tidy?.id));
   const lastNote = notes[notes.length - 1];
   if (!lastNote?.tidy || options.now - Date.parse(lastNote.created_at) > INBOX_TIDY_RUN_SHOWN_MS) return null;
   const runId = lastNote.tidy.id;

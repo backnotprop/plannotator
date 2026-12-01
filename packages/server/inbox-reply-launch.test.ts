@@ -190,6 +190,28 @@ describe("a reply sent to a new session when the asking one ended", () => {
     await until(() => fake.calls.includes("resume f1"));
   });
 
+  test("a nudge Nudge on its own sent never starts the stopped session again; the person's own Nudge still does", async () => {
+    const { store, clock, fake, asked, send, post } = setup();
+    const { reply } = await send("k1", "Retry 3 times.");
+    await until(() => store.message(reply.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", false, clock.now);
+    store.recordDelivery(reply.id, { host: FAKE, session: "session-f1" });
+    store.sendMessage({ project_id: asked.project_id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: "On it.", reply_to: reply.id, idempotency_key: "answer" });
+    await post(reply.launch!.id, "stop");
+    clock.now += 1_000;
+    const to = { host: FAKE, session: "session-f1" };
+    const words = "This thread looks unfinished: its checklist is at 1 of 3. Pick it up, or say here where it stands.";
+    // The clock's nudge (inbox-behind.ts writes its key as `auto-…:<thread>`): it waits, and starts nothing.
+    store.sendTidy({ run: "ndg_01JZ0000000000000000000001", to, threadIds: [asked.thread_id], body: words, idempotency_key: `auto-tick-1:${asked.thread_id}` });
+    expect(store.pendingReplies("session-f1").some((m) => m.tidy?.id.startsWith("ndg_"))).toBe(true);
+    await Bun.sleep(50);
+    expect(fake.calls).not.toContain("resume f1");
+    // The person's own Nudge press: the same note, which starts it again as today.
+    clock.now += 1_000;
+    store.sendTidy({ run: "ndg_01JZ0000000000000000000002", to, threadIds: [asked.thread_id], body: words, idempotency_key: `behind-one-1:${asked.thread_id}` });
+    await until(() => fake.calls.includes("resume f1"));
+  });
+
   test("a start that fails keeps the reply on its placeholder, with the failed line and Try again", async () => {
     const { store, fake, launch, asked, send } = setup();
     fake.faults.untrusted = true;

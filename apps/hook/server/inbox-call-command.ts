@@ -518,8 +518,9 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
     return 1;
   }
   // A Tidy that waited for this session's next call rides this result: a script keeps only what it prints, so the agent reads it here.
-  const tidy = result?.structuredContent?.tidy as (Pick<InboxTidyMark, "id"> & { text: string }) | undefined;
-  if (tidy) err(`${inboxTidyMcpLine(tidy.id)}\n\n${tidy.text}\n`);
+  // Its label is the Inbox's ("Tidy", "Combine", or a nudge's thread title); an older Inbox sends none.
+  const tidy = result?.structuredContent?.tidy as (Pick<InboxTidyMark, "id"> & { text: string; label?: string }) | undefined;
+  if (tidy) err(`${inboxTidyMcpLine(tidy.id, typeof tidy.label === "string" && tidy.label.trim() ? tidy.label : "Tidy")}\n\n${tidy.text}\n`);
   // A question line that opened no block (`:::question {#x}`): the result text's warning, one line each, on stderr so stdout stays one JSON value.
   const openers = result?.structuredContent?.question_openers_with_text;
   const moreOpeners = result?.structuredContent?.question_openers_with_text_more;

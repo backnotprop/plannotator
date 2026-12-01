@@ -59,6 +59,8 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
+  // Fallen behind (owner-approved 2026-11-30): above the Connect agent pill, drawn only while a thread has fallen behind.
+  { id: 'fallen-behind', label: 'Fallen behind', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'settings', label: 'Settings', place: 'stack', stack: 'bottom', hideable: false },

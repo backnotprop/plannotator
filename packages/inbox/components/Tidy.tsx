@@ -11,6 +11,7 @@ import type { MachinesModel } from '../machines';
 import { machineOf } from '../inboxUrl';
 import { runLabel, TidyPanel } from './TidyPanel';
 import { Tip } from './Tip';
+import { NudgeNote } from '../behind/NudgeNote';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { LIST_LOOK_OPTIONS, type ListLook, type MenuLookKey } from '../listLook';
@@ -427,7 +428,9 @@ export function TidyMenu({
  * (its run a `cmb_` id): "Combine sent to Claude Code · 8:54 AM" (approval "inbox-combine-across-computers": a Combine
  * is not a Tidy).
  */
-export function TidyNote({ run, agent, time, fullWhen }: { run?: string; agent: string; time: string; fullWhen: string }) {
+export function TidyNote({ run, agent, words, time, fullWhen }: { run?: string; agent: string; words?: string; time: string; fullWhen: string }) {
+  // A Nudge (Fallen behind) travels as a Tidy note but is no Tidy: its own line, with its words.
+  if (run && isInboxId('ndg', run)) return <NudgeNote agent={agent} words={words ?? ''} time={time} fullWhen={fullWhen} />;
   return (
     <p className="ib-tidy-mark" data-tidy-note="">
       <Icon name="todo" size={14} />

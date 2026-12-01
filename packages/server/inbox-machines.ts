@@ -62,6 +62,7 @@ import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarDecisions } from "./inbox-decisions-merged";
+import { createFarBehind } from "./inbox-behind-merged";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
@@ -578,6 +579,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
   /** Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts). */
   const farDecisions = createFarDecisions(() => peers.values());
+  /** Each online linked computer's Fallen behind rows (mark `behind`), for the pill's merged read (inbox-behind-merged.ts). */
+  const farBehind = createFarBehind(() => peers.values(), (id) => links.get(id)?.name ?? "A linked machine");
   // An agent here reads a linked machine's thread, and saves its files here (inbox-machine-agent-read.ts).
   const agentRead = createMachineAgentRead({ peers: () => peers.values(), nameOf: (id) => links.get(id)?.name ?? "A linked machine" });
   // ...and finds them: its search and read_thread's list ask every linked machine too (inbox-machine-agent-find.ts).
@@ -1206,7 +1209,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (peer.state !== "online") return offline();
       delete body.serverSession;
       try {
-        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        const answer = passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", [MACHINE_WINDOW_HEADER]: "1" }, body: JSON.stringify(body), signal: req.signal }));
+        // A press there changed its Fallen behind rows: the merged list read next waits on them, never the ones before.
+        if (route === "behind/nudge" && answer.ok) farBehind.forget(peer.id);
+        return answer;
       } catch {
         return offline();
       }
@@ -1719,6 +1725,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     archivedPages,
     farRoutines,
     farDecisions,
+    farBehind,
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,
     showArchivedCopies,
