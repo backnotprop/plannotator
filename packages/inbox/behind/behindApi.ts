@@ -58,14 +58,14 @@ export function withPressAnswers(base: BehindAnswer, answers: readonly { machine
  * all), and the merged list read again. A computer that could not take it nudged nothing: its threads count as skipped,
  * and the list read after it shows what is true (a computer away lists nothing). Throws only when every part failed.
  */
-async function press(threads: readonly string[], idempotency_key: string, resume: boolean): Promise<BehindPressAnswer> {
+async function press(threads: readonly string[], idempotency_key: string, resume: boolean, auto = false): Promise<BehindPressAnswer> {
   const by = new Map<string | null, string[]>();
   for (const id of threads) {
     const machine = machineOf(id);
     by.set(machine, [...(by.get(machine) ?? []), id]);
   }
   const parts = await Promise.allSettled(
-    [...by].map(([machine, ids]) => apiPost<BehindPressAnswer>(inboxUrl('/behind/nudge', undefined, machine), { threads: ids, idempotency_key, ...(resume ? { resume: true } : {}) }).then((answer) => ({ machine, ids, answer }))),
+    [...by].map(([machine, ids]) => apiPost<BehindPressAnswer>(inboxUrl('/behind/nudge', undefined, machine), { threads: ids, idempotency_key, ...(resume ? { resume: true } : {}), ...(auto ? { auto: true } : {}) }).then((answer) => ({ machine, ids, answer }))),
   );
   if (parts.every((part) => part.status === 'rejected')) throw (parts[0] as PromiseRejectedResult).reason;
   const nudged: string[] = [];
@@ -96,6 +96,12 @@ export const behindApi = {
   list,
   nudge: (threads: readonly string[], idempotency_key: string) => press(threads, idempotency_key, false),
   resume: (thread: string, idempotency_key: string) => press([thread], idempotency_key, true),
+  /**
+   * The switch turning on presses a linked computer's rows (`auto: true`): that computer sends only to a row that offers
+   * Nudge now (never a 3× one this list may show stale), passes over one waiting on the person, and the note is an
+   * automatic one, which never starts a stopped session.
+   */
+  nudgeOnItsOwn: (threads: readonly string[], idempotency_key: string) => press(threads, idempotency_key, false, true),
   /**
    * "Nudge on its own" (inbox-behind-auto.ts), saved as the Inbox's other switches are. Turning it on nudges this
    * computer's threads as it saves; every linked computer takes the switch and nudges its own. Throws when not saved.

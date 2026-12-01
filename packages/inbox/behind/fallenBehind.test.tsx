@@ -155,6 +155,9 @@ test.skipIf(!hasDom)('the pill counts what the person can act on, and opens the 
   expect(q('[data-fallen-behind]')!.getAttribute('data-fallen-behind')).toBe('4');
   expect(q('[data-dialog="fallen-behind"]')).not.toBeNull();
   expect(document.activeElement?.classList.contains('ib-fb-name')).toBe(true);
+  // The scrolling list a screen reader enters is named by the dialog's own visible title.
+  const list = q('[data-dialog="fallen-behind"] [role="list"]')!;
+  expect(document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent).toBe(BEHIND_WORDS.title);
 });
 
 test.skipIf(!hasDom)("opening it closes a phone's sidebar sheet, and the dialog stays over the list once the sheet (and its pill) is gone", async () => {
@@ -172,6 +175,8 @@ test.skipIf(!hasDom)("Nudge on a row nudges that thread alone, and says so", asy
   await openDialog();
   await click(q('[data-fb-nudge="msg_a"]'));
   expect(posts.map((p) => [p.path.includes('/behind/nudge'), p.body.threads])).toEqual([[true, ['msg_a']]]);
+  // The person's press, never the switch's (which would pass over a 3× row and never start a stopped session).
+  expect(posts[0]!.body.auto).toBeUndefined();
   expect(q('[data-fb-row="msg_a"] [data-fb-nudged]')).not.toBeNull();
   expect(live()).toBe(BEHIND_WORDS.nudged);
 });
@@ -414,6 +419,9 @@ test.skipIf(!hasDom)("flipping it on presses a linked computer's rows as Nudge a
     ['/api/inbox/settings', { on: true }],
     [`/api/inbox/m/${LAPTOP}/behind/nudge`, ['msg_far1', 'msg_far2']],
   ]);
+  // The switch's press, not the person's: that computer sends only to a row that offers Nudge there now (never a
+  // 4th to a thread this list may still show before its 3×).
+  expect(posts[1]!.body.auto).toBe(true);
   expect(q('[data-fb-row="msg_far1"] [data-fb-nudged]')).not.toBeNull();
 });
 

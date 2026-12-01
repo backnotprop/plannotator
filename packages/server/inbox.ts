@@ -5817,7 +5817,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   scheduled.sync();
   if (scheduledCap.on()) void scheduledCap.syncLogin();
-  // Fallen behind's "Nudge on its own" (inbox-behind-auto.ts): its clock starts once `behind` exists (below).
+  // Fallen behind's "Nudge on its own" (inbox-behind-auto.ts): its clock starts once the server is listening (below).
   const behindAuto = createBehindAuto({
     saved: () => loadConfig().inboxBehindNudge,
     save: (on) => saveConfig({ inboxBehindNudge: on }),
@@ -6437,7 +6437,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     holds: (threadId) => !!store.thread(threadId),
     auto: () => behindAuto.on(),
   });
-  behindAuto.sync();
   // Tidy (packages/server/inbox-tidy.ts): the list header's and the Board's ⋮ menu.
   const tidy = createInboxTidy({
     store,
@@ -9582,6 +9581,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const project of store.allProjects()) void repos.refresh(project.root).then(learnGitlabRemote);
     repoReadsBegun = true;
     startInboxCapabilities(capabilities);
+    // "Nudge on its own" (inbox-behind-auto.ts): its clock, and its one check at start, once everything its pass reads
+    // exists (Tidy's reach, the launch, the wakes a nudge note sets off). Run in the setup above, it read `tidy` before
+    // its declaration and threw on every start.
+    behindAuto.sync();
     // Once: an earlier Inbox's folder project for a checkouts folder goes into its repository's project, by
     // Combine projects' own write (inbox-checkout-folders.ts). One debug line per fold.
     void foldCheckoutFolderProjects({

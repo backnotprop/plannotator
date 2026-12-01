@@ -118,7 +118,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
     // all would press them, so they turn at once; each is checked again there, so one that computer already nudged on
     // taking the switch is skipped, never nudged twice. Either way the list (and the pill's count) is read again.
     const far = next ? rows.filter((r) => r.machine && r.action === 'nudge').map((r) => r.id) : [];
-    const result = far.length > 0 ? await behindApi.nudge(far, pressKey('auto')).catch(() => null) : null;
+    const result = far.length > 0 ? await behindApi.nudgeOnItsOwn(far, pressKey('auto')).catch(() => null) : null;
     const read = result ?? (await behindApi.list().catch(() => null));
     onAnswer({ ...(read ?? answer), auto: next });
     setSaving(false);
@@ -237,7 +237,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         </div>
       )}
       </div>
-      <div className="ib-fb-body" role="list">
+      <div className="ib-fb-body" role="list" aria-labelledby={titleId}>
         {rows.map((row, at) => {
           // A linked computer's row names its computer, as the list's label does for its rows (never this computer's).
           const ended = row.ended ? `${BEHIND_WORDS.ended}${row.machine_name ? ` · ${row.machine_name}` : ''}` : null;

@@ -103,6 +103,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
+import { isBehindAutoNote } from "@plannotator/shared/inbox/behind";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
@@ -780,6 +781,12 @@ export function createInboxLaunch(options: {
    * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged.
    */
   const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop");
+  /**
+   * What may start or respawn the session: what waits from the person, less a nudge "Nudge on its own" sent
+   * (`isBehindAutoNote`). That note waits for a session that comes back on its own; only the person's own press (Nudge,
+   * Resume) or reply starts one again.
+   */
+  const respawnPending = (session: string): InboxMessage[] => personPending(session).filter((m) => !isBehindAutoNote(m));
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it
@@ -1672,7 +1679,7 @@ ${result.text}`);
       // A reply the person wrote after the clone ended: never the thread's own first message (it waits for the agent
       // too), nor one the clone already had (E7: Cancel stays cancelled, a failure stays failed, a restart included).
       const ended = launch.clone.ended_at ?? null;
-      const newest = personPending(root.to.session)
+      const newest = respawnPending(root.to.session)
         .filter((reply) => reply.id !== root.id && ended !== null && reply.created_at > ended)
         .at(-1);
       if (newest && memo.cloneFor !== newest.id) {
@@ -1706,7 +1713,7 @@ ${result.text}`);
     };
     const live = liveOf(host, root, memo);
     // The person's reply starts it again: from this computer or over the tailnet.
-    const newest = personPending(root.to.session).at(-1);
+    const newest = respawnPending(root.to.session).at(-1);
     const early = now() - memo.startedAt < INBOX_RUN_START_GRACE_MS;
     if (live || (early && !memo.paneClosed)) {
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls

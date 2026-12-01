@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { InboxListRow, InboxMessage, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
-import { BEHIND_AUTO_READ_MS, type BehindPullIn } from "@plannotator/shared/inbox/behind";
+import { BEHIND_AUTO_READ_MS, isBehindAutoNote, type BehindPullIn } from "@plannotator/shared/inbox/behind";
 import { createInboxBehind } from "./inbox-behind";
 import { BEHIND_AUTO_TICK_MS } from "./inbox-behind-auto";
 
@@ -37,22 +37,19 @@ function world(opts: { pull?: { key: string; state: InboxThreadPull["state"] }; 
   const pulls: InboxThreadPull[] = opts.pull
     ? [{ id: "tpl_1", thread_id: THREAD, project_id: "prj_x", pull: opts.pull.key, url: `https://${opts.pull.key}`, state: opts.pull.state, added_at: iso(T0 - 10 * D), read_at: iso(T0 - 10 * D), removed_at: null } as unknown as InboxThreadPull]
     : [];
-  const steps = (): InboxSteps[] =>
-    opts.checklist
-      ? [
-          {
-            id: "stp_1",
-            project_id: "prj_x",
-            thread_id: THREAD,
-            agent: { kind: "agent", host: "pi", session: "s-1" },
-            updated_at: iso(T0 - 3 * D),
-            steps: [
-              { step: "One", status: "done", note: null, at: null },
-              { step: "Two", status: "todo", note: null, at: null },
-            ],
-          } as unknown as InboxSteps,
-        ]
-      : [];
+  // The checklist as the store keeps it: each step's `at` is when it took its status, `updated_at` any change at all.
+  const list = {
+    id: "stp_1",
+    project_id: "prj_x",
+    thread_id: THREAD,
+    agent: { kind: "agent", host: "pi", session: "s-1" },
+    updated_at: iso(T0 - 3 * D),
+    steps: [
+      { step: "One", status: "done", note: null, at: iso(T0 - 3 * D) },
+      { step: "Two", status: "todo", note: null, at: iso(T0 - 4 * D) },
+    ],
+  } as unknown as InboxSteps;
+  const steps = (): InboxSteps[] => (opts.checklist ? [list] : []);
   const row = (): InboxListRow =>
     ({
       thread_id: THREAD,
@@ -115,7 +112,18 @@ function world(opts: { pull?: { key: string; state: InboxThreadPull["state"] }; 
     return notes.length - before;
   };
   const person = (at: number) => messages.push({ id: `msg_p${messages.length}`, author: { kind: "person" }, created_at: iso(at) } as unknown as InboxMessage);
-  return { clock, notes, messages, behind, run, agentReplies, person };
+  /** The agent sends its checklist again with only a step's note changed: the store writes `updated_at`, each step keeps its `at`. */
+  const rewriteNote = (at: number, note: string) => {
+    list.steps = list.steps.map((s) => (s.step === "Two" ? { ...s, note } : s));
+    list.updated_at = iso(at);
+  };
+  /** A step takes a new status: it, and the list, take the time. */
+  const finishStep = (at: number) => {
+    list.steps = list.steps.map((s) => (s.step === "Two" ? { ...s, status: "done", at: iso(at) } : s));
+    list.steps.push({ step: "Three", status: "todo", note: null, at: iso(at) });
+    list.updated_at = iso(at);
+  };
+  return { clock, notes, messages, behind, run, agentReplies, person, rewriteNote, finishStep, thread };
 }
 
 const GITLAB_MR = { key: "gitlab.com/harbor/fern-api#12:pull", state: "open" as const };
@@ -179,6 +187,69 @@ describe("at most 3 for every thread, for good", () => {
     expect(held(w)).toMatchObject({ action: "nudge", nudged: 0 });
     expect(w.run(10)).toBe(3);
     expect(held(w)).toEqual(STUCK);
+  });
+});
+
+describe("a checklist counts from a step's status changing, not from any edit of the list", () => {
+  test("an agent that only rewrites a step's note after each nudge: 3 in 30 days, then Nudged 3×; a step done starts the count over", () => {
+    const w = world({ checklist: true });
+    let sent = 0;
+    const end = w.clock.now + 30 * D;
+    for (; w.clock.now <= end; w.clock.now += BEHIND_AUTO_TICK_MS) {
+      if (w.behind.autoNudge(false, `auto-tick-${w.clock.now}`).nudged.length === 0) continue;
+      sent++;
+      // It answers, and sends its checklist again with a new note: no step changes its status.
+      w.agentReplies(w.clock.now + 5 * MIN);
+      w.rewriteNote(w.clock.now + 5 * MIN, `still waiting on CI (${sent})`);
+    }
+    expect(sent).toBe(3);
+    expect(held(w)).toEqual(STUCK);
+    // A step done is the checklist moving: counted again from it.
+    w.finishStep(w.clock.now);
+    w.clock.now += 2 * H;
+    expect(held(w)).toMatchObject({ action: "nudge", nudged: 0 });
+  });
+});
+
+describe("the switch turning on presses only what Nudge on its own may send", () => {
+  test("a press marked auto (the dialog's press of a linked computer's rows) never sends a 4th to a 3× thread; the person's press still does", () => {
+    const w = world({ pull: GITLAB_MR, read: gitlabFailing });
+    expect(w.run(10)).toBe(3);
+    expect(held(w)).toEqual(STUCK);
+    // The dialog's copy of the rows is older than the 3×: it still shows Nudge, and presses it as the switch turns on.
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-auto-1", auto: true })).toEqual({ nudged: [], skipped: [THREAD] });
+    expect(w.notes).toHaveLength(3);
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-one-1" }).nudged).toEqual([THREAD]);
+  });
+
+  test("its note is an automatic one (it never starts a stopped session), and the same press again writes nothing", () => {
+    const w = world({ pull: GITLAB_MR, read: gitlabFailing });
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-auto-1", auto: true }).nudged).toEqual([THREAD]);
+    expect(w.notes.map(isBehindAutoNote)).toEqual([true]);
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-auto-1", auto: true }).nudged).toEqual([THREAD]);
+    expect(w.notes).toHaveLength(1);
+    // A person's press is not an automatic note.
+    w.clock.now += 3 * H;
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-one-1" }).nudged).toEqual([THREAD]);
+    expect(w.notes.map(isBehindAutoNote)).toEqual([true, false]);
+  });
+});
+
+describe("never on its own while the agent's newest message waits for the person to read it", () => {
+  test("the clock, the switch turning on and the switch's press all pass it over; the dialog lists it and the person's press goes", () => {
+    const w = world({ pull: GITLAB_MR, read: gitlabFailing });
+    // The agent asked in prose ("Should I use approach A or B?") and stopped; the person has not opened it.
+    w.thread.unseen = 1;
+    expect(w.behind.autoNudge(false, "auto-tick-1").nudged).toEqual([]);
+    expect(w.behind.autoNudge(true, "auto-on-1").nudged).toEqual([]);
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-auto-1", auto: true }).nudged).toEqual([]);
+    expect(w.notes).toHaveLength(0);
+    expect(held(w)).toMatchObject({ action: "nudge", nudged: 0 });
+    expect(w.behind.nudge({ threads: [THREAD], idempotency_key: "behind-one-1" }).nudged).toEqual([THREAD]);
+    // Read: the clock nudges it again on its schedule.
+    w.thread.unseen = 0;
+    w.clock.now += 9 * H;
+    expect(w.behind.autoNudge(false, "auto-tick-2").nudged).toEqual([THREAD]);
   });
 });
 

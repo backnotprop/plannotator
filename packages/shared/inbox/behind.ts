@@ -43,7 +43,7 @@ export const BEHIND_NUDGED_HOLD_MS = BEHIND_IDLE_MS;
  * nudge before it each next one waits. The first goes as soon as the thread is listed (every listed thread's agent has
  * been idle 2 hours at least), the second 8 hours after the first, the third a day after the second; then none
  * ("Nudged 3×", it waits for the person, for good). Only the stuck thing really moving (a push, a new request for
- * changes, a checklist change) starts it over; where the stuck thing has no time of its own, only the person writing in
+ * changes, a checklist step taking a new status; never a note rewritten) starts it over; where the stuck thing has no time of its own, only the person writing in
  * the thread does (`judge`). No time window: the count never runs out by itself.
  */
 export const BEHIND_AUTO_GAPS_MS: readonly number[] = [0, 8 * BEHIND_HOUR, BEHIND_DAY];
@@ -56,6 +56,14 @@ export const BEHIND_AUTO_GAPS_MS: readonly number[] = [0, 8 * BEHIND_HOUR, BEHIN
 export const BEHIND_AUTO_READ_MS = 40 * BEHIND_MIN;
 /** The idempotency key every "Nudge on its own" note starts with (inbox-behind-auto.ts): how its nudges are told apart. */
 export const BEHIND_AUTO_KEY_PREFIX = "auto-";
+
+/**
+ * A nudge note "Nudge on its own" sent (its clock, or the switch turning on): the launch's respawn never starts a
+ * stopped session for it (inbox-launch.ts `maybeRespawn`). Only the person's press, Resume or reply starts one.
+ */
+export function isBehindAutoNote(note: { tidy?: { id: string } | null; idempotency_key?: string | null }): boolean {
+  return typeof note.tidy?.id === "string" && note.tidy.id.startsWith("ndg_") && typeof note.idempotency_key === "string" && note.idempotency_key.startsWith(BEHIND_AUTO_KEY_PREFIX);
+}
 
 export interface BehindPullIn {
   /** `#212` (or the key when the number is not known). */
@@ -97,7 +105,10 @@ export interface BehindThreadIn {
   agentMovedAt: number | null;
   /** Anything that moved here: the agent, the person, a PR's state. */
   movedAt: number;
-  /** `at`: when the checklist last changed, ms (what its nudges are counted from), or null when not known. */
+  /**
+   * `at`: when a step last took a new status, ms (what its nudges are counted from), or null when not known. Never the
+   * list's own change time: a note rewritten after each nudge is not the checklist moving.
+   */
   steps: { done: number; total: number; at?: number | null } | null;
   pulls: readonly BehindPullIn[];
   /** When each nudge was sent (a press or "Nudge on its own"), oldest first. */
@@ -135,7 +146,7 @@ export interface BehindVerdict {
   action: BehindAction;
   /** The session ended: the row sits last, on two lines. */
   ended: boolean;
-  /** Nudges since the stuck thing last moved (a PR's push or review request, the checklist's change; else the person's last message, else the thread's start). */
+  /** Nudges since the stuck thing last moved (a PR's push or review request, a checklist step's new status; else the person's last message, else the thread's start). */
   nudged: number;
   /** The reason as the nudge says it (`behindReason`). */
   reason: string;
@@ -194,7 +205,7 @@ const PULL_WHY_ORDER = ["failing", "conflict", "changes", "green", "quiet"] as c
 /**
  * The one signal that makes the thread behind and when that began (what the age counts from), or null when nothing
  * does. PRs lead, then the checklist, then done-not-closed. `moved`: when the stuck thing itself last moved, which
- * nudges are counted from (a PR's last push; for changes requested, the request; the checklist's last change), or null
+ * nudges are counted from (a PR's last push; for changes requested, the request; a checklist step's last new status), or null
  * when it has none (`judge` then counts from the person's last message, never an agent's). So an agent that answers each
  * nudge without moving it reaches "Nudged 3×".
  */
@@ -248,12 +259,22 @@ export function behindOf(t: BehindThreadIn, now: number): BehindVerdict | null {
 }
 
 /**
+ * "Nudge on its own" passes this thread over (the owner, 2026-11-30): the agent wrote last and the person has not read
+ * it yet, so the agent may be waiting on them (a question asked in prose is no structured question). The same unread
+ * mark keeps finished work left open off the list. The dialog still lists the thread, and the person's press still goes.
+ */
+export function behindAutoWaitsOnPerson(t: BehindThreadIn): boolean {
+  return t.unreadAgentLast === true;
+}
+
+/**
  * Whether "Nudge on its own" sends this thread a nudge now: its row offers Nudge (a live session, not just nudged, not
  * nudged 3 times; never an ended session) and the schedule's wait since its last nudge is over (`BEHIND_AUTO_GAPS_MS`).
  * The nudges are the record, so a restart or a computer that slept sends at most the one that is due. Never a 4th
  * until the stuck thing really moves or the person writes in the thread (`judge` reads that thread as "Nudged 3×").
  */
 export function behindAutoDue(t: BehindThreadIn, now: number): boolean {
+  if (behindAutoWaitsOnPerson(t)) return false;
   const judged = judge(t, now);
   if (!judged || judged.verdict.action !== "nudge") return false;
   const { after } = judged;

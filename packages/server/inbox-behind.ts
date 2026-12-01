@@ -5,8 +5,9 @@
  *   GET  /api/inbox/behind          → { serverSession, count, rows: InboxBehindRow[], auto }
  *     (`machines=1`, the window's: each online linked computer's rows too, each with `machine`; inbox-behind-merged.ts.
  *     A linked machine reaches both routes through its door, and a far row's press goes there through the forward.)
- *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key, resume?: true } → { serverSession, nudged, skipped, count, rows }
- *     (`resume: true`: one row's Resume press, exactly one thread; without it a press never writes to an ended session)
+ *   POST /api/inbox/behind/nudge    { serverSession?, threads: [msg_…], idempotency_key, resume?: true, auto?: true } → { serverSession, nudged, skipped, count, rows }
+ *     (`resume: true`: one row's Resume press, exactly one thread; without it a press never writes to an ended session.
+ *     `auto: true`: the switch turning on; only rows that offer Nudge and do not wait on the person, as automatic notes)
  *
  * The rule is packages/shared/inbox/behind.ts, fed here from what the Inbox already keeps: the list's rows (snoozes,
  * questions, the launch's run word), every checklist, each thread's PRs with their checks and review, the session that
@@ -25,7 +26,7 @@
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { inboxHostName, inboxId, inboxRowArchived, inboxSectionWaitsOnPerson, inboxStepsProgress, isInboxCombineRun, isInboxId, isInboxNote, isInboxNudgeRun, type InboxListRow, type InboxMessage, type InboxSteps, type InboxThreadPull, type InboxTidyReach } from "@plannotator/core/inbox-types";
-import { BEHIND_AUTO_READ_MS, behindAutoDue, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
+import { BEHIND_AUTO_KEY_PREFIX, BEHIND_AUTO_READ_MS, behindAutoDue, behindAutoWaitsOnPerson, behindCount, behindList, behindNudgeText, behindPressable, type BehindPress, type BehindPullIn, type BehindThreadIn, type BehindVerdict } from "@plannotator/shared/inbox/behind";
 import { INBOX_ANSWER_IN_THREAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { mergeBehind, type MergedBehindRow } from "./inbox-behind-merged";
@@ -93,6 +94,20 @@ const ms = (iso: string | null | undefined): number | null => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) ? t : null;
 };
+
+/**
+ * When a checklist's stuck thing last moved: the newest time a step took its status (`at`), or null with none known.
+ * A note changing writes the list's `updated_at` but keeps each step's `at` (inbox-steps.ts `normalizeInboxSteps`; a
+ * step whose own text changed is a new step there, and takes a new `at`).
+ */
+export function stepsMovedAt(list: InboxSteps): number | null {
+  let newest: number | null = null;
+  for (const step of list.steps) {
+    const at = ms(step.at);
+    if (at !== null && (newest === null || at > newest)) newest = at;
+  }
+  return newest;
+}
 
 /**
  * The title a Tidy note's wake carries (its first line, `Plannotator Inbox: <title> (<note id>)`, and an MCP-only
@@ -205,7 +220,9 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         resumable: !!owner && !live && deps.resumes(row.thread_id, owner.session),
         agentMovedAt,
         movedAt,
-        steps: progress ? { done: progress.done, total: progress.total, at: ms(steps?.updated_at) } : null,
+        // Counted from the newest step's own time (it takes one when its status changes), never the list's `updated_at`:
+        // an agent that only rewrites a note after each nudge must still reach "Nudged 3×".
+        steps: progress ? { done: progress.done, total: progress.total, at: stepsMovedAt(steps!) } : null,
         pulls: ins,
         nudges: nudges.get(row.thread_id) ?? [],
         // Read only for a thread whose stuck thing has no time of its own (`judge`): it copies the thread's messages.
@@ -235,15 +252,22 @@ export function createInboxBehind(deps: InboxBehindDeps) {
     if (!key || key.length > 128) throw new InboxError("validation_error", "idempotency_key: required, at most 128 characters.", { field: "idempotency_key" });
     const ids = Array.isArray(body.threads) ? body.threads : null;
     if (!ids || ids.length === 0 || ids.length > 500 || !ids.every((id) => isInboxId("msg", id))) throw new InboxError("validation_error", "threads: 1 to 500 thread ids.", { field: "threads" });
-    // `auto` is "Nudge on its own" (inbox-behind-auto.ts), never a field of a request: the same re-check, plus its schedule.
-    const press: BehindPress = auto ? "auto" : body.resume === true ? "resume" : "nudge";
+    // `auto` is the clock of "Nudge on its own" (inbox-behind-auto.ts), never a field of a request: the same re-check,
+    // plus its schedule. A request's `auto: true` is the switch turning on (the dialog's press of a linked computer's
+    // rows, and this Inbox's own pass): it may only narrow, so it reaches only a row that offers Nudge (never a stuck
+    // one: a stale list must not send a 4th), passes over one waiting on the person, and its notes are automatic ones.
+    const onSwitch = !auto && body.auto === true;
+    const press: BehindPress = auto || onSwitch ? "auto" : body.resume === true ? "resume" : "nudge";
     if (press === "resume" && ids.length !== 1) throw new InboxError("validation_error", "threads: a Resume names exactly one thread.", { field: "threads" });
+    // An automatic note's key starts `auto-` (`isBehindAutoNote`): the launch's respawn never starts a session for it.
+    const noteKey = onSwitch && !key.startsWith(BEHIND_AUTO_KEY_PREFIX) ? `${BEHIND_AUTO_KEY_PREFIX}${key}` : key;
     const t = now();
     const all = inputs(t, onItsOwn);
     const byId = new Map(behindList(all, t).map((v) => [v.id, v]));
     const due = auto ? new Set(all.filter((input) => behindAutoDue(input, t)).map((input) => input.id)) : null;
+    const waits = onSwitch ? new Set(all.filter(behindAutoWaitsOnPerson).map((input) => input.id)) : null;
     // A replayed press answers what it did: the notes it wrote carry its key.
-    const done = new Set(store.tidyNotes().filter((n) => isInboxNudgeRun(n.tidy?.id) && n.idempotency_key?.startsWith(`${key}:`)).map((n) => n.thread_id));
+    const done = new Set(store.tidyNotes().filter((n) => isInboxNudgeRun(n.tidy?.id) && n.idempotency_key?.startsWith(`${noteKey}:`)).map((n) => n.thread_id));
     const nudged: string[] = [];
     const skipped: string[] = [];
     for (const id of new Set(ids as string[])) {
@@ -252,12 +276,12 @@ export function createInboxBehind(deps: InboxBehindDeps) {
         continue;
       }
       const verdict = byId.get(id);
-      const owner = verdict && behindPressable(verdict.action, press) && (!due || due.has(id)) ? store.threadOwner(id, deps.isSessionLive) : null;
+      const owner = verdict && behindPressable(verdict.action, press) && (!due || due.has(id)) && !waits?.has(id) ? store.threadOwner(id, deps.isSessionLive) : null;
       if (!verdict || !owner) {
         skipped.push(id);
         continue;
       }
-      store.sendTidy({ run: inboxId("ndg"), to: { host: owner.host ?? "agent", session: owner.session }, threadIds: [id], body: behindNudgeText(verdict.reason), idempotency_key: `${key}:${id}` });
+      store.sendTidy({ run: inboxId("ndg"), to: { host: owner.host ?? "agent", session: owner.session }, threadIds: [id], body: behindNudgeText(verdict.reason), idempotency_key: `${noteKey}:${id}` });
       nudged.push(id);
     }
     return { nudged, skipped };
@@ -289,7 +313,7 @@ export function createInboxBehind(deps: InboxBehindDeps) {
       picked.push(verdict.id);
     }
     if (picked.length === 0) return { nudged: [], skipped: [] };
-    return nudge({ threads: picked.slice(0, 500), idempotency_key: key }, !all, true);
+    return nudge({ threads: picked.slice(0, 500), idempotency_key: key, ...(all ? { auto: true } : {}) }, !all, true);
   };
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {

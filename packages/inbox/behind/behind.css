@@ -13,7 +13,8 @@
 .pn-inbox .ib-fb-how:hover, .pn-inbox .ib-fb-how[aria-expanded="true"] { color: var(--foreground); }
 /* About nine rows show (nine threads, an ended one among them, never scroll), then the list scrolls; a fade marks more
    above or below, so a row cut at the edge reads as more to come. */
-.ib-fb-body { flex: 1 1 auto; min-height: 0; max-height: 432px; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 6px; display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) auto auto; column-gap: 12px; align-content: start; }
+/* `scroll-padding-block`: a row Tab brings in stops clear of the 28px fade, its Nudge and focus ring in full. */
+.ib-fb-body { flex: 1 1 auto; min-height: 0; max-height: 432px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 28px; padding: 8px 20px 6px; display: grid; grid-template-columns: 70px 18px minmax(0, 1fr) auto auto; column-gap: 12px; align-content: start; }
 @property --ib-fb-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --ib-fb-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @supports (animation-timeline: scroll()) {
@@ -100,7 +101,6 @@
 .ib-fb-phone .ib-fb-act { grid-row: 1 / span 2; grid-column: 3; }
 .ib-fb-phone [data-ended] .ib-fb-sub { display: none; }
 .ib-fb-phone [data-ended] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-ended-word); white-space: pre; }
-.ib-fb-phone .ib-fb-nudge { opacity: 1; }
 /* Nudge is always shown on a phone, so "Nudged 3×" moves to the second line, after the age. */
 .ib-fb-phone .ib-fb-stuck { display: none; }
 .ib-fb-phone [data-stuck] .ib-fb-c1::after { content: attr(data-age) "  " attr(data-stuck-word); white-space: pre; }
@@ -111,7 +111,6 @@
 .ib-fb-phone .ib-fb-auto-l { font-size: 15px; }
 .ib-fb-phone .ib-fb-auto-d { font-size: 13px; }
 .ib-fb-phone .ib-fb-crit { grid-template-columns: 1fr; left: 10px; right: 10px; width: auto; }
-@media (prefers-reduced-motion: reduce) { .ib-fb-nudge, .ib-fb-stuck { transition: none; } }
 
 /* A Nudge in its thread: Tidy's quiet line, the words the agent got under it. */
 .ib-tidy-mark.ib-fb-note { align-items: flex-start; }
