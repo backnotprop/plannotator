@@ -1346,7 +1346,9 @@ async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined
  * same once-only gate, with the instance of the session the call is in; the
  * answer is `undefined` (the companion passes the call on) when the mod is
  * off, has no instance for that session, or does not serve the call. The
- * instance exists: the call reached `tool.call` first, which made it.
+ * instance exists: the call reached `tool.call` first, which made it. Asked
+ * with no `e` (the companion's first step, which finds out the action is
+ * here), it answers `undefined` and does nothing.
  */
 async function openForCompanion(input: any): Promise<object | undefined> {
   const e = input && typeof input === 'object' ? input.e : null

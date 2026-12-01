@@ -126,6 +126,11 @@ function mcpServersSnippet(ctx: ConnectContext): string {
   return json({ mcpServers: { [SERVER]: stdio(ctx) } });
 }
 
+/** The file the Devin CLI and Devin Desktop read MCP servers from (Devin CLI 3000.3 and later). */
+function devinMcpConfig(ctx: ConnectContext): string {
+  return ctx.platform === 'windows' ? '%APPDATA%\\devin\\mcp_config.json' : '~/.config/devin/mcp_config.json';
+}
+
 /** base64 of UTF-8 text, browser and Bun alike. */
 function base64(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -212,8 +217,8 @@ export function harnessPanel(id: HarnessId, ctx: ConnectContext): HarnessPanel {
         artefacts: [{ kind: 'code', text: `devin mcp add -s user ${SERVER} -- ${cmd}` }],
         note: 'Adds it to Devin Desktop (formerly Windsurf) in every project.',
         another: {
-          summary: 'add it to ~/.config/devin/config.json yourself',
-          body: { kind: 'code', label: '~/.config/devin/config.json', text: mcpServersSnippet(ctx) },
+          summary: `add it to ${devinMcpConfig(ctx)} yourself`,
+          body: { kind: 'code', label: devinMcpConfig(ctx), text: mcpServersSnippet(ctx) },
         },
       };
     case 'gemini':

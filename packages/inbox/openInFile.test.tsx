@@ -12,6 +12,7 @@ import { act, type ReactNode } from 'react';
 import { GuideCodeSpanContext, renderInlineMarkdown } from '@plannotator/guide-viewer/renderInlineMarkdown';
 import { createRoot, type Root } from 'react-dom/client';
 import { HOVER_PREVIEW_HIDE_DELAY_MS, HOVER_PREVIEW_SHOW_DELAY_MS } from '@plannotator/ui/hooks/useHoverPreview';
+import { expectFocusOn, expectFocusWithin } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { OpenInCodeHover, OpenInCodeSpan, OpenInCodeSpans, OpenInFile, useOpenInCodeRegion } = (hasDom ? await import('./components/OpenIn') : {}) as typeof import('./components/OpenIn');
@@ -325,10 +326,10 @@ describe('words that name a file', () => {
       await press(words(), 'Enter');
       expect(codeWindow()).not.toBeNull();
       await press(words(), 'Enter');
-      expect(codeWindow()!.contains(document.activeElement)).toBe(true);
+      expectFocusWithin(codeWindow(), 'the code window');
       await press(document.activeElement!, 'Escape');
       expect(codeWindow()).toBeNull();
-      expect(document.activeElement).toBe(words());
+      expectFocusOn(words(), 'the link words');
       expect(pageEscape).toBe(0);
       await press(words(), 'Escape');
       expect(pageEscape).toBe(1);

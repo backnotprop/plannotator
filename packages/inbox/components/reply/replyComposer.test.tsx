@@ -22,6 +22,7 @@ import { INBOX_DRAFT_BODY_MAX, type InboxReplyDraft, type InboxUpload } from '@p
 import type { ReplyComposerHandle } from './useReplyComposer';
 import type { ReplyComposerHost, ReplyDraftConflict, ReplySendResult } from './replyComposerHost';
 import type { RecipientRow } from '../../replyRecipients';
+import { expectFocusNotOn, expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ReplyBox } = (hasDom ? await import('./ReplyBox') : {}) as typeof import('./ReplyBox');
@@ -790,8 +791,8 @@ test.skipIf(!hasDom)('opening the box through the handle puts the caret in the f
   const { el, handle } = mount(host({ send: fakeSend().send, draftStore: strictStore().store, uploader: fakeUploader().uploader }));
   await wait(30);
   field(el).blur();
-  expect(document.activeElement === field(el)).toBe(false);
+  expectFocusNotOn(field(el), 'the field before open');
   act(() => handle.current.open());
   await wait(30);
-  expect(document.activeElement === field(el)).toBe(true);
+  expectFocusOn(field(el), 'the field');
 }, LONG);
