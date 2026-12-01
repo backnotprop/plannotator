@@ -13,7 +13,7 @@ import { parseInboxThreadPullRef, type InboxAuthor } from "@plannotator/core/inb
 import { inboxListSections } from "@plannotator/shared/inbox/list";
 import { openInboxStores, type InboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxInboxes } from "./inbox-inboxes";
-import { listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
+import { allProjectsEverywhere, listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -136,6 +136,22 @@ test("a new thread placed in another Inbox (side file) stays in that Inbox's lis
   expect(restarted.opened(WORK)?.isThreadRoot(w.docs)).toBe(true);
   expect(listOf(restarted, after, WORK)).toEqual([w.docs]);
   expect(listOf(restarted, after, INBOX_FIRST_ID)).not.toContain(w.docs);
+});
+
+test("every project folder (Reviews' repository list) names a project only another Inbox keeps, each folder once", () => {
+  const w = seeded(tempData());
+  const first = w.stores.first;
+  // One Inbox: the first store's own list, in its order.
+  expect(JSON.stringify(allProjectsEverywhere(w.stores).map(({ project }) => project))).toBe(JSON.stringify(first.allProjects()));
+  wired(w.stores);
+  w.stores.moveThread(w.auth, WORK);
+  const work = w.stores.opened(WORK)!;
+  const ledger = work.ensureProject({ name: "ledger", root: "/work/ledger" });
+  expect(first.allProjects().some((project) => project.id === ledger.id)).toBe(false);
+  const all = allProjectsEverywhere(w.stores);
+  expect(all.map(({ project }) => project.id).sort()).toEqual([w.project, ledger.id].sort());
+  expect(all.find(({ project }) => project.id === ledger.id)?.store).toBe(work);
+  expect(all.find(({ project }) => project.id === w.project)?.store).toBe(first);
 });
 
 test("a thread caught in two stores mid-move is listed once, by its holder", () => {

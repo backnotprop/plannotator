@@ -92,6 +92,22 @@ export function projectsEverywhere(router: InboxRouter): { project: InboxProject
   return out;
 }
 
+/**
+ * Every project folder on disk over every Inbox (combined ones included, as `allProjects`), each id once with the first
+ * Inbox keeping it (its combined group is read there). One Inbox: `first.allProjects()`, in its order.
+ */
+export function allProjectsEverywhere(router: InboxRouter): { project: InboxProject; store: InboxStore }[] {
+  const seen = new Set<string>();
+  const out: { project: InboxProject; store: InboxStore }[] = [];
+  for (const store of listStores(router))
+    for (const project of store.allProjects()) {
+      if (seen.has(project.id)) continue;
+      seen.add(project.id);
+      out.push({ project, store });
+    }
+  return out;
+}
+
 /** The project `id` from the first Inbox that keeps it (a project only another Inbox has is found there too). */
 export function projectAnywhere(router: InboxRouter, id: string): InboxProject | null {
   for (const store of listStores(router)) {

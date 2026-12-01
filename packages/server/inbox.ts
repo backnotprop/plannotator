@@ -192,7 +192,7 @@ import { inboxRulesFitError } from "./inbox-rules";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { heldOnly, openInboxStores } from "@plannotator/shared/inbox/stores";
 import { activityEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
-import { listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectAnywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
+import { allProjectsEverywhere, listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectAnywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
@@ -1805,7 +1805,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const pull = pulls.find(key);
     if (!pull) return [];
     const ids = (await pullProjects()).projectsByRepo.get(inboxPullRepoKey(pull.host, pull.repo)) ?? [];
-    return ids.flatMap((id) => store.project(id)?.root ?? []);
+    return ids.flatMap((id) => projectAnywhere(stores, id)?.root ?? []);
   };
   // A file path a window asked to read: repository-relative, nothing that climbs out or could split a git spec.
   const changedFilePath = (value: string | null): string => {
@@ -1827,7 +1827,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullProjects = async (): Promise<{ projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[] }> => {
     const projectsByRepo = new Map<string, string[]>();
     const wanted: InboxPullRepo[] = [];
-    const projectsNow = store.allProjects();
+    // Multiple Inboxes: every Inbox's project folders, each id once, read in the first Inbox keeping it.
+    const keptIn = allProjectsEverywhere(stores);
+    const projectsNow = keptIn.map(({ project }) => project);
     const reposNow = await Promise.all(
       projectsNow.map(async (project) => {
         const repo = repos.get(project.root);
@@ -1843,7 +1845,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const repo = reposNow[i];
       if (!repo?.host) continue;
       const key = `${repo.host}/${repo.display}`.toLowerCase();
-      const id = store.canonicalProjectId(project.id);
+      const id = keptIn[i]!.store.canonicalProjectId(project.id);
       const ids = projectsByRepo.get(key);
       if (ids) {
         if (!ids.includes(id)) ids.push(id);
