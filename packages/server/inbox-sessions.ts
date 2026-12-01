@@ -252,8 +252,7 @@ interface SeenSession {
   blockedSaid?: number;
   /**
    * The `idle_since` its last busy word carried (its connection's last idle start, ms), and when that word came (this
-   * Inbox's clock): an idle word whose `idle_since` is not newer was said before that busy one, while within STALE_IDLE_MS of it either way (so a clock stepped back
-   * does not hold it).
+   * Inbox's clock): an idle word carrying that same `idle_since`, within STALE_IDLE_MS of it, was built before that busy one.
    * Absent: the busy word carried none.
    */
   busySaid?: { idleSince: number; at: number };
@@ -406,11 +405,13 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
 
 /**
- * How long after a busy word an idle word that is not newer than it (its `idle_since` no later than the busy word's)
- * is taken as said before it, and dropped. A poll built idle just before a turn began can land after the turn's busy
- * `state` event (it waits on its project's root first); taken as it came, the session read idle for a second after
- * busy was seen, and a routine's run read "didn't finish". Bounded, so an idle word from another process that took
- * the session over (its own `idle_since`, maybe older) still stands once the busy one has gone quiet.
+ * How long after a busy word an idle word carrying the busy word's own `idle_since` is taken as said before it, and
+ * dropped. A poll built idle just before a turn began can land after the turn's busy `state` event (it waits on its
+ * project's root first); taken as it came, the session read idle for a second after busy was seen, and a routine's
+ * run read "didn't finish". A connection keeps its `idle_since` when a turn starts, so that stale poll carries exactly
+ * the busy word's value. Only that value is dropped: an older one is no stale poll of that connection but a real word
+ * (another process of the session, or a turn that ended after the clock stepped back), and stands at once. Bounded,
+ * so even the same value stands once the busy word has gone quiet.
  */
 export const STALE_IDLE_MS = 5_000;
 
@@ -557,10 +558,10 @@ export function createInboxLiveSessions(options: {
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
-      // Said before the busy word that stands, within STALE_IDLE_MS of it either way (a clock stepped back holds it no
-      // longer): that turn is still the latest word.
+      // Built before the busy word that stands (the same idle start it carried), within STALE_IDLE_MS of it either way:
+      // that turn is still the latest word.
       const mark = entry.busy === true ? entry.busySaid : undefined;
-      if (said !== null && mark && said <= mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
+      if (said !== null && mark && said === mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
       entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;

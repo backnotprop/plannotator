@@ -2,11 +2,12 @@
  * A session's busy word against an idle word said before it. A poll built idle just before a turn began waits on its
  * project's root, so it can land after the turn's busy `state` event. Taken as it came, the session read idle for a
  * second after busy was seen: a routine's run read "didn't finish" and a window that read then kept it. The rule: an
- * idle word whose `idle_since` (the connection's last idle start, ms) is not newer than the standing busy word's is
- * dropped, for STALE_IDLE_MS after that busy word. What else must hold: a turn's real end (a newer `idle_since`) goes
- * idle at once; a connection that sends no `idle_since` (Pi before its first idle, older connections, the fakes)
- * keeps the latest word standing; and an idle word from a process that took the session over, with an older
- * `idle_since` of its own, still stands once the busy one has gone quiet, so no session stays busy for good.
+ * idle word whose `idle_since` (the connection's last idle start, ms) equals the standing busy word's is dropped, for
+ * STALE_IDLE_MS after that busy word. What else must hold: a turn's real end (a newer `idle_since`) goes idle at once;
+ * an older `idle_since` (another process of the session, or a turn that ended after the clock stepped back) goes idle
+ * at once; a connection that sends no `idle_since` (Pi before its first idle, older connections, the fakes) keeps the
+ * latest word standing; and even the same `idle_since` stands once the busy word has gone quiet, so no session stays
+ * busy for good.
  * A real store in a temp folder: no server.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -114,11 +115,25 @@ test("the clock stepping back does not hold the session busy: the turn's real en
   expect(busy()).toBe(false);
 });
 
-test("once the busy word has gone quiet, an older idle word stands: a session never stays busy for good", async () => {
+test("an older idle word right after the busy word stands at once: it is no stale poll of that connection", async () => {
+  const { live, poll, state, busy } = world();
+  await poll({ busy: false, idle_since: 500 });
+  // Process A takes the turn, then quits mid-turn; process B, idle since before A's last idle, polls at once.
+  state({ busy: true, idle_since: 900 });
+  await poll({ busy: false, idle_since: 500 });
+  expect(busy()).toBe(false);
+  expect(live.runStateOf("ses-1")?.idleSince).toBe(500);
+  // The clock stepped back before a short turn: the turn's real end is older than the idle start it began from.
+  state({ busy: true, idle_since: 999_000 });
+  state({ busy: false, idle_since: 998_000 });
+  expect(busy()).toBe(false);
+  expect(live.runStateOf("ses-1")?.idleSince).toBe(998_000);
+});
+
+test("once the busy word has gone quiet, even its own idle_since stands: a session never stays busy for good", async () => {
   const { poll, state, busy, pass } = world();
   await poll({ busy: false, idle_since: 500 });
-  // Process A takes the turn, then quits mid-turn; process B, idle since before A's last idle, polls on.
-  state({ busy: true, idle_since: 900 });
+  state({ busy: true, idle_since: 500 });
   await poll({ busy: false, idle_since: 500 });
   expect(busy()).toBe(true);
   pass(STALE_IDLE_MS);
