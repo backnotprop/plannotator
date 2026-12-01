@@ -190,6 +190,7 @@ export function HomeFolderBrowser({
   onTyped,
   clone = null,
   onGitUrl,
+  inPanel = false,
 }: {
   machine: HomeFolderMachine;
   /**
@@ -207,6 +208,8 @@ export function HomeFolderBrowser({
   clone?: { url: string; repo: string } | null;
   /** A git URL typed or pasted in the folder field (B5): its host shows that machine's clone row instead. */
   onGitUrl?: (url: string) => void;
+  /** Drawn in New message's where panel, which hides the message: ⌘↵ there is Enter, never the dialog's Send. */
+  inPanel?: boolean;
 }) {
   const [typed, setTypedState] = useState(initialPath);
   const setTyped = (next: string) => {
@@ -354,8 +357,8 @@ export function HomeFolderBrowser({
       }
       return;
     }
-    // ⌘↵ stays the dialog's Send.
-    if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
+    // ⌘↵ stays the dialog's Send, except in the where panel (the message hidden): there it is Enter.
+    if (event.key === 'Enter' && (inPanel || (!event.metaKey && !event.ctrlKey))) {
       if ((event.target as Element).closest?.('button')) return;
       event.preventDefault();
       event.stopPropagation();

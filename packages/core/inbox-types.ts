@@ -28,7 +28,7 @@ import type { InboxPictureItPage } from "./picture-it-page";
 import type { InboxReviewVerdictRecord } from "./inbox-review";
 import type { InboxReviewSource } from "./inbox-reviews";
 import type { InboxTidyMark } from "./inbox-tidy";
-import type { InboxLaunchChoices } from "./inbox-launch-choice";
+import type { InboxLaunchChoices, InboxLaunchPlace } from "./inbox-launch-choice";
 import type { InboxRowSnooze } from "./inbox-snooze";
 import type { InboxSentFrom } from "./inbox-sent-from";
 import { INBOX_CODEX_QUEUE_MIN_VERSION } from "./inbox-codex";
@@ -4421,8 +4421,11 @@ export interface InboxComposeLaunch {
    * the folders the agent does not trust and the owner can trust from here, by project id, the scratch root under
    * `INBOX_SCRATCH_PICK`. No entry for a trusted folder, the home folder, the root or a folder above home.
    * `adopts` (additive): it resumes a session this Inbox never started, so a reply to one that ended offers Resume.
+   * `starts_in` (additive): the place a new session of it starts in on this machine (Settings → Agents' "Start new
+   * agents in", `inboxLaunchPlace`), shown in New message as that place's logo after To's start button. Absent: in the
+   * background, or an older Inbox; a value this window doesn't know shows nothing.
    */
-  agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices; adopts?: true }[];
+  agents: { agent: InboxLaunchAgent; name: string; scratch_trusted?: boolean; untrusted?: Record<string, InboxLaunchUntrusted>; choices?: InboxLaunchChoices; adopts?: true; starts_in?: InboxLaunchPlace }[];
   /** `slow`: the project is on a network drive that isn't answering now (approval "inbox-launch-any-folder"). */
   projects: { id: string; name: string; root: string; exists: boolean; slow?: true }[];
   /**

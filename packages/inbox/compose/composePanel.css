@@ -1,0 +1,164 @@
+/* New message's panels (approval .product/approved/new-message-launcher-v3/, V3 · Panel; ComposePanel.tsx). A chip on
+   the To line turns the dialog body into a picker in place: the body steps aside (its words, files and name stay
+   mounted, hidden), the panel takes its room. Theme tokens only. */
+/* A tooltip portaled into the dialog (a who row's place logo: "Starts in Orca") is not body: it stays shown. */
+dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip])) { display: none !important; }
+.ib-pnl { display: flex; flex-direction: column; flex: 1 1 auto; min-height: min(372px, calc(100vh - max(16px, 12vh) - 72px)); }
+.ib-pnl-filter { height: 40px; }
+.ib-pnl-cols { display: flex; flex: 1 1 auto; min-height: 0; }
+.ib-pnl-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 4px 6px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.ib-pnl-col + .ib-pnl-col { border-left: 1px solid var(--ib-line); }
+.ib-pnl-main { flex: 1 1 auto; }
+.ib-pnl-rail { flex: none; width: 172px; }
+.ib-pnl-side { flex: none; width: 236px; }
+.ib-pnl-cap { padding: 10px 10px 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; flex: none; }
+.ib-pnl-cap b { color: var(--foreground); font-weight: 600; }
+/* A long column scrolls under its caption ("Running sessions" stays, as the approved many-sessions shot keeps it). It takes the column's 4px top padding into its own, so it sticks where it
+   rests and no row shows above it. */
+.ib-pnl-col > .ib-pnl-cap:first-child { position: sticky; top: 0; z-index: 1; margin-top: -4px; padding-top: 14px; background: var(--popover); }
+
+/* A row: two lines beside an 18 px mark, something quiet at the right, the check slot at the end. The keys' highlight
+   is a fill (never a border or an outline); the check marks the row To names now. */
+.ib-pnl-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 5px 10px; border-radius: 7px; cursor: default; user-select: none; flex: none; min-width: 0; }
+.ib-pnl-row.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.ib-pnl-row[aria-disabled="true"] { cursor: default; }
+.ib-pnl-mark { width: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
+.ib-pnl-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.ib-pnl-title { color: var(--foreground); font-size: var(--ib-fs-14, 14px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-title s, .ib-pnl-row[aria-disabled="true"] .ib-pnl-title { color: var(--muted-foreground); }
+.ib-pnl-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ib-pnl-sub > .ib-cp-of { flex: 1 1 auto; }
+/* A long project name (or caption) ends in "…"; what follows it ("· Idle") stays whole. */
+.ib-pnl-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pnl-keep { flex: none; white-space: nowrap; }
+/* On a computer, To stays one line (approved v3-long): the draft's time gives way first, then a long project name;
+   "New OpenCode session" stays whole. */
+.ib-cp:not([data-phone]) .ib-cp-to[data-start] { flex-wrap: nowrap; }
+.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-startin { flex: 0 1000 auto; }
+.ib-cp:not([data-phone]) .ib-cp-to[data-start] > .ib-cp-toname { flex-shrink: 0; }
+/* The name's measure gets a pixel to spare: a fractional width rounded down cut "New Claude Code session" to "sessi…". */
+.ib-cp:not([data-phone]) .ib-cp-to .ib-cp-namebox::after { padding-right: 3px; }
+.ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn { min-width: 0; }
+.ib-cp:not([data-phone]) .ib-cp-startin > .ib-cp-tobtn > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-cp:not([data-phone]) .ib-cp-to > .ib-cp-dsaved { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-end { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.ib-pnl-row .ib-cp-check { width: 16px; }
+.ib-pnl-note { padding: 14px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-pnl-line { height: 1px; margin: 4px 2px; background: var(--ib-line); flex: none; }
+
+/* The foot: the quiet places a project list does not hold (New scratch folder, Another folder…), on one row. */
+.ib-pnl-foot { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 6px 12px 6px 8px; border-top: 1px solid var(--ib-line); flex: none; min-width: 0; overflow: hidden; }
+.ib-pnl-act { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: default; user-select: none; }
+.ib-pnl-act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The words stay whole; a long folder path beside them gives way first. */
+.ib-pnl-act > span:not(.ib-pnl-dim):not(.ib-pnl-act-lines), .ib-pnl-act-line > span:not(.ib-pnl-dim) { flex: none; }
+.ib-pnl-act .ib-pnl-dim { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pnl-act:hover, .ib-pnl-act.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); color: var(--foreground); }
+/* A scratch folder not trusted yet: the same item on two lines, why on the quieter second one. */
+.ib-pnl-act.ib-pnl-act2 { height: auto; min-height: 30px; padding-block: 5px; align-items: flex-start; flex: 0 1 auto; }
+.ib-pnl-act2 > svg { margin-top: 2px; flex: none; }
+.ib-pnl-act-lines { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.ib-pnl-act-line { display: flex; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pnl-act-hint { font-size: var(--ib-fs-12, 12px); line-height: 1.35; color: var(--muted-foreground); white-space: normal; max-width: 52ch; }
+.ib-pnl-act.ib-hl .ib-pnl-act-hint { color: var(--muted-foreground); }
+.ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
+
+/* The who panel (WhoPanel.tsx): the dot between an agent and its session's name is muted; an agent that can't start
+   there wraps core's words in the one wide "Nothing running" column (beside running sessions they go under the columns). */
+.ib-pnl-dot { color: var(--muted-foreground); }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
+.ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
+/* Its words in a size that fits the narrow column, its mark faded (it can't be picked), and no check slot: never chosen. */
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-title { font-size: var(--ib-fs-13, 13px); color: var(--foreground); }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { font-size: var(--ib-fs-12, 12px); line-height: 1.35; }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-mark { opacity: 0.55; margin-top: 1px; }
+.ib-pnl-row.ib-pnl-wrap .ib-cp-check { display: none; }
+/* Its help is running text with commands in it, not a row of parts. */
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { display: block; }
+/* Beside the running sessions (WhoPanel.tsx NotReadyRows): under the columns, across the panel, the mark where a row's
+   is; the help keeps a comfortable line, two lines or three, never the narrow column's six. */
+.ib-pnl-foot:has(> .ib-pnl-nrs) { padding-block: 4px; }
+.ib-pnl-nrs { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.ib-pnl-nr { display: flex; align-items: flex-start; gap: 10px; padding: 6px 10px 6px 8px; }
+.ib-pnl-nr > .ib-pnl-mark { opacity: 0.55; margin-top: 1px; }
+.ib-pnl-nrtext { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 72ch; line-height: 1.35; }
+.ib-pnl-nrline { color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-pnl-nrfix { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+/* A command in the help reads as code: the folder menu's notice style (mono, the text's own colour, never split). */
+.ib-pnl-nrfix code, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub code { font-family: var(--font-mono); font-size: 0.92em; color: var(--foreground); white-space: nowrap; }
+/* A computer in the rail is never checked: its row gives the check's room to "this computer". */
+.ib-pnl-rail .ib-pnl-row .ib-cp-check { display: none; }
+/* A running session that lives in Rex: Rex's logo before the project on the second line (Rex's own line its tooltip). */
+.ib-pnl-place { display: inline-flex; align-items: center; flex: none; }
+.ib-pnl-place > .ib-cp-plogo { width: 13px; height: 13px; }
+/* What tells two rows apart that would read the same (a folder, a computer): the project gives way before it does. */
+.ib-pnl-twin { flex: 0 0.01 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A new-session caption takes a second line rather than cut a word: "New session in", then the project and "on Laptop"
+   as one piece that moves down whole. Only a project too long for the column ends in "…" (its name whole in a tooltip);
+   "on Laptop" is never cut. */
+.ib-pnl-cap.ib-pnl-capwrap { display: block; white-space: normal; overflow: visible; line-height: 1.35; }
+.ib-pnl-capend { display: inline-flex; max-width: 100%; vertical-align: top; white-space: nowrap; }
+.ib-pnl-capend > .ib-pnl-cut + .ib-pnl-keep { margin-left: 0.3em; }
+/* The who panel's side columns take only what their content needs (the new-session column its longest agent name, the
+   rail its computers), up to today's widths; "Running sessions" takes the rest, so its titles show whole. The rail lists
+   every computer, and the new-session column holds every computer's rows in a sizer of no height (WhoPanel.tsx
+   SideSizer): both keep one width while the panel is open, whichever computer is picked. */
+.ib-pnl-sizer { flex: none; height: 0; margin: 0; padding: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.ib-pnl-sizer > .ib-pnl-row { min-height: 0; }
+/* Its words are drawn from data-w, never text in the page; its captions and notice keep .ib-pnl-cap's and .ib-pnl-note's
+   widths (font and side padding) under classes of their own, and a place mark its 16px. */
+.ib-pnl-sizer [data-w]::before { content: attr(data-w); }
+.ib-pnl-szcap { padding: 0 10px; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-pnl-sznote { padding: 0 10px; font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+.ib-pnl-szplace { width: 16px; flex: none; }
+[data-compose-panel="who"] .ib-pnl-side { width: max-content; min-width: 140px; max-width: 212px; }
+[data-compose-panel="who"] .ib-pnl-rail { width: max-content; max-width: 150px; }
+/* Nothing follows a rail row's words, so they take its right padding and a little of the gap: a linked computer's
+   "Nothing running" stays whole in the who panel's 150px rail, and the sessions keep their room. */
+.ib-pnl-rail .ib-pnl-row { gap: 8px; padding-right: 4px; }
+[data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { max-width: 196px; }
+
+/* The place a new session starts in (PlaceMark.tsx): its logo alone, "Starts in …" its tooltip; after the project on
+   the To line, at the end of a who panel's new-session row. Orca's is its app icon's form, a light stroke on a dark tile
+   (the bare stroke reads as a squiggle at this size). */
+.ib-cp-place { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 30px; color: var(--foreground); }
+.ib-pnl-end > .ib-cp-place { width: 16px; height: 20px; }
+/* The check sits closer to what ends the row, so a new-session row with a place's logo keeps "Claude Code" whole. */
+.ib-pnl-end + .ib-cp-check { margin-left: -4px; }
+.ib-cp-plogo { flex: none; width: 16px; height: 16px; }
+.ib-cp-plogo[data-mark="orca"] { box-sizing: border-box; padding: 2px; border-radius: 4px; background: var(--foreground); color: var(--background); }
+.ib-cp-placetip { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 3; padding: 4px 8px; border-radius: 4px; background: var(--popover); color: var(--popover-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; white-space: nowrap; box-shadow: var(--float-shadow, 0 6px 18px -6px oklch(0 0 0 / 0.35)); }
+
+/* What a new session runs (ModelMenu.tsx): one quiet button by Send, "opus max" (the effort muted), and its menu, opening
+   upward from the foot; the models as a list, each other setting a row opening a short list beside it. */
+.ib-mm-at { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }
+.pn-inbox .ib-mm-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 260px; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer; }
+.pn-inbox .ib-mm-btn:hover, .pn-inbox .ib-mm-btn[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.pn-inbox .ib-mm-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-mm-btn > svg { flex: none; color: var(--muted-foreground); }
+.ib-mm-face { display: inline-flex; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ib-mm-face > span { flex: none; }
+.ib-mm-face > .ib-cp-lchdn { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
+.ib-mm-quiet { margin-left: 0.4em; color: var(--muted-foreground); }
+.ib-mm { position: absolute; right: 0; z-index: 45; display: flex; width: 240px; max-height: var(--ib-mm-max, 480px); background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--ib-float-s, 0 18px 50px -12px oklch(0 0 0 / 0.35)); text-align: left; }
+.ib-mm[data-dir="up"] { bottom: calc(100% + 6px); }
+.ib-mm[data-dir="down"] { top: calc(100% + 6px); }
+.ib-mm[data-filterable] { width: 320px; }
+.ib-mm-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.ib-mm-list { display: flex; flex-direction: column; flex: none; }
+.ib-mm-main > .ib-cp-list { padding: 0; overflow: visible; }
+.ib-mm-main > .ib-cp-list .ib-cp-lchfilter { margin: 0; top: -4px; }
+.pn-inbox .ib-mm-opt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); text-align: left; cursor: pointer; flex: none; }
+.pn-inbox .ib-mm-opt:hover, .pn-inbox .ib-mm-opt:focus-visible, .pn-inbox .ib-mm-opt.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); outline: none; }
+.ib-mm-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-mm-name > .ib-cp-lchdef { display: flex; }
+.ib-mm-check { flex: none; width: 16px; display: inline-flex; color: var(--primary); }
+.ib-mm-val { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-mm-row > svg { flex: none; color: var(--muted-foreground); }
+.ib-mm-line { height: 1px; margin: 4px 6px; background: var(--ib-line); flex: none; }
+.ib-mm-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-mm-notice > svg, .ib-mm-notice > .ib-spin { flex: none; margin-top: 2px; }
+.ib-mm-side { position: absolute; left: calc(100% + 6px); width: 168px; max-height: var(--ib-mm-max, 480px); display: flex; flex-direction: column; padding: 4px; overflow-y: auto; overscroll-behavior: contain; background: var(--popover); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--ib-float-s, 0 18px 50px -12px oklch(0 0 0 / 0.35)); }
+.ib-mm[data-dir="up"] .ib-mm-side { bottom: -1px; }
+.ib-mm[data-dir="down"] .ib-mm-side { top: -1px; }
+.ib-mm[data-side="left"] .ib-mm-side { left: auto; right: calc(100% + 6px); }

@@ -33,7 +33,29 @@ export function launchChoiceButton(choice: InboxLaunchChoice, choices: InboxLaun
   return launchChoiceLine(choice, shortLaunchModel) ?? fallback;
 }
 
-/** The model menu's Default row: "Default", or with OpenCode's default "Default (big-pickle)" and its provider. */
+/**
+ * The model button by Send (V3 · Panel, "opus max"): what runs in the text colour, then the effort (and OpenCode's
+ * agent) muted after it, no separator before the effort: "opus" + "max", "Default model", "claude-sonnet-4-5" +
+ * "high · build". A named default gives way inside its brackets only (`shrink`). Pi has no models: its thinking alone.
+ */
+export function launchChoiceFace(choice: InboxLaunchChoice, choices: InboxLaunchChoices): { lead: string; shrink: string; close: string; quiet: string } {
+  const quiet = [choice.effort, choice.primary_agent].filter(Boolean).join(' · ');
+  if (!launchChoiceHasModels(choices)) return { lead: choice.effort ?? `Default ${choices.effort_word.toLowerCase()}`, shrink: '', close: '', quiet: '' };
+  if (choice.model) return { lead: shortLaunchModel(choice.model), shrink: '', close: '', quiet };
+  if (choices.default_model) return { lead: 'Default (', shrink: shortLaunchModel(choices.default_model), close: ')', quiet };
+  return { lead: 'Default model', shrink: '', close: '', quiet };
+}
+
+/**
+ * Where the model menu opens from the foot: upward while it fits above (or above has the more room), else downward;
+ * either way no taller than that room, and it scrolls.
+ */
+export function modelMenuPlace(room: { above: number; below: number; height: number }): { dir: 'up' | 'down'; max: number } {
+  const dir = room.height <= room.above || room.above >= room.below ? 'up' : 'down';
+  return { dir, max: Math.max(160, Math.floor(dir === 'up' ? room.above : room.below)) };
+}
+
+/** The model menu's Default row:"Default", or with OpenCode's default "Default (big-pickle)" and its provider. */
 export function launchDefaultRow(choices: InboxLaunchChoices): { name: string; provider: string | null } {
   const model = choices.default_model;
   if (!model) return { name: 'Default', provider: null };

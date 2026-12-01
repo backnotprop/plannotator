@@ -2,10 +2,13 @@
  * The Launch tip's window rules (approval "launch-tip"; launchTip.ts). What regresses: + on a project row, a draft, a
  * Message <host>, a Board card, a pull request's hand-off, the review box or a failed clone counted as a plain New
  * message (each would use the tip up); Beside drawn over the list where the window has no
- * room for it (it must fall back under To below about 1320 px), or beside the box on a phone.
+ * room for it (it must fall back under To below 1360 px, the 736 px box and the card on each side), or beside the box
+ * on a phone.
  */
 import { describe, expect, test } from 'bun:test';
-import { LAUNCH_TIP_WIDTH, launchTipDue, launchTipPlace, launchTipPlainOpen } from './launchTip';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { COMPOSE_DIALOG_WIDTH, LAUNCH_TIP_BESIDE_FROM, LAUNCH_TIP_WIDTH, launchTipDue, launchTipPlace, launchTipPlainOpen } from './launchTip';
 
 describe('launchTipPlainOpen', () => {
   test('the pencil, the list header, the Drafts page and the palette open New message with nothing in it', () => {
@@ -39,24 +42,32 @@ describe('launchTipDue', () => {
 });
 
 describe('launchTipPlace (the tour rule for To: right, then below)', () => {
-  // Compose's box: 680 px, centred, 12vh from the top. To's row is its first row; the chip sits 72 px in.
+  // Compose's box: its real width, centred, 12vh from the top. To's row is its first row; the chip sits 72 px in.
+  const W = COMPOSE_DIALOG_WIDTH;
   const at = (vw: number) => {
-    const left = (vw - 680) / 2;
-    const dialog = { left, right: left + 680, top: 100, bottom: 400, width: 680, height: 300 };
-    const row = { left, right: left + 680, top: 100, bottom: 148, width: 680, height: 48 };
+    const left = (vw - W) / 2;
+    const dialog = { left, right: left + W, top: 100, bottom: 400, width: W, height: 300 };
+    const row = { left, right: left + W, top: 100, bottom: 148, width: W, height: 48 };
     const to = { left: left + 72, right: left + 240, top: 107, bottom: 141, width: 168, height: 34 };
     return { dialog, row, to };
   };
+  test("the box's width is the one inbox.css draws", () => {
+    const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
+    const rule = css.slice(css.indexOf('.pn-inbox dialog.ib-cp, dialog.ib-cp {'));
+    expect(Number(/width: min\((\d+)px/.exec(rule.slice(0, rule.indexOf('}')))?.[1])).toBe(COMPOSE_DIALOG_WIDTH);
+  });
   test('1440 px: beside the box, 16 px out, level with To', () => {
     const place = launchTipPlace({ phone: false, viewportWidth: 1440, ...at(1440) });
-    expect(place).toEqual({ side: 'right', left: 680 + 16, top: -2, arrow: 0 });
+    expect(place).toEqual({ side: 'right', left: W + 16, top: -2, arrow: 0 });
   });
-  test('1320 px still fits beside; 1200 px falls back under To, pointing at the chip', () => {
-    expect(launchTipPlace({ phone: false, viewportWidth: 1320, ...at(1320) }).side).toBe('right');
-    const narrow = launchTipPlace({ phone: false, viewportWidth: 1200, ...at(1200) });
+  test('1360 px still fits beside; 1320 px falls back under To, pointing at the chip', () => {
+    expect(LAUNCH_TIP_BESIDE_FROM).toBe(1360);
+    expect(launchTipPlace({ phone: false, viewportWidth: 1360, ...at(1360) }).side).toBe('right');
+    const narrow = launchTipPlace({ phone: false, viewportWidth: 1320, ...at(1320) });
     expect(narrow).toEqual({ side: 'below', left: 72 - 6, top: 48 + 2, arrow: 24 });
-    // The boundary is the card and its gaps, exactly.
-    const edge = 680 + 2 * (LAUNCH_TIP_WIDTH + 16 + 12);
+    // The boundary is the box, the card and its gaps, exactly.
+    const edge = LAUNCH_TIP_BESIDE_FROM;
+    expect(edge).toBe(W + 2 * (LAUNCH_TIP_WIDTH + 16 + 12));
     expect(launchTipPlace({ phone: false, viewportWidth: edge, ...at(edge) }).side).toBe('right');
     expect(launchTipPlace({ phone: false, viewportWidth: edge - 2, ...at(edge - 2) }).side).toBe('below');
   });

@@ -2,20 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxLaunchChoice, InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
 import { initialLaunchChoice, launchChoiceHasModels, launchChoiceMenuName, launchChoiceNotice, launchChoiceSend } from './launchChoice';
 import { LaunchChoiceButton, LaunchChoiceMenu } from './LaunchChoiceMenu';
+import { ModelChoice } from './ModelMenu';
 
 /**
  * `key` is the machine and agent: a pick holds only while that same one is in To. `defaultFor`: the folder To names
  * (its project id, or the scratch pick; null for a typed folder): OpenCode's default is named only when it was read
  * for that folder, so a folder switch shows "Default model" until the new folder's is read. `say`: the window's live
- * region, for what changes in the open menu (the list read, or why it could not be).
+ * region, for what changes in the open menu (the list read, or why it could not be). `onOpen`: the menu opens (compose
+ * closes its other menus and panels: one open at a time).
  */
 export function useLaunchChoice(
   key: string | null,
   given: InboxLaunchChoices | undefined,
   phone: boolean,
-  options: { defaultFor?: string | null; say?: (words: string) => void } = {},
+  options: { defaultFor?: string | null; say?: (words: string) => void; onOpen?: () => void } = {},
 ) {
-  const { defaultFor = null, say } = options;
+  const { defaultFor = null, say, onOpen } = options;
   const choices = useMemo(() => {
     if (!given?.default_model || (given.default_for !== undefined && given.default_for === defaultFor)) return given;
     const { default_model: _named, default_for: _for, ...rest } = given;
@@ -41,10 +43,15 @@ export function useLaunchChoice(
     open: offered && open,
     close,
     send: offered ? launchChoiceSend(choice) : {},
-    button: (className: string) =>
-      offered ? <LaunchChoiceButton choice={choice} choices={choices!} open={open} className={className} onToggle={() => setOpen((was) => !was)} /> : null,
+    // A computer: the button by Send with its menu (ModelMenu.tsx). A phone: the button on the start line, its sheet from `menu()`.
+    button: (className: string) => {
+      if (!offered) return null;
+      const toggle = () => (open ? setOpen(false) : (onOpen?.(), setOpen(true)));
+      if (!phone) return <ModelChoice choice={choice} choices={choices!} open={open} onToggle={toggle} onClose={close} onChoice={(next) => setPicked({ key: key!, choice: next })} />;
+      return <LaunchChoiceButton choice={choice} choices={choices!} open={open} className={className} onToggle={toggle} />;
+    },
     menu: () =>
-      offered && open ? (
+      offered && open && phone ? (
         <LaunchChoiceMenu choice={choice} choices={choices!} phone={phone} onClose={close} onChoice={(next) => setPicked({ key: key!, choice: next })} />
       ) : null,
   };

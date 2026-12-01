@@ -387,9 +387,9 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
 });
 
 // The owner's own case: a message sent to session A; the next plain New
-// message must not name A. The picker lists A first but highlights no row,
+// message must not name A. The who panel lists A first but highlights no row,
 // so Enter there brings nothing back.
-test.skipIf(!hasDom)('sent to session A, the next plain New message opens with To empty; the picker lists A first with no row highlighted, Enter picks nothing, an arrow highlights A', async () => {
+test.skipIf(!hasDom)('sent to session A, the next plain New message opens with To empty; the who panel lists A first with no row highlighted, Enter picks nothing, an arrow highlights A', async () => {
   await poll('ses_owner_a', 'claude-code', projects[0]!);
   await poll('ses_owner_b', 'pi', projects[0]!);
   const el = await renderApp();
@@ -410,6 +410,7 @@ test.skipIf(!hasDom)('sent to session A, the next plain New message opens with T
   await until(() => dialog()!.querySelector('[data-compose-picker] [role="option"]') !== null, 'the picker');
   const input = dialog()!.querySelector('[data-compose-picker] input') as HTMLInputElement;
   const options = () => [...dialog()!.querySelectorAll<HTMLElement>('[data-compose-picker] [role="option"]')];
+  // The session last sent to leads "Running sessions" while it runs (whoItems.test.ts).
   expect(options()[0]!.getAttribute('data-compose-session')).toBe('ses_owner_a');
   expect(options().some((o) => o.getAttribute('aria-selected') === 'true')).toBe(false);
   expect(input.hasAttribute('aria-activedescendant')).toBe(false);
@@ -525,7 +526,7 @@ test.skipIf(!hasDom)('git too slow to tell the project (project_unresolved): the
   await until(() => dialog() === null, 'compose closed');
 });
 
-test.skipIf(!hasDom)('the To picker: one line per session, a start time only where one project has two live sessions, and To names the agent and project', async () => {
+test.skipIf(!hasDom)('the who panel: one flat list, every running row with its start time, and To names the agent and project', async () => {
   const other = join(dir!, 'other-project');
   mkdirSync(other, { recursive: true });
   await poll('ses_pair_a', 'claude-code', projects[0]!);
@@ -540,12 +541,11 @@ test.skipIf(!hasDom)('the To picker: one line per session, a start time only whe
   // No project groups: the options sit straight in the listbox.
   expect(dialog()!.querySelector('[role="listbox"] [role="group"]')).toBeNull();
   expect(option('ses_solo').parentElement!.getAttribute('role')).toBe('listbox');
-  // Two live sessions in one project: each names its start; the project with one does not.
-  expect(option('ses_pair_a').querySelector('[data-compose-started]')).not.toBeNull();
-  expect(option('ses_pair_b').querySelector('[data-compose-started]')).not.toBeNull();
-  expect(option('ses_solo').querySelector('[data-compose-started]')).toBeNull();
-  expect(option('ses_pair_a').getAttribute('aria-label')).toContain(', started ');
-  expect(option('ses_solo').getAttribute('aria-label')).not.toContain('started');
+  // Every running row ends with when it started (approved who-r5: the times share one right edge), and says so.
+  for (const session of ['ses_pair_a', 'ses_pair_b', 'ses_solo']) {
+    expect(option(session).querySelector('.ib-pnl-end')!.textContent).not.toBe('');
+    expect(option(session).getAttribute('aria-label')).toContain(', started ');
+  }
   expect(option('ses_solo').getAttribute('aria-label')).toContain('Claude Code in other-project');
   // Pick the solo session: To names the agent and the project (the approved "Claude Code · plannotator").
   act(() => (option('ses_solo') as HTMLElement).click());

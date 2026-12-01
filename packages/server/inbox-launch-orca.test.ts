@@ -456,3 +456,15 @@ describe("the orca command", () => {
     expect(orcaFor(env(ide.binDir), "win32")).toBeNull();
   });
 });
+
+describe("New message's place mark", () => {
+  test("the compose block says a new Claude Code session starts in Orca; with the background chosen it says nothing", async () => {
+    const block = await setup().launch.composeBlock();
+    const claude = block!.agents.find((a) => a.agent === "claude-code")!;
+    expect(claude.starts_in).toBe("orca");
+    // An agent Orca doesn't run starts in the background: no place.
+    for (const other of block!.agents.filter((a) => a.agent !== "claude-code")) expect(other.starts_in).toBeUndefined();
+    const background = await setup({}, "inbox").launch.composeBlock();
+    expect(background!.agents.find((a) => a.agent === "claude-code")!.starts_in).toBeUndefined();
+  });
+});

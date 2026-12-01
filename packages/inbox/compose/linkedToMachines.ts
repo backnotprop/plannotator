@@ -34,7 +34,10 @@ export function linkedToMachines(
         groups: composeGroups(linkedSessions.get(m.id) ?? [], null, lastSent),
         launch: notice ? null : withScratch(read?.launch, m),
         notice,
+        notReady: notice ? undefined : read?.launch?.not_ready,
       };
     });
+  // No other computer linked: this computer alone, as To always had it.
+  if (linked.length === 0) return [here];
   return [{ ...here, launch: withScratch(launch, null) }, ...linked];
 }

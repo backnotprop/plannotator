@@ -36,10 +36,13 @@ import { tildePath, whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
 import type { ReuseSource } from '../reuse';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles';
-import { SessionDetail, ToPicker } from './ToPicker';
+import { SessionDetail } from './ToPicker';
+import { WhoPanel } from './WhoPanel';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
+import { WherePanel } from './WherePanel';
+import { FolderChip } from './FolderChip';
 import { useLaunchChoice } from './useLaunchChoice';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
@@ -457,7 +460,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startAsleep = !!startMachine && startMachine.state === 'offline';
   const [folderMenu, setFolderMenu] = useState(!!request.clone);
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
-  const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
+  const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say, onOpen: () => openOnly('model') });
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -1155,40 +1158,25 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // Back from the picker: to the message. In the tour on a phone, to To: a focused message raises the keyboard, and in
   // the room it leaves "Press Send" would have no card to read.
   const afterPicker = () => (phone && transport ? toRef.current : textRef.current)?.focus();
+  const FolderPicker = phone ? FolderMenu : WherePanel;
+  /** A project (or scratch) picked in the folder picker: To starts there, and the keys go back to the words. */
+  const startIn = (pick: { agent: string; projectId: string; machine: string | null }) => {
+    setStartPick(pick);
+    setFolderMenu(false);
+    setError(null);
+    textRef.current?.focus();
+  };
 
   // Where a new session starts: the button that opens the folder menu (a computer's To line, a phone's line over the row).
+  // One of To's list, the where panel and the model menu is open at a time: opening one closes the others.
+  const openOnly = (which: 'to' | 'where' | 'model' | 'review') => {
+    if (which !== 'to') setPicker(false);
+    if (which !== 'where') setFolderMenu(false);
+    if (which !== 'model') launchChoice.close();
+    if (which !== 'review') setReviewMenu(false);
+  };
   const folderButton = (className: string, chevron: number) =>
-    start && (
-      <button
-        type="button"
-        className={className}
-        data-compose-folder={start.project.id}
-        data-missing={start.project.exists ? undefined : ''}
-        aria-haspopup="listbox"
-        aria-expanded={folderMenu}
-        data-compose-folder-machine={start.machine ?? undefined}
-        data-compose-folder-new={start.create ? '' : undefined}
-        data-compose-folder-clone={start.clone ? start.clone.slug : undefined}
-        aria-label={`Start in: ${start.project.name}, ${start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, startHome)}${startMachineName ? `, on ${startMachineName}${startAsleep ? ', asleep' : ''}` : ''}${start.project.exists ? '' : ', not there any more'}. Change`}
-        onClick={() => {
-          setPicker(false);
-          setFolderMenu((open) => !open);
-        }}
-      >
-        {/* A13: a folder the Send makes carries the new-folder mark until then. */}
-        {start.create && <Icon name="folderPlus" size={15} />}
-        {/* C13: a clone carries the git mark until the Send clones it. */}
-        {start.clone && <Icon name="gitBranch" size={15} />}
-        {start.project.exists ? <bdi>{start.project.name}</bdi> : <s>{start.project.name}</s>}
-        {/* Another machine's project names its machine, as the list's rows do ("billing-svc · Mac mini"). */}
-        {startMachineName && (
-          <span className="ib-cp-on" data-compose-machine={start.machine ?? undefined}>
-            · <bdi>{startMachineName}</bdi>
-          </span>
-        )}
-        <Icon name="chevD" size={chevron} />
-      </button>
-    );
+    start && <FolderChip start={start} home={startHome} machineName={startMachineName} asleep={startAsleep} open={folderMenu} className={className} chevron={chevron} place={startAgent?.starts_in} phone={phone} onToggle={() => (openOnly('where'), setFolderMenu((open) => !open))} />;
 
   // The Launch tip: beside or under To on a computer, over the foot's row on a phone.
   const tipCard = tipUp && (
@@ -1236,7 +1224,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             data-launch-tip={tip === 'shown' ? '' : undefined}
             data-loading={loading ? '' : undefined}
             // Focusable while the sessions are read (Tab still reaches it); it opens once they are.
-            onClick={() => !loading && setPicker((open) => !open)}
+            onClick={() => !loading && (openOnly('to'), setPicker((open) => !open))}
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
             {start ? null : target ? (
@@ -1264,13 +1252,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         </StartNameField>
       )}
       {tipCard}
-      {start && (
-        <span className="ib-cp-startin">
-          <span className="ib-cp-in">in</span>
-          {folderButton('ib-cp-tobtn', 15)}
-          {launchChoice.button('ib-cp-tobtn')}
-        </span>
-      )}
+      {start && <span className="ib-cp-startin"><span className="ib-cp-in">in</span>{folderButton('ib-cp-tobtn', 15)}</span>}
       {(boxPull || (linkOnly && !linkScratch)) && (target || start) && !phone && <span className="ib-cp-rvfrompull">· from the pull request</span>}
       {draft && !phone && <span className="ib-cp-dsaved">Draft · saved {whenTime(draft.updated_at)}</span>}
     </div>
@@ -1303,7 +1285,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         'data-launch-tip': tip === 'shown' ? '' : undefined,
         'data-loading': loading ? '' : undefined,
       }}
-      onClick={() => !loading && setPicker((open) => !open)}
+      onClick={() => !loading && (openOnly('to'), setPicker((open) => !open))}
     />
   );
   const phoneStartIn = phone && start && (
@@ -1362,11 +1344,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
     else (toRef.current ?? textRef.current)?.focus();
   };
   const toSelected = target?.session ?? (start ? toStartKey(start.machine, start.agent, start.project.id) : null);
-  // The switch's machines: this computer, then each linked one with its live sessions and what can start there.
+  // The who and where panels' computers: this computer, then each linked one with its live sessions and what can start there.
   const toMachines = useMemo<ToMachine[]>(() => {
     const here: ToMachine = { key: HERE, machine: null, name: selfView?.name ?? 'This computer', self: true, asleep: false, since: null, home, groups, launch: toStart ? toStart.launch : null, notice: null };
-    if (!otherMachines || !there.machines.some((m) => !m.self && m.state !== 'revoked')) return [here];
-    return linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch);
+    return otherMachines ? linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch) : [here];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
@@ -1422,8 +1403,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       linkRead={linkRead}
       linkInReview={!!linkThreadOf(linkRead)}
       onMenu={(open) => {
-        setPicker(false);
-        setFolderMenu(false);
+        openOnly('review');
         setReviewMenu(open);
         // Closed without choosing: the link already chosen stays, as a list pick does.
         if (!open && !linkChosen && linkKept.current) {
@@ -1575,6 +1555,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
           )}
         </VoiceFoot>
+        {!phone && launchChoice.button('')}
         {trustFacts.length > 0 && (
           <button
             type="button"
@@ -1628,6 +1609,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       data-compose=""
       data-review-box={box ? '' : undefined}
       data-phone={phone ? '' : undefined}
+      data-panel={phone ? undefined : picker ? 'who' : folderMenu && start && launch ? 'where' : undefined}
       onKeyDown={onKeyDown}
       onKeyDownCapture={imeHold.onKeyDownCapture}
       onCancel={(event) => {
@@ -1688,14 +1670,16 @@ export function ComposeDialog(props: ComposeDialogProps) {
       )}
       {/* The one place To's list splits: a phone's is a bottom sheet (kept mounted, for its way out), a computer's the list under To. */}
       {phone ? (
-        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} last={lastSent} />
       ) : (
-        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        picker && <WhoPanel machines={toMachines} selected={toSelected} opensOn={toOpensOn} current={toStart?.current ?? null} last={lastSent} onPick={pickSession} onStart={pickStart} onClose={closePicker} />
       )}
       {launchChoice.menu()}
+      {/* Where a new session starts: a computer's dialog body turns into the where panel (V3 · Panel); a phone's menu. */}
       {folderMenu && start && launch && (
-        <FolderMenu
+        <FolderPicker
           projects={launch.projects}
+          machines={toMachines}
           selected={start.project.id}
           selectedMachine={start.machine}
           groups={grouped ? folderGroups : null}
@@ -1746,24 +1730,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
           clonePicked={start.clone && start.folder ? { folder: start.folder, machine: start.machine } : null}
           folderPicked={start.folder ? { folder: start.folder, machine: start.machine } : null}
           kept={keptPaths.current}
-          onScratch={(machine) => {
-            setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
-            setFolderMenu(false);
-            setError(null);
-            textRef.current?.focus();
-          }}
+          onScratch={(machine) => startIn({ agent: start.agent, projectId: SCRATCH_PICK, machine })}
           home={home}
           phone={phone}
-          onPick={(project, machine) => {
-            setStartPick({ agent: start.agent, projectId: project.id, machine });
-            setFolderMenu(false);
-            setError(null);
-            textRef.current?.focus();
-          }}
-          onClose={() => {
-            setFolderMenu(false);
-            (dialogRef.current?.querySelector<HTMLButtonElement>('[data-compose-folder]') ?? textRef.current)?.focus();
-          }}
+          onPick={(project, machine) => startIn({ agent: start.agent, projectId: project.id, machine })}
+          onClose={() => (setFolderMenu(false), (dialogRef.current?.querySelector<HTMLButtonElement>('[data-compose-folder]') ?? textRef.current)?.focus())}
         />
       )}
       {!first.asking && (<>
@@ -1821,7 +1792,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           />
         )}
       </div>
-      {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
+      {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => (openOnly('where'), setFolderMenu(true))} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}
       {model && !anyLive && !canStart && !endedNote && <NoAgentNote projectName={projectName} box={!!box} />}
       {endedNote && !target && (
@@ -1834,7 +1805,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               {endedNote.started_at ? `, started ${whenTime(endedNote.started_at)}` : ''}. Pick a live session to send it, or keep it as a draft.
             </p>
             {anyLive && (
-              <button type="button" className="ib-btn ib-sm" onClick={() => setPicker(true)} data-compose-pick="">
+              <button type="button" className="ib-btn ib-sm" onClick={() => (openOnly('to'), setPicker(true))} data-compose-pick="">
                 Pick a session
               </button>
             )}

@@ -29,11 +29,19 @@ let sent: Record<string, unknown> = {};
 const said: string[] = [];
 /** Escapes that reach the dialog around the menu (one there would close the whole New message). */
 let dialogEscapes = 0;
+/** ⌘↵ / Ctrl+Enter that reach the dialog unhandled (ComposeDialog's rule sends on each). */
+let dialogSends = 0;
 function Compose({ choices, phone = false, defaultFor = PROJECT }: { choices: InboxLaunchChoices; phone?: boolean; defaultFor?: string | null }) {
   const launch = useLaunchChoice(':opencode', choices, phone, { defaultFor, say: (words) => said.push(words) });
   sent = launch.send;
   return (
-    <div className="pn-inbox" onKeyDown={(event) => event.key === 'Escape' && dialogEscapes++}>
+    <div
+      className="pn-inbox"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') dialogEscapes++;
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) dialogSends++;
+      }}
+    >
       {launch.button('ib-cp-tobtn')}
       {launch.menu()}
     </div>
@@ -48,6 +56,7 @@ function mount(choices: InboxLaunchChoices, phone = false, defaultFor: string | 
   root = createRoot(host);
   said.length = 0;
   dialogEscapes = 0;
+  dialogSends = 0;
   act(() => root!.render(<Compose choices={choices} phone={phone} defaultFor={defaultFor} />));
   const rerender = (next: InboxLaunchChoices, nextFor: string | null = defaultFor) => act(() => root!.render(<Compose choices={next} phone={phone} defaultFor={nextFor} />));
   const button = () => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn');
@@ -63,7 +72,7 @@ test.skipIf(!hasDom)('a known default is named on the button and on the Default 
   expect(t.button()!.dataset.composeChoice).toBe('Default (big-pickle)');
   // Only the name may give way: the brackets are their own parts.
   expect(t.button()!.querySelector('.ib-cp-lchdn')!.textContent).toBe('big-pickle');
-  expect(t.button()!.querySelector('.ib-cp-lchw')!.textContent).toBe('Default (big-pickle)');
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default (big-pickle)');
   t.open();
   const row = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
   expect(row.getAttribute('aria-checked')).toBe('true');
@@ -72,7 +81,7 @@ test.skipIf(!hasDom)('a known default is named on the button and on the Default 
   expect(t.notice()).toBeNull();
   act(() => t.menu()!.querySelector<HTMLButtonElement>('[data-compose-choice-value="ollama/qwen2.5-coder:32b"]')!.click());
   expect(t.button()!.dataset.composeChoice).toBe('qwen2.5-coder:32b');
-  expect(t.button()!.querySelector('.ib-cp-lchw')).toBeNull();
+  expect(t.button()!.querySelector('.ib-cp-lchdn')).toBeNull();
   expect(sent).toEqual({ model: 'ollama/qwen2.5-coder:32b' });
 });
 
@@ -107,7 +116,8 @@ test.skipIf(!hasDom)("a list that can't be read keeps the button; the menu is Mo
     const rows = [...t.menu()!.querySelectorAll<HTMLElement>('[data-compose-choice-value]')];
     expect(rows.map((row) => [row.dataset.composeChoiceValue, row.getAttribute('aria-checked')])).toEqual([['default', 'true']]);
     expect(t.notice()!.textContent).toBe(words);
-    expect(t.notice()!.classList.contains('ib-cp-fnotice')).toBe(true);
+    // A line, not a row to pick.
+    expect(t.notice()!.matches('button')).toBe(false);
     expect(t.notice()!.querySelector('.ib-spin')).toBeNull();
     // Default sends nothing: OpenCode decides, as with no menu at all.
     expect(sent).toEqual({});
@@ -181,4 +191,171 @@ test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Defau
   t.rerender(listed);
   expect(said.at(-1)).toBe('Model, variant and agent');
   expect(t.menu()!.querySelector('[data-compose-choice-value="default"]')!.hasAttribute('aria-describedby')).toBe(false);
+});
+
+// ── The model button by Send and its menu on a computer (approval "new-message-launcher-v3", V3 · Panel; shot v3-how) ──
+
+const claude: InboxLaunchChoices = { models: ['fable', 'opus', 'sonnet'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], effort_word: 'Effort' };
+const sideRows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-compose-choice-side]')].map((row) => `${row.dataset.composeChoiceSide}=${row.textContent}`);
+const values = (host: HTMLElement, menu: string) => [...host.querySelectorAll<HTMLElement>(`[data-compose-choice-menu="${menu}"] [data-compose-choice-value]`)].map((row) => row.dataset.composeChoiceValue);
+
+test.skipIf(!hasDom)('the button reads "opus max": the model, then the effort muted after it, no separator; with nothing picked "Default model"', () => {
+  let t = mount({ ...claude, last: { model: 'opus', effort: 'max' } });
+  expect(t.button()!.querySelector('.ib-mm-lead')!.textContent).toBe('opus');
+  expect(t.button()!.querySelector('.ib-mm-quiet')!.textContent).toBe('max');
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('opusmax');
+  // Its name keeps today's words.
+  expect(t.button()!.getAttribute('aria-label')).toBe('Model and effort: opus · max. Change');
+  act(() => root?.unmount());
+  host?.remove();
+  t = mount(claude);
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default model');
+  expect(t.button()!.querySelector('.ib-mm-quiet')).toBeNull();
+});
+
+test.skipIf(!hasDom)('models are a list and Effort a row opening a short list beside it: a model pick keeps the menu, an effort pick closes it and focus goes back to the button', async () => {
+  const t = mount({ ...claude, last: { model: 'opus', effort: 'max' } });
+  t.open();
+  expect(t.columns()).toEqual(['model']);
+  expect(values(host!, 'model')).toEqual(['default', 'fable', 'opus', 'sonnet']);
+  expect(sideRows(host!)).toEqual(['effort=Effortmax']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-value="sonnet"]')!.click());
+  expect(sent).toEqual({ model: 'sonnet', effort: 'max' });
+  expect(t.menu()).not.toBeNull();
+  const effortRow = host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!;
+  act(() => effortRow.click());
+  expect(effortRow.getAttribute('aria-expanded')).toBe('true');
+  expect(values(host!, 'effort')).toEqual(['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-menu="effort"] [data-compose-choice-value="high"]')!.click());
+  expect(sent).toEqual({ model: 'sonnet', effort: 'high' });
+  expect(t.menu()).toBeNull();
+  expectFocusOn(t.button()!, 'the model button');
+});
+
+test.skipIf(!hasDom)("the Effort list opens on the menu's left when beside it on the right it would hang past the dialog's right edge, though the window has room", () => {
+  // happy-dom draws nothing: the dialog, the menu and its button get boxes; the side list is 168 px wide. The menu ends
+  // 300 px from the window's right edge, so the window has room on the right (174 px needed) either way.
+  const W = window.innerWidth;
+  const box = (left: number, right: number, top = 100, bottom = 500) => ({ left, right, top, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) }) as DOMRect;
+  let dialogRight = 0;
+  let menuLeft = W - 540;
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.tagName === 'DIALOG') return box(dialogRight - 736, dialogRight);
+    if (this.classList.contains('ib-mm')) return box(menuLeft, W - 300, 180, 380);
+    if (this.classList.contains('ib-mm-at')) return box(W - 420, W - 300, 400, 432);
+    return rect.call(this);
+  };
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return this.classList.contains('ib-mm-side') ? 168 : 0; } });
+  const sideOf = () => host!.querySelector<HTMLElement>('[data-compose-choices]')!.getAttribute('data-side');
+  const mountEffort = (right: number, from = W - 540) => {
+    dialogRight = right;
+    menuLeft = from;
+    host = document.createElement('dialog');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<Compose choices={claude} />));
+    act(() => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn')!.click());
+    act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.click());
+    expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
+  };
+  const unmount = () => {
+    act(() => root!.unmount());
+    host!.remove();
+    root = null;
+    host = null;
+  };
+  try {
+    const openEffort = (right: number, from?: number) => {
+      mountEffort(right, from);
+      const side = sideOf();
+      unmount();
+      return side;
+    };
+    // The dialog ends 200 px from the window's edge: on the right the list would end 74 px past it.
+    expect(openEffort(W - 200)).toBe('left');
+    // The dialog ends 100 px from the edge: the list fits on the right, inside it.
+    expect(openEffort(W - 100)).toBeNull();
+    // No room on the left either (the menu starts 100 px from the window's left edge, the list needs 182): it stays on
+    // the right rather than open off-screen.
+    expect(openEffort(W - 200, 100)).toBeNull();
+    // Measured again on a resize while the list is open: the dialog's edge moves in, and the list goes to the left.
+    mountEffort(W - 100);
+    expect(sideOf()).toBeNull();
+    dialogRight = W - 200;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(sideOf()).toBe('left');
+    unmount();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = rect;
+    if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);
+    else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
+  }
+});
+
+test.skipIf(!hasDom)('keys: ↓ walks the list, → opens the row\'s side list, Escape steps back out of it, then closes the menu, never the dialog', async () => {
+  const t = mount({ ...claude, last: { model: 'opus' } });
+  t.open();
+  const opus = host!.querySelector<HTMLElement>('[data-compose-choice-value="opus"]')!;
+  expectFocusOn(opus, 'the checked model');
+  const key = (k: string) => act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
+  key('ArrowDown');
+  key('ArrowDown');
+  const effortRow = host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!;
+  expectFocusOn(effortRow, 'the Effort row');
+  key('ArrowRight');
+  await act(async () => await new Promise((r) => setTimeout(r, 30)));
+  expectFocusOn(host!.querySelector<HTMLElement>('[data-compose-choice-menu="effort"] [data-compose-choice-value="default"]')!, "the side list's checked row");
+  key('Escape');
+  expect(host!.querySelector('[data-compose-choice-menu="effort"]')).toBeNull();
+  expect(t.menu()).not.toBeNull();
+  expectFocusOn(effortRow, 'the Effort row');
+  key('Escape');
+  expect(t.menu()).toBeNull();
+  expect(dialogEscapes).toBe(0);
+});
+
+test.skipIf(!hasDom)('⌘↵ or Ctrl+Enter in the menu is its Enter: it picks the focused row and never reaches Send', async () => {
+  const t = mount({ ...claude, last: { model: 'opus' } });
+  t.open();
+  const press = (init: KeyboardEventInit) => act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })));
+  act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  expectFocusOn(host!.querySelector<HTMLElement>('[data-compose-choice-value="sonnet"]')!, 'sonnet');
+  press({ metaKey: true });
+  expect(sent).toEqual({ model: 'sonnet' });
+  act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.focus());
+  press({ ctrlKey: true });
+  await act(async () => await new Promise((r) => setTimeout(r, 30)));
+  expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
+  expect(dialogSends).toBe(0);
+});
+
+test.skipIf(!hasDom)("OpenCode keeps every option: its long list with Find a model, a Variant row and an Agent row; Pi's thinking list is the menu", () => {
+  let t = mount(listed);
+  t.open();
+  expect(host!.querySelector('[data-compose-choice-filter]')).not.toBeNull();
+  expect(values(host!, 'model')).toEqual(['default', ...many]);
+  expect(sideRows(host!)).toEqual(['effort=VariantDefault', 'primary_agent=AgentDefault']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-side="primary_agent"]')!.click());
+  expect(values(host!, 'primary_agent')).toEqual(['default', 'build', 'plan']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-menu="primary_agent"] [data-compose-choice-value="plan"]')!.click());
+  expect(sent).toEqual({ primary_agent: 'plan' });
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default modelplan');
+  act(() => root?.unmount());
+  host?.remove();
+  t = mount({ models: [], efforts: ['low', 'medium', 'high'], effort_word: 'Thinking' });
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default thinking');
+  t.open();
+  expect(t.columns()).toEqual(['effort']);
+  expect(sideRows(host!)).toEqual([]);
+  expect(values(host!, 'effort')).toEqual(['default', 'low', 'medium', 'high']);
+});
+
+test.skipIf(!hasDom)('the menu opens upward from the foot while it fits (or above has the more room); else downward; never taller than that room', async () => {
+  const { modelMenuPlace } = await import('./compose/launchChoice');
+  expect(modelMenuPlace({ above: 500, below: 40, height: 300 })).toEqual({ dir: 'up', max: 500 });
+  expect(modelMenuPlace({ above: 200, below: 600, height: 300 })).toEqual({ dir: 'down', max: 600 });
+  expect(modelMenuPlace({ above: 260, below: 200, height: 300 })).toEqual({ dir: 'up', max: 260 });
+  expect(modelMenuPlace({ above: 90, below: 100, height: 300 })).toEqual({ dir: 'down', max: 160 });
 });

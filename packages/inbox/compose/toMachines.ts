@@ -1,9 +1,11 @@
 /**
- * To's machine switch (approval "inbox-launcher-machine-switch"): the pure rules ToPicker and PhoneToSheet share.
- * With two or more machines To opens on one machine at a time: its running agents ("Running", four, then "N more
- * running"), then what can start there ("Start new", one row per agent kind in its default project). Typing looks
- * across every machine. With one machine there is no switch, and with nothing to start (the Board's New card) the
- * list is the running sessions alone, as it always was.
+ * To's computers: the `ToMachine` every To list reads (this computer, then each linked one with its live sessions and
+ * what can start there), and the helpers they share (`HERE`, `toStartKey`, `machineSub`).
+ * New message's lists are the who panel (WhoPanel.tsx) and the phone's To sheet (PhoneToSheet.tsx), by whoItems.ts.
+ *
+ * `toItems` and the rest below are the older list (approval "inbox-launcher-machine-switch": "Running", four, then
+ * "N more running", then "Start new"), drawn now only by ToPicker for the Board's New card, which passes no computers
+ * and nothing to start: there the list is the running sessions alone, as it always was.
  */
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
@@ -30,6 +32,8 @@ export interface ToMachine {
   launch: { agents: InboxComposeLaunch['agents']; projects: readonly MachineLaunchProject[] } | null;
   /** Why nothing starts there, in the folder menu's words ("Starting agents is off on Atlas"). */
   notice: string | null;
+  /** A linked machine's agents that can't start there, as its launch block says (the who panel says why, in core's words). */
+  notReady?: NonNullable<InboxComposeLaunch['not_ready']>;
 }
 
 export type ToItem =

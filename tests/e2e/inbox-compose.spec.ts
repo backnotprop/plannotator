@@ -291,9 +291,11 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await expect(dialog.locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
   await to.click();
   await expect(dialog.locator('[data-compose-picker]')).toBeVisible();
-  // One line per live session (ledger and billing, one each): no project headers, so no start times.
-  await expect(dialog.locator('[role="listbox"] > [role="option"]')).toHaveCount(2);
-  await expect(dialog.locator('[data-compose-started]')).toHaveCount(0);
+  // The who panel: one row per live session (ledger and billing, one each) under "Running sessions", no project
+  // headers, each with when it started at its end.
+  await expect(dialog.locator('[data-compose-panel="who"] [role="listbox"] > [role="option"]')).toHaveCount(2);
+  await expect(dialog.locator('[data-compose-panel="who"] .ib-pnl-cap').first()).toHaveText('Running sessions');
+  await expect(dialog.locator('[data-compose-panel="who"] [data-compose-session] .ib-pnl-end')).toHaveCount(2);
   await shot(page, '01-compose-to-picker');
   await dialog.locator('[data-compose-session="ses-claude"]').click();
   await expect(to).toHaveAttribute('data-compose-to', 'ses-claude');

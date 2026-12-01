@@ -95,6 +95,27 @@
 .ib-cp-mchip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-cp-mchip > svg.ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-sheet-cap.ib-cp-mhd { display: flex; align-items: center; gap: 6px; padding-top: 12px; font-weight: 600; color: var(--foreground); }
+/* To's sheet (PhoneToSheet.tsx): the running sessions scroll; under them a foot that stays put, "New session in <project>"
+   over one row of quiet agent buttons (it scrolls sideways when they don't fit), the one To names filled. */
+[data-compose-to-sheet] .ib-sheet-list { flex: 1 1 auto; }
+.ib-to-foot { flex: none; padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--ib-line); }
+/* Four agents fit one row on a 390 px phone (still a scroller for more). */
+.ib-to-agents { display: flex; gap: 2px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ib-to-agent { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 44px; padding: 0 6px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ib-to-agent.ib-hl, .ib-to-agent[data-current] { background: var(--ib-sel); }
+.ib-to-agent:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-to-agent > .ib-agent-mark, .ib-to-agent > svg { flex: none; }
+.ib-to-notready { display: flex; flex-direction: column; gap: 1px; padding: 4px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-to-nrline { color: var(--foreground); }
+.ib-to-nrfix { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.35; }
+/* Its commands read as code, as the who panel's do. */
+.ib-to-nrfix code { font-family: var(--font-mono); font-size: 0.92em; color: var(--foreground); white-space: nowrap; }
+/* The project sheet (FolderMenu on a phone, heading "Start in"; shot v3-project-390): a project row is two lines, its
+   name over its folder, as the where panel's rows; after the line, New scratch folder and Another folder… stay one line. */
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt[data-compose-folder-option]:not(.ib-cp-scratch) { grid-template-areas: "mark agent agent check" "mark path path check"; min-height: 58px; }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt[data-compose-folder-option]:not(.ib-cp-scratch) .ib-cp-of { display: flex; grid-area: path; font-size: var(--ib-fs-14, 14px); }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt.ib-cp-scratch { grid-template-areas: "mark agent path check"; }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt.ib-cp-scratch .ib-cp-of { display: flex; grid-area: path; font-size: var(--ib-fs-14, 14px); }
 .ib-sheet-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; flex: none; min-height: 56px; padding: 8px 10px; border-radius: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-sheet-row[aria-disabled] { opacity: 0.5; cursor: default; }
 /* The chosen row is a fill, never a border. */
@@ -149,7 +170,7 @@
 .ib-cp-startlineb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* Wraps whole onto the next line rather than shrink to its chevron. */
 .ib-cp-startline:has(> .ib-cp-lchbtn) { flex-wrap: wrap; row-gap: 0; }
-.ib-cp-startlineb.ib-cp-lchbtn { flex: none; max-width: 100%; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+.ib-cp-startlineb.ib-cp-lchbtn { flex: none; max-width: 100%; margin-left: auto; background: transparent; color: var(--muted-foreground); font-weight: 400; }
 .ib-cp-picker[data-phone].ib-cp-lch { right: 0; }
 .ib-cp-picker[data-phone] .ib-cp-lchcols { grid-auto-flow: row; overflow-y: auto; }
 .ib-cp-picker[data-phone] .ib-cp-lchcols > .ib-cp-lchcol + .ib-cp-lchcol { border-left: 0; border-top: 1px solid var(--ib-line); }
@@ -227,22 +248,49 @@
   }
   :root.dark dialog.ib-cp[data-phone] .ib-cp-pcard, .dark dialog.ib-cp[data-phone] .ib-cp-pcard { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 18px 6px; border-radius: 27px 27px 0 0; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; }
+  /* The row keeps the agent's whole name ("Claude Code") beside "Trust and start" on a 390 px phone: 6 px gaps (the
+     controls' touch areas, 44 px tall, reach 3 px to each side, so neighbours meet and never overlap), the spacer takes
+     back the gap it adds, the saved check sits by the pill, and Send keeps its natural width. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 6px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; margin-left: -6px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic, .ib-pchip)::after { content: ''; position: absolute; inset: -4px -3px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn, :root[data-ib-keyboard] .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn { margin-left: -4px; }
+  /* When the row runs short, it gives way in this order before the agent's name is cut (shot 06-phone-rest-voice: the
+     mic beside "Trust and start" on a 390 px phone). Each step is a flex priority, so it happens only when the room is
+     short, for any name and any Send words: the saved mark, then Send's side padding, then To's chevron.
+     1. "✓ Saved": the time, then the word, then the check wrap out of sight whole (its name stays for a screen reader).
+        The ::before keeps the check 6 px from the pill, so with the check gone the gap goes too. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline { flex-shrink: 100000000; min-width: 1px; margin-left: -6px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline::before { content: ''; flex: none; width: 6px; margin-right: -5px; }
+  /* 3. To's chevron (the pill stays a button with the same name): the name and the chevron wrap, the chevron first, onto
+        a line above the pill that is clipped away (the touch area, 4 px around, stays). The mark sits out of the flow, so
+        it never wraps from its name; once the chevron is gone the name is cut last, with "…". The chevron's -2 px margin
+        (taken back by the padding) lets the pill lose a rounding's worth before the chevron goes. An ended session's
+        pill is left out: its "ended" would wrap away before the name is cut, so it keeps one line, the name cut first. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) { flex-wrap: wrap-reverse; align-content: flex-start; row-gap: 12px; padding: 0 12px 0 33px; clip-path: inset(-4px); }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-m { position: absolute; inset-block: 0; left: 7px; align-items: center; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-n { line-height: 36px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m):not(:has(> .ib-apill-d)) > .ib-apill-c { margin-right: -2px; }
   /* A Send that says more than "Send" keeps its words, so Skills gives its room to them. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-cp-send[data-send-words]) > [data-compose-skills] { display: none; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 16px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 14px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send::after { content: ''; position: absolute; inset: -4px -3px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send:not([data-send-words]) { width: 36px; padding: 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send:not([data-send-words]) .ib-cp-sendl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-sendi { flex: none; stroke-width: 2.2; }
   @media (min-width: 360px) {
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendi { display: none; }
+    /* 2. Send's side padding, 14 px down to 8 (after the saved mark, before the chevron): 8 px is the button's own, 6 px
+          a side is the words' and gives way. The words never shrink, so they are never cut: Send's least width is its
+          words' (min-width auto, not the round arrow's 36 px), and the words' box is a grid whose sides are 6 px at
+          full width and nothing at its least. */
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] { flex: 0 10000 auto; min-width: auto; padding: 0 8px; }
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl { display: inline-grid; grid-template-columns: minmax(0, 6px) auto minmax(0, 6px); flex: 0 1 auto; }
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::before,
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::after { content: ''; }
   }
   /* The narrowest phones: always the bare arrow, its words kept as its name (inbox.css hides them there). A session
      that ended has no room for a struck name beside "ended": the mark says who, the button's name the rest. */

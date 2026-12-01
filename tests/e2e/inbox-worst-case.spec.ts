@@ -285,8 +285,8 @@ test('things that grow: the reply chooser with 50 sessions, the compose To picke
       await context.close();
     }
   }
-  // Compose's To picker over the 50 live sessions (row 35, once New message's list; the in-thread
-  // button is off since approval "inbox-acknowledge"): the list starts inside the window and scrolls.
+  // Compose's To list over the 50 live sessions (row 35; the who panel since approval
+  // "new-message-launcher-v3"): the panel stays inside the dialog and the window, and its list scrolls in it.
   const { context, page } = await open(browser, WIDTHS[2]!, `thread=${world.seed.threads.kitchen}`);
   try {
     await page.locator('.ib-side [data-open-compose]').click();
@@ -300,6 +300,13 @@ test('things that grow: the reply chooser with 50 sessions, the compose To picke
     const box = (await picker.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(WIDTHS[2]!.height);
+    const frame = (await dialog.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 0.5);
+    // The running sessions scroll inside their column; the filter stays put.
+    const list = picker.locator('.ib-pnl-main');
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY === 'auto')).toBe(true);
+    await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(picker.getByRole('combobox')).toBeInViewport();
     expect(await shapes(page)).toEqual([]);
     await shot(page, 'compose-to-picker-1024');
   } finally {
