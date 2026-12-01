@@ -53,7 +53,7 @@ import { isLongPaste } from './pastedText';
 import { useComposeSessions, type ComposeSessionsLoader } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
-import { HeldStartNote, NoAgentNote } from './ComposeNotes';
+import { EndedNote, EndedTo, HeldStartNote, NoAgentNote } from './ComposeNotes';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -1256,15 +1256,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 <SessionDetail name={target.project.name} root={target.project.root} label={target.label} suffix={targetMachineName ?? undefined} />
               </>
             ) : endedNote ? (
-              <>
-                <HostMark host={endedNote.host} agent={endedNote.session} />
-                <s>{hostLabel(endedNote.host)}</s>
-                {endedNote.project_name ? (
-                  <SessionDetail name={endedNote.project_name} root={endedNote.project_root} suffix="ended" />
-                ) : (
-                  <span className="ib-cp-tod">· ended</span>
-                )}
-              </>
+              <EndedTo ended={endedNote} />
             ) : (
               <span className="ib-cp-tod">{model ? 'Choose an agent' : 'Looking for live agents…'}</span>
             )}
@@ -1837,23 +1829,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}
       {model && !anyLive && !canStart && !endedNote && <NoAgentNote projectName={projectName} box={!!box} />}
-      {endedNote && !target && (
-        <div className="ib-cp-note ib-warn" data-compose-note="ended">
-          <Icon name="warn" size={16} />
-          <div>
-            <b>The {hostLabel(endedNote.host)} session this {draft ? 'draft' : 'message'} was for has ended.</b>
-            <p>
-              {endedNote.project_name ? `It was in ${endedNote.project_name}` : 'It'}
-              {endedNote.started_at ? `, started ${whenTime(endedNote.started_at)}` : ''}. Pick a live session to send it, or keep it as a draft.
-            </p>
-            {anyLive && (
-              <button type="button" className="ib-btn ib-sm" onClick={() => setPicker(true)} data-compose-pick="">
-                Pick a session
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {endedNote && !target && <EndedNote ended={endedNote} draft={!!draft} onPick={anyLive ? () => setPicker(true) : null} />}
       </>)}
       {phone ? (
         // A phone: the words and the row are one card that floats over the keyboard (phoneComposer.css).
