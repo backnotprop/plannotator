@@ -21,7 +21,7 @@ import { openItemsLabel } from "@plannotator/core/inbox-open-questions";
 import { inboxQuestionKeysWithRecommendedMarker, inboxQuestionsToCheck, parseInboxQuestionBlocks, type InboxQuestionToCheck, type PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkSendPrototypes } from "./inbox-prototypes";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
-import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
+import { questionsToCheckFields, questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
@@ -1066,7 +1066,8 @@ export async function sendAgentMessage(
   // A question written with a recommended marker in a choice label (read
   // by the parser or not, with or without a `Recommended:` line).
   const recommendedInLabel = inboxQuestionKeysWithRecommendedMarker(message.body);
-  // A pick-one block with no choices: the result asks the agent to look again
+  // A pick-one block with no choices, or a `Recommended:` line that names none
+  // of the choices: the result asks the agent to look again
   // (the send and what the person sees are unchanged; a failure is left out).
   let toCheck: InboxQuestionToCheck[] = [];
   try {
@@ -1150,8 +1151,10 @@ export async function sendAgentMessage(
       ...(noStakes.length > 0 ? { no_stakes: noStakes } : {}),
       /** Keys of the questions that marked their recommendation in a choice label, not a `Recommended:` line (a nudge; the message was sent). */
       ...(recommendedInLabel.length > 0 ? { recommended_in_label: recommendedInLabel } : {}),
-      /** Questions to look at again: a pick-one block with no choices (`no_choices`, the directive as written) (advice; the message was sent). */
-      ...(toCheck.length > 0 ? { questions_to_check: toCheck } : {}),
+      /** Questions to look at again (advice; the message was sent): `questions_to_check`, a pick-one block with no choices
+       *  (`no_choices`, the directive as written); `recommended_unmatched`, a pick block whose `Recommended:` line names none
+       *  of its choices (the line as read). Two lists, so an older `plannotator inbox call` reading the first prints it right. */
+      ...questionsToCheckFields(toCheck),
       ...(notFramed.length > 0 ? { prototypes_not_framed: notFramed } : {}),
     },
   };
