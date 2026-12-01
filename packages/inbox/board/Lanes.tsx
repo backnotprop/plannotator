@@ -8,6 +8,8 @@ import { canRemoveLane, cleanLaneName, laneNameTaken } from './boardColumns';
 import { type BoardColumnOps } from './useBoardColumns';
 import { type BoardLane, laneOfCard, type BoardColumns, boardLanes, lanesThatFit, laneWindowStart } from './model';
 import { BoardCard, DroppedList, laneEmpty, type CardCommon } from './BoardCard';
+import { useBoardSelection } from './select/useBoardSelect';
+import { LaneSelectAll } from './select/LaneSelectAll';
 import { PhoneTabs, MoveCardSheet, useActiveColumn, useCardHold, type PhoneTab } from './PhoneColumns';
 
 export function Lanes({
@@ -34,6 +36,7 @@ export function Lanes({
   onMove: (card: InboxCardWire, lane: BoardLane) => void;
   onDelete: (id: string) => void;
 }) {
+  const select = useBoardSelection();
   const [dragging, setDragging] = useState<InboxCardWire | null>(null);
   const [over, setOver] = useState<string | null>(null);
   /** A column being dragged by its heading (to reorder), and the one it would go before. */
@@ -52,7 +55,7 @@ export function Lanes({
   const [moving, setMoving] = useState<InboxCardWire | null>(null);
   useCardHold(scroller, phone, (id) => {
     const card = cards.find((c) => c.id === id);
-    if (card && card.column !== 'dropped') setMoving(card);
+    if (card && card.column !== 'dropped' && !select?.on) setMoving(card);
   });
   const [sheetHost, setSheetHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setSheetHost(scroller.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
@@ -97,7 +100,7 @@ export function Lanes({
       style={fit ? ({ '--ib-lanes-fit': fit } as CSSProperties) : undefined}
     >
       {lanes.map((lane, index) => {
-        const target = dragging !== null && laneOfCard(dragging, board).id !== lane.id;
+        const target = dragging !== null && (laneOfCard(dragging, board).id !== lane.id || select?.groupNeeds(dragging, lane.id) === true);
         const dragOver = (event: DragEvent) => {
           if (laneDrag !== null) {
             if (laneDrag === lane.id) return;
@@ -139,6 +142,7 @@ export function Lanes({
               const card = dragging;
               setDragging(null);
               setOver(null);
+              if (card && select?.dropGroup(card, lane)) return;
               if (card && laneOfCard(card, board).id !== lane.id) onMove(card, lane);
             }}
           >
@@ -146,7 +150,7 @@ export function Lanes({
               className="ib-lane-h"
               id={`ib-lane-${lane.id}`}
               tabIndex={-1}
-              draggable={renaming !== lane.id && !phone}
+              draggable={renaming !== lane.id && !phone && !select?.on}
               onDragStart={(event) => {
                 event.dataTransfer.setData('application/x-plannotator-lane', lane.id);
                 event.dataTransfer.effectAllowed = 'move';
@@ -157,6 +161,7 @@ export function Lanes({
                 setOver(null);
               }}
             >
+              <LaneSelectAll label={lane.label} ids={lane.cards.map((c) => c.id)} />
               <LaneDot column={lane.column} color={lane.color} />
               {renaming === lane.id ? (
                 <LaneRename
@@ -196,6 +201,7 @@ export function Lanes({
                     key={card.id}
                     card={card}
                     {...common}
+                    columnIds={lane.cards.map((c) => c.id)}
                     draggable
                     dragging={dragging?.id === card.id}
                     onDragStart={() => setDragging(card)}
