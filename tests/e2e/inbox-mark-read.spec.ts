@@ -344,7 +344,8 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   expect(await readAction(page)).toBe('Mark read');
   await chooseRead(page);
   await expect.poll(() => readAction(page)).toBe('Move back to the top');
-  await expect(page.locator('[data-read-line]')).toContainText('It stays out of the top until Codex writes again.');
+  // No bar in the thread (the owner, 2026-12-01): ⋯'s Move back to the top is the way back.
+  await expect(page.locator('section.ib-pane')).not.toContainText('It stays out of the top');
   await expect(page.locator('[data-inbox-toast]')).toContainText('Moves to Quiet');
   await shot('05-thread-read');
   await page.keyboard.press('Escape');

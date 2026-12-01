@@ -255,13 +255,17 @@ test.skipIf(!hasDom)('after the person replies, Looks good is gone: the reply is
   expect((await serverRow(thread)).section).toBe('sent');
 }, 30_000);
 
-test.skipIf(!hasDom)('Move back withdraws the 👍: the button releases and the pill goes', async () => {
+test.skipIf(!hasDom)('Move back to the top in ⋯ withdraws the 👍: the button releases and the pill goes', async () => {
   const thread = world.news[1]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => ackButton(el) !== null, 'the Looks good button');
   act(() => ackButton(el)!.click());
   await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'true', 'the pressed button');
-  act(() => (el.querySelector('[data-move-back]') as HTMLButtonElement).click());
+  await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
+  await until(() => document.querySelector('[data-thread-menu] [data-thread-move-back-item]') !== null, 'Move back to the top in ⋯');
+  // The read the 👍 made draws no bar in the thread (the owner, 2026-12-01); ⋯ More is the way back.
+  expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
+  await act(async () => document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-move-back-item]')!.click());
   await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'false', 'the button released');
   expect(el.querySelector('[data-ack-pill]')).toBeNull();
   expect((await serverMessages(thread)).at(-1)!.ack).toBeNull();

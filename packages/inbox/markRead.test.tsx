@@ -315,8 +315,8 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
   press('e');
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${ids.stopped}/read`, 'the Mark read');
   await until(() => markedRead(el), 'Move back in ⋯');
-  // The line under the header waits for the write and its reads, so it shows whole.
-  await until(() => el.querySelector('[data-read-line]')?.textContent?.includes('2 questions were closed unanswered') === true, 'the read line');
+  // A thread marked read draws no bar of its own (the owner, 2026-12-01): the way back is ⋯'s Move back to the top.
+  expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
   expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
   expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
