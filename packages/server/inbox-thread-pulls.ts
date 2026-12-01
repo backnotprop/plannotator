@@ -147,7 +147,8 @@ export interface ThreadPullStates {
    * What the reader knows now about a PR beyond the stored state (checks, review), or undefined. After a failed read
    * the checks and review are null, unless `kept`: then the last answer's, for a surface that shows them beside the
    * problem (the window's card, `threadPullsAnswer`). An agent's text and Grid never take them as current.
-   * `checks_at`: when this Inbox saw the checks change (`CHECKS_SEEN_GAP_MS`), on a read that answered.
+   * `checks_at`: when this Inbox saw the checks change (`CHECKS_SEEN_GAP_MS`), on a read that answered; kept through
+   * the failed, silent and "not a PR" reads after it (with null checks), since it is a past observation.
    */
   live(key: string, options?: { kept?: boolean }): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null; checks_at?: string; problem?: ThreadPullFailure["problem"] } | undefined;
   /**
@@ -418,11 +419,16 @@ export function createThreadPullStates(options: {
   return {
     live(key, { kept = false } = {}) {
       const hit = cache.get(key);
-      if (hit?.read) return { checks: hit.read.checks, review: hit.read.review, ...(hit.checksAt !== undefined ? { checks_at: new Date(hit.checksAt).toISOString() } : {}) };
-      if (!hit?.failure) return undefined;
+      if (!hit) return undefined;
+      // When the checks were last seen to change is a past observation, not the checks now: it stays through a failed,
+      // silent or "not a PR" read, so one failed gh read does not make moving work look quiet (Grid's Stale, a nudge's
+      // refusal). The checks state itself is never taken from a kept read unless asked (`kept`).
+      const at = hit.checksAt !== undefined ? { checks_at: new Date(hit.checksAt).toISOString() } : {};
+      if (hit.read) return { checks: hit.read.checks, review: hit.read.review, ...at };
+      if (!hit.failure) return hit.checksAt !== undefined ? { checks: null, review: null, ...at } : undefined;
       // A failed read: the last answer's checks and review only where why it failed is shown beside them.
       const last = kept ? hit.known : undefined;
-      return { checks: last?.checks ?? null, review: last?.review ?? null, problem: hit.failure.problem };
+      return { checks: last?.checks ?? null, review: last?.review ?? null, problem: hit.failure.problem, ...at };
     },
     borrow,
     diag(key) {

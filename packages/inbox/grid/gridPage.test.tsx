@@ -807,6 +807,9 @@ test.skipIf(!hasDom)('Take back, then Nudge: the row counts it taken, so Nudge i
   await settle(750);
   const again = line().querySelector<HTMLButtonElement>('[data-grid-nudge]');
   expect(again).not.toBeNull();
+  // The taken-back press is not the line's press any more: no old "Nudged" beside the fresh Nudge, in the line or its readout.
+  expect(line().querySelector('[data-grid-nudged]')).toBeNull();
+  expect(line().querySelector('.ib-grid-name')!.getAttribute('title')).not.toContain('Nudged');
   act(() => again!.click());
   await settle();
   const keys = asked.filter((r) => r.url.includes('/reply')).map((r) => (r.body as { idempotency_key: string }).idempotency_key);
@@ -855,4 +858,99 @@ test.skipIf(!hasDom)('Nudge on a phone: a tap on the stale line opens Nudge with
   expect(opened).toEqual([]);
   expect(line().querySelector('[data-grid-nudge]')).toBeNull();
   expect(line().querySelector('[data-grid-nudged]')!.textContent).toBe('Nudged just now');
+});
+
+test.skipIf(!hasDom)('a hidden stale line (the Hidden list) offers no Nudge and says nothing of a nudge under its name', async () => {
+  fakeScreen();
+  const nudgedAt = new Date(NOW - 10 * 60_000 + MINI_AHEAD).toISOString();
+  const quietFrom = new Date(FAR_QUIET_FROM).toISOString();
+  const { host, put } = mount({ on: true, rows: [{ ...farStale(), grid_hidden: true }] });
+  await settle();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-grid-hidden] > button')!.click());
+  const line = () => host.querySelector('[data-grid-hidden] [data-grid-line="msg_tide"]')!;
+  expect(line().getAttribute('data-group')).toBe('stale');
+  expect(line().querySelector('[data-grid-hide="unhide"]')).not.toBeNull();
+  expect(line().querySelector('[data-grid-nudge]')).toBeNull();
+  // Nudged from another window in this stretch: still nothing under the hidden line's name.
+  act(() => put([{ ...farStale({ last: { at: nudgedAt, quiet_from: quietFrom, answered_at: null } }), grid_hidden: true }]));
+  await settle();
+  expect(line().querySelector('[data-grid-nudged]')).toBeNull();
+});
+
+/**
+ * The page's layout as the motion reads it: each line, group heading and "N more" a 40 px row in the page's order (the
+ * page and its list at 0), and every read and slide counted. Put back with `restore`.
+ */
+function fakeLayout() {
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+  const kept = { rect: Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect'), animate: Object.getOwnPropertyDescriptor(proto, 'animate') };
+  const state = { reads: 0, slides: [] as { key: string; frames: Keyframe[] }[] };
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    state.reads++;
+    const rows = [...document.querySelectorAll('[data-grid-line], [data-grid-group] > .ib-grid-gh, [data-grid-group] > .ib-grid-door')];
+    const top = Math.max(0, rows.indexOf(this)) * 40;
+    return { top, bottom: top + 40, left: 0, right: 800, width: 800, height: 40, x: 0, y: top, toJSON: () => ({}) };
+  };
+  proto.animate = function (this: HTMLElement, frames: Keyframe[]) {
+    state.slides.push({ key: this.dataset.gridLine ?? this.textContent ?? '', frames });
+    return { onfinish: null, oncancel: null };
+  };
+  const restore = () => {
+    for (const [name, descriptor] of [['getBoundingClientRect', kept.rect], ['animate', kept.animate]] as const) {
+      if (descriptor) Object.defineProperty(proto, name, descriptor);
+      else delete proto[name];
+    }
+  };
+  return { state, restore };
+}
+
+test.skipIf(!hasDom)('motion: a line that changes group slides there; a read that moved nothing reads no place; with reduced motion nothing is read or moves', async () => {
+  fakeScreen();
+  requests();
+  const layout = fakeLayout();
+  const kept = { window: window.matchMedia, global: globalThis.matchMedia };
+  let reduce = false;
+  const media = ((query: string) => ({ matches: reduce && query === '(prefers-reduced-motion: reduce)', media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
+  window.matchMedia = media;
+  globalThis.matchMedia = media;
+  // The rate-limit work stops on a question: it leaves Moving for Needs you.
+  const asks = () => baseRows().map((r) => (r.thread_id === 'msg_rate' ? row({ ...r, section: 'stopped', waiting_since: ago(1), questions: { open: 1, picked: 0, stopped: true, holds_up: [], prompt: 'Cap per key?' }, sent: null }) : r));
+  try {
+    const { host, put } = mount({ on: true });
+    await settle();
+    expect(host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('move');
+    expect(layout.state.reads).toBeGreaterThan(0);
+    // A list read that moved nothing draws again and reads no place.
+    layout.state.reads = 0;
+    act(() => put(baseRows()));
+    await settle();
+    expect(layout.state.reads).toBe(0);
+    expect(layout.state.slides).toEqual([]);
+    act(() => put(asks()));
+    await settle();
+    expect(host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('you');
+    // It slides up from where it was (below Moving's heading) to its place in Needs you; the line that did not move does not.
+    const slide = layout.state.slides.find((s) => s.key === 'msg_rate');
+    expect(slide?.frames.map((f) => f.transform)).toEqual([expect.stringMatching(/^translateY\([1-9]\d*px\)$/), 'none']);
+    expect(layout.state.slides.some((s) => s.key === 'msg_page')).toBe(false);
+
+    // Reduced motion: the same change in place, no place read, nothing animated.
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = '';
+    reduce = true;
+    layout.state.reads = 0;
+    layout.state.slides = [];
+    const calm = mount({ on: true });
+    await settle();
+    act(() => calm.put(asks()));
+    await settle();
+    expect(calm.host.querySelector('[data-grid-line="msg_rate"]')!.getAttribute('data-group')).toBe('you');
+    expect(layout.state.reads).toBe(0);
+    expect(layout.state.slides).toEqual([]);
+  } finally {
+    layout.restore();
+    window.matchMedia = kept.window;
+    globalThis.matchMedia = kept.global;
+  }
 });

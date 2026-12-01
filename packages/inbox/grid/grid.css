@@ -116,7 +116,6 @@
 .ib-grid-ro-w { display: inline-flex; align-items: center; font-weight: 550; }
 .ib-grid-ro-w .ib-refmark, .ib-grid-ro-w .ib-ic { width: 12px; height: 12px; margin-right: 5px; }
 .ib-grid-ro-d { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; }
-.ib-grid-ro-d [data-bad] { color: var(--ib-ref-closed); }
 .ib-grid-ro-by { display: flex; margin-top: 2px; color: var(--ib-grid-mut); }
 
 .ib-grid-door { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); color: var(--ib-grid-mut); cursor: pointer; }

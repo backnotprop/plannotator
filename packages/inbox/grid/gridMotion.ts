@@ -6,8 +6,9 @@
  * tail's cooling, a merge mark's settle and a nudge's light along the bar had the bars to move on, and went with them.
  *
  * Cost: transform and opacity only, so it runs on the compositor. The slide reads the lines' places in a layout effect
- * after each draw of the page (never during render), when the browser lays the page out anyway, and slides from the
- * places the draw before left. With prefers-reduced-motion nothing moves and lines change group in place.
+ * (never during render), only after a draw that changed what the groups hold, when the browser lays the page out
+ * anyway, and slides from the places the last such read left. With prefers-reduced-motion nothing moves, nothing is
+ * read, and lines change group in place.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { GridGroup, GridModel } from '../../shared/inbox/grid';
@@ -22,12 +23,17 @@ export function useGridMotion(list: RefObject<HTMLElement | null>, model: GridMo
   /** Where each line, group heading (`h:<group>`) and "N more" (`d:<group>`) was; a heading's or a door's group is null. */
   const before = useRef(new Map<string, { top: number; group: GridGroup | null }>());
 
+  /** What the places were read for (`shapeOf`): read again only when it changes. */
+  const shape = useRef('');
+
   /**
    * After each draw of the page (a layout effect, never during render): when the model changed and a line changed
    * group, each line the change moves (the line itself and the lines it passes) slides from where the draw before left
-   * it, as the approved take does. Then where everything is now is kept, on the page's own coordinates (a scroll between
-   * draws moves nothing), for the next draw. The places are read once per draw, after the draw's own changes, when the
-   * browser lays the page out anyway; with reduced motion, never.
+   * it, as the approved take does. Then where everything is now is kept, on the work list's own coordinates (a scroll,
+   * or the counts or Since line above it changing, moves nothing), for the next draw. The places are read only when
+   * what is drawn in the groups changed (a line changed group, came, went, opened or grew a row: `shapeOf`, read
+   * from the elements, no layout), after the draw's own changes, when the browser lays the page out anyway; a minute's
+   * tick or a list read that moved nothing reads none. With reduced motion, never.
    */
   const drawn = useRef<GridModel | null>(null);
   useLayoutEffect(() => {
@@ -41,11 +47,17 @@ export function useGridMotion(list: RefObject<HTMLElement | null>, model: GridMo
     groups.current = next;
     if (reducedMotion()) {
       before.current.clear();
+      shape.current = '';
       return;
     }
-    const top0 = root.getBoundingClientRect().top;
+    const all = sliders(root);
+    const drawnNow = shapeOf(all);
+    if (drawnNow === shape.current) return;
+    shape.current = drawnNow;
+    // The work list (the page's first; Earlier and Hidden come after it): what sits above it never shifts a slide.
+    const top0 = (root.querySelector('.ib-grid-list') ?? root).getBoundingClientRect().top;
     const now = new Map<string, { el: HTMLElement; top: number }>();
-    for (const [key, el] of sliders(root)) now.set(key, { el, top: el.getBoundingClientRect().top - top0 });
+    for (const [key, el] of all) now.set(key, { el, top: el.getBoundingClientRect().top - top0 });
     const moving = changed && [...next].some(([id, group]) => was.has(id) && was.get(id) !== group);
     if (moving) {
       for (const [key, { el, top }] of now) {
@@ -82,4 +94,14 @@ function sliders(root: HTMLElement): Map<string, HTMLElement> {
     all.set(line ?? `${el.classList.contains('ib-grid-gh') ? 'h' : 'd'}:${group}`, el);
   }
   return all;
+}
+
+/**
+ * What is drawn in the groups, read from the elements without laying anything out: each slider in order, its group, and
+ * what can change its height (how many rows it holds: a question, a "Nudged" line, a tap's readout; `data-open`).
+ */
+function shapeOf(all: ReadonlyMap<string, HTMLElement>): string {
+  let out = '';
+  for (const [key, el] of all) out += `${key}@${(el.parentElement as HTMLElement).dataset.gridGroup}:${el.childElementCount}${el.hasAttribute('data-open') ? 'o' : ''}|`;
+  return out;
 }
