@@ -118,6 +118,8 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
+import { checkStartInPair, composeStartIn, startInOfTarget } from "./inbox-launch-start-in";
+import type { InboxStartIn } from "@plannotator/core/inbox-types";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
@@ -136,6 +138,8 @@ export type InboxLaunchTarget = (
 ) & {
   trust?: InboxLaunchTrust;
   choice?: InboxLaunchChoice;
+  /** New message's "Starts in" for this message only (inbox-launch-start-in.ts); absent: Settings → Agents' "Start new agents in". */
+  start_in?: InboxStartIn;
 };
 
 function choiceOfTarget(value: Record<string, unknown>): { choice?: InboxLaunchChoice } {
@@ -323,7 +327,7 @@ export function createInboxLaunch(options: {
    * Rex (a tab of the Inbox's own Rex session for the project), and `appAttached` for that setting's row; Stop closes
    * its pane, and a reply finds out at once when that pane is gone. Absent: no Rex.
    */
-  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared">> & { headless?: boolean };
+  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared" | "appAttached">> & { headless?: boolean };
   /** Where a live session says it runs (its polls' place hint): Stop of a launch in Rex finds out whether it is still in its own pane. */
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
@@ -2447,7 +2451,7 @@ ${result.text}`);
       if (!enabled()) return null;
       const value = (to as { launch: unknown }).launch as Record<string, unknown> | null;
       const host = value && typeof value === "object" && typeof value.agent === "string" && Object.hasOwn(hosts, value.agent) ? hosts[value.agent]! : null;
-      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!) };
+      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
       // "Another folder on <machine>…": a folder under home that is not a project yet (`~/…`).
       // `create: true` (Create a folder): its last folder may not be there yet; the Send makes it.
       if (host && typeof value!.folder === "string" && value!.project_id === undefined && value!.scratch === undefined) {
@@ -2458,15 +2462,15 @@ ${result.text}`);
           if (!repo || repo.kind !== "repo" || (clone.branch !== undefined && (typeof clone.branch !== "string" || clone.branch.startsWith("-") || !/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(clone.branch)))) {
             throw new InboxError("validation_error", "to.launch.clone: { url: an https or ssh git URL, branch? }.", { field: "to.launch.clone" });
           }
-          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!) };
+          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
         }
-        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!) };
+        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
       }
       if (!host || typeof value!.project_id !== "string") {
         const agent = hostList.map((h) => `"${h.agent}"`).join(" | ");
         throw new InboxError("validation_error", `to.launch: { agent: ${agent}, project_id }, { agent: ${agent}, folder } or { agent: ${agent}, scratch: true }.`, { field: "to.launch" });
       }
-      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!) };
+      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startInOfTarget(value!) };
     },
 
     /**
@@ -2498,6 +2502,9 @@ ${result.text}`);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
       const inOrca = input.inOrca === true && !!host && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume);
       if (!host) throw new InboxError("agent_unavailable", `${target.agent} can't be started here. Nothing was sent.`);
+      // New message's "Starts in" for this message, else the setting. A pair that can't work is refused, never moved.
+      checkStartInPair(target.start_in, host);
+      const startIn = target.start_in ?? config().startIn;
       // A folder (not a project yet): by the folder listing's rules; it becomes a project below. Outside home it is
       // read off this process first: a drive that doesn't answer is said, and nothing more of it is touched.
       const read = "folder" in target ? await resolveFolderAnywhere(target.folder) : null;
@@ -2650,16 +2657,16 @@ ${result.text}`);
         ...(primaryAgent ? { primary_agent: primaryAgent } : {}),
         ...("resume" in target && target.resume ? { adopted_session: target.resume } : {}),
         ...(input.from ? { from: { machine: input.from.machine, name: input.from.name } } : {}),
-        // Start new agents in Rex: asked for now, decided at the start (Rex may not be here then), wherever the Send
+        // Start new agents in Rex (or this message's "Starts in"): asked for now, decided at the start (Rex may not be here then), wherever the Send
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.
-        ...(config().startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: {} } : {}),
+        ...(startIn === "rex" && host.rexCommand && input.background !== true && !inOrca ? { rex: {} } : {}),
         // Start new agents in T3 Code: the same, for an agent T3 Code runs (Claude Code, Codex, OpenCode, Pi). Never the
         // saved line's Resume: T3 Code takes no session it did not make, so the agent's own host resumes it.
-        ...(config().startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: {} } : {}),
+        ...(startIn === "t3" && Object.hasOwn(INBOX_T3_DRIVERS, host.agent) && input.background !== true && !("resume" in target && target.resume) && !inOrca ? { t3: {} } : {}),
         // Start new agents in Orca: the same, for an agent Orca runs as a chat for the Inbox (Claude Code). Also a
         // reply in place of an Orca chat whose chat is gone (`inOrca`): it starts as a new chat in Orca, never outside.
-        ...((config().startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: {} } : {}),
+        ...((startIn === "orca" && Object.hasOwn(INBOX_ORCA_AGENTS, host.agent) && input.background !== true && !("resume" in target && target.resume)) || inOrca ? { orca: {} } : {}),
       };
       // Default sent while the lists were being read or could not be read (no menu to pick from): the saved pick stays.
       const picked = !!(target.choice?.model || target.choice?.effort || target.choice?.primary_agent);
@@ -2819,6 +2826,9 @@ ${result.text}`);
         ...(notReady.length > 0 ? { not_ready: notReady } : {}),
         drives: mounted.map((d) => ({ path: d.path, name: d.name, ...(d.network ? { network: true as const } : {}), ...(d.shortcut === false ? { shortcut: false as const } : {}) })),
         ...(options.platform === "darwin" ? { finder: true as const } : {}),
+        // New message's "Starts in": the setting, and where each agent can start. Nothing is run or opened to know it:
+        // Rex's last read (a new one when stale, never waited on), T3 Code's and Orca's commands found.
+        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.appAttached?.() === true, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
       };
     },
 

@@ -1,0 +1,121 @@
+/**
+ * New message's "Starts in" (approval "new-message-starts-in"): a message's own choice of where its new session starts
+ * rides on `to.launch.start_in`, and the engine starts it there by the paths Settings → Agents' "Start new agents in"
+ * uses, for that message only (the setting is never written). A choice that can't start the agent is refused before
+ * anything is written; no choice is the setting, exactly as before. The launch block says what New message may offer.
+ *
+ * The launch engine with the agents' hosts, T3 Code, Orca and Rex standing in (tests/helpers/t3-launch.ts,
+ * tests/helpers/fake-orca.ts), in a scratch home and data folder. No Inbox server, no runtime and no agent run.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
+import { makeFakeOrca } from "../../tests/helpers/fake-orca";
+import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+/** The engine with "Start new agents in" `startIn`, Orca and T3 Code on this computer, and Rex standing in. */
+function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
+  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(orca ? { pathFirst: orca.binDir } : {}) });
+  /** What compose sends for a new session in the project, with this message's "Starts in" when there is one. */
+  const prepare = (agent: InboxLaunchAgent, startIn: unknown, body: string) => {
+    const target = t.launch.target({ launch: { agent, project_id: t.project.id, ...(startIn === undefined ? {} : { start_in: startIn }) } })!;
+    return t.launch.prepare(target, { name: "Harbor notes", body, resolveProject: async () => t.project });
+  };
+  /** A whole Send: prepared, written and begun. */
+  const send = async (agent: InboxLaunchAgent, startIn: unknown, body: string) => {
+    const prepared = await prepare(agent, startIn, body);
+    const message = t.store.startPersonThread({ project_id: t.project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: body.slice(0, 40), launch: prepared.launch }).message;
+    t.launch.begin(message);
+    return message;
+  };
+  const orcaLaunches = () => (orca ? orca.calls().filter((c) => c.argv[0] === "agent" && c.argv[1] === "launch") : []);
+  const setting = () => (JSON.parse(readFileSync(join(t.dataDir, "config.json"), "utf8")) as { inboxLaunch: { startIn?: string } }).inboxLaunch.startIn;
+  return { ...t, prepare, send, orcaLaunches, setting };
+}
+
+describe("New message's Starts in", () => {
+  test("with no choice the setting decides, exactly as before", async () => {
+    const inOrca = setup("orca");
+    const launch = (await inOrca.prepare("claude-code", undefined, "One.")).launch;
+    expect(launch.orca).toEqual({});
+    expect(launch.t3).toBeUndefined();
+    expect(launch.rex).toBeUndefined();
+    const background = setup("inbox");
+    const plain = (await background.prepare("claude-code", undefined, "Two.")).launch;
+    expect([plain.orca, plain.t3, plain.rex]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("a message's choice starts it there, for that message only, and never writes the setting", async () => {
+    const t = setup("inbox");
+    const chosen = await t.send("claude-code", "orca", "Tidy the harbor deploy notes.");
+    await until("the Orca chat", () => t.store.message(chosen.id)!.launch!.session_ref);
+    expect(t.orcaLaunches()).toHaveLength(1);
+    expect(t.store.message(chosen.id)!.to).toMatchObject({ host: "orca" });
+    expect(t.background).toHaveLength(0);
+    expect(t.setting()).toBeUndefined();
+    // The next message with no choice starts where the setting says: in the background, Orca not asked again.
+    await t.send("claude-code", undefined, "Keep the rollback steps.");
+    await until("the background start", () => t.background.length > 0);
+    expect(t.orcaLaunches()).toHaveLength(1);
+  });
+
+  test("the background chosen for a message wins over a place in Settings: Orca is never asked", async () => {
+    const t = setup("orca");
+    const chosen = await t.send("claude-code", "inbox", "Three.");
+    await until("the background start", () => t.background.length > 0);
+    expect(t.store.message(chosen.id)!.launch!.orca).toBeUndefined();
+    expect(t.orcaLaunches()).toHaveLength(0);
+    expect(t.setting()).toBe("orca");
+  });
+
+  test("T3 Code and Rex chosen for a message are fixed on its launch as the setting would fix them", async () => {
+    const t = setup("inbox");
+    expect((await t.prepare("codex", "t3", "Four.")).launch.t3).toEqual({});
+    const rex = (await t.prepare("pi", "rex", "Five.")).launch;
+    expect(rex.rex).toEqual({});
+    expect(rex.t3).toBeUndefined();
+  });
+
+  test("a choice that can't start the agent is refused in the not-ready words, with nothing written or started", async () => {
+    const t = setup("inbox");
+    await expect(t.prepare("codex", "orca", "Six.")).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Orca. Nothing was sent." });
+    await expect(t.prepare("codex", "rex", "Seven.")).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Rex. Nothing was sent." });
+    await expect(t.prepare("pi", "orca", "Eight.")).rejects.toMatchObject({ code: "agent_unavailable" });
+    expect(t.store.listRows()).toHaveLength(0);
+    expect(t.orcaLaunches()).toHaveLength(0);
+    expect(t.background).toHaveLength(0);
+  });
+
+  test("a choice that names no place is refused at the request", () => {
+    const t = setup("inbox");
+    expect(() => t.launch.target({ launch: { agent: "claude-code", project_id: t.project.id, start_in: "herdr" } })).toThrow(expect.objectContaining({ code: "validation_error", details: { field: "to.launch.start_in" } }));
+  });
+
+  test("the launch block gives New message the setting and, for each place, the agents it takes and whether it is here", async () => {
+    const t = setup("orca");
+    const block = (await t.launch.composeBlock())!;
+    expect(block.start_in?.default).toBe("orca");
+    const place = (id: string) => {
+      const found = block.start_in?.places.find((p) => p.id === id);
+      return found && { ...found, agents: [...found.agents].sort() };
+    };
+    expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code"], here: true });
+    expect(place("t3")).toEqual({ id: "t3", agents: ["claude-code", "codex", "opencode", "pi"], here: true });
+    // Rex's stand-in has no app attached: Rex is not offered as here, and nothing waits on it.
+    expect(place("rex")).toEqual({ id: "rex", agents: ["claude-code", "opencode", "pi"], here: false });
+    const none = setup("inbox", { orca: false });
+    const without = (await none.launch.composeBlock())!;
+    expect(without.start_in?.default).toBe("inbox");
+    expect(without.start_in?.places.find((p) => p.id === "orca")?.here).toBe(false);
+  });
+});

@@ -71,11 +71,13 @@ export const CAPABILITIES = {
  * folders it trusts (absent: every one); its Trust folder offer warns on a folder that brings hooks, as Claude Code's
  * does, and trusts the folder once accepted.
  */
-function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>): LaunchHost {
+function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>, rex?: boolean): LaunchHost {
   const nothing = { exitCode: 0, text: "" };
   return {
     agent,
     name,
+    // An agent Rex can start in a tab (`rexCommands`): the command a tab would run, never run here.
+    ...(rex ? { rexCommand: async () => ({ ok: true as const, session: `rex-${agent}`, ref: `rex-${agent}`, command: "true" }) } : {}),
     shellNames: [],
     available: async () => ({ ok: true, version: "1.0.0" }),
     // What New message offers it: a model and an effort the person may pick ("retired": one T3 no longer has).
@@ -133,6 +135,8 @@ export interface T3LaunchOptions {
   origin?: string;
   /** Rex, standing in (only with `startIn` "rex", or to see that it is never asked). */
   rex?: boolean;
+  /** Claude Code, OpenCode and Pi stand-ins have a Rex tab command, as their real hosts do (Codex has none). */
+  rexCommands?: true;
   /** T3's projects (default: the Inbox project's folder, unless `known` is false); `parent` names the folder holding it. */
   t3Projects?: (at: { shop: string; parent: string }) => string[];
   /** Linked git checkouts T3 sees (see fake-t3.ts `checkouts`), by the same names. */
@@ -207,7 +211,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       now: () => clock.now,
       firstTurn: (message) => codexQueueMessage(commandOf(message)),
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
-      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background), backgroundHost("pi", "Pi", background)],
+      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
       ...(options.orcaSessionsOf ? { orcaSessionsOf: options.orcaSessionsOf } : {}),
