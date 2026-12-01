@@ -14,7 +14,7 @@ import type { InboxOpenInLauncher } from "./inbox-open-in";
 import { LOGIN_ENV_FALLBACKS } from "./inbox-launch-env";
 import { createInboxRuns } from "./inbox-run";
 import { fileRunJournal } from "./inbox-run-journal";
-import { createInboxRunRoutes, openRunTerminal } from "./inbox-run-routes";
+import { createInboxRunRoutes, openRunTerminal, type InboxRunRoutesOptions } from "./inbox-run-routes";
 import { runShellFor, systemClipboard } from "./inbox-run-shell";
 import { createInboxSecrets } from "./inbox-secrets";
 import { fileVault, spawnVaultRun, systemSecretVault } from "./inbox-secret-vault";
@@ -177,8 +177,8 @@ export async function lostRunStillRunning(
 
 export function createInboxRunSetup(options: {
   store: InboxStore;
-  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
-  feed?: Pick<InboxStore, "subscribe">;
+  /** Every Inbox's new lines and stores (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
+  feed?: InboxRunRoutesOptions["feed"];
   serverSession: string;
   dataDir: string;
   sandbox: boolean;

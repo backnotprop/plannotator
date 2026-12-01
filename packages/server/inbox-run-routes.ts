@@ -41,6 +41,7 @@ import {
 import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxStores } from "@plannotator/shared/inbox/stores";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import type { InboxOpenInLauncher } from "./inbox-open-in";
 import { MACHINE_PLATFORM, type InboxDoorCaller } from "./inbox-devices";
@@ -54,8 +55,12 @@ export const INBOX_RUN_WINDOW_ONLY_BODY = { error: "A command runs, and a secret
 
 export interface InboxRunRoutesOptions {
   store: InboxStore;
-  /** Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
-  feed?: Pick<InboxStore, "subscribe">;
+  /**
+   * Every Inbox's new lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. The router also
+   * gives every store (`everywhere`) and a set-up for each (`eachStore`): a project's secrets go only when no Inbox
+   * holds the project any more.
+   */
+  feed?: Pick<InboxStore, "subscribe"> & Partial<Pick<InboxStores, "everywhere" | "eachStore">>;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -275,13 +280,17 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     .catch(() => {});
   // A project the person deletes takes its secrets with it. Only a deletion seen here counts (one project gone
   // between two looks): a store that loads empty or in part never removes a value.
-  let projectIds = new Set(store.allProjects().map((p) => p.id));
+  // Every Inbox's projects (multiple Inboxes): a project still held by another Inbox keeps its secrets.
+  const everyStore = () => options.feed?.everywhere?.("gc") ?? [store];
+  const allProjectIds = () => everyStore().flatMap((one) => one.allProjects().map((p) => p.id));
+  let projectIds = new Set(allProjectIds());
   // A project made later is known too (only added here: a deletion is what takes one out).
   (options.feed ?? store).subscribe(() => {
-    for (const project of store.allProjects()) projectIds.add(project.id);
+    for (const one of everyStore()) for (const project of one.allProjects()) projectIds.add(project.id);
   });
-  store.onDeletion(() => {
-    const now = new Set(store.allProjects().map((p) => p.id));
+  const onDeletion = (listener: () => void) => (options.feed?.eachStore ? options.feed.eachStore((one) => one.onDeletion(listener)) : store.onDeletion(listener));
+  onDeletion(() => {
+    const now = new Set(allProjectIds());
     const gone = [...projectIds].filter((id) => !now.has(id));
     projectIds = now;
     if (gone.length === 1) void options.secrets.prune(gone).catch(() => {});
