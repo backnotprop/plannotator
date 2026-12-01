@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { StatusMark } from './StatusMark';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxCardColumn, InboxCardWire, InboxInitiative, InboxListRow } from '@plannotator/core/inbox-types';
@@ -111,11 +112,7 @@ export function CardMenu(props: CardMenuProps) {
   );
   const column = (item: Extract<CardMenuItem, { kind: 'column' }>) => (
     <Menu.RadioItem key={item.column} value={item.column} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.column}>
-      {item.column === 'done' ? (
-        <Icon name="checkCircle" size={15} />
-      ) : (
-        <span className="ib-lane-dot" data-col={item.column} aria-hidden="true" />
-      )}
+      <StatusMark column={item.column} size={15} />
       {item.label}
       {item.current && <Icon name="check" size={15} className="ib-pmi-check" />}
     </Menu.RadioItem>

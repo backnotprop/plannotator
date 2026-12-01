@@ -7500,6 +7500,13 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lane-dot[data-col="in_review"] { background: var(--warning, oklch(0.75 0.15 85)); }
 .ib-lane-dot[data-col="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-lane-dot[data-col="dropped"] { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+.ib-smark { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.ib-smark > svg { display: block; }
+.ib-smark:is([data-col="todo"], [data-col="in_progress"]) { color: var(--primary); }
+.ib-smark[data-col="in_review"] { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-smark[data-col="done"] { color: var(--success, oklch(0.6 0.15 150)); }
+.ib-smark[data-col="dropped"] { color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+@media (forced-colors: active) { .ib-smark { color: CanvasText; } }
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .ib-lane-empty { margin: 0; padding: 4px 14px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 

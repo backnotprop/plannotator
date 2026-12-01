@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { StatusMark } from './StatusMark';
 import type { InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
@@ -60,7 +61,7 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
 function GroupLabel({ column, label, count }: { column: InboxCardColumn; label: string; count: number }) {
   return (
     <>
-      <span className="ib-lane-dot" data-col={column} aria-hidden="true" />
+      <StatusMark column={column} />
       <span className="ib-lane-l">{label}</span>
       <span className="ib-lane-n">{formatCount(count)}</span>
     </>
@@ -108,7 +109,7 @@ function ListRow({
       }}
       onDragEnd={onDragEnd}
     >
-      <span className="ib-lane-dot" data-col={card.column} aria-hidden="true" />
+      <StatusMark column={card.column} named />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">

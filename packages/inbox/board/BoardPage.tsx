@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { StatusMark } from './StatusMark';
 import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
@@ -46,8 +47,7 @@ import {
   liveInitiatives,
   newCardInitiative,
   inDoneLane,
-  BOARD_FILTER_ROW_BELOW,
-  BOARD_HEAD_COMPACT_BELOW,
+  BOARD_FILTER_ROW_BELOW, BOARD_HEAD_COMPACT_BELOW,
   cardMenuToast,
   cardMessageBody,
   cardUndoStillApplies,
@@ -877,7 +877,7 @@ function Lanes({
       {boardLanes(cards, common.now).map((lane) => (
           <section key={lane.column} className="ib-lane" aria-labelledby={`ib-lane-${lane.column}`} data-lane={lane.column} {...zone(lane.column)}>
             <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
-              <span className="ib-lane-dot" data-col={lane.column} aria-hidden="true" />
+              <StatusMark column={lane.column} />
               <span className="ib-lane-l">{lane.label}</span>
               <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
             </h2>
@@ -1145,7 +1145,7 @@ function PhoneBoard({
           <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
             <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
               <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
-                <span className="ib-lane-dot" data-col={group.key} aria-hidden="true" />
+                <StatusMark column={group.key as InboxCardColumn} />
                 <span className="ib-lane-l">{group.label}</span>
                 <span className="ib-lane-n">{formatCount(group.count)}</span>
                 <span className="ib-bsp" />
