@@ -61,10 +61,24 @@ let fromSettings: boolean | null = null;
  * then never reports it due (ticks-tip.ts `hiddenAt`). Someone who hid the rail knows it.
  */
 let hidThisLoad = false;
+/** App offers the tip (the Inbox has it due and nothing else one-time holds it back). */
+let hostOffered = false;
+/**
+ * This load drew the tip and it was not seen yet (thread/tickRailTip.ts): still offered, though the tip's own show
+ * holds the other one-time things back (App's `revealBlocked`), so the next rail can draw it again.
+ */
+let owedHere = false;
+const tipNow = () => (hostOffered || owedHere) && !hidThisLoad;
 function hid(): void {
   hidThisLoad = true;
   if (state.tip) emit({ tip: false });
 }
+/** The tip drawn on this load and not seen yet (true), or seen (false). */
+export function setTickRailTipOwed(owed: boolean): void {
+  owedHere = owed;
+  if (state.tip !== tipNow()) emit({ tip: tipNow() });
+}
+export const tickRailTipOwed = (): boolean => owedHere;
 let toast: Toast | null = null;
 let say: ((words: string) => void) | null = null;
 const listeners = new Set<() => void>();
@@ -102,8 +116,8 @@ export function useTickRailHost(settings: SettingsModel | null, tipOffered: bool
     if (!setting) hid();
   }, [setting]);
   useEffect(() => {
-    const offer = tipOffered && !hidThisLoad;
-    if (state.tip !== offer) emit({ tip: offer });
+    hostOffered = tipOffered;
+    if (state.tip !== tipNow()) emit({ tip: tipNow() });
   }, [tipOffered]);
 }
 
@@ -173,6 +187,8 @@ export function resetTickRailForTests(): void {
   state = { saved: !readHiddenHere(), asked: null, tip: false };
   fromSettings = null;
   hidThisLoad = false;
+  hostOffered = false;
+  owedHere = false;
   toast = null;
   say = null;
   rails.clear();

@@ -64,6 +64,9 @@ let claimGate: Promise<void> | null = null;
 /** The thread's scroller height: a very short pane merges the rail to one tick, which draws nothing. */
 let bodyHeight = 600;
 let setSettings: ((next: SettingsModel | null) => void) | null = null;
+/** The page as the person has it: hidden (another tab) or not in front (another app's window). */
+let pageHidden = false;
+let pageFocused = true;
 
 function stub<T extends object>(target: T, key: string, descriptor: PropertyDescriptor) {
   const saved = Object.getOwnPropertyDescriptor(target, key);
@@ -81,10 +84,15 @@ beforeEach(() => {
   claimGate = null;
   bodyHeight = 600;
   localStorage.removeItem(pref.TICK_RAIL_HIDDEN_KEY);
+  sessionStorage.removeItem(tip.TICK_RAIL_TIP_KEY);
   pref.resetTickRailForTests();
   tip.resetTickRailTipForTests();
   reveal.resetOneTimeDialogShownForTests();
-  Object.assign(tip.TICK_RAIL_TIP_TIMES, { settleMs: 30, recheckMs: 10, leaveMs: 10 });
+  Object.assign(tip.TICK_RAIL_TIP_TIMES, { settleMs: 30, recheckMs: 10, seenMs: 60, leaveMs: 10 });
+  pageHidden = false;
+  pageFocused = true;
+  stub(document, 'visibilityState', { get: () => (pageHidden ? 'hidden' : 'visible') });
+  stub(document, 'hasFocus', { value: () => pageFocused });
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -172,7 +180,20 @@ async function render(thread: InboxThread, initial: SettingsModel | null, offere
 
 const rail = () => document.querySelector<HTMLElement>('[data-thread-ticks]');
 const settingsPosts = () => posts.filter((p) => p.path.endsWith('/api/inbox/settings')).map((p) => p.body);
-const claims = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal')).map((p) => p.body.id);
+/** The tip's claims (not its "seen"). */
+const claims = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step !== 'seen').map((p) => p.body.id);
+/** The page saying the tip was seen. */
+const seens = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step === 'seen').map((p) => p.body.key);
+const tipUp = () => !!document.querySelector('[data-thread-ticks-tip]');
+/** A reload of the same tab: the page's modules start again, the tab's sessionStorage stays. */
+async function reload(thread: InboxThread) {
+  act(() => root!.unmount());
+  root = createRoot(host!);
+  pref.resetTickRailForTests();
+  tip.resetTickRailTipForTests();
+  reveal.resetOneTimeDialogShownForTests();
+  await render(thread, settingsWith(true, true), true);
+}
 
 async function press(target: HTMLElement) {
   await act(async () => {
@@ -382,9 +403,113 @@ test.skipIf(!hasDom)('a yes that lands after the person left the thread is not l
   // The next thread with a rail: asked again with this page's key (the Inbox says yes without a new stamp), and drawn.
   await render(railed('msg_R2'), settingsWith(true, true), true);
   await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip on the next rail');
-  const keys = posts.filter((p) => p.path.endsWith('/api/inbox/reveal')).map((p) => p.body.key);
+  const keys = posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step === 'hold').map((p) => p.body.key);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
+});
+
+test.skipIf(!hasDom)('the window reloads (an Inbox update) right after the claim, before the card was seen: the tip is still owed and the next load shows it, same tab key', async () => {
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 5_000;
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  expect(posts.filter((p) => p.path.endsWith('/api/inbox/reveal')).map((p) => p.body.step)).toEqual(['hold']);
+  // The Inbox restarts onto the new release and the window reloads at once: never seen.
+  await reload(railed());
+  expect(seens()).toEqual([]);
+  await until(tipUp, 'the tip on the next load');
+  const holds = posts.filter((p) => p.body.step === 'hold').map((p) => p.body.key);
+  expect(holds).toHaveLength(2);
+  expect(holds[1]).toBe(holds[0]);
+  // Seen this time: on screen the dwell in a visible, focused page.
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 60;
+  await reload(railed('msg_R2'));
+  await until(() => seens().length === 1, 'the seen');
+  expect(seens()).toEqual([holds[0]]);
+});
+
+test.skipIf(!hasDom)('seen once on screen the dwell: said once, and no claim on the next thread or after Keep it', async () => {
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  await until(() => seens().length === 1, 'the seen');
+  await wait(100);
+  expect(seens()).toHaveLength(1);
+  expect(tipUp()).toBe(true);
+  await press(document.querySelector<HTMLElement>('[data-thread-ticks-tip-keep]')!);
+  await until(() => !tipUp(), 'the tip gone');
+  expect(seens()).toHaveLength(1);
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await wait(100);
+  expect(claims()).toEqual(['ticks_tip']);
+  expect(tipUp()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a page hidden or behind another window never counts as seen; the person back in front, it does', async () => {
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  // Another app's window in front, then another tab: the card stays, unseen.
+  act(() => {
+    pageFocused = false;
+    window.dispatchEvent(new Event('blur'));
+  });
+  await wait(150);
+  act(() => {
+    pageHidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await wait(150);
+  expect(seens()).toEqual([]);
+  expect(tipUp()).toBe(true);
+  // Back: the hold taken again, then seen after the dwell.
+  act(() => {
+    pageHidden = false;
+    pageFocused = true;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await until(() => seens().length === 1, 'the seen once back');
+  expect(claims()).toEqual(['ticks_tip', 'ticks_tip']);
+});
+
+test.skipIf(!hasDom)('not claimed while the page is behind another window; claimed once it is in front', async () => {
+  pageFocused = false;
+  await render(railed(), settingsWith(true, true), true);
+  await wait(120);
+  expect(claims()).toEqual([]);
+  pageFocused = true;
+  await until(tipUp, 'the tip once in front');
+});
+
+test.skipIf(!hasDom)('left a moment after it appeared, unread: the next thread with a rail shows it again; Keep it or Hide it is seen at once', async () => {
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 5_000;
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await until(tipUp, 'the tip on the next thread');
+  expect(seens()).toEqual([]);
+  await press(document.querySelector<HTMLElement>('[data-thread-ticks-tip-keep]')!);
+  await until(() => seens().length === 1, 'Keep it is seen');
+  await render(railed('msg_R3'), settingsWith(true, true), true);
+  await wait(100);
+  expect(tipUp()).toBe(false);
+  // Hide it, on a fresh load: seen at once too.
+  sessionStorage.removeItem(tip.TICK_RAIL_TIP_KEY);
+  await reload(railed('msg_R4'));
+  await until(tipUp, 'the tip on a fresh load');
+  await press(document.querySelector<HTMLElement>('[data-thread-ticks-tip-hide]')!);
+  await until(() => seens().length === 2, 'Hide it is seen');
+  expect(rail()).toBeNull();
+});
+
+test.skipIf(!hasDom)('two windows: refused while another window holds it, and asked again at the next rail of this load', async () => {
+  claimShows = false;
+  await render(railed(), settingsWith(true, true), true);
+  await until(() => claims().length === 1, 'the refused claim');
+  await wait(60);
+  expect(tipUp()).toBe(false);
+  // The other window's hold lapsed.
+  claimShows = true;
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await until(tipUp, 'the tip on the next rail');
+  expect(claims()).toEqual(['ticks_tip', 'ticks_tip']);
 });
 
 test.skipIf(!hasDom)('a pane too short for the rail to draw (one merged tick) offers no Hide or Show in ⋯', async () => {

@@ -831,7 +831,7 @@ export interface PlannotatorConfig {
      * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
      * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string };
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };

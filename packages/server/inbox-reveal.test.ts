@@ -1646,6 +1646,26 @@ describe("the message rail tip: outside the line, stamped once when shown, never
     expect(w.saved().inboxReveals.ticks_tip.shownAt).toBe(saved.ticks_tip.shownAt);
   });
 
+  test("shown means seen: a held claim leaves it due (a reload before the card was seen); seen stamps it and starts the gap; another window waits", async () => {
+    const w = await world();
+    const step = async (key: string, s: "hold" | "seen") => ((await (await w.post("/api/inbox/reveal", { id: "ticks_tip", key, step: s })).json()) as { show: boolean }).show;
+    expect(await step(KEY, "hold")).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip).toEqual({ heldKey: KEY, heldAt: expect.stringMatching(/^\d{4}-/) });
+    // The window reloads before the card was seen: still due, the same tab's key is shown it again, another window not.
+    expect((await w.settings()).reveal.ticks_tip).toBe(true);
+    expect(await step(KEY, "hold")).toBe(true);
+    expect(await step("another-key-22", "hold")).toBe(false);
+    expect(await step("another-key-22", "seen")).toBe(false);
+    // Seen: shown for good, and the other tips wait out the gap.
+    expect(await step(KEY, "seen")).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect(await step(KEY, "hold")).toBe(false);
+    // `step` belongs to this tip, with a key.
+    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", step: "hold" })).status).toBe(422);
+    expect((await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "seen" })).status).toBe(422);
+  });
+
   test("not on a first-run day, nor within a dialog's gap (unspent), nor once the person hid the rail", async () => {
     const fresh = await world({ days: 0 });
     expect((await fresh.settings()).reveal.ticks_tip).toBe(false);

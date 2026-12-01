@@ -1787,12 +1787,14 @@ export const inboxApi = {
    * A reveal for returning users: `show: true` only while it is still next (a compare-and-set over the queue). It turns
    * nothing on. `key`: the page's own for this claim, so a retry after a lost answer is shown it again (Board, Checklist).
    */
-  claimReveal: (id: InboxRevealClaimId, key?: string, agents?: readonly string[]) =>
+  claimReveal: (id: InboxRevealClaimId, key?: string, agents?: readonly string[], step?: 'hold' | 'seen') =>
     post<{ show: boolean; reveal: { next: InboxRevealId | null }; board: { on: boolean }; steps?: { on: boolean }; star?: { can_star: boolean } }>(inboxUrl('/reveal'), {
       id,
       ...(key ? { key } : {}),
       // The agent note: the agents it would ask about (it shows once for each).
       ...(agents && agents.length > 0 ? { agents } : {}),
+      // The message rail tip: held for this page, then seen (shared/inbox/ticks-tip.ts).
+      ...(step ? { step } : {}),
     }),
   /**
    * An offer of the line closed with Not now (or Escape, or a click outside) without taking it: the next one waits three
