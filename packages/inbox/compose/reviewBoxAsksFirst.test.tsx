@@ -18,6 +18,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { StartThreadInput } from '../api';
 import { forgetUnsentReview, keepUnsentReview } from './reviewBox';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./ComposeDialog') : {}) as typeof import('./ComposeDialog');
@@ -215,7 +216,7 @@ test.skipIf(!hasDom)("Pull request and Walkthrough are today's box: no folder ro
 test.skipIf(!hasDom)('the first step opens with focus on its first stop: the choice in force, Local', async () => {
   open([]);
   await settle();
-  expect(document.activeElement).toBe(el('[data-review-choice="local"]'));
+  expectFocusOn(el('[data-review-choice="local"]'), 'the Local choice');
 });
 
 test.skipIf(!hasDom)('Walkthrough from the first step lands in the words (they were not there at the click)', async () => {
@@ -223,7 +224,7 @@ test.skipIf(!hasDom)('Walkthrough from the first step lands in the words (they w
   await settle();
   await click('[data-review-choice="walkthrough"]');
   await settle();
-  expect(document.activeElement).toBe(el('[data-compose-text] textarea'));
+  expectFocusOn(el('[data-compose-text] textarea'), 'the words');
 });
 
 test.skipIf(!hasDom)('back on Local from the words, it asks again with focus on the Local choice, not lost to the page', async () => {
@@ -235,7 +236,7 @@ test.skipIf(!hasDom)('back on Local from the words, it asks again with focus on 
   await click('[data-review-choice="local"]');
   await settle();
   expect(has('[data-compose-text]')).toBe(false);
-  expect(document.activeElement).toBe(el('[data-review-choice="local"]'));
+  expectFocusOn(el('[data-review-choice="local"]'), 'the Local choice');
 });
 
 test.skipIf(!hasDom)("Review with an agent lands in the words, as a box opened on today's box does", async () => {
@@ -243,7 +244,7 @@ test.skipIf(!hasDom)("Review with an agent lands in the words, as a box opened o
   await settle();
   await click('[data-review-with-agent]');
   await settle();
-  expect(document.activeElement).toBe(el('[data-compose-text] textarea'));
+  expectFocusOn(el('[data-compose-text] textarea'), 'the words');
 });
 
 test.skipIf(!hasDom)('a folder the Inbox has not seen ("Another folder…"): only Open the diff, which opens it whole; nothing is offered to an agent, nothing sent', async () => {

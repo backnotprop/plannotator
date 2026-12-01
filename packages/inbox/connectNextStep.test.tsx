@@ -16,6 +16,7 @@ import { inboxToolCostText, type InboxAgentsModel } from '@plannotator/core/inbo
 import type { ComposeSessionsModel } from './api';
 import { SCENARIOS, agentsModel, missing, ready, toolOff } from './connectSteps.fixtures';
 import { MCP_WAKE_LINE, WAKE_LINE, mcpWakeLine, wakeLine } from './connectSteps';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { EmptyState } = (hasDom ? await import('./components/EmptyState') : {}) as typeof import('./components/EmptyState');
@@ -298,14 +299,14 @@ test.skipIf(!hasDom)('while it saves, Turn on keeps focus (aria-disabled, never 
   const saving = button(card(m.el), 'Turning on…')!;
   expect(saving.disabled).toBe(false);
   expect(saving.getAttribute('aria-disabled')).toBe('true');
-  expect(document.activeElement).toBe(saving);
+  expectFocusOn(saving);
   await click(saving);
   expect(calls).toBe(1);
   await act(async () => {
     release();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.activeElement).toBe(button(card(m.el), 'Try again')!);
+  expectFocusOn(button(card(m.el), 'Try again'));
 });
 
 test.skipIf(!hasDom)('a Claude Code session running now counts as connected, even when no settings file the Inbox reads enables the plugin (a project setting, --plugin-dir)', () => {

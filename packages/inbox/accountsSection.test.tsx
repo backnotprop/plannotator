@@ -19,6 +19,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fakeCswapCalls, removeFakeCswap, writeFakeCswap, type FakeCswapAnswer } from '../../tests/helpers/fake-cswap';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { INBOX_ACCOUNT_SWITCHING } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
@@ -490,10 +491,9 @@ test.skipIf(withSwitching)('a non-current row opens the confirm under it; anothe
   // Right under the row it opened from, before the next row.
   expect(personal.nextElementSibling).toBe(confirmOf(el));
   // One short question: the block names the machine and tool, and only a screen reader hears them again.
-  expect(confirmOf(el)!.querySelector('b')?.textContent).toBe('Switch to personal?');
   expect(confirmOf(el)!.getAttribute('aria-label')).toBe(`Switch Claude Code on ${machineName(el)} to personal?`);
   expect(confirmOf(el)!.textContent).toBe('Switch to personal?CancelSwitch');
-  expect(document.activeElement?.hasAttribute('data-accounts-cancel')).toBe(true);
+  expectFocusOn(confirmOf(el)!.querySelector('[data-accounts-cancel]'), 'the confirm\'s Cancel');
   // One confirm at a time: pressing another row moves it.
   act(() => row(el, 3).click());
   expect(el.querySelectorAll('[data-accounts-confirm]')).toHaveLength(1);
@@ -501,7 +501,7 @@ test.skipIf(withSwitching)('a non-current row opens the confirm under it; anothe
   expect(personal.getAttribute('aria-expanded')).toBe('false');
   act(() => (confirmOf(el)!.querySelector('[data-accounts-cancel]') as HTMLButtonElement).click());
   expect(confirmOf(el)).toBeNull();
-  expect(document.activeElement).toBe(row(el, 3));
+  expectFocusOn(row(el, 3), 'the row the confirm opened from');
   expect(switches).toEqual([]);
   expect(switchRuns()).toEqual([]);
 });
@@ -934,7 +934,7 @@ test.skipIf(!hasDom)('a far answer that grows an open peek leaves it in place, w
   await act(async () => letGo(farList({ alias: 'far', active: true, usage: { fiveHour: limit(95) } })));
   await until(() => nearBlock() !== null, 'the machine at 95%');
   expect(peek()).toBe(popup);
-  expect(document.activeElement).toBe(block);
+  expectFocusOn(block, 'the usage block it had');
 });
 
 /** Linked machines: a `GET accounts/<machine>` answer holding these rows. */

@@ -79,18 +79,45 @@ function isTextField(el: EventTarget | null): boolean {
 }
 
 /**
- * What the viewer calls an image: its `name` when the host gave one, else the
- * file name its src names (the `path` a host route carries,
- * `/api/image?path=…`, else the URL's last segment), else the alt text.
+ * A last segment that is a content hash rather than a file name: `shot@3f9c…`
+ * (a name, "@" and 16+ hex characters) or the hex run alone (with at least one
+ * letter, so a long run of digits such as a timestamp still counts as a name),
+ * either with an optional extension.
  */
-export function lightboxImageName(image: Pick<LightboxImage, 'src' | 'alt' | 'name'>): string {
+const HASHED_SEGMENT = /^(?:[^@]*@[0-9a-f]{16,}|(?=[0-9]*[a-f])[0-9a-f]{16,})(?:\.[a-z0-9]{1,8})?$/i;
+
+/** The plain file name a src as written names (`a.png` for `shots/a.png?v=2`), or '' when it names none. */
+function writtenFileName(writtenSrc: string | undefined): string {
+  const written = writtenSrc?.trim();
+  if (!written || /^(?:data|blob):/i.test(written)) return '';
+  // Only the path counts: `https://host/` names no file (not "host").
+  const path = written.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
+  const name = imageRegionFileName(path).trim();
+  // imageRegionFileName returns its input when it finds no segment ('/', '?x').
+  return name && !/[\\/?#]/.test(name) ? name : '';
+}
+
+/**
+ * What the viewer calls an image: its `name` when the host gave one, else the
+ * file name its src AS WRITTEN names (`writtenSrc`, so a host that serves
+ * pictures at content-hashed addresses still shows `a.png`), else the file
+ * name the loaded src names (the `path` a host route carries,
+ * `/api/image?path=…`, else the URL's last segment; a hashed segment yields to
+ * the alt text when there is one), else the alt text.
+ */
+export function lightboxImageName(image: Pick<LightboxImage, 'src' | 'alt' | 'name' | 'writtenSrc'>): string {
   if (image.name) return image.name;
+  const written = writtenFileName(image.writtenSrc);
+  if (written) return written;
   try {
     const base = typeof window !== 'undefined' && /^https?:/.test(window.location.href) ? window.location.href : 'http://localhost/';
     const url = new URL(image.src, base);
     const named = url.searchParams.get('path') ?? (url.protocol === 'data:' || url.protocol === 'blob:' ? '' : url.pathname);
     const last = named.split(/[\\/]/).filter(Boolean).pop();
-    if (last) return decodeURIComponent(last);
+    if (last) {
+      const decoded = decodeURIComponent(last);
+      if (!(image.alt && HASHED_SEGMENT.test(decoded))) return decoded;
+    }
   } catch {
     // Not a URL: fall back to the alt text.
   }
