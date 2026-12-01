@@ -205,8 +205,9 @@ export function PhoneToSheet({
             )}
             {notReady.map((n) => (
               <div key={n.key} className="ib-to-notready" data-compose-start-missing={n.agent}>
-                {n.line}
-                {n.fix ? ` ${n.fix.replace(/`/g, '')}` : ''}
+                {/* What is wrong on its own line, how to fix it under it (the who panel's not-ready rows). */}
+                <span className="ib-to-nrline">{n.line}</span>
+                {n.fix && <span className="ib-to-nrfix"> {n.fix.replace(/`/g, '')}</span>}
               </div>
             ))}
           </div>

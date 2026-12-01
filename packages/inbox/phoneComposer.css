@@ -105,7 +105,9 @@
 .ib-to-agent.ib-hl, .ib-to-agent[data-current] { background: var(--ib-sel); }
 .ib-to-agent:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-to-agent > .ib-agent-mark, .ib-to-agent > svg { flex: none; }
-.ib-to-notready { padding: 4px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-to-notready { display: flex; flex-direction: column; gap: 1px; padding: 4px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-to-nrline { color: var(--foreground); }
+.ib-to-nrfix { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.35; }
 /* The project sheet (FolderMenu on a phone, heading "Start in"; shot v3-project-390): a project row is two lines, its
    name over its folder, as the where panel's rows; after the line, New scratch folder and Another folder… stay one line. */
 .ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt[data-compose-folder-option]:not(.ib-cp-scratch) { grid-template-areas: "mark agent agent check" "mark path path check"; min-height: 58px; }
