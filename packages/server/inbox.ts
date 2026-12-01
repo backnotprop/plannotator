@@ -225,6 +225,7 @@ import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-revie
 import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-package-changes";
 import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
+import { createProjectRepoHost } from "./inbox-project-host";
 import { classifyForgeHost, normalizeForgeHost } from "@plannotator/core/forge-refs";
 import { systemSetupRoute } from "./inbox-system-setup";
 import { SYSTEM_READ_PATHS, systemFilesCache, systemReadRoute, systemSwitch } from "./inbox-system";
@@ -1498,14 +1499,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const name = normalizeForgeHost(host);
     return !!name && classifyForgeHost(name) === "gitlab";
   };
-  /** A project's remote host. It decides where a short `group/project!45` points, so it waits for a first read (at most INBOX_REPO_GIT_TIMEOUT_MS). */
-  const projectRepoHost = async (projectId: string): Promise<string | null> => {
-    const project = store.project(projectId);
-    if (!project) return null;
-    const repo = repos.get(project.root) ?? (await repos.refresh(project.root));
-    await learnGitlabRemote(repo);
-    return repo?.host ?? null;
-  };
+  /** Where a short `group/project!45` points: the project's remote host, or the person's GitLab when it has none (inbox-project-host.ts). */
+  const projectRepoHost = createProjectRepoHost({ store, repos, gitlabHosts });
   // Until the startup read of every project's origin has begun, an empty cache says nothing yet about Tidy's suggestions.
   let repoReadsBegun = false;
 
