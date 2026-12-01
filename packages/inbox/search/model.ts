@@ -196,9 +196,11 @@ export function typeCountWords(answer: { totals: Record<InboxSearchGroupId, numb
   return `${formatCount(n)} ${n === 1 ? GROUP_LABELS[type].one : GROUP_LABELS[type].noun}`;
 }
 
-const TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const DAY_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+// Built where they are used, not once at load: a formatter fixes the time zone it was made in, while the Date getters
+// below follow the process's, so a process whose zone changes after load (a test that sets TZ) drew the wrong hour.
+const TIME = { format: (date: Date) => new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(date) };
+const DAY = { format: (date: Date) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date) };
+const DAY_YEAR = { format: (date: Date) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date) };
 
 /** A result's time as the mock draws it: "11:42 AM" today, "Oct 9" this year, "Sep 2, 2025" before. */
 export function searchTime(iso: string, now: Date = new Date()): string {
