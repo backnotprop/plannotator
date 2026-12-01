@@ -10,21 +10,22 @@
  *   those the person's own `gh` or `glab` reports as signed in
  *   (`readSignedInHosts`), github.com and gitlab.com included. `--hostname`
  *   is always named, so neither GH_HOST nor a folder's remote picks it.
- * - GraphQL `query`s only (refused to load otherwise). The person's own lists,
- *   one query per host: the PRs whose review was requested from the person,
- *   the ones assigned to them, the ones they opened, the ones they merged in
- *   the last `INBOX_PULLS_MERGED_DAYS` (to put a stack's merged layers under
- *   it). Others, a separate optional read that never fails them: every open PR
- *   of the projects' repositories, the most active first, at most
- *   `INBOX_PULLS_OTHERS_CALLS_MAX` searches (GitHub, one request) or queries
- *   (GitLab), within `INBOX_PULLS_OTHERS_DEADLINE_MS`, every
+ * - GraphQL `query`s only (refused to load otherwise). The person's own lists:
+ *   the PRs whose review was requested from the person, the ones assigned to
+ *   them, the ones they opened, the ones they merged in the last
+ *   `INBOX_PULLS_MERGED_DAYS` (to put a stack's merged layers under it). Others,
+ *   a separate optional read that never fails them: every open PR of the
+ *   projects' repositories, the most active first, every
  *   `INBOX_PULLS_OTHERS_FRESH_MS` unless the Others view is open; never an
- *   unscoped search. Only PRs of the projects' repositories are kept. An
- *   answer with any GraphQL error is a failed read.
+ *   unscoped search. GitHub's are read in light pages, their costly fields
+ *   apart (inbox-pulls-github-pages.ts); every list call under
+ *   `INBOX_PULLS_LIST_TIMEOUT_MS`. Only PRs of the projects' repositories are
+ *   kept. An answer with any GraphQL error is a failed read.
  * - Cache per host: fresh for `INBOX_PULLS_FRESH_MS`; a `refresh` (the window
  *   got its focus back, or the person asked) reads again what is older than
- *   `INBOX_PULLS_REFRESH_MS`; a failure is held `REF_FAILURE_MS` and the last
- *   answer stays on screen; a rate-limit answer holds the host for
+ *   `INBOX_PULLS_REFRESH_MS`; a failure backs off and is told only when
+ *   sustained, the last answer on screen (inbox-pulls-health.ts), and the last
+ *   answers are kept past a restart (inbox-pulls-saved.ts); a rate-limit answer holds the host for
  *   `REF_RATE_LIMIT_MS`; GitHub's GraphQL budget under
  *   `INBOX_PULLS_RATE_FLOOR` holds list reads (not diffs) until it fills. One
  *   read per host at a time, and one read for both of the person's own lists
@@ -1517,7 +1518,7 @@ export function createInboxPulls(
    * none, or a rate limit, fails the read, as the single query did.
    */
   const readGitlabOwn = async (host: string, cli: RefCli, state: HostState): Promise<{ parsed: ParsedPulls; at: number; stale: RefCommandResult | null } | { failed: RefCommandResult }> => {
-    const results = await Promise.all(GITLAB_PULLS_QUERIES.map((query) => run(cli, ["api", "--hostname", host, "graphql", "-f", `query=${query}`])));
+    const results = await Promise.all(GITLAB_PULLS_QUERIES.map((query) => listCall(cli)(["api", "--hostname", host, "graphql", "-f", `query=${query}`])));
     const kept = (state.gitlabParts ??= []);
     const at = now();
     const failed = results.filter((result, i) => {
