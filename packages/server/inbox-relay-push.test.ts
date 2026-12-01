@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { decryptWithKey, deriveRelayKeys } from "@plannotator/core/crypto";
 import { InboxDevices } from "@plannotator/shared/inbox/devices";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxRelay } from "./inbox-relay";
 import { apnsBody, sizedPushEnvelope, type InboxPushPlaintext } from "./inbox-relay-push";
 
@@ -35,12 +36,13 @@ const QUESTION = (prompt: string, replaces?: string) =>
   [":::question", ...(replaces ? [`Replaces: ${replaces}`] : []), prompt, "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
 
 const PHONE = "dev_01M4H6G73M9H3Z32T859E72DPY";
+const SECOND_INBOX = `box_01KWRK${"0".repeat(20)}`;
 
 /**
  * `topic`: the phone's app registered its topic through relay 1.1 (the new app), as the relay's `hello` says;
  * false is a phone in use before (the app in the field today, which names none).
  */
-async function world(options: { topic?: boolean; now?: () => Date } = {}) {
+async function world(options: { topic?: boolean; now?: () => Date; secondInbox?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-relay-push-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const pushes: { collapse_id: string; ciphertext: string }[] = [];
@@ -73,13 +75,16 @@ async function world(options: { topic?: boolean; now?: () => Date } = {}) {
     },
   });
   cleanup.push(() => relay.stop(true));
-  const store = InboxStore.open(dataDir, options.now ? { now: options.now } : {});
+  // `secondInbox`: the relay is given every Inbox, and the world writes in a second one (multiple Inboxes).
+  const stores = options.secondInbox ? openInboxStores(dataDir, options.now ? { now: options.now } : {}) : null;
+  const store = stores ? stores.of(SECOND_INBOX) : InboxStore.open(dataDir, options.now ? { now: options.now } : {});
   const devices = InboxDevices.open(dataDir);
   const secret = randomBytes(32).toString("base64url");
   const device = devices.add({ id: PHONE, name: "Phone", platform: "ios", token: "tok_x", secret, at: new Date().toISOString() });
   const client = createInboxRelay({
     dataDir,
-    store,
+    store: stores ? stores.first : store,
+    ...(stores ? { stores } : {}),
     devices,
     payload: () => ({}),
     apply: async () => new Response(null, { status: 404 }),
@@ -212,6 +217,22 @@ test("push 2: the badge counts the rows waiting on the person, a snoozed thread 
   const back = await w.nextPush(3);
   expect(back.summary.thread_id).toBe(first.thread_id);
   expect(back.summary.badge).toBe(3);
+});
+
+test("multiple Inboxes: an agent's question in a second Inbox pushes once, and its snooze there holds it back and returns it", async () => {
+  const w = await world({ secondInbox: true });
+  const first = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  const asked = await w.nextPush(0);
+  expect(asked.summary).toMatchObject({ kind: "question", thread_id: first.thread_id, message_id: first.id });
+  expect(asked.summary.question.prompt).toBe("Retry a 409?");
+
+  w.store.setSnooze(first.thread_id, new Date(Date.now() + 3_600_000).toISOString());
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("And a 429?"), reply_to: first.id });
+  expect(await w.settled()).toBe(1);
+  w.store.endSnooze(first.thread_id);
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Still retry a 409?"), reply_to: first.id });
+  expect((await w.nextPush(1)).summary.question.prompt).toBe("Still retry a 409?");
+  expect(w.pushes.length).toBe(2);
 });
 
 const LADDER_BASE: InboxPushPlaintext = {

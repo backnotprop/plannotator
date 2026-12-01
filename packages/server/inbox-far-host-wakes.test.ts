@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxCloudWake } from "./inbox-cloud-wake";
@@ -33,7 +34,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function laptop() {
+function laptop(options: { secondInbox?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-host-wakes-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -51,15 +52,19 @@ function laptop() {
       return { exitCode: 0, timedOut: false, stdout: argv[1] === "--version" ? "codex-cli 0.160.0\n" : "", stderr: "" };
     },
   };
-  const store = InboxStore.open(dataDir);
+  // `secondInbox`: the wrapper is given every Inbox (multiple Inboxes), as the server gives it.
+  const stores = options.secondInbox ? openInboxStores(dataDir) : null;
+  const store = stores ? stores.first : InboxStore.open(dataDir);
   const farWakes = createInboxFarWakes({ dataDir });
   const told: { wake: FarWake; session: string }[] = [];
-  const far = farWakeStore(store, farWakes, (wake, session) => told.push({ wake, session }));
+  const far = farWakeStore(store, farWakes, (wake, session) => told.push({ wake, session }), ...(stores ? [stores] : []));
   let clock = Date.parse("2026-11-24T09:00:00.000Z");
   const codex = createInboxCodexWake({
     store: far.store,
     environment,
-    commandOf: (item, session) => far.commandOf(item, session) ?? (() => { throw new Error(`no far wake for ${item.id}`); })(),
+    commandOf: (item, session) =>
+      far.commandOf(item, session) ??
+      (stores ? { type: "reply", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to, subject: null, body: item.body, url: "http://laptop/" } : (() => { throw new Error(`no far wake for ${item.id}`); })()),
     extraClis: [],
     now: () => clock,
     log: () => {},
@@ -78,7 +83,7 @@ function laptop() {
       },
       () => "http://laptop/#thread",
     );
-  return { root, store, farWakes, far, codex, told, queued, tag, tick: (ms: number) => (clock += ms) };
+  return { root, store, stores, farWakes, far, codex, told, queued, tag, tick: (ms: number) => (clock += ms) };
 }
 
 const until = async (done: () => boolean, ms = 3_000) => {
@@ -132,6 +137,26 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     w.tag(5);
     expect(w.far.store.pendingRepliesFor(new Set([THREAD]), { tags: true }).get(THREAD)?.map((m) => m.id)).toEqual([MSG(5)]);
     expect(w.far.store.wakingSessionsOfHost("codex").has(THREAD)).toBe(true);
+  });
+});
+
+describe("multiple Inboxes: the self-waking hosts' store", () => {
+  test("wakes a Codex session for the person's reply in a second Inbox and records its delivery there, not in the first", async () => {
+    const w = laptop({ secondInbox: true });
+    const work = w.stores!.of(`box_01KWRK${"0".repeat(20)}`);
+    const harbor = work.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const asked = work.sendMessage({ project_id: harbor.id, author: { kind: "agent", host: "codex", session: THREAD, name: "Codex" }, subject: "Retry order", body: "Backoff or fixed?", wakes: true }).message;
+    const reply = work.sendReply(asked.id, { words: "Backoff, capped at a minute.", idempotency_key: "k1" }).reply;
+    expect(w.far.store.wakingSessionsOfHost("codex").has(THREAD)).toBe(true);
+    expect(w.far.store.pendingRepliesFor(new Set([THREAD])).get(THREAD)?.map((m) => m.id)).toEqual([reply.id]);
+    await until(() => w.queued().length === 1);
+    expect(w.queued()[0]![3]).toContain("Backoff, capped at a minute.");
+
+    w.tick(1_000);
+    w.codex.noteToolCall(THREAD, w.tick(0));
+    expect(work.message(reply.id)!.delivery).toMatchObject({ state: "delivered", host: "codex", session: THREAD });
+    expect(w.store.message(reply.id)).toBeNull();
+    expect(w.told).toEqual([]);
   });
 });
 

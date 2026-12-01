@@ -1089,6 +1089,8 @@ export class InboxStore {
   private readonly replyDraftListeners = new Set<(threadId: string) => void>();
   /** How many times the store was read again from disk (a deletion): a reader's derived view is stale once it changes. */
   private reloads = 0;
+  /** Lines written since open (`changeCount`). */
+  private lineCount = 0;
   /**
    * Counts every change to what the list rows read (`listRow`): each line applied, a question or annotation put
    * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
@@ -1446,6 +1448,14 @@ export class InboxStore {
    */
   reloadCount(): number {
     return this.reloads;
+  }
+
+  /**
+   * Counts the lines this store wrote since it opened. With several Inboxes on one clock the cursor moves on a write
+   * in any of them; a reader that keeps a view derived from this store alone (the Reviews index) compares this.
+   */
+  changeCount(): number {
+    return this.lineCount;
   }
 
   /**
@@ -4553,6 +4563,7 @@ export class InboxStore {
   }
 
   private applyAndTell(line: InboxLine): void {
+    this.lineCount++;
     this.apply(line);
     for (const listener of this.listeners) {
       try {

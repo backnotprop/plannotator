@@ -9624,7 +9624,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     relay = createInboxRelay({
       dataDir,
       store,
-      feed: stores,
+      stores,
       devices: devices.devices,
       payload: eventPayload,
       apply: devices.asDevice,

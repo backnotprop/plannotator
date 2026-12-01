@@ -45,12 +45,56 @@ export interface InboxLineFeed {
  */
 export type InboxStoresWhy = "agent" | "badge" | "search-all" | "switcher" | "door" | "clock" | "wake" | "gc" | "feed";
 
+/**
+ * The router as a server module sees it: the first store, a store by thread or by message, and every store. The
+ * computer's `InboxStores` is one; `oneInbox(store)` makes one of a single store (a module's own tests, a caller
+ * with no router), so a module reads the same way either way.
+ */
+export interface InboxRouter extends InboxLineFeed {
+  readonly first: InboxStore;
+  /** Every open store, the first first; `why`: the reason a reader reads them all. */
+  everywhere(why: InboxStoresWhy): readonly InboxStore[];
+  /** The store holding the thread whose root is `threadId`, or null. */
+  ofThread(threadId: string): InboxStore | null;
+  /** The store holding message `messageId`, or null. */
+  ofMessage(messageId: string): InboxStore | null;
+  /** The store of thread `threadId`; the first when no store holds it (a new thread, a far id, a deleted one). */
+  forThread(threadId: string): InboxStore;
+  /** The store of message `messageId`; the first when no store holds it. */
+  forMessage(messageId: string): InboxStore;
+}
+
+/** One store as a router: every lookup is that store. */
+export function oneInbox(store: InboxStore): InboxRouter {
+  return {
+    first: store,
+    everywhere: () => [store],
+    ofThread: (threadId) => (store.isThreadRoot(threadId) ? store : null),
+    ofMessage: (messageId) => (store.message(messageId) ? store : null),
+    forThread: () => store,
+    forMessage: () => store,
+    cursor: () => store.cursor(),
+    changesSince: (cursor) => store.changesSince(cursor),
+    subscribe: (listener) => store.subscribe(listener),
+  };
+}
+
+/** The stores `ids` (message ids) are in, each with its ids in the order given; one store: that store and every id. */
+export function byMessageStore(router: InboxRouter, ids: readonly string[]): Map<InboxStore, string[]> {
+  const out = new Map<InboxStore, string[]>();
+  for (const id of ids) {
+    const store = router.forMessage(id);
+    (out.get(store) ?? out.set(store, []).get(store)!).push(id);
+  }
+  return out;
+}
+
 export interface InboxStoresOptions {
   now?: () => Date;
   log?: InboxLogFactory;
 }
 
-export class InboxStores implements InboxLineFeed {
+export class InboxStores implements InboxRouter {
   /** The first Inbox's store, `<dataDir>/inbox`: today's store. */
   readonly first: InboxStore;
   private readonly clock: SeqClock;
@@ -119,6 +163,16 @@ export class InboxStores implements InboxLineFeed {
   ofMessage(messageId: string): InboxStore | null {
     for (const store of this.byBox.values()) if (store.message(messageId)) return store;
     return null;
+  }
+
+  forThread(threadId: string): InboxStore {
+    if (this.byBox.size === 1) return this.first;
+    return this.ofThread(threadId) ?? this.first;
+  }
+
+  forMessage(messageId: string): InboxStore {
+    if (this.byBox.size === 1) return this.first;
+    return this.ofMessage(messageId) ?? this.first;
   }
 
   cursor(): number {

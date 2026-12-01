@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor, InboxLine } from "@plannotator/core/inbox-types";
-import { INBOXES_DIR, openInboxStores } from "./stores";
+import { byMessageStore, INBOXES_DIR, oneInbox, openInboxStores } from "./stores";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -86,10 +86,34 @@ describe("the Inbox router", () => {
     expect(stores.ofThread(inFirst.id)).toBe(stores.first);
     expect(stores.ofThread("msg_01KNOTHERE000000000000000")).toBeNull();
     expect(stores.boxOf(home)).toBe(HOME);
+    // The store to write in or read from: the one holding the id, else the first (a new or a far id).
+    const reply = stores.first.message(inFirst.id) && stores.first.thread(inFirst.id)!.messages.at(-1)!;
+    expect(stores.forThread(inWork.id)).toBe(work);
+    expect(stores.forMessage(inWork.id)).toBe(work);
+    expect(stores.forMessage(reply.id)).toBe(stores.first);
+    expect(stores.forThread("msg_01KNOTHERE000000000000000")).toBe(stores.first);
+    expect(stores.forMessage("msg_01KNOTHERE000000000000000")).toBe(stores.first);
+    expect(byMessageStore(stores, [inWork.id, inFirst.id, reply.id])).toEqual(new Map([[work, [inWork.id]], [stores.first, [inFirst.id, reply.id]]]));
 
     off();
     home.sendMessage({ project_id: ledger.id, author: agent, body: "unheard", subject: "Ledger 2" });
     expect(heard.map((line) => line.seq)).toEqual(seqs);
+  });
+
+  test("one store as a router answers every lookup with that store", () => {
+    const dataDir = tempDir();
+    const stores = openInboxStores(dataDir);
+    const one = oneInbox(stores.first);
+    const harbor = stores.first.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const sent = stores.first.sendMessage({ project_id: harbor.id, author: agent, body: "x", subject: "Harbor" }).message;
+    expect(one.everywhere("agent")).toEqual([stores.first]);
+    expect(one.ofThread(sent.id)).toBe(stores.first);
+    expect(one.ofMessage("msg_01KNOTHERE000000000000000")).toBeNull();
+    expect(one.forMessage("msg_01KNOTHERE000000000000000")).toBe(stores.first);
+    expect(one.changesSince(0)).toEqual(stores.first.changesSince(0));
+    expect(one.cursor()).toBe(stores.first.cursor());
+    // With one Inbox, the computer's router never looks an id up: the first store, whatever the id.
+    expect(stores.forThread("not even an id")).toBe(stores.first);
   });
 
   test("a line in two stores (a thread caught mid-move) is in the feed once", () => {

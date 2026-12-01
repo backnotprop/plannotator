@@ -51,7 +51,7 @@ import { sha256Hex, type InboxDevice, type InboxDevices } from "@plannotator/sha
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxLineFeed } from "@plannotator/shared/inbox/stores";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
@@ -266,8 +266,11 @@ export interface InboxRelayAgents {
 export interface InboxRelayContext {
   dataDir: string;
   store: InboxStore;
-  /** Every Inbox's lines (multiple Inboxes, shared/inbox/stores.ts); `store`'s own by default. */
-  feed?: InboxLineFeed;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): its lines go down, and a push reads the message's own
+   * Inbox; snoozes are every Inbox's. `store` alone by default.
+   */
+  stores?: InboxRouter;
   devices: InboxDevices;
   /** A store line as the event stream's `record` event writes it (`eventPayload` in inbox.ts). */
   payload: (line: InboxLine) => unknown;
@@ -290,7 +293,7 @@ export interface InboxRelayContext {
 export function createInboxRelay(context: InboxRelayContext) {
   const log = context.log ?? ((line: string) => process.stderr.write(`relay: ${line}\n`));
   const { store, devices } = context;
-  const feed = context.feed ?? store;
+  const feed = context.stores ?? oneInbox(store);
   const phonesOn = context.phones !== false;
   const isAgent = (deviceId: string) => devices.get(deviceId)?.platform === AGENT_PLATFORM;
   const applied = context.agents ? createInboxAgentRelayApplied(context.dataDir) : null;
@@ -705,14 +708,15 @@ export function createInboxRelay(context: InboxRelayContext) {
    * nothing.
    */
   const pushFor = async (messageId: string): Promise<void> => {
-    const message = store.message(messageId);
+    const own = feed.forMessage(messageId);
+    const message = own.message(messageId);
     if (!mailbox || !message || !phonesOn) return;
     // The phones that take pushes, first: with none, nothing more is read.
     const phones = devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
     if (phones.length === 0) return;
     // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
     const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
-    const summary = inboxPushSummary(store, messageId, context.rows ?? (() => store.listRows()), (kind) => phones.some((device) => takes(device.id, kind)));
+    const summary = inboxPushSummary(own, messageId, context.rows ?? (() => store.listRows()), (kind) => phones.some((device) => takes(device.id, kind)));
     if (!summary) return;
     for (const device of phones) {
       if (!takes(device.id, summary.kind)) continue;
@@ -766,10 +770,11 @@ export function createInboxRelay(context: InboxRelayContext) {
   const SNOOZE_LOOK_MAX_MS = 60 * 60 * 1000;
 
   const pushReturn = (threadId: string) => {
-    const messages = store.thread(threadId)?.messages ?? [];
+    const own = feed.forThread(threadId);
+    const messages = own.thread(threadId)?.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i]!;
-      if (message.author.kind !== "agent" || !store.questionsOf(message.id).some((q) => q.state === "open")) continue;
+      if (message.author.kind !== "agent" || !own.questionsOf(message.id).some((q) => q.state === "open")) continue;
       void pushFor(message.id);
       return;
     }
@@ -781,7 +786,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     if (stopped) return;
     const now = (context.now ?? Date.now)();
     let next = Number.POSITIVE_INFINITY;
-    for (const snooze of store.snoozes()) {
+    for (const snooze of feed.everywhere("badge").flatMap((one) => one.snoozes())) {
       const at = Date.parse(snooze.until);
       const key = `${snooze.thread_id}:${snooze.until}`;
       if (at > now) next = Math.min(next, at);
@@ -830,12 +835,15 @@ export function createInboxRelay(context: InboxRelayContext) {
         for (const id of sent.keys()) void pump(id);
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
         // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || store.messageCursor(line.id) !== line.seq) return;
+        if (line.kind !== "message" || line.record.author.kind !== "agent" || feed.forMessage(line.id).messageCursor(line.id) !== line.seq) return;
         const id = line.record.id;
         queueMicrotask(() => void pushFor(id));
       });
       lookAtSnoozes(false);
-      unsubscribeSnoozes = store.onSnoozesChange(() => lookAtSnoozes(true));
+      const offSnoozes = feed.everywhere("badge").map((one) => one.onSnoozesChange(() => lookAtSnoozes(true)));
+      unsubscribeSnoozes = () => {
+        for (const off of offSnoozes) off();
+      };
       connect();
     },
     stop(): void {
