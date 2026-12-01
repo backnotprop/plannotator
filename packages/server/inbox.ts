@@ -444,6 +444,7 @@ import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxUndoSettles } from "./inbox-undo-settles";
 import { createInboxEventPayload } from "./inbox-event-payload";
+import { createInboxFindProjects } from "./inbox-find-projects";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { createInboxTailscale, isDoorTailnetPort, type InboxTailscale, type InboxTailscaleTimers } from "./inbox-tailscale";
@@ -1905,24 +1906,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return pending;
   };
 
-  /**
-   * The projects a path names, never making one (the agents' search writes
-   * nothing): resolveProject's lookup without its creation, plus the project
-   * an Inbox from before worktrees folded kept for the worktree itself.
-   */
-  const findProjects = async (path: string): Promise<{ projects: InboxProject[]; unresolved: boolean }> => {
-    const { root, folder, settled, worktree } = await projectRoots.resolve(path);
-    const projects: InboxProject[] = [];
-    const existing = store.projectByRoot(root);
-    if (existing) projects.push(existing);
-    else if (!settled) {
-      const holder = nearestProjectHolding(repositoryProjects(), folder);
-      if (holder) projects.push(holder);
-    }
-    const earlier = worktree ? store.projectByRoot(worktree) : null;
-    if (earlier && !projects.some((project) => project.id === earlier.id)) projects.push(earlier);
-    return { projects, unresolved: !settled && projects.length === 0 };
-  };
+  // The projects a path names, never making one, in every Inbox (inbox-find-projects.ts).
+  const findProjects = createInboxFindProjects({ stores, resolve: (path) => projectRoots.resolve(path), holder: (folder) => nearestProjectHolding(repositoryProjects(), folder) });
 
   // Tag an agent on another computer: the wakes a linked computer hands this Inbox's sessions (inbox-far-wakes.ts).
   const farWakes = createInboxFarWakes({ dataDir });

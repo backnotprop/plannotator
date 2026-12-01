@@ -712,14 +712,23 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
   const folder = (await context.projectRootOf?.(path).catch(() => null))?.folder ?? path;
   const found: { name: string; root: string; threads: number }[] = [];
   // Every folder: a combined project's may be the one inside `path`. One line for each group, and none for the caller's own.
-  const counted = new Set(own ? [context.store.canonicalProjectId(own.id)] : []);
-  for (const candidate of context.store.allProjects()) {
-    if (candidate.root === folder || !isInsideFolder(candidate.root, folder)) continue;
-    const group = context.store.canonicalProjectId(candidate.id);
-    if (counted.has(group)) continue;
-    counted.add(group);
-    const rows = context.store.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
-    if (rows.length > 0) found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
+  // Multiple Inboxes: every Inbox's projects, each with its own groups; one folder in two Inboxes is one line, its
+  // threads added (the first Inbox's name). One Inbox: the first store's, as before.
+  const every = agentStores(context);
+  for (const one of every) {
+    const counted = new Set(own ? [one.canonicalProjectId(own.id)] : []);
+    for (const candidate of one.allProjects()) {
+      if (candidate.root === folder || !isInsideFolder(candidate.root, folder)) continue;
+      if (one !== context.store && own && candidate.root === own.root) continue;
+      const group = one.canonicalProjectId(candidate.id);
+      if (counted.has(group)) continue;
+      counted.add(group);
+      const rows = one.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+      if (rows.length === 0) continue;
+      const same = every.length > 1 ? found.find((line) => line.root === candidate.root) : undefined;
+      if (same) same.threads += rows.length;
+      else found.push({ name: candidate.name, root: candidate.root, threads: rows.length });
+    }
   }
   return found.sort((a, b) => b.threads - a.threads || a.root.localeCompare(b.root)).slice(0, PROJECTS_INSIDE_MAX);
 }
