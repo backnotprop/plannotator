@@ -3,16 +3,18 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxAttentionOf, inboxAttentionWords, inboxRowHosts } from '@plannotator/core/inbox-conversations';
 import { notePressPointer, pressRow } from '../starPress';
 import { agentName } from '../tags';
-import { PinMark } from '../parts/RowPin';
-import { tintProps } from '../parts/RowTint';
-import { HostMark } from '../icons';
+import { Icon } from '../icons';
 import { rowAgentName } from '../scriptAuthor';
-import { BadgeWords, RowTime, rowAgent, titleOf } from './rowParts';
+import { PinMark } from '../parts/RowPin';
+import { RowTagName, tintProps } from '../parts/RowTint';
+import { RowPullsMark } from '../threadPulls/ThreadPulls';
+import { GuideMark, LeadLine, previewOf } from './InboxList';
+import { BadgeWords, EndedMark, LineCount, RowTime, SnoozedUntil, rowAgent, titleOf } from './rowParts';
 import { useRowDragA11y } from './RowMenu';
 import { rowHasBadge } from './RowBadge';
 import { PickMark } from './PickBar';
 
-/** The participants as a mail list names its senders: the agents on the thread in the order they came, then "You" once you replied. */
+/** The participants as a mail list names its senders: the agents in the order they came, then "You" once you replied. */
 export function mailNames(row: InboxListRow): string[] {
   const hosts = inboxRowHosts(row);
   // A thread the person started (an addressee, no agent author yet) still names the agent that answers it.
@@ -26,8 +28,15 @@ function whoLine(names: readonly string[]): string {
   return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
 }
 
+/** Where the conversation stands, in the words the groups use, for the rows that wait on someone: the status pill. */
+const STATUS: Partial<Record<InboxListRow['section'], { word: string; tone: 'stop' | 'hold' | 'wait' | 'sent' }>> = {
+  stopped: { word: 'Stopped on you', tone: 'stop' },
+  holding: { word: 'Holding up work', tone: 'hold' },
+  waiting: { word: 'Waiting on you', tone: 'wait' },
+  sent: { word: 'Sent', tone: 'sent' },
+};
+
 export interface MailRowProps {
-  tint?: Parameters<typeof tintProps>[0];
   row: InboxListRow;
   project: string;
   away: boolean;
@@ -37,29 +46,36 @@ export interface MailRowProps {
   pinned: boolean;
   keys?: string;
   relative: boolean;
+  statusMark: boolean;
+  noPulls: boolean;
   picking: boolean;
   picked: boolean;
   phone: boolean;
+  tint?: Parameters<typeof tintProps>[0];
+  tintName?: string;
+  tintAlso?: string;
   onOpen: () => void;
   onUnstar?: () => void;
 }
 
 /**
- * A conversation as a mail client draws it (the Conversations layout): one card, not a table row. The agent's mark
- * as the sender's picture, who is on the thread with the message count after them, the time and an unread dot, the
- * subject with what needs attention beside it, and the latest message under it. Unread is the strong card (dark,
- * bold) and read is quieter, so a reply from an agent stands out at a glance. The button is what the other rows are
- * to the list (the thread's id, the menu, the swipe, the keys), so every row action works as everywhere else.
+ * A conversation as one card, laid out to carry everything the table row did (the Conversations layout): line 1 is
+ * who and where (the agents' marks and session, their names, the project) with the time and an unread dot; line 2 the
+ * topic with what needs attention beside it; line 3 the latest message (two lines on a computer, one on a phone);
+ * line 4 the facts: how many messages the discussion has and how many are new, where it stands (stopped, holding,
+ * waiting, sent), the open questions and action items, the pull request, a guided review, an ended session, a tag.
+ * Unread is the strong card (a lighter surface, dark bold text), read is quiet. It is the same button as every other
+ * row (the thread id, the menu, the swipe, the keys, the hover actions), so every row action is the existing one.
  */
-export function MailRow({ row, project, away, selected, lit, menu, pinned, keys, relative, picking, picked, phone, onOpen, onUnstar, tint }: MailRowProps) {
+export function MailRow({ row, project, away, selected, lit, menu, pinned, keys, relative, statusMark, noPulls, picking, picked, phone, tint, tintName, tintAlso, onOpen, onUnstar }: MailRowProps) {
   const wordsId = useId();
   const dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
   const names = mailNames(row);
-  const author = rowAgent(row);
-  const host = author.kind === 'agent' ? (author.host ?? null) : null;
   const attention = inboxAttentionWords(inboxAttentionOf(row));
-  const preview = row.latest_preview?.trim() || null;
+  const preview = previewOf(row);
   const count = row.message_count;
+  const fresh = row.unread ? Math.max(row.unseen, 0) : 0;
+  const status = STATUS[row.section];
   return (
     <>
       <button
@@ -81,22 +97,11 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
         {...tintProps(tint)}
       >
         {picking && phone && <PickMark on={picked} />}
-        <span className="ib-mail-av" aria-hidden="true">
-          <HostMark host={host} big />
-        </span>
         <span className="ib-mail-l1">
+          <LeadLine row={row} project={project} filtered={false} tip={!phone} />
           <span className="ib-mail-who" dir="auto">
             {row.unread && <span className="ib-sr">Unread. </span>}
             {whoLine(names)}
-            {count > 1 && (
-              <span className="ib-mail-n" data-conv-count="">
-                <span aria-hidden="true">{count}</span>
-                <span className="ib-sr"> {count} messages</span>
-              </span>
-            )}
-            <span className="ib-mail-proj" dir="auto">
-              {project}
-            </span>
           </span>
           <span className="ib-mail-t">
             {pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
@@ -117,6 +122,29 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
             {preview}
           </span>
         )}
+        <span className="ib-mail-facts">
+          {count > 0 && (
+            <span className="ib-mail-fact ib-mail-disc" data-conv-count="">
+              <Icon name="comment" size={13} />
+              <span aria-hidden="true">{count}</span>
+              <span className="ib-sr">
+                {count} {count === 1 ? 'message' : 'messages'}
+              </span>
+              {fresh > 0 && count > 1 && <span className="ib-mail-new">{fresh} new</span>}
+            </span>
+          )}
+          {status && (
+            <span className="ib-mail-status" data-tone={status.tone}>
+              {status.word}
+            </span>
+          )}
+          <LineCount row={row} status={statusMark} />
+          <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
+          <SnoozedUntil row={row} />
+          <GuideMark row={row} />
+          <EndedMark row={row} />
+          <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />
+        </span>
       </button>
       <BadgeWords row={row} id={wordsId} />
     </>

@@ -5425,7 +5425,7 @@ function Inbox() {
               </div>
             ) : null
           }
-          {...unifiedList(listSections ?? filterShown(listShown ?? shown), (row) => void markRead(row.thread_id, true), bulk)}
+          {...unifiedList(listSections ?? filterShown(listShown ?? shown), (row) => void markRead(row.thread_id, true), bulk, filterShown)}
         />
         )}
         {panelView && !route.thread && (

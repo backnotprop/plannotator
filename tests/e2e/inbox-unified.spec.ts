@@ -189,7 +189,7 @@ test('Mark unread moves only the look; a new message moves its thread to the top
   const { page, ids, codex, project } = world;
   await page.keyboard.press('Escape');
   const docs = rowOf(page, ids.docs);
-  await expect(docs.locator('[data-conv-count]')).toHaveCount(0);
+  await expect(docs.locator('[data-conv-count]')).toContainText('1 message');
   await rowOf(page, ids.perf).locator('[data-conv-count]').waitFor();
   const before = await rowOf(page, ids.perf).locator('[data-conv-count]').textContent();
   expect(await api(page, `/api/inbox/threads/${ids.docs}/seen`, {})).toBe(200);
@@ -239,6 +239,29 @@ test('Unread and Needs attention filter over every conversation, with their own 
   // An empty filter says so and clears itself.
   await page.locator('[data-conv-menu="agent"]').click();
   await page.keyboard.press('Escape');
+});
+
+test('selecting threads: the checkbox sits centred on the card with room before the content, and the card makes room for it', async () => {
+  const { page } = world;
+  await page.locator('[data-tidy-menu]').click();
+  await page.locator('[data-select-threads]').click();
+  const first = page.locator('[data-flat-list] .ib-rw').first();
+  const box = first.locator('.ib-pick-box');
+  await expect(box).toBeVisible();
+  await page.waitForTimeout(400);
+  const geometry = await first.evaluate((rw) => {
+    const card = rw.querySelector('.ib-mail')!.getBoundingClientRect();
+    const check = rw.querySelector('.ib-pick-box')!.getBoundingClientRect();
+    const lead = rw.querySelector('.ib-mail-l1')!.getBoundingClientRect();
+    return { centred: Math.abs(check.top + check.height / 2 - (card.top + card.height / 2)), gap: lead.left - check.right, inside: check.left >= card.left, size: Math.round(check.width) };
+  });
+  expect(geometry.centred).toBeLessThanOrEqual(1.5);
+  expect(geometry.gap).toBeGreaterThanOrEqual(12);
+  expect(geometry.inside).toBe(true);
+  expect(geometry.size).toBeGreaterThanOrEqual(20);
+  await shot(page, '12-selecting.png');
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
 });
 
 test('archive takes the row out of the list and the counters, and restore brings it back', async () => {
