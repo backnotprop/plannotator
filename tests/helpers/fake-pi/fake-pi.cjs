@@ -270,7 +270,9 @@ async function extension() {
     registry = read();
   }
   const startedAt = Date.now();
-  let idleSince = new Date().toISOString();
+  // As agent-link (InboxWake.noteBusy): ms, set when the session goes idle (first seen idle at start), and sent with
+  // every poll and state event, busy or not.
+  let idleSince = Date.now();
   const post = (p, body) =>
     fetch(`http://127.0.0.1:${registry.port}${p}`, {
       method: "POST",
@@ -284,7 +286,7 @@ async function extension() {
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: true }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     fs.appendFileSync(sessionFile, `${JSON.stringify({ type: "message", role: "user", text: command.body.split("\n")[0] })}\n`);
     const asked = terminal ? null : await askDialog();
     const until = Date.now() + (config().workMs ?? 600);
@@ -292,8 +294,8 @@ async function extension() {
     if (stopped) return;
     if (!terminal && config().turnError) {
       // The provider refused the turn: no answer through the Inbox, only the run's end on RPC.
-      idleSince = new Date().toISOString();
-      await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+      idleSince = Date.now();
+      await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
       await errorEnd();
       return;
     }
@@ -307,14 +309,14 @@ async function extension() {
     }).catch(() => {});
     fs.appendFileSync(sessionFile, `${JSON.stringify({ type: "message", role: "assistant", text: body })}\n`);
     busy = false;
-    idleSince = new Date().toISOString();
-    await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+    idleSince = Date.now();
+    await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
     out({ type: "agent_end", willRetry: false });
     out({ type: "agent_settled" });
   };
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: cwd, started_at: startedAt, busy, idle_since: busy ? null : idleSince }).catch(() => null);
+    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
     if (!response) {
       registry = read() || registry;
       await sleep(300);
