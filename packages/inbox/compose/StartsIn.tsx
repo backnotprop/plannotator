@@ -1,10 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { InboxStartIn } from '@plannotator/core/inbox-types';
+import type { InboxDraftStartPlace, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
 import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
 import { START_IN_NAMES, START_IN_NOTHING, startInButtonName, type StartInRow } from './startIn';
+import type { StartPlacesRead } from './startPlaces';
+import { PlaceFirstLevel, PlaceList } from './StartsInPlaces';
+
+/** What the menu's right column needs of the runtime's own places (useStartsIn.tsx). */
+export interface StartsInPlaces {
+  picked: InboxDraftStartPlace | null;
+  canChoose: boolean;
+  /** The list, once "Choose …" opened it (null: the first level). */
+  read: StartPlacesRead | null;
+  choose: () => void;
+  back: () => void;
+  pick: (pick: { place: InboxStartPlace; name: string } | null) => void;
+}
 
 /** A runtime's own logo (Orca's, Rex's, T3 Code's); the background has none: its name alone, its slot empty. */
 function StartInLogo({ id }: { id: InboxStartIn }) {
@@ -14,17 +27,20 @@ function StartInLogo({ id }: { id: InboxStartIn }) {
   return null;
 }
 
-/** Beside Send: "Starts in <runtime>" ("Starts in the background", quiet), opening the menu. */
-export function StartsInButton({ id, open, className, onToggle }: { id: InboxStartIn; open: boolean; className: string; onToggle: () => void }) {
+/** Beside Send: "Starts in <runtime>" ("Starts in the background", quiet), and the place picked in it, opening the menu. */
+export function StartsInButton({ id, place, open, className, onToggle }: { id: InboxStartIn; place?: string | null; open: boolean; className: string; onToggle: () => void }) {
   return (
-    <button type="button" className={`${className} ib-cp-sinbtn`} aria-haspopup="menu" aria-expanded={open} aria-label={startInButtonName(id)} data-compose-starts-in={id} onClick={onToggle}>
+    <button type="button" className={`${className} ib-cp-sinbtn`} aria-haspopup="menu" aria-expanded={open} aria-label={startInButtonName(id, place)} data-compose-starts-in={id} onClick={onToggle}>
       {id === 'inbox' ? (
         <span className="ib-cp-sinq">Starts in the background</span>
       ) : (
         <>
           {/* The spaces keep the words whole when read or copied; a flex row draws none of them. */}
           <span className="ib-cp-sinq">Starts in</span> <StartInLogo id={id} />
-          <span className="ib-cp-sinn">{START_IN_NAMES[id]}</span>
+          <span className="ib-cp-sinn">
+            {START_IN_NAMES[id]}
+            {place && <> · {place}</>}
+          </span>
         </>
       )}
       <Icon name="chevD" size={13} />
@@ -50,6 +66,7 @@ export function StartsInMenu({
   rows,
   chosen,
   place,
+  places,
   phone,
   onPick,
   onClose,
@@ -57,6 +74,8 @@ export function StartsInMenu({
   rows: StartInRow[];
   chosen: InboxStartIn;
   place: { cap: string; name: string; sub: string } | null;
+  /** The runtime's own places (StartsInPlaces.tsx): the pick, whether its list is offered, and the list once opened (`read`). */
+  places: StartsInPlaces;
   phone: boolean;
   onPick: (id: InboxStartIn) => void;
   onClose: () => void;
@@ -93,27 +112,41 @@ export function StartsInMenu({
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      back();
+      // The list of places goes back to the first level; there, Escape closes the menu.
+      if (places.read) places.back();
+      else back();
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
     event.preventDefault();
     const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not([aria-disabled="true"])') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
   };
+  // Back from the list of places: focus on its "Choose …" row, where it was opened from.
+  const listOpen = !!places.read;
+  const wasOpen = useRef(listOpen);
+  useEffect(() => {
+    if (wasOpen.current && !listOpen) ref.current?.querySelector<HTMLButtonElement>('[data-compose-starts-in-choose]')?.focus();
+    wasOpen.current = listOpen;
+  }, [listOpen]);
+  const runtime = chosen === 'inbox' ? null : chosen;
+  // A phone shows one level at a time: the list of places is its own sheet, with Back to the first.
+  const phoneList = phone && listOpen;
   return (
-    <div className="ib-cp-picker ib-cp-lch ib-cp-sin" ref={ref} role="menu" aria-label="Starts in" data-compose-starts-in-menu="" data-phone={phone ? '' : undefined} data-up={up ? '' : undefined} onKeyDown={onKey}>
+    <div className="ib-cp-picker ib-cp-lch ib-cp-sin" ref={ref} role="menu" aria-label="Starts in" data-compose-starts-in-menu="" data-phone={phone ? '' : undefined} data-up={up ? '' : undefined} data-level={listOpen ? 'places' : undefined} onKeyDown={onKey}>
       {phone && (
         <div className="ib-cp-pickhead">
-          <button type="button" className="ib-cp-back" onClick={back}>
+          <button type="button" className="ib-cp-back" onClick={phoneList ? places.back : back}>
             <Icon name="chevL" size={16} />
             Back
           </button>
-          <span>Starts in</span>
+          <span>{phoneList ? (place?.cap ?? 'Starts in') : 'Starts in'}</span>
         </div>
       )}
       <div className="ib-cp-lchcols">
+        {!phoneList && (
         <div className="ib-cp-list ib-cp-lchcol ib-cp-sincol" role="group" aria-label="Runs in" data-compose-starts-in-runs="">
           <div className="ib-cp-cap">Runs in</div>
           {rows.map((row) => (
@@ -140,18 +173,16 @@ export function StartsInMenu({
             </button>
           ))}
         </div>
+        )}
         <div className="ib-cp-list ib-cp-lchcol ib-cp-sincol" role="group" aria-label={place?.cap ?? 'Place'} data-compose-starts-in-place="">
-          <div className="ib-cp-cap">{place?.cap ?? 'Place'}</div>
-          {place ? (
-            // The one place it starts in today: shown as chosen (nothing else to pick); pressing it closes the menu.
-            <button type="button" role="menuitem" className="ib-cp-opt ib-cp-lchopt ib-cp-sinopt" onClick={back}>
-              <span className="ib-cp-op ib-cp-lchname">
-                <span>{place.name}</span> <span className="ib-cp-lchprov">{place.sub}</span>
-              </span>
-              <span className="ib-cp-check" aria-hidden="true">
-                <Icon name="check" size={15} />
-              </span>
-            </button>
+          {!phoneList && <div className="ib-cp-cap">{place?.cap ?? 'Place'}</div>}
+          {place && runtime ? (
+            places.read ? (
+              <PlaceList id={runtime} place={place} read={places.read} picked={places.picked} onPick={(pick) => (places.pick(pick), back())} onBack={places.back} />
+            ) : (
+              // The default place (ticked with no pick), the pick, and "Choose …" for the runtime's own list.
+              <PlaceFirstLevel id={runtime} place={place} picked={places.picked} canChoose={places.canChoose} onDefault={() => (places.pick(null), back())} onKeep={back} onChoose={places.choose} />
+            )
           ) : (
             <div className="ib-cp-opt ib-cp-fnotice" role="menuitem" aria-disabled="true">
               <Icon name="info" size={15} />
