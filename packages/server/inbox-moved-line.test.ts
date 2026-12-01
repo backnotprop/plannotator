@@ -53,15 +53,52 @@ function world(boxes = true) {
     const tools = () => (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
     return {
       read: async (session = SESSION) => (await tools().read_thread!.handler({ thread_id: asked.id, agent_session: session }, {})).content[0]!.text,
-      send: async (body: string) => (await tools().send_message!.handler({ reply_to: asked.id, body, project_path: projectRoot, agent_session: SESSION, agent_host: "claude-code" }, {})).content[0]!.text,
+      send: async (body: string, session = SESSION) => (await tools().send_message!.handler({ reply_to: asked.id, body, project_path: projectRoot, agent_session: session, agent_host: "claude-code" }, {})).content[0]!.text,
       /** The agent's thread list of its project (no id): it shows the row. */
       list: async (session = SESSION) => (await tools().read_thread!.handler({ project_path: projectRoot, agent_session: session }, {})).content[0]!.text,
     };
   };
   /** The Inbox started again on the same folder: nothing kept in memory survives. */
   const restart = () => agentOn(openInboxStores(dataDir));
-  return { stores, asked, ...agentOn(stores), restart };
+  return { stores, asked, ...agentOn(stores), restart, agentOn, dataDir };
 }
+
+test("a session that only read the thread before a restart is told of a move made after it, once", async () => {
+  const w = world();
+  const reader = "ses_reader";
+  await w.read(reader);
+  await tick();
+  const stores = openInboxStores(w.dataDir);
+  const again = w.agentOn(stores);
+  moveThreadTelling(stores, w.asked.id, WORK);
+  await tick();
+  expect(count(await again.read(reader), told("Work"))).toBe(1);
+  expect(count(await again.read(reader), "The person moved")).toBe(0);
+});
+
+test("a torn last line in the told file never makes a session be told twice", async () => {
+  const w = world();
+  await w.read();
+  await tick();
+  moveThreadTelling(w.stores, w.asked.id, WORK);
+  // A crash cut an earlier tell's line short.
+  appendFileSync(join(w.stores.first.dir, "moves-told.jsonl"), `{"v":1,"session":"ses_other","mo`);
+  await tick();
+  expect(count(await w.read(), told("Work"))).toBe(1);
+  await tick();
+  expect(count(await w.restart().read(), "The person moved")).toBe(0);
+});
+
+test("the first send after a move by a session that read the thread is not told it never read it", async () => {
+  const w = world();
+  const reader = "ses_reader";
+  await w.read(reader);
+  await tick();
+  moveThreadTelling(w.stores, w.asked.id, WORK);
+  await tick();
+  const sent = await w.send("Read it; here is my answer.", reader);
+  expect(sent).not.toContain("You have not read this thread");
+});
 
 test("the sentence is said once per move, also across a restart", async () => {
   const w = world();

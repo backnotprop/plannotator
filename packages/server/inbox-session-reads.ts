@@ -29,11 +29,16 @@
  * Reads are kept in memory, per store (a restart forgets them; deliveries and
  * the session's own messages are in the store and survive it). So after an
  * Inbox restart a session that only ever read a thread may get one warning it
- * did not need: the cheap side to err on.
+ * did not need: the cheap side to err on. With more than one Inbox, which
+ * threads each session looked at is also kept in the first Inbox's folder
+ * (`session-saw.jsonl`, no times), only so a move after a restart still tells it.
  */
 
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 
 /** A session that has not looked at a thread for this long is reminded of its subject when it writes there. */
 export const INBOX_THREAD_STALE_MS = 3 * 60 * 60 * 1000;
@@ -45,10 +50,15 @@ const readsByStore = new WeakMap<InboxStore, Map<string, number>>();
 
 const keyOf = (session: string, threadId: string) => `${session}\u0000${threadId}`;
 
-/** The session looked at the thread now (`at`, epoch ms). No session: nothing to remember. */
-export function noteSessionRead(store: InboxStore, session: string | null | undefined, threadId: string, at: number): void {
+/**
+ * The session looked at the thread now (`at`, epoch ms). No session: nothing to remember. `stores` (Multiple Inboxes):
+ * with more than one Inbox, a session's first look at a thread is also kept on disk, so a move after a restart still
+ * tells it (`sessionsThatSawThread`). One Inbox: memory only, as always.
+ */
+export function noteSessionRead(store: InboxStore, session: string | null | undefined, threadId: string, at: number, stores?: InboxRouter): void {
   const who = session?.trim();
   if (!who || !threadId) return;
+  if (stores && stores.everywhere("agent").length > 1) keepSessionSaw(stores.first.dir, who, threadId);
   let reads = readsByStore.get(store);
   if (!reads) {
     reads = new Map();
@@ -151,8 +161,10 @@ export function staleThreadText(stale: StaleThread, time: (iso: string) => strin
  * `stores` (kept in memory), a delivery of the person's words to it, or its own message there. Taken when the person
  * moves the thread, so each of them is told the move once (inbox-moved-line.ts), whatever it reads afterwards.
  */
-export function sessionsThatSawThread(stores: readonly InboxStore[], holder: InboxStore, threadId: string): string[] {
+export function sessionsThatSawThread(stores: readonly InboxStore[], holder: InboxStore, threadId: string, firstDir?: string): string[] {
   const out = new Set<string>();
+  // Looks kept on disk (more than one Inbox): a session that only read the thread before a restart.
+  if (firstDir) for (const [session, thread] of sawOnDisk(firstDir)) if (thread === threadId) out.add(session);
   for (const message of holder.thread(threadId)?.messages ?? []) {
     if (message.author.kind === "agent" && message.author.session) out.add(message.author.session);
     if (message.author.kind !== "person") continue;
@@ -162,6 +174,79 @@ export function sessionsThatSawThread(stores: readonly InboxStore[], holder: Inb
   const suffix = `\u0000${threadId}`;
   for (const store of stores) for (const key of readsByStore.get(store)?.keys() ?? []) if (key.endsWith(suffix)) out.add(key.slice(0, -suffix.length));
   return [...out];
+}
+
+/**
+ * Multiple Inboxes: a moved thread's reads go with it to the store that holds it now, so the first send after the move
+ * is not warned that the session never read the thread.
+ */
+export function carrySessionReads(stores: readonly InboxStore[], holder: InboxStore, threadId: string): void {
+  const suffix = `\u0000${threadId}`;
+  for (const store of stores) {
+    if (store === holder) continue;
+    for (const [key, at] of readsByStore.get(store) ?? []) {
+      if (!key.endsWith(suffix)) continue;
+      const kept = readsByStore.get(holder)?.get(key) ?? 0;
+      if (at > kept) noteSessionRead(holder, key.slice(0, -suffix.length), threadId, at);
+    }
+  }
+}
+
+/** Multiple Inboxes: each (session, thread) a session looked at, one line each, in the first Inbox's folder. */
+export const INBOX_SESSION_SAW_FILE = "session-saw.jsonl";
+
+/** The pairs on disk per first-Inbox folder, read once, then kept in step with each line written. */
+const sawByDir = new Map<string, Set<string>>();
+
+function sawOnDisk(firstDir: string): [string, string][] {
+  return [...sawKeys(firstDir)].map((key) => key.split("\u0000") as [string, string]);
+}
+
+function sawKeys(firstDir: string): Set<string> {
+  let keys = sawByDir.get(firstDir);
+  if (keys) return keys;
+  keys = new Set();
+  let text = "";
+  try {
+    text = readFileSync(join(firstDir, INBOX_SESSION_SAW_FILE), "utf8");
+  } catch {
+    // None yet.
+  }
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    try {
+      const line = JSON.parse(raw) as { session?: unknown; thread?: unknown };
+      if (typeof line.session === "string" && typeof line.thread === "string") keys.add(keyOf(line.session, line.thread));
+    } catch {
+      // A torn line: skipped.
+    }
+  }
+  sawByDir.set(firstDir, keys);
+  return keys;
+}
+
+function keepSessionSaw(firstDir: string, session: string, threadId: string): void {
+  const keys = sawKeys(firstDir);
+  const key = keyOf(session, threadId);
+  if (keys.has(key)) return;
+  try {
+    appendLines(join(firstDir, INBOX_SESSION_SAW_FILE), [{ v: 1, session, thread: threadId }]);
+    keys.add(key);
+  } catch {
+    // Best effort: kept in memory as always; only a move after a restart would miss it.
+  }
+}
+
+/** JSON lines appended in one write, on a fresh line when the file's last line is torn (a crash mid-append). */
+export function appendLines(file: string, values: readonly object[]): void {
+  let prefix = "";
+  try {
+    const text = readFileSync(file, "utf8");
+    if (text.length > 0 && !text.endsWith("\n")) prefix = "\n";
+  } catch {
+    // No file yet.
+  }
+  appendFileSync(file, `${prefix}${values.map((value) => `${JSON.stringify(value)}\n`).join("")}`, { mode: 0o600 });
 }
 
 /**

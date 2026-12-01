@@ -9,12 +9,12 @@
  * move has none), never a start-up placement. Moves that end where the agent last knew the thread say nothing. With
  * one Inbox nothing is read, written or told.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxStores } from "@plannotator/shared/inbox/stores";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { readMoveLines, type InboxMoveOptions, type InboxMoveResult } from "@plannotator/shared/inbox/move";
-import { sessionsThatSawThread } from "./inbox-session-reads";
+import { appendLines, carrySessionReads, sessionsThatSawThread } from "./inbox-session-reads";
 
 /** The tells already given, one line per (session, move), in the first Inbox's folder. */
 export const INBOX_MOVES_TOLD_FILE = "moves-told.jsonl";
@@ -27,8 +27,12 @@ export function inboxMovedThreadSentence(name: string): string {
 /** The person's Move to Inbox…: the move, with the sessions that had seen the thread (each is told once). */
 export function moveThreadTelling(stores: InboxStores, threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
   const holder = stores.ofThread(threadId);
-  const seenBy = holder && !options.placed ? sessionsThatSawThread(stores.everywhere("agent"), holder, threadId) : [];
-  return stores.moveThread(threadId, to, { ...options, ...(seenBy.length ? { seenBy } : {}) });
+  const seenBy = holder && !options.placed ? sessionsThatSawThread(stores.everywhere("agent"), holder, threadId, stores.first.dir) : [];
+  const moved = stores.moveThread(threadId, to, { ...options, ...(seenBy.length ? { seenBy } : {}) });
+  // The sessions' reads of it go where it is read now (no "not read since" line on their next send there).
+  const now = stores.ofThread(threadId);
+  if (now) carrySessionReads(stores.everywhere("agent"), now, threadId);
+  return moved;
 }
 
 function toldMoves(firstDir: string, session: string): Set<string> {
@@ -62,7 +66,13 @@ export function movedThreadSentence(stores: InboxRouter | undefined, session: st
   const pending = moves.filter((entry) => !told.has(entry.move));
   if (pending.length === 0) return null;
   const at = new Date().toISOString();
-  appendFileSync(join(stores.first.dir, INBOX_MOVES_TOLD_FILE), pending.map((entry) => `${JSON.stringify({ v: 1, session: who, move: entry.move, at })}\n`).join(""), { mode: 0o600 });
+  // Kept before it is said (a torn last line stays its own line); a tell that cannot be kept is not said now, so no
+  // session is ever told twice, and the answer it rides on never fails for it.
+  try {
+    appendLines(join(stores.first.dir, INBOX_MOVES_TOLD_FILE), pending.map((entry) => ({ v: 1, session: who, move: entry.move, at })));
+  } catch {
+    return null;
+  }
   const to = pending.at(-1)!.to;
   if (pending[0]!.from === to) return null;
   const name = stores.first.inboxes.list().find((def) => def.id === to)?.name;
