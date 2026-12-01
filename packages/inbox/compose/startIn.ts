@@ -68,5 +68,6 @@ export function startInPlace(id: InboxStartIn, project: { name: string; root: st
 /** The background's right list: nothing to pick. */
 export const START_IN_NOTHING = 'Nothing to pick. It runs with no window; its line offers Open in Terminal.';
 
-/** The button's accessible name. */
-export const startInButtonName = (id: InboxStartIn): string => `${id === 'inbox' ? 'Starts in the background' : `Starts in ${START_IN_NAMES[id]}`}, change where it runs`;
+/** The button's accessible name (`place`: the place picked in that runtime, approval "starts-in-places"). */
+export const startInButtonName = (id: InboxStartIn, place?: string | null): string =>
+  `${id === 'inbox' ? 'Starts in the background' : `Starts in ${START_IN_NAMES[id]}${place ? `, ${place}` : ''}`}, change where it runs`;

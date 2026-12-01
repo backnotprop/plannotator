@@ -24821,6 +24821,118 @@
       }
     },
     {
+      "id": "undecided-door-get-launch-places",
+      "title": "door:GET launch/places",
+      "surface": [
+        "door:GET launch/places"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-launch-places",
+      "title": "window:/api/inbox/launch/places",
+      "surface": [
+        "window:/api/inbox/launch/places"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraft-start-place",
+      "title": "field:InboxDraft.start_place",
+      "surface": [
+        "field:InboxDraft.start_place"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraftstartplace-name",
+      "title": "field:InboxDraftStartPlace.name",
+      "surface": [
+        "field:InboxDraftStartPlace.name"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraftstartplace-place",
+      "title": "field:InboxDraftStartPlace.place",
+      "surface": [
+        "field:InboxDraftStartPlace.place"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-workspace",
+      "title": "field:InboxLaunchOrca.workspace",
+      "surface": [
+        "field:InboxLaunchOrca.workspace"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrex-place",
+      "title": "field:InboxLaunchRex.place",
+      "surface": [
+        "field:InboxLaunchRex.place"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlauncht3-worktree",
+      "title": "field:InboxLaunchT3.worktree",
+      "surface": [
+        "field:InboxLaunchT3.worktree"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-field-inboxlistrow-last-sent",
       "title": "field:InboxListRow.last_sent",
       "surface": [

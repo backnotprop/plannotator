@@ -11,6 +11,7 @@
  *  1. Each machine's health says it takes launches from its linked machines.
  *  2. A press in A's window starts Claude Code on B through the forward: B's fake runs `--bg` in B's folder, A's
  *     runs nothing, and B's launch records that A started it. The thread lives on B; A reads its run line.
+ *     A file New message uploaded to A goes with the launch: B's root carries it, the same bytes.
  *  3. An agent's bare call through the forward is refused (`window_only`), nothing is held, nothing starts; so is
  *     a machine's own call at the door without the window's mark. A Stop pressed in A's window stops B's session;
  *     a bare Stop is refused.
@@ -204,6 +205,23 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       expect(there.fake.wakes().find((w) => w.id === root.id)!.launched).toEqual({ agent: "claude-code", project: true });
       // And this machine reads its run line through the forward.
       await waitFor(`${here.name} reads the run line`, async () => ["starting", "working"].includes((await getJson(here, `/api/inbox/m/${there.id}/threads/${answer.thread_id}`)).run?.state));
+    }
+  }, 60_000);
+
+  test("2c. a new session on the other machine takes the files New message uploaded here: its root carries them, the same bytes", async () => {
+    for (const [here, there] of both()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const uploaded = await fetch(`${base(here)}/api/inbox/uploads?${new URLSearchParams({ name: "trace.log", serverSession })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: `409 twice from ${here.name}\n` });
+      expect(uploaded.status).toBe(200);
+      const upload = ((await uploaded.json()) as Json).upload.upload_id as string;
+      const before = startsIn(there, there.project.root).length;
+      const sent = await windowPost(here, `/api/inbox/m/${there.id}/messages`, { ...launchBody(`k-files-${here.name}`, there.project.id), uploads: [upload] });
+      expect(sent.status).toBe(200);
+      const answer = (await sent.json()) as Json;
+      const root = ((await getJson(there, `/api/inbox/threads/${answer.thread_id}`)).thread.messages as Json[])[0]!;
+      expect((root.attachments as Json[]).map((f) => f.name)).toEqual(["trace.log"]);
+      expect(readFileSync(root.attachments[0].path, "utf8")).toBe(`409 twice from ${here.name}\n`);
+      await waitFor(`--bg on ${there.name}`, async () => startsIn(there, there.project.root).length === before + 1);
     }
   }, 60_000);
 
