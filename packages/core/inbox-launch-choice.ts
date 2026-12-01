@@ -1,3 +1,5 @@
+import { INBOX_ORCA_AGENTS } from "./inbox-orca";
+
 /** Absent fields pass no flag: the agent's own CLI decides. */
 export interface InboxLaunchChoice {
   model?: string;
@@ -309,3 +311,18 @@ export function launchChoiceLine(choice: InboxLaunchChoice | null | undefined, s
 // Orca as a place new agents start (inbox-orca.ts), through this subpath: core 0.25.37 is published, and a new
 // subpath would need a core release (packages/ui smoke:package).
 export * from "./inbox-orca";
+
+/** Where a new session from New message starts on its machine, besides the background (compose's launch block `starts_in`). */
+export type InboxLaunchPlace = "orca" | "t3" | "rex";
+
+/**
+ * Where a plain new start of `agent` goes (Settings → Agents' "Start new agents in", `startIn`), as the launch decides
+ * it for a Send from New message: Rex for an agent that can open in a Rex tab (`rex`), T3 Code or Orca for an agent
+ * that place runs. Null: in the background.
+ */
+export function inboxLaunchPlace(startIn: string | null | undefined, agent: string, rex: boolean): InboxLaunchPlace | null {
+  if (startIn === "rex") return rex ? "rex" : null;
+  if (startIn === "t3") return Object.hasOwn(INBOX_T3_DRIVERS, agent) ? "t3" : null;
+  if (startIn === "orca") return Object.hasOwn(INBOX_ORCA_AGENTS, agent) ? "orca" : null;
+  return null;
+}

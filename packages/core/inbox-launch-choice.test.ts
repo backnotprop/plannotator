@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codexThreadChoice, launchChoiceArgs, launchChoiceLine, launchChoicesReadable, launchEffortsFor, openCodeSessionModel, parseClaudeChoices, parseCodexModels, parseLaunchChoice, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, parsePiChoices } from "./inbox-launch-choice";
+import { codexThreadChoice, launchChoiceArgs, launchChoiceLine, launchChoicesReadable, launchEffortsFor, inboxLaunchPlace, openCodeSessionModel, parseClaudeChoices, parseCodexModels, parseLaunchChoice, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, parsePiChoices } from "./inbox-launch-choice";
 
 // Claude Code 2.1.322's and Pi 1.5's help, as their CLIs print it (wrapped).
 const CLAUDE_HELP = `  --effort <level>                      Effort level for the current session
@@ -143,5 +143,19 @@ describe("OpenCode's default model", () => {
     expect(launchChoicesReadable({ ...lists, models: [], unread: "timeout" as const })).toBeNull();
     expect(launchChoicesReadable({ ...lists, models: [], reading: true as const })).toBeNull();
     expect(launchChoicesReadable(null)).toBeNull();
+  });
+});
+
+describe("where New message's new session starts (the place mark)", () => {
+  test("each place only for an agent it runs; the background otherwise", () => {
+    expect(inboxLaunchPlace("orca", "claude-code", false)).toBe("orca");
+    expect(inboxLaunchPlace("orca", "codex", true)).toBeNull();
+    expect(inboxLaunchPlace("t3", "codex", false)).toBe("t3");
+    expect(inboxLaunchPlace("t3", "gemini", false)).toBeNull();
+    // Rex: only an agent that can open in a Rex tab.
+    expect(inboxLaunchPlace("rex", "claude-code", true)).toBe("rex");
+    expect(inboxLaunchPlace("rex", "claude-code", false)).toBeNull();
+    expect(inboxLaunchPlace("inbox", "claude-code", true)).toBeNull();
+    expect(inboxLaunchPlace(undefined, "claude-code", true)).toBeNull();
   });
 });
