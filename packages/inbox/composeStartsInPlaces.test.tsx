@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxStartPlaces } from '@plannotator/core/inbox-types';
-import type { DraftView } from './api';
+import { InboxApiError, type DraftView } from './api';
 import type { ComposeRequest } from './compose/ComposeDialog';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
@@ -43,17 +43,26 @@ let asked: string[];
 let sends: Record<string, unknown>[];
 let saves: Record<string, unknown>[];
 let stamp = 0;
+/** The next Send's refusal (null: it goes through). */
+let refusal: InboxApiError | null;
 
+const running = { session: 'ses_plain', host: 'claude-code', started_at: NOW, last_seen_at: NOW, busy: false, idle_since: null, last_thread: null };
 const model = () => ({
   serverSession: 's',
   home: '/Users/me',
-  projects: [{ project: { id: 'p1', name: 'harbor', root: ROOT }, sessions: [] }],
+  projects: [
+    { project: { id: 'p1', name: 'harbor', root: ROOT }, sessions: [running] },
+    { project: { id: 'p2', name: 'ledger', root: '/Users/me/ledger' }, sessions: [] },
+  ],
   launch: {
     agents: [
       { agent: 'claude-code' as const, name: 'Claude Code', scratch_trusted: true, untrusted: {} },
       { agent: 'codex' as const, name: 'Codex', scratch_trusted: true, untrusted: {} },
     ],
-    projects: [{ id: 'p1', name: 'harbor', root: ROOT, exists: true }],
+    projects: [
+      { id: 'p1', name: 'harbor', root: ROOT, exists: true },
+      { id: 'p2', name: 'ledger', root: '/Users/me/ledger', exists: true },
+    ],
     not_ready: [],
     start_in: {
       default: settingDefault,
@@ -74,6 +83,7 @@ beforeEach(() => {
   asked = [];
   sends = [];
   saves = [];
+  refusal = null;
   answers = {
     orca: { start_in: 'orca', places: [{ place: { orca_workspace: 'wt-fix' }, name: 'fix-deploy' }, { place: { orca_workspace: 'wt-docs' }, name: 'docs-refresh', sub: 'docs' }] },
     rex: {
@@ -124,7 +134,7 @@ afterEach(() => {
 const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
 const inDialog = <T extends Element = HTMLElement>(selector: string) => dialog().querySelector<T>(selector);
 const text = (selector: string) => (inDialog(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const placeRows = () => [...dialog().querySelectorAll('[data-compose-starts-in-place] [role^="menuitem"]')].map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim());
+const placeRows = () => [...dialog().querySelectorAll('[data-compose-starts-in-place] [role^="menuitem"], [data-compose-starts-in-place] [role="option"], [data-compose-starts-in-notice]')].map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim());
 
 async function until(check: () => boolean, what: string, tries = 200) {
   for (let i = 0; i < tries; i++) {
@@ -156,6 +166,7 @@ async function open(request: ComposeRequest, options: { drafts?: boolean; phone?
           sessions: async () => model() as never,
           startThread: async (input) => {
             sends.push((input.to as { launch: Record<string, unknown> }).launch);
+            if (refusal) throw refusal;
             return { thread_id: 't1' };
           },
           drafts: options.drafts === true,
@@ -200,12 +211,22 @@ test.skipIf(!hasDom)('the menu offers the default place and one Choose row, and 
   await openMenu();
   expect(placeRows()).toEqual(['harbor the folder’s workspace', 'Choose a workspace…']);
   expect(inDialog('[data-compose-starts-in-default]')!.getAttribute('aria-checked')).toBe('true');
+  // "Choose …" opens a list in the same column, not a menu.
+  expect(inDialog(CHOOSE)!.hasAttribute('aria-haspopup')).toBe(false);
   expect(asked).toEqual([]);
   await openList();
   expect(asked).toEqual(['orca:p1']);
   expect(inDialog(FIND)!.getAttribute('placeholder')).toBe('Find a workspace');
   expectFocusOn(inDialog(FIND));
   expect(placeRows()).toEqual(['harbor the folder’s workspace', 'fix-deploy', 'docs-refresh docs']);
+  // The field's listbox: options, the highlight `aria-selected` (named by the field), the tick `aria-checked`.
+  const listbox = dialog().querySelector(`#${CSS.escape(inDialog(FIND)!.getAttribute('aria-controls')!)}`)!;
+  expect(listbox.getAttribute('role')).toBe('listbox');
+  const options = [...listbox.querySelectorAll('[role="option"]')];
+  expect(options).toHaveLength(3);
+  expect(options.map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+  expect(inDialog(FIND)!.getAttribute('aria-activedescendant')).toBe(options[0]!.id);
+  expect(options[0]!.getAttribute('aria-selected')).toBe('true');
 });
 
 test.skipIf(!hasDom)('arrows and Enter pick a workspace for this message: the button names it, the Send and the draft carry it', async () => {
@@ -253,6 +274,13 @@ test.skipIf(!hasDom)('Rex: a new session, the Inbox’s session, and the person�
   expect(text(CHOOSE)).toBe('Choose a session…');
   await openList();
   expect(placeRows()).toEqual(['New session', 'harbor the Inbox’s session', 'ledger-ops your session']);
+  // The highlight starts on the ticked row, not on New session: Enter at once keeps what is picked.
+  expect(text('[data-compose-starts-in-list] [aria-selected="true"]')).toBe('harbor the Inbox’s session');
+  key(inDialog(FIND)!, { key: 'Enter' });
+  expect(inDialog(MENU)).toBeNull();
+  expect(text(BUTTON)).toBe('Starts in Rex');
+  await openMenu();
+  await openList();
   act(() => [...dialog().querySelectorAll<HTMLElement>('[data-compose-starts-in-place-row]')].find((row) => row.textContent?.includes('ledger-ops'))!.click());
   expect(text(BUTTON)).toBe('Starts in Rex · ledger-ops');
   type('Keep the Thursday window.');
@@ -292,7 +320,9 @@ test.skipIf(!hasDom)('a list that could not be read says so, quietly, and the de
   await openMenu();
   await openList();
   expect(placeRows()).toEqual(['harbor the folder’s workspace', 'Orca didn’t list its workspaces. It starts in the folder’s workspace.']);
-  expect(inDialog('[data-compose-starts-in-notice]')!.getAttribute('aria-disabled')).toBe('true');
+  // The line is no option of the listbox (nothing to pick).
+  expect(inDialog('[data-compose-starts-in-notice]')!.closest('[role="listbox"]')).toBeNull();
+  expect(inDialog('[data-compose-starts-in-notice]')!.hasAttribute('role')).toBe(false);
   key(inDialog(FIND)!, { key: 'Enter' });
   expect(inDialog(MENU)).toBeNull();
   expect(text(BUTTON)).toBe('Starts in Orca');
@@ -343,4 +373,62 @@ test.skipIf(!hasDom)('a draft that kept a place brings it back with its runtime'
   act(() => inDialog(SEND)!.click());
   await until(() => sends.length === 1, 'the Send');
   expect(sends[0]).toMatchObject({ start_in: 'rex', place: { rex_new_session: true } });
+});
+
+test.skipIf(!hasDom)('a draft’s place for a computer whose Inbox lists no places: the button shows the default before Send, and the Send carries none', async () => {
+  lists = false;
+  const kept = { v: 1, id: 'drf_01ARZ3NDEKTSV4RRFFQ69G5FTB', created_at: NOW, updated_at: NOW, body: 'Keep the rollback steps.', to: null, project: { id: 'p1', root: ROOT, name: 'harbor' }, files: [], status: 'none', start_in: 'rex', start_place: { place: { rex_session: LEDGER }, name: 'ledger-ops' } } as unknown as DraftView;
+  await open({ draft: kept }, { noStart: true });
+  act(() => inDialog('button[data-compose-to]')!.click());
+  await until(() => inDialog('[data-compose-start="claude-code"]') !== null, 'the start row');
+  act(() => inDialog('[data-compose-start="claude-code"]')!.click());
+  await until(() => text(BUTTON) === 'Starts in Rex', 'the default shown');
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 1, 'the Send');
+  expect(sends[0]).toMatchObject({ start_in: 'rex' });
+  expect(sends[0]).not.toHaveProperty('place');
+});
+
+test.skipIf(!hasDom)('a place picked for one project is dropped when To goes to a running session and then to another project', async () => {
+  settingDefault = 'rex';
+  await open(newSession('claude-code'));
+  await openMenu();
+  await openList();
+  act(() => [...dialog().querySelectorAll<HTMLElement>('[data-compose-starts-in-place-row]')].find((row) => row.textContent?.includes('ledger-ops'))!.click());
+  expect(text(BUTTON)).toBe('Starts in Rex · ledger-ops');
+  type('Match the bank lines first.');
+  act(() => inDialog('button[data-compose-to]')!.click());
+  // harbor → a running session → straight to a new session in ledger (To's search finds ledger's start row).
+  await until(() => inDialog('[data-compose-session="ses_plain"]') !== null, 'the running session row');
+  act(() => inDialog('[data-compose-session="ses_plain"]')!.click());
+  await until(() => inDialog(BUTTON) === null, 'no control for a running session');
+  act(() => inDialog('button[data-compose-to]')!.click());
+  await until(() => inDialog('input[placeholder="Find an agent or project"]') !== null, 'To’s search');
+  type('ledger', inDialog<HTMLInputElement>('input[placeholder="Find an agent or project"]')!);
+  await until(() => inDialog('[data-compose-start="claude-code"][data-compose-start-project="ledger"]') !== null, 'the ledger start row');
+  act(() => inDialog('[data-compose-start="claude-code"][data-compose-start-project="ledger"]')!.click());
+  await until(() => inDialog('[data-compose-folder="p2"]') !== null && inDialog(BUTTON) !== null, 'To in ledger');
+  expect(text(BUTTON)).toBe('Starts in Rex');
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 1, 'the Send');
+  expect(sends[0]).toMatchObject({ project_id: 'p2' });
+  expect(sends[0]).not.toHaveProperty('place');
+});
+
+test.skipIf(!hasDom)('a Send refused because the place is gone: the pick goes back to the default, and the sentence stays', async () => {
+  settingDefault = 'rex';
+  await open(newSession('claude-code'));
+  await openMenu();
+  await openList();
+  act(() => [...dialog().querySelectorAll<HTMLElement>('[data-compose-starts-in-place-row]')].find((row) => row.textContent?.includes('ledger-ops'))!.click());
+  type('Keep the Thursday window.');
+  refusal = new InboxApiError(409, 'place_unavailable', "That session isn't in Rex now. Nothing was sent.");
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 1 && text(BUTTON) === 'Starts in Rex', 'the default again');
+  await until(() => dialog().textContent!.includes("That session isn't in Rex now. Nothing was sent."), 'the sentence');
+  expect(inDialog<HTMLTextAreaElement>('textarea')!.value).toBe('Keep the Thursday window.');
+  refusal = null;
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 2, 'the second Send');
+  expect(sends[1]).not.toHaveProperty('place');
 });

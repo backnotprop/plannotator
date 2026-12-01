@@ -44,16 +44,24 @@ export function useStartsIn(
     if (picked && ((!start && running) || (start?.block && !startInUsable(start.block, start.agent, picked)))) setPicked(null);
   }, [start?.agent, start?.block, picked, running, !start]);
   const chosen: InboxStartIn = start && usable ? picked! : start ? startInDefault(start.block, start.agent) : 'inbox';
-  // A place is that runtime's, in that project on that computer: To moved elsewhere, it is dropped.
+  // A place is that runtime's, in that project on that computer: To moved anywhere else, by any path (a running
+  // session between included), or another runtime chosen, it is dropped. A draft's place is bound to the first
+  // project To names (the draft's own).
   const where = start ? `${start.machine ?? ''}\u0000${start.project.id}` : null;
-  const whereWas = useRef(where);
+  const placedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (whereWas.current !== where && whereWas.current !== null && where !== null) setPlace(null);
-    whereWas.current = where;
-  }, [where]);
-  const placed = offered && startPlaceFor(place, chosen) ? place : null;
+    if (!place) placedFor.current = null;
+    else if (placedFor.current === null) placedFor.current = where;
+    else if (placedFor.current !== where) setPlace(null);
+  }, [where, place]);
+  useEffect(() => {
+    if (place && start?.block && !startPlaceFor(place, chosen)) setPlace(null);
+  }, [place, chosen, !!start?.block]);
   const runtime = chosen === 'inbox' ? null : chosen;
-  const canChoose = !!start && !!runtime && start.listable !== false && start.block?.lists === true;
+  // A computer whose Inbox lists no places (an older one) takes no place either: the button shows its default then.
+  const takesPlace = !!start && start.listable !== false && start.block?.lists === true;
+  const placed = offered && takesPlace && startPlaceFor(place, chosen) ? place : null;
+  const canChoose = takesPlace && !!runtime;
   const stopReading = () => {
     asking.current?.abort();
     asking.current = null;
@@ -111,6 +119,10 @@ export function useStartsIn(
           onClose={close}
         />
       ) : null,
+    /** A Send refused: a place that runtime no longer has goes back to the default (the server's sentence stays shown). */
+    refused: (code: string | undefined) => {
+      if (code === 'place_unavailable') setPlace(null);
+    },
     /** A running session in To: where it runs, only when the Inbox knows (Rex's place line); nothing otherwise. */
     runsIn: (line: string | null | undefined) => (!start && line ? <RunsInWords line={line} /> : null),
   };
