@@ -234,7 +234,8 @@ export interface ViewerProps {
    * `'frame'` (absent): a saved comment's note, with Edit, and the comment editor open inside the drawing.
    * `'host'`: no note and no comment editor ever opens in the drawing. A pin press selects the comment
    * (`onSelectAnnotation(id)`), and a `selectedAnnotationId` lights its pin and part and pans to it. A new
-   * comment goes to `onHostDraft` (a part's Comment; without `onHostDraft` there is no Comment); the part stays
+   * comment goes to `onHostDraft`, else `onNativeDiagramHostDraft` (a part's Comment; without either there is no
+   * Comment); the part stays
    * lit until the host calls the draft's `cancel` or the drafted annotation arrives in `annotations`.
    */
   nativeDiagramNotes?: 'frame' | 'host';
@@ -265,6 +266,13 @@ export interface ViewerProps {
    * `nativeDiagramNotes: 'host'`. `close` closes the pop-out. Absent, or null returned: the pop-out as before.
    */
   renderNativeDiagramAside?: (ctx: { blockId: string; specId?: string; close: () => void }) => React.ReactNode;
+  /**
+   * Opt-in, native diagram review with `nativeDiagramNotes: 'host'`: host drafts for native diagram parts only.
+   * A part offers Comment and hands its draft here (the draft `onHostDraft` would get), while the Viewer's own
+   * comment box and every other path stay as with no `onHostDraft`. Ignored when `onHostDraft` is set (that one
+   * gets every draft, as before), with `'frame'` notes, and when authoring is off (`commentsReadOnly` included).
+   */
+  onNativeDiagramHostDraft?: (draft: HostDraft | null) => void;
   /**
    * Opt-in host capability: decide what a link to a local path does
    * (`[the mock](mock.html)`, markdown and raw-HTML `<a href>` alike; never
@@ -1013,6 +1021,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onOpenCodeFile,
   onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
+  onNativeDiagramHostDraft,
   resolveLocalLink,
   linkedDocInfo,
   imageBaseDir,
@@ -1094,6 +1103,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const commentsLocked = commentsReadOnly && !readOnly;
   const selectionMarksOn = selectionCommentsOn || commentsLocked;
   const hostComposes = onHostDraft !== undefined && !authoringOff;
+  // A native diagram part's draft: the page's host composer, else the host's native-diagram-only one.
+  const nativeHostDraft = hostComposes ? onHostDraft
+    : !authoringOff && nativeDiagramNotes === 'host' ? onNativeDiagramHostDraft : undefined;
   const viewerAnnotationHeader = authoringOff ? undefined : annotationHeader;
   const hasViewerAnnotationHeader = viewerAnnotationHeader !== undefined;
   // Where `#123` / `@user` link: `refRepo` when the host gave one, else `repoInfo`.
@@ -2277,7 +2289,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onEditAnnotation={selectionCommentsOn ? onEditAnnotation : undefined}
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
-                  onHostDraft={hostComposes ? onHostDraft : undefined}
+                  onHostDraft={nativeHostDraft}
                   onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
