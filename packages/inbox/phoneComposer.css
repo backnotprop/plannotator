@@ -283,11 +283,12 @@
   @media (min-width: 360px) {
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendi { display: none; }
     /* 2. Send's side padding, 14 px down to 8 (after the saved mark, before the chevron): 8 px is the button's own, 6 px
-          a side is the words' and gives way. The words never shrink, so they are never cut. */
+          a side is the words' and gives way. The words never shrink, so they are never cut. The sides are a width, not a
+          flex-basis: a browser sizes the words' box from its parts' widths, and a basis alone would count as nothing. */
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] { flex: 0 10000 auto; padding: 0 8px; }
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl { display: inline-flex; flex: 0 1 auto; }
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::before,
-    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::after { content: ''; flex: 0 1 6px; min-width: 0; }
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::after { content: ''; flex: 0 1 auto; width: 6px; min-width: 0; }
   }
   /* The narrowest phones: always the bare arrow, its words kept as its name (inbox.css hides them there). A session
      that ended has no room for a struck name beside "ended": the mark says who, the button's name the rest. */

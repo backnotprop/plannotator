@@ -579,8 +579,11 @@ test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claud
   // way in order: the saved check, Send's side padding (by the words' two shrinking 6 px sides, 8 px kept), the chevron.
   const sendRule = ruleIn(phone, `${P} .ib-cp-send[data-send-words]`);
   const [, sendMinX] = px(sendRule, 'padding');
-  const sendSide = Number(/flex: 0 1 (\d+)px/.exec(ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl::after`))?.[1]);
-  expect(sendMinX! + sendSide).toBe(sendX!);
+  // A width (a flex-basis on an empty box counts for nothing in the words' size: Send lost its sides with room to spare).
+  const side = ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl::after`);
+  expect(side).toContain('flex: 0 1 auto');
+  const [sendSide] = px(side, 'width');
+  expect(sendMinX! + sendSide!).toBe(sendX!);
   expect(sendX! - sendMinX!).toBeLessThanOrEqual(6);
   const withMic = besideTrust - clip! - gap!;
   expect(withMic).toBeLessThan(needs);
