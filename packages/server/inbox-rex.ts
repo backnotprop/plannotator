@@ -51,6 +51,8 @@ export const INBOX_REX_OPEN_TIMEOUT_MS = 10_000;
 export const INBOX_REX_SHOW_TIMEOUT_MS = 3_000;
 /** After a Rex that did not answer in time, how long nothing asks it again (what it last said stands meanwhile, until stale). */
 export const INBOX_REX_SLOW_BACKOFF_MS = 5_000;
+/** The longest "Starts in"'s read of Rex's sessions waits (the list, a Send's check of a pick), as its other lists. */
+export const INBOX_REX_SESSIONS_READ_MS = 4_000;
 /** How old the last read may be before a list starts another (it still answers from the last one at once); also how long a read's "not here" stands for New message (`attachedKnown`). */
 export const INBOX_REX_FRESH_MS = 2_000;
 /** A status read longer ago than this draws no mark on an icon (stale: today's icon until the next read). */
@@ -384,11 +386,17 @@ export function createInboxRex(options: InboxRexOptions) {
 
   /** The last read that came back empty did so because Rex was slow (not because it is gone). */
   let lastLate = false;
-  /** Run `work` on the read connection within the read deadline; null on any failure (and a slow Rex is left alone a while). */
-  const read = async <T>(work: (rex: RexConnection) => Promise<T>): Promise<T | null> => {
-    lastLate = false;
+  /**
+   * Run `work` on the read connection within the read deadline; null on any failure (and a slow Rex is left alone a
+   * while). `ownMs`: a read the person asked for now ("Starts in"'s list, a Send's check of a pick), with its own
+   * deadline: never refused for an earlier slow read, and it leaves the background reads' state as it is (their slow
+   * spell, their last lateness, their connection when it is only slow).
+   */
+  const read = async <T>(work: (rex: RexConnection) => Promise<T>, ownMs?: number): Promise<T | null> => {
+    const own = ownMs !== undefined;
+    if (!own) lastLate = false;
     if (closed || sockets.length === 0) return null;
-    if (now() < quietUntil) {
+    if (!own && now() < quietUntil) {
       lastLate = true;
       return null;
     }
@@ -396,12 +404,13 @@ export function createInboxRex(options: InboxRexOptions) {
     clearIdle();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), readTimeout);
+      timer = setTimeout(() => resolve("late"), ownMs ?? readTimeout);
     });
     let succeeded = false;
     try {
       const answer = await Promise.race([readConnection().then(work), late]);
       if (answer === "late") {
+        if (own) return null;
         lastLate = true;
         quietUntil = now() + INBOX_REX_SLOW_BACKOFF_MS;
         dropReader();
@@ -415,7 +424,7 @@ export function createInboxRex(options: InboxRexOptions) {
     } finally {
       if (timer) clearTimeout(timer);
       activeReads--;
-      if (succeeded) keepReader();
+      if (succeeded || own) keepReader();
     }
   };
 
@@ -800,10 +809,11 @@ export function createInboxRex(options: InboxRexOptions) {
     /**
      * New message's "Starts in" list of sessions (approval "starts-in-places"): every Rex session, the person's own
      * too, asked only when the person opens that list. Rex's answer to `session.attach_all` (the call every read
-     * connection makes; an older Rex without it, `session.list`), within the read deadline. Null when Rex isn't here,
-     * is another account's, or didn't answer in time.
+     * connection makes; an older Rex without it, `session.list`), a read of its own within `timeoutMs` (never
+     * refused for the background reads' slow spell). Null when Rex isn't here, is another account's, or didn't answer
+     * in time.
      */
-    async sessions(projectKey: string): Promise<InboxRexListedSession[] | null> {
+    async sessions(projectKey: string, timeoutMs: number = INBOX_REX_SESSIONS_READ_MS): Promise<InboxRexListedSession[] | null> {
       if (socketPath() !== null && !socketOwn()) return null;
       const answer = await read(async (rex) => {
         try {
@@ -812,7 +822,7 @@ export function createInboxRex(options: InboxRexOptions) {
           if (!(error instanceof RexCallError)) throw error;
           return await rex.call("session.list", {});
         }
-      });
+      }, timeoutMs);
       const listed = answer && Array.isArray(answer.sessions) ? (answer.sessions as { session_id?: unknown; label?: unknown }[]) : null;
       if (!listed) return null;
       const made = Object.values(kept.all());

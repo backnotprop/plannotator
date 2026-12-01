@@ -8,7 +8,7 @@
  * No Inbox server, no runtime and no agent run; git runs on a scratch repository only.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLaunchAgent, InboxStartPlaces } from "@plannotator/core/inbox-types";
@@ -16,7 +16,9 @@ import { makeFakeOrca } from "../../tests/helpers/fake-orca";
 import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { doorRouteOf } from "./inbox-devices";
-import { createInboxRex, type InboxRexListedSession } from "./inbox-rex";
+import { orcaRepoIdOf } from "./inbox-launch-orca";
+import { INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SHARED_AGAIN } from "@plannotator/core/inbox-run-line";
+import { createInboxRex, type InboxRexListedSession, type InboxRexOpened, type InboxRexOpenRequest } from "./inbox-rex";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -32,7 +34,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 /** The engine with nothing in Settings, Orca, T3 Code and Rex standing in, and the project's folder a git repository. */
-function setup(options: { orcaRunning?: boolean; rexSessions?: InboxRexListedSession[] | null; worktreeDelayMs?: number } = {}) {
+function setup(options: { orcaRunning?: boolean; rexSessions?: InboxRexListedSession[] | null; worktreeDelayMs?: number; rexOpen?: (request: InboxRexOpenRequest) => Promise<InboxRexOpened> } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-places-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = makeFakeOrca(root, { running: options.orcaRunning ?? true, repos: [] });
@@ -45,6 +47,7 @@ function setup(options: { orcaRunning?: boolean; rexSessions?: InboxRexListedSes
     pathFirst: orca.binDir,
     placesWaitMs: 3_000,
     rexSessions: (key) => (rexAsked.push(key), options.rexSessions === undefined ? [] : options.rexSessions),
+    ...(options.rexOpen ? { rexOpen: options.rexOpen } : {}),
   });
   // The project in Orca, with its own workspace and one more.
   const fix = join(root, "shop-fix-deploy");
@@ -75,7 +78,20 @@ function setup(options: { orcaRunning?: boolean; rexSessions?: InboxRexListedSes
     return message;
   };
   const orcaCalls = (verb: string) => orca.calls().filter((c) => `${c.argv[0]} ${c.argv[1]}` === verb);
-  return { ...t, orca, rexAsked, list, target, prepare, send, orcaCalls };
+  /** The start's failure, once it settled (`after`: a failure at another time than this one, for Try again). */
+  const failed = (id: string, after?: string) => until("the start's end", () => {
+    const error = t.store.message(id)!.launch!.error;
+    return error && error.at !== after ? error : null;
+  });
+  /** Try again on the run line, then its failure. */
+  const tryAgain = async (id: string) => {
+    const before = t.store.message(id)!.launch!.error!.at;
+    // A new failure carries a later time: the clock moves on first.
+    t.clock.now += 1_000;
+    expect((await t.route(t.store.message(id)!.launch!.id, "retry")).ok).toBe(true);
+    return failed(id, before);
+  };
+  return { ...t, orca, rexAsked, list, target, prepare, send, orcaCalls, failed, tryAgain };
 }
 
 describe("Starts in: a runtime's places", () => {
@@ -226,6 +242,77 @@ describe("Starts in: a runtime's places", () => {
     expect(t.background).toHaveLength(0);
   }, 20_000);
 
+  test("T3 Code or Orca closed at the start of a pick: the start fails, and Try again goes to the same place or fails the same way, never the background", async () => {
+    const t = setup();
+    const t3Prepared = await t.prepare("codex", { start_in: "t3", model: "gpt-5.5", place: { t3_worktree: { base: "release/2.4" } } }, "Fourteen.");
+    const orcaPrepared = await t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Fifteen.");
+    t.t3!.setState("down");
+    t.orca.set({ running: false });
+    const begin = (prepared: typeof t3Prepared, body: string) => {
+      const message = t.store.startPersonThread({ project_id: t.project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: body, launch: prepared.launch }).message;
+      t.launch.begin(message);
+      return message;
+    };
+    const inT3 = begin(t3Prepared, "Fourteen.");
+    const inOrca = begin(orcaPrepared, "Fifteen.");
+    // The app's own cause, and no note of a start in the background: nothing started there.
+    expect(await t.failed(inT3.id)).toMatchObject({ code: "failed", text: "T3 Code isn't open on this computer." });
+    expect(await t.failed(inOrca.id)).toMatchObject({ code: "failed", text: "Orca isn't open on this computer." });
+    expect(t.store.message(inT3.id)!.launch!.t3).toEqual({ worktree: "release/2.4" });
+    expect(t.store.message(inOrca.id)!.launch!.orca).toEqual({ workspace: "wt-fix" });
+    // Try again, still closed: the same place is asked again, and it fails the same way.
+    expect(await t.tryAgain(inT3.id)).toMatchObject({ text: "T3 Code isn't open on this computer." });
+    expect(await t.tryAgain(inOrca.id)).toMatchObject({ text: "Orca isn't open on this computer." });
+    expect(t.store.message(inT3.id)!.launch!.t3).toEqual({ worktree: "release/2.4" });
+    expect(t.store.message(inOrca.id)!.launch!.orca).toEqual({ workspace: "wt-fix" });
+    expect(t.background).toHaveLength(0);
+    // Open again: Try again starts it in the picked place.
+    t.t3!.setState("up");
+    t.orca.set({ running: true });
+    expect((await t.route(inOrca.launch!.id, "retry")).ok).toBe(true);
+    await until("the Orca chat", () => t.store.message(inOrca.id)!.launch!.session_ref);
+    const launched = t.orcaCalls("agent launch");
+    expect(launched[launched.length - 1]!.argv[launched[launched.length - 1]!.argv.indexOf("--worktree") + 1]).toBe("id:wt-fix");
+    expect((await t.route(inT3.launch!.id, "retry")).ok).toBe(true);
+    await until("the T3 thread", () => t.starts().length > 0);
+    expect(t.starts()[0]).toContain("--worktree=release/2.4");
+    await until("the thread taken", () => t.store.message(inT3.id)!.launch!.session_ref);
+    expect(t.background).toHaveLength(0);
+  }, 30_000);
+
+  test("Rex another account's at the start of a Rex pick: the start fails in a reply restart's words, never the background", async () => {
+    const t = setup({ rexSessions: [{ id: SESSION_LEDGER, label: "ledger-ops", inbox: false, project: false }], rexOpen: async () => ({ opened: false, sent: false, shared: true }) });
+    const sent = await t.send("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Sixteen.");
+    expect(await t.failed(sent.id)).toMatchObject({ code: "failed", text: INBOX_REX_SHARED_AGAIN });
+    expect(t.store.message(sent.id)!.launch!.rex).toEqual({ place: SESSION_LEDGER });
+    expect(await t.tryAgain(sent.id)).toMatchObject({ text: INBOX_REX_SHARED_AGAIN });
+    expect(t.rexOpens).toHaveLength(2);
+    expect(t.rexOpens.every((r) => (r as InboxRexOpenRequest).place === SESSION_LEDGER)).toBe(true);
+    expect(t.background).toHaveLength(0);
+  }, 20_000);
+
+  test("a runtime that couldn't list by Send is refused as unread (the window keeps the pick), not as gone", async () => {
+    const t = setup({ rexSessions: null, orcaRunning: false });
+    await expect(t.prepare("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Seventeen.")).rejects.toMatchObject({ code: "place_unread", message: "Rex didn't list its sessions. Nothing was sent." });
+    await expect(t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Eighteen.")).rejects.toMatchObject({ code: "place_unread", message: "Orca didn't list its workspaces. Nothing was sent." });
+    expect(t.store.listRows()).toHaveLength(0);
+  });
+
+  test("Orca's other project paths outside home are compared as written, never resolved, on the list's and the check's path", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-orca-paths-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const shop = join(root, "shop");
+    mkdirSync(shop);
+    const link = join(root, "shop-link");
+    symlinkSync(shop, link);
+    const repos = { repos: [{ id: "repo-1", path: link }] };
+    // Main's start resolves it, as before.
+    expect(orcaRepoIdOf(repos, shop)).toBe("repo-1");
+    // Not to be resolved here (outside home): only the same path as written matches.
+    expect(orcaRepoIdOf(repos, shop, () => false)).toBeNull();
+    expect(orcaRepoIdOf({ repos: [{ id: "repo-1", path: shop }] }, shop, () => false)).toBe("repo-1");
+  });
+
   test("the list is the person's window's only, and a linked machine's window reads it through the forward's door", async () => {
     const t = setup();
     const bare = await t.list("orca", {});
@@ -275,4 +362,71 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     expect(fake.sessions.length).toBe(count);
     expect(fake.sessions.map((s) => s.windows.length)).toEqual(windowsBefore);
   });
+
+  test("a Rex pick Rex can't open a tab in fails the start, for each way Rex says no, never the background; Try again asks the same session", async () => {
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-rex-places-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const rex = createInboxRex({ socketPath: fake.socketPath, readTimeoutMs: 1_000, openTimeoutMs: 2_000, sessionsFile: join(dir, "rex-sessions.json") });
+    cleanup.push(() => rex.close());
+    const theirs = fake.addSession("ledger-ops", "zsh");
+    const t = setup({ rexSessions: [{ id: theirs.session, label: "ledger-ops", inbox: false, project: false }], rexOpen: (request) => rex.open(request) });
+    const windows = () => fake.sessions.map((s) => s.windows.length);
+    const before = windows();
+    const no = { code: "refused", message: "No.", status: 403 };
+    const pick = { start_in: "rex", place: { rex_session: theirs.session } };
+    // Rex says no to finding the session, to joining it, to the new tab.
+    for (const method of ["target.resolve", "session.attach", "session.new_window"]) {
+      fake.setRefusal(method, no);
+      const sent = await t.send("claude-code", pick, `Refused at ${method}.`);
+      expect(await t.failed(sent.id)).toMatchObject({ code: "failed", text: INBOX_REX_REFUSED_AGAIN });
+      fake.setRefusal(method, null);
+    }
+    // Rex's app isn't attached here.
+    fake.setApp(false);
+    const noApp = await t.send("claude-code", pick, "No app.");
+    expect(await t.failed(noApp.id)).toMatchObject({ text: INBOX_REX_NOT_HERE_AGAIN });
+    fake.setApp(true);
+    // The session closed after the Send's check: nothing opens, and the line says only what is true.
+    const closing = fake.addSession("scratch", "zsh");
+    const t2 = setup({ rexSessions: [{ id: closing.session, label: "scratch", inbox: false, project: false }], rexOpen: (request) => rex.open(request) });
+    fake.sessions.splice(fake.sessions.findIndex((s) => s.session_id === closing.session), 1);
+    const count = fake.sessions.length;
+    const gone = await t2.send("claude-code", { start_in: "rex", place: { rex_session: closing.session } }, "Gone.");
+    expect(await t2.failed(gone.id)).toMatchObject({ text: INBOX_REX_REFUSED_AGAIN });
+    expect(fake.sessions.length).toBe(count);
+    expect(windows()).toEqual(before);
+    // Try again: the same session asked again (it still says no), and the record keeps the pick.
+    fake.setRefusal("session.new_window", no);
+    expect(await t.tryAgain(noApp.id)).toMatchObject({ text: INBOX_REX_REFUSED_AGAIN });
+    expect(t.store.message(noApp.id)!.launch!.rex).toEqual({ place: theirs.session });
+    // Rex not answering at all (no connection): the same.
+    fake.setRefusal("session.new_window", null);
+    await fake.stop();
+    expect(await t.tryAgain(noApp.id)).toMatchObject({ text: INBOX_REX_NOT_HERE_AGAIN });
+    expect(t.rexOpens.every((r) => (r as InboxRexOpenRequest).place === theirs.session)).toBe(true);
+    expect(t.background).toHaveLength(0);
+    expect(t2.background).toHaveLength(0);
+  }, 30_000);
+
+  test("a slow moment of the background reads never refuses the list or a Send's check: those read Rex for themselves", async () => {
+    let clock = 1_000_000;
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-rex-places-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const rex = createInboxRex({ socketPath: fake.socketPath, readTimeoutMs: 150, now: () => clock, sessionsFile: join(dir, "rex-sessions.json") });
+    cleanup.push(() => rex.close());
+    const theirs = fake.addSession("ledger-ops", "zsh");
+    // A background read past its deadline: the background reads leave Rex alone a while.
+    fake.setDelay(Infinity);
+    rex.places(new Map([["s", { kind: "rex" as const, session: theirs.session, block: theirs.block }]]));
+    await rex.settled();
+    fake.setDelay(0);
+    clock += 1_000;
+    // Slower than a background read's deadline, still in the list's own wait.
+    fake.setDelay(400, "session.attach_all");
+    expect((await rex.sessions("prj-harbor"))?.map((s) => s.id)).toContain(theirs.session);
+  }, 20_000);
 });

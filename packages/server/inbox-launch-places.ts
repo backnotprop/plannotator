@@ -16,7 +16,8 @@
  * starts it, before anything is written: Orca and Rex are asked again at every Send (a list the window showed may be
  * stale), a T3 base branch is looked up in the folder's git, and a "new" form needs nothing. No pick: step 1 exactly
  * (inbox-launch-start-in.ts). A folder outside home is listed or checked only after the drive answered (the caller's
- * `reader.resolve`), so a drive that stopped answering never holds the server in a realpath.
+ * `reader.resolve`), and a path outside home that a runtime names (another Orca project or workspace) is compared as
+ * written, never resolved, so a drive that stopped answering never holds the server in a realpath here.
  */
 import { realpathSync } from "node:fs";
 import { startPlaceBranchOk, startPlaceKey, startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
@@ -98,8 +99,9 @@ export async function gitBranchThere(runtime: ReviewGitRuntime, folder: string, 
 }
 
 export interface StartPlacesDeps {
-  orca: { workspaces(folder: string, timeoutMs?: number): Promise<OrcaWorkspace[] | null> };
-  rex?: { sessions(projectKey: string): Promise<InboxRexListedSession[] | null> } | null;
+  /** `resolvable`: whether a path Orca names may be resolved here (one outside home is not: its drive may not answer). */
+  orca: { workspaces(folder: string, timeoutMs?: number, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null> };
+  rex?: { sessions(projectKey: string, timeoutMs?: number): Promise<InboxRexListedSession[] | null> } | null;
   branches(folder: string, timeoutMs: number): Promise<string[] | null>;
   /** Whether the folder has that local branch now (a Send's check of a T3 pick); null when git can't say. */
   branchThere(folder: string, branch: string, timeoutMs: number): Promise<boolean | null>;
@@ -113,19 +115,24 @@ export function createStartPlaces(deps: StartPlacesDeps) {
   const waitMs = deps.waitMs ?? START_PLACES_WAIT_MS;
   const keyOf = startPlaceKey;
 
-  const read = async (runtime: InboxStartInPlace, project: StartPlacesProject): Promise<InboxStartPlaceItem[] | null> => {
+  const resolvable = (path: string) => !deps.outsideHome(path);
+  /**
+   * The runtime's places, read now. `check`: a Send's check of a pick, which gives Orca's two calls their own wait each
+   * (the list shares one wait between them), so a slow moment is not taken for "couldn't list".
+   */
+  const read = async (runtime: InboxStartInPlace, project: StartPlacesProject, check = false): Promise<InboxStartPlaceItem[] | null> => {
     if (runtime === "orca") {
-      const listed = await within(deps.orca.workspaces(project.folder, waitMs), waitMs);
+      const listed = await within(deps.orca.workspaces(project.folder, waitMs, resolvable), check ? 2 * waitMs : waitMs);
       if (!listed) return null;
       // The folder's own workspace is the default row; the others, by Orca's names. The same path needs no realpath, and
       // a workspace path outside home is never resolved here (its drive may not answer; the folder's own did).
       const own = real(project.folder);
-      const isOwn = (path: string) => path === project.folder || path === own || (!deps.outsideHome(path) && real(path) === own);
+      const isOwn = (path: string) => path === project.folder || path === own || (resolvable(path) && real(path) === own);
       return listed.filter((ws) => !ws.path || !isOwn(ws.path)).map((ws) => ({ place: { orca_workspace: ws.id }, name: ws.name, ...(ws.branch && ws.branch !== ws.name ? { sub: ws.branch } : {}) }));
     }
     if (runtime === "rex") {
       if (!deps.rex) return null;
-      const listed = await within(deps.rex.sessions(project.key), waitMs);
+      const listed = await within(deps.rex.sessions(project.key, waitMs), waitMs);
       if (!listed) return null;
       // The Inbox's session for this project first (the default place), then Rex's order.
       const sorted = [...listed.filter((s) => s.project), ...listed.filter((s) => !s.project)];
@@ -135,8 +142,8 @@ export function createStartPlaces(deps: StartPlacesDeps) {
     return branches ? branches.map((base) => ({ place: { t3_worktree: { base } }, name: base })) : null;
   };
 
-  const list = async (runtime: InboxStartInPlace, project: StartPlacesProject): Promise<InboxStartPlaces> => {
-    const places = await read(runtime, project);
+  const list = async (runtime: InboxStartInPlace, project: StartPlacesProject, check = false): Promise<InboxStartPlaces> => {
+    const places = await read(runtime, project, check);
     if (!places) return { start_in: runtime, places: [], unavailable: true };
     return { start_in: runtime, places };
   };
@@ -146,20 +153,22 @@ export function createStartPlaces(deps: StartPlacesDeps) {
     /**
      * A Send's pick, before anything is written: a "new" form, or a place its runtime has now. Orca and Rex are asked
      * again every time (what the window listed may be gone: a pick never starts somewhere else); a T3 base branch is
-     * looked up in the folder's git. Otherwise `place_unavailable`, in the refusals' words.
+     * looked up in the folder's git. Otherwise `place_unavailable` (it isn't there now) or `place_unread` (the runtime
+     * couldn't say: the window keeps the pick for the next Send), in the refusals' words.
      */
     async check(place: InboxStartPlace, project: StartPlacesProject): Promise<void> {
       if ("rex_new_session" in place) return;
       const runtime = startPlaceRuntime(place);
       const key = keyOf(place);
+      const refuse = (unread: boolean) => new InboxError(unread ? "place_unread" : "place_unavailable", placeRefusal(runtime, unread, project.name, key), { field: "to.launch.place" });
       if ("t3_worktree" in place) {
         const there = await within(deps.branchThere(project.folder, key, waitMs), waitMs);
         if (there === true) return;
-        throw new InboxError("place_unavailable", placeRefusal(runtime, there === null, project.name, key), { field: "to.launch.place" });
+        throw refuse(there === null);
       }
-      const again = await list(runtime, project);
+      const again = await list(runtime, project, true);
       if (again.places.some((item) => keyOf(item.place) === key)) return;
-      throw new InboxError("place_unavailable", placeRefusal(runtime, again.unavailable === true, project.name, key), { field: "to.launch.place" });
+      throw refuse(again.unavailable === true);
     },
   };
 }
