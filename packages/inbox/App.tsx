@@ -3535,7 +3535,7 @@ function Inbox() {
             retry = setTimeout(() => load(attempt + 1), WHATS_NEW_RETRY_MS);
             return;
           }
-          setWhatsNewError({ message: cause instanceof Error ? cause.message : String(cause), code: cause instanceof InboxApiError ? cause.code : null });
+          setWhatsNewError({ message: cause instanceof Error ? cause.message : String(cause), code: cause instanceof InboxApiError ? cause.code : null, version: whatsNewVersion });
         });
     };
     load(0);

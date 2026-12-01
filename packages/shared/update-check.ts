@@ -274,6 +274,12 @@ export interface UpdateState {
    */
   whatsNewPending?: string;
   /**
+   * The newest release whose What's new page the person opened in an Inbox
+   * window (packages/server/inbox-whats-new-seen.ts): the Help menu's dot
+   * goes once it reaches the release the Inbox updated to. Only moves forward.
+   */
+  whatsNewSeen?: string;
+  /**
    * One release's notes fetched by its tag (fetchReleaseNotesFor), per
    * version: claimed before the request, so concurrent processes ask once.
    */

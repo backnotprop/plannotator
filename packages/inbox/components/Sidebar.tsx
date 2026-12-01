@@ -35,6 +35,7 @@ import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
+import { useWhatsNewSeen } from '../whatsNewSeen';
 import { UsageRow } from './Usage';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
@@ -272,6 +273,9 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
+  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots. The "What's new in X"
+  // notice stays for the run, a plain link. A newer release is not looked at yet, so the dots come back with it.
+  const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.
@@ -634,8 +638,9 @@ export function Sidebar(props: SidebarProps) {
                 phone={phone}
                 version={props.version ?? 'dev'}
                 whatsNew={whatsNewRelease(props.updated, props.version)}
-                // The "What's new in X" notice's rule (Updates.tsx UpdateButton): this run updated, and no newer update is known.
-                unread={Boolean(props.updated) && !props.update}
+                // The "What's new in X" notice's rule (Updates.tsx UpdateButton): this run updated, its notes were not looked
+                // at yet, and no newer update is known.
+                unread={Boolean(unseenUpdate) && !props.update}
                 onWhatsNew={(version) => pick(() => props.onWhatsNew(version))()}
                 onShortcuts={props.onShortcuts}
                 onTour={props.onTour ? pick(props.onTour) : undefined}

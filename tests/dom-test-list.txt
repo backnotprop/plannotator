@@ -909,6 +909,8 @@ packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
 packages/inbox/phoneSidebarSheet.test.tsx
 packages/inbox/helpMenu.test.tsx
+packages/inbox/helpMenuPlacement.test.tsx
+packages/inbox/helpMenuDotSeen.test.tsx
 packages/inbox/composerDrag.test.tsx
 packages/inbox/agents/ownAgentIcons.test.tsx
 packages/inbox/agents/setAgentIcons.test.tsx

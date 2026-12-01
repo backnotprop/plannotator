@@ -8,8 +8,12 @@ import { join } from 'node:path';
 const here = import.meta.dir;
 const R8 = '/assets/spaces/r8/';
 const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
-const css = readFileSync(join(here, 'public/assets/spaces/r8/front.css'), 'utf8');
-const script = readFileSync(join(here, 'public/assets/spaces/r8/front.js'), 'utf8');
+const css = readFileSync(join(here, 'public/assets/spaces/r8/front-r10-1.css'), 'utf8');
+const script = readFileSync(join(here, 'public/assets/spaces/r8/front-r10-1.js'), 'utf8');
+// Every stylesheet and script still served from the folder, the older ones kept for cached pages.
+const served = ['front.css', 'front.js', 'front-r10.css', 'front-r10.js', 'front-r10-1.css', 'front-r10-1.js'].map((name) =>
+  readFileSync(join(here, 'public/assets/spaces/r8', name), 'utf8'),
+);
 
 function pngSize(file: string): { width: number; height: number } {
   const bytes = readFileSync(file);
@@ -64,7 +68,7 @@ describe('the Spaces front page markup', () => {
 
   test("asks nothing of another host: only visible links leave the site", () => {
     // The stylesheet and script make no request of their own.
-    for (const text of [css, script]) {
+    for (const text of served) {
       expect(text).not.toMatch(/https?:\/\/|\/\/cdn|@import|XMLHttpRequest|sendBeacon|WebSocket|\bfetch\(|\beval\(|new Function|document\.write/);
     }
     // The markup loads nothing from elsewhere: no script, frame or stylesheet, and every
