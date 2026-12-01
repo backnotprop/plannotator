@@ -263,7 +263,7 @@ export function DecisionCard(props: DecisionCardProps) {
             <Icon name="comment" size={15} />
             Open the thread
           </button>
-          {filesLine && (
+          {filesLine && props.body && (
             <button type="button" className="ib-dm-files" data-decision-files="" onClick={props.onOpenMessage}>
               {filesLine}
             </button>
