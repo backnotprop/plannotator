@@ -523,6 +523,36 @@ describe("served at once, read behind", () => {
     expect((await settled(after)).pulls.map((p) => p.number).sort()).toEqual([1, 2, 7]);
   });
 
+  test("after a restart Others covers no repository until its own read is whole: not the kept answer, nor the first pages while details are read", async () => {
+    const dir = tempDir();
+    const g = gh();
+    g.others = [node(7)];
+    let now = Date.parse("2026-12-01T00:00:00Z");
+    const first = createInboxPulls({ run: g.run, now: () => now, dir });
+    expect(first.othersCovered(await settled(first))).toEqual([`${HOST}/${REPO}`]);
+
+    // A restart; a PR opened meanwhile. Its details hang until let go.
+    const later = gh();
+    later.others = [node(7), node(8)];
+    const gate = latch();
+    later.gate = (args) => (args.some((a) => a.startsWith("query=query InboxPullsDetails")) ? gate.p : undefined);
+    now += 60_000;
+    const after = createInboxPulls({ run: later.run, now: () => now, dir });
+    const kept = await after.list(repos);
+    expect(kept.pulls.map((p) => p.number)).toEqual([7]);
+    expect(after.othersCovered(kept)).toEqual([]);
+    let paging = kept;
+    for (let i = 0; i < 400 && !paging.pulls.some((p) => p.number === 8); i++) {
+      await Bun.sleep(5);
+      paging = await after.list(repos);
+    }
+    expect(paging.pulls.map((p) => p.number).sort()).toEqual([7, 8]);
+    expect(paging.hosts[0]!.others_pending).toBe(true);
+    expect(after.othersCovered(paging)).toEqual([]);
+    gate.open();
+    expect(after.othersCovered(await settled(after))).toEqual([`${HOST}/${REPO}`]);
+  });
+
   test("a host with no project repositories: Others has nothing to read, so the first answer says no read runs and asks gh nothing for it", async () => {
     const g = gh();
     g.own.authored = [node(1, { author: { login: "dana" } })];

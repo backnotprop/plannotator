@@ -1990,7 +1990,8 @@ export function createInboxPulls(
         avatars: { ...(done ? {} : (before?.avatars ?? {})), ...parsed.avatars },
         total: all ? (parsed.open_total ?? 0) : null,
         repos: reposKey,
-        covered: done ? whole : (before?.covered ?? []),
+        // An answer kept from before a restart covers nothing (as `othersCovered`), also while this read pages.
+        covered: done ? whole : before && !before.restored ? before.covered : [],
         ...(done && cutSearch ? { cut_url: searchPageUrl(host, "gh", cutSearch.query) } : {}),
         ...(done ? {} : { paging: true as const }),
       };
@@ -2197,7 +2198,10 @@ export function createInboxPulls(
         clis: { ...cliStates },
         unsigned: unsigned.sort(),
       };
-      coveredOf.set(result, asked.flatMap(({ host, state }) => (state.others.answer?.covered ?? []).filter((repo) => wanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
+      // Covered: read whole by this Inbox. An answer kept from before a restart misses what opened since, and the
+      // risk pick's watermark (inbox-pull-risk-auto.ts) would take those PRs for new ones and start agents unasked.
+      const coveredNow = (answer: OthersAnswer | null) => (answer && !answer.restored ? answer.covered : []);
+      coveredOf.set(result, asked.flatMap(({ host, state }) => coveredNow(state.others.answer).filter((repo) => wanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
       return result;
     },
     othersCovered(listed) {
