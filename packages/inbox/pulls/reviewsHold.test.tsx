@@ -110,6 +110,9 @@ test.skipIf(!hasDom)('a row open: later reads update rows in place but move, dro
   const bar = document.querySelector<HTMLElement>('[data-inbox-notice]');
   // What came and what went, both: PR 4 waits, PR 3 is still drawn though the read no longer has it.
   expect(bar?.textContent).toContain('1 new, 1 gone');
+  // The quiet line (the owner's pick): the footer's refresh mark first, Show one button with the words.
+  expect(bar!.querySelector('svg')?.getAttribute('data-icon')).toBe('refresh');
+  expect(bar!.tagName).toBe('BUTTON');
   // Show takes the latest read now: PR 3 goes, PR 4 comes, the order is the read's.
   await act(async () => bar!.click());
   expect(order()).toBe('4 1 2*');

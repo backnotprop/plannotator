@@ -460,7 +460,7 @@ export function ReviewsList({
   const newsBar = (
     <>
       <HoldViewOnBar body={body ?? NO_BODY} lines={news ? 1 : 0}>
-        <HeldNoticeLine here={news} elsewhere={null} onShow={view.show} />
+        <HeldNoticeLine here={news} elsewhere={null} onShow={view.show} icon="refresh" />
       </HoldViewOnBar>
       <HeldNoticeSaid words={news?.full ?? ''} place="reviews" />
     </>

@@ -1468,6 +1468,16 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
    which a stuck box never reaches, and the list jumped (418 px in a 900 px window). */
 .ib-lbody:has(> .ib-notice-stick) { scroll-padding-top: var(--ib-held-pad); }
 .ib-notice-stick > .ib-notice { scroll-margin-top: calc(-1 * var(--ib-held-pad)); }
+/* Reviews' held line ("7 new, 2 gone Show", ReviewsList.tsx; the owner's pick, 2026-12-01: "C · Quiet line with an
+   icon"): one slim line, no fill or border, muted words after the footer's refresh mark, Show in the accent straight
+   after them. The words start on the group headers' left edge. Reviews only: the Inbox list's line keeps its look.
+   `--ib-held-h` is the line's 30 px and the 4 px under it. */
+.ib-prlist { --ib-held-h: 34px; }
+.ib-prlist .ib-notice-stick { padding-bottom: 4px; }
+.ib-prlist .ib-notice { height: 30px; padding: 0 12px; gap: 6px; background: none; border: 0; border-radius: 6px; margin-bottom: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 400; }
+.ib-prlist .ib-notice > svg { color: var(--muted-foreground); }
+.ib-prlist .ib-notice b { margin-left: 2px; color: var(--primary); font-weight: 500; }
+.ib-prlist .ib-notice:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 12px); }
 /* "Inbox updated to X · Reload" (StalePageNotice, stalePage.ts): the "N new · Show" line, its words one button (Reload)
    and a × beside them. The line's own padding moves into the buttons, so each fills its height. */
@@ -3824,6 +3834,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 56px); }
   /* Two lines: 10 + 44 + 8 + 44 + 10. */
   .ib-listcol:has(.ib-notice-stick[data-lines="2"]) { --ib-held-h: 116px; }
+  /* Reviews' quiet line on a phone: the same 10 / 12 px box and 44 px row to press, no fill or border. */
+  .ib-prlist { --ib-held-h: 64px; }
+  .ib-prlist .ib-notice-stick { padding: 10px 12px; }
+  .ib-prlist .ib-notice-stick > .ib-notice { padding: 0 4px; }
   /* The stale page notice's ×: a finger's width. */
   .pn-inbox .ib-stale .ib-stale-x { width: 44px; }
   .ib-askline { margin: 10px 12px; }
