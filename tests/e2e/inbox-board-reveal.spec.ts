@@ -104,6 +104,8 @@ async function world(): Promise<World> {
   );
   const env = {
     PATH: process.env.PATH ?? '',
+    // The scratch data dir is under the OS temp folder; where that is not /tmp (macOS), the child must know it to count as a test world.
+    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     HOME: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
