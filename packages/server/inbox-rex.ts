@@ -731,6 +731,14 @@ export function createInboxRex(options: InboxRexOptions) {
     },
 
     /**
+     * Rex is here as the last read said, starting no read: New message's "Starts in" (the launch block), so opening
+     * New message never contacts Rex; Settings → Agents' read and the watches keep it current.
+     */
+    attachedKnown(): boolean {
+      return rexHere();
+    },
+
+    /**
      * The same, for this computer's Settings → Agents: a read older than a couple of seconds is made again first and
      * waited for (bounded by the read timeout), so the first answer after the Inbox starts is right, not the empty one.
      */

@@ -324,10 +324,11 @@ export function createInboxLaunch(options: {
   chooseFolder?: () => Promise<string | null>;
   /**
    * This computer's Rex (inbox-rex.ts): where a new agent starts when Settings → Agents' "Start new agents in" says
-   * Rex (a tab of the Inbox's own Rex session for the project), and `appAttached` for that setting's row; Stop closes
-   * its pane, and a reply finds out at once when that pane is gone. Absent: no Rex.
+   * Rex (a tab of the Inbox's own Rex session for the project), `appAttachedNow` for that setting's row and
+   * `attachedKnown` for New message's "Starts in" (no read of its own); Stop closes its pane, and a reply finds out at
+   * once when that pane is gone. Absent: no Rex.
    */
-  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared" | "appAttached">> & { headless?: boolean };
+  rex?: Pick<InboxRex, "open" | "appAttachedNow" | "paneGone" | "closePane"> & Partial<Pick<InboxRex, "shared" | "attachedKnown">> & { headless?: boolean };
   /** Where a live session says it runs (its polls' place hint): Stop of a launch in Rex finds out whether it is still in its own pane. */
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
@@ -2828,7 +2829,7 @@ ${result.text}`);
         ...(options.platform === "darwin" ? { finder: true as const } : {}),
         // New message's "Starts in": the setting, and where each agent can start. Nothing is run or opened to know it:
         // Rex's last read (a new one when stale, never waited on), T3 Code's and Orca's commands found.
-        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.appAttached?.() === true, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
+        start_in: composeStartIn(config().startIn, hostList, { rex: options.rex?.attachedKnown?.() === true, t3: (await t3.here()).installed, orca: (await orca.available()).ok }),
       };
     },
 

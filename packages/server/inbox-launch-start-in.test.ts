@@ -21,11 +21,11 @@ afterEach(async () => {
 });
 
 /** The engine with "Start new agents in" `startIn`, Orca and T3 Code on this computer, and Rex standing in. */
-function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false } = {}) {
+function setup(startIn: "inbox" | "orca" | "t3" | "rex", options: { orca?: false; rexKnown?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-starts-in-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const orca = options.orca === false ? null : makeFakeOrca(root, { running: true, repos: [] });
-  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(orca ? { pathFirst: orca.binDir } : {}) });
+  const t = t3LaunchSetup(cleanup, { startIn, rex: true, rexCommands: true, ...(options.rexKnown !== undefined ? { rexKnown: options.rexKnown } : {}), ...(orca ? { pathFirst: orca.binDir } : {}) });
   /** What compose sends for a new session in the project, with this message's "Starts in" when there is one. */
   const prepare = (agent: InboxLaunchAgent, startIn: unknown, body: string) => {
     const target = t.launch.target({ launch: { agent, project_id: t.project.id, ...(startIn === undefined ? {} : { start_in: startIn }) } })!;
@@ -111,11 +111,21 @@ describe("New message's Starts in", () => {
     };
     expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code"], here: true });
     expect(place("t3")).toEqual({ id: "t3", agents: ["claude-code", "codex", "opencode", "pi"], here: true });
-    // Rex's stand-in has no app attached: Rex is not offered as here, and nothing waits on it.
+    // Rex's stand-in has no last read to give: Rex is not here, and Settings' own read (which would say yes) is not asked.
     expect(place("rex")).toEqual({ id: "rex", agents: ["claude-code", "opencode", "pi"], here: false });
     const none = setup("inbox", { orca: false });
     const without = (await none.launch.composeBlock())!;
     expect(without.start_in?.default).toBe("inbox");
     expect(without.start_in?.places.find((p) => p.id === "orca")?.here).toBe(false);
+  });
+
+  test("Rex is here for New message as its last read said, and opening New message starts no read of Rex", async () => {
+    const attached = setup("inbox", { rexKnown: true });
+    expect((await attached.launch.composeBlock())!.start_in?.places.find((p) => p.id === "rex")?.here).toBe(true);
+    const gone = setup("rex", { rexKnown: false });
+    const block = (await gone.launch.composeBlock())!;
+    expect(block.start_in?.default).toBe("rex");
+    expect(block.start_in?.places.find((p) => p.id === "rex")?.here).toBe(false);
+    expect(gone.rexOpens).toHaveLength(0);
   });
 });
