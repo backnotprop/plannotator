@@ -120,7 +120,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       },
       // Each item as the agent gave it, in its order: a file it sent as bytes in this send, or a path, which the local
       // agent's own rule reads on the person's computer (the same .env, folder and missing-file refusals).
-      recordAttachments: async (items, project, base) => {
+      recordAttachments: async (items, project, base, dir) => {
         const paths = items.filter((item) => !(typeof item === "string" && sent.has(item)));
         const ids = items.filter((item): item is string => typeof item === "string" && sent.has(item));
         if (new Set(ids).size !== ids.length) throw new InboxError("validation_error", "attachments: each file once.");
@@ -130,7 +130,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
         const at = (given.length > 0 ? given : items).flatMap((item, i) => (typeof item === "string" && sent.has(item) ? [] : [i]));
         const fromDisk =
           paths.length > 0
-            ? await local.recordAttachments!(paths, project, base).catch((error: unknown) => {
+            ? await local.recordAttachments!(paths, project, base, dir).catch((error: unknown) => {
                 if (!(error instanceof InboxError)) throw error;
                 const place = (text: string) => text.replace(/^attachments\[(\d+)\]/, (whole, k: string) => (at[Number(k)] === undefined ? whole : `attachments[${at[Number(k)]}]`));
                 const field = typeof error.details.field === "string" ? place(error.details.field) : error.details.field;

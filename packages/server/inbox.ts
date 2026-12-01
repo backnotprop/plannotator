@@ -1993,8 +1993,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     baseUrl: () => baseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
-    recordAttachments: (paths, project, base) =>
-      recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
+    // `dir`: the folder of the Inbox the message lands in (multiple Inboxes); the first's with one.
+    recordAttachments: (paths, project, base, dir) =>
+      recordInboxAttachments(dir ?? store.dir, paths, { base, at: new Date().toISOString() }),
     linkPulls: sendLinkPulls,
     // A question's running-app prototypes, checked and probed before anything is written (inbox-live.ts).
     checkPrototypeApps: (apps, probing) => liveSites.checkPrototypeApps(apps, probing),

@@ -6,10 +6,10 @@
  * leaving the first Inbox before placement exists.
  */
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
+import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { GUIDE_BRIEF_EXAMPLE } from "./inbox-guides";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
@@ -135,6 +135,19 @@ test("a card for a second Inbox's thread is made and kept there; a list shows ev
   const ids = (listed.structured.cards as { id: string }[]).map((card) => card.id);
   expect(ids.sort()).toEqual([cardId, String((here.structured.card as { id: string }).id)].sort());
   expect((listed.structured.initiatives as { name: string; cards: number }[]).map((i) => i.cards)).toEqual([2]);
+});
+
+test("a reply's attachment into a second Inbox's thread is kept in that Inbox's folder, where its sweep keeps it", async () => {
+  const w = world();
+  // As the server's own context records them (inbox.ts): into the folder the send names, the first's when none.
+  (w.context as { recordAttachments?: unknown }).recordAttachments = (paths: readonly string[], _project: unknown, base: string, dir?: string) => recordInboxAttachments(dir ?? w.stores.first.dir, paths, { base, at: new Date().toISOString() });
+  writeFileSync(join(w.projectRoot, "plan.md"), "# Plan\n\nBackoff.\n");
+  const sent = await w.tools().send_message!.handler({ reply_to: w.asked.id, body: "The plan.", attachments: ["plan.md"], project_path: w.projectRoot, agent_session: "ses_harbor", agent_host: "claude-code" }, {});
+  expect(sent.isError).toBeUndefined();
+  const [attachment] = w.work.message(String(sent.structuredContent!.message_id))!.attachments!;
+  expect(existsSync(inboxBlobPath(w.work.dir, attachment!.sent_sha256))).toBe(true);
+  expect(existsSync(inboxBlobPath(w.stores.first.dir, attachment!.sent_sha256))).toBe(false);
+  expect(w.work.usedBlobs().has(attachment!.sent_sha256)).toBe(true);
 });
 
 test("a new thread still starts in the first Inbox (placement is a later step)", async () => {

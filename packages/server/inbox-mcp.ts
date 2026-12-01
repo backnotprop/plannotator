@@ -311,7 +311,7 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    * file rules, a blob of the bytes): `base` resolves relative paths. Absent:
    * attachments are refused.
    */
-  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string) => Promise<InboxAttachment[]>;
+  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string, dir?: string) => Promise<InboxAttachment[]>;
   /** A thread's PRs and a file's text at one as kept in memory, for `links_not_found` (never a forge read at send). Absent: no PR is asked. */
   linkPulls?: InboxSendLinkPulls;
   /**
@@ -947,7 +947,8 @@ export async function sendAgentMessage(
   let attachments: InboxAttachment[] | undefined;
   if (attachmentInput && attachmentInput.length > 0) {
     if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
-    attachments = await context.recordAttachments(attachmentInput, project, base);
+    // Into the folder of the Inbox the message lands in (multiple Inboxes): its own sweep keeps what its messages name.
+    attachments = await context.recordAttachments(attachmentInput, project, base, store.dir);
   }
   // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
   const attachmentQuestions = attachments && attachments.length > 0 ? await readInboxAttachmentQuestions(store.dir, attachments) : [];
@@ -991,7 +992,7 @@ export async function sendAgentMessage(
   const notShownUploads = uploaded ? [...new Set((captured?.failures ?? []).flatMap((failure) => uploaded.pictures.get(failure.ref)?.id ?? []))] : [];
   if (notShownUploads.length > 0) {
     try {
-      attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base))];
+      attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base, store.dir))];
     } catch (error) {
       await captured?.discard();
       throw error;
