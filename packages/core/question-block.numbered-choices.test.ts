@@ -2,8 +2,8 @@
  * Numbered choices (issue #4132): a pick block with no `- [ ]` choices whose
  * `Recommended:` line names, by its label, an item of one numbered list
  * (`1. **Jobs queue**: …`) takes that list's items as its choices. The plain
- * bullets around it stay context, also when one has the same label (a
- * glossary that defines each choice).
+ * bullets around it stay context, also when one has the same label, as long
+ * as every bullet's label is one of the list's (a glossary of the choices).
  *
  * What regresses if this fails: the card offers a glossary's bullets as the
  * choices, or no choices at all (a free-text question), and the
@@ -111,6 +111,28 @@ describe("a bullet with the same label as the numbered choice the recommendation
     expect(q.context).toContain("runs first.");
   });
 
+  test("a glossary of some of the choices: the numbered list is the choices", () => {
+    const q = parseQuestionBlock("question", body(
+      ["- **Retry queue**: a second queue used only for retries."],
+      ["1. **Jobs queue**: no new infrastructure.", "2. **Retry queue**: isolates slow retries.", "3. **Dead letters**: park them."],
+      ["Recommended: Retry queue"],
+    ))!;
+    expect(q.choices.map((c) => c.label)).toEqual(["Jobs queue", "Retry queue", "Dead letters"]);
+    expect(q.choices.find((c) => c.recommended)?.description).toBe("isolates slow retries.");
+    expect(q.context).toContain("a second queue used only for retries.");
+  });
+
+  test("a bullet term the numbered list does not hold: the bullets stay the choices, the list is context", () => {
+    const q = parseQuestionBlock("question", body(
+      [...BOLD_GLOSSARY, "- **Dead letters**: park them."],
+      NUMBERED,
+      ["Recommended: Retry queue"],
+    ))!;
+    expect(q.choices.map((c) => c.label)).toEqual(["Jobs queue", "Retry queue", "Dead letters"]);
+    expect(q.choices.find((c) => c.recommended)?.description).toBe("a second queue used only for retries.");
+    expect(q.context).toContain("isolates slow retries.");
+  });
+
   test("two numbered lists both holding the label: the bullets stay the choices", () => {
     const q = parseQuestionBlock("question", body(
       ["- Jobs queue", "- Retry queue"],
@@ -134,6 +156,29 @@ describe("blocks that parsed correctly before parse the same", () => {
       { label: "Retry queue later", description: undefined, recommended: true },
     ]);
     expect(q.context).toContain("isolates slow retries");
+  });
+
+  test("bullet choices and numbered steps that repeat one of them: the bullets stay the three choices", () => {
+    const q = parseQuestionBlock("question", [
+      "How should this branch land?",
+      "",
+      "- **Merge**: keep every commit.",
+      "- **Rebase**: a straight line.",
+      "- **Squash**: one commit.",
+      "",
+      "If merge:",
+      "",
+      "1. **Merge**: open the pull request and merge it.",
+      "2. **Test**: run the suite on main.",
+      "",
+      "Recommended: Merge",
+    ].join("\n"))!;
+    expect(choicesOf(q)).toEqual([
+      { label: "Merge", description: "keep every commit.", recommended: true },
+      { label: "Rebase", description: "a straight line.", recommended: false },
+      { label: "Squash", description: "one commit.", recommended: false },
+    ]);
+    expect(q.context).toContain("run the suite on main.");
   });
 
   test("a numbered example the recommendation does not name stays context", () => {

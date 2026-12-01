@@ -64,8 +64,10 @@
  *   list at the block's indent (two items or more, `1.` or `1)`, only blank
  *   lines between items), that list's items are the choices, read as plain
  *   bullets are (`1. **Name**: prose`); each item's indented lines are its
- *   text, and the plain bullets stay context, also when a bullet has the
- *   same label. Every other block parses as if this rule did not exist.
+ *   text, and the plain bullets stay context. When a bullet also has that
+ *   label, the list wins only if every bullet's label is one of the list's
+ *   labels (a glossary of the choices); otherwise the bullets are the
+ *   choices. Every other block parses as if this rule did not exist.
  * - Recommendation: `Recommended: <text>` (aliases `Recommendation:`,
  *   `➡️`, `->`, `=>`, `→`). Text that names a choice label (normalized,
  *   case-insensitive; a `label — reason` tail is allowed) marks that choice
@@ -1219,9 +1221,11 @@ export const parseQuestionBlock = (
   // Numbered choices (issue #4132): a pick block with no task-list choices
   // whose `Recommended:` line names by its label an item of exactly one
   // numbered list (`1. **Jobs queue**: …`) takes that list's items as its
-  // choices, also when a plain bullet carries the same label (a glossary
-  // that defines each choice). Every other block is the parse above,
-  // unchanged.
+  // choices. When a plain bullet also holds that label, the list wins only
+  // if every bullet's label is one of the list's labels (the bullets are a
+  // glossary of the choices); otherwise the bullets are the choices (a list
+  // of steps that repeats one of them). Every other block is the parse
+  // above, unchanged.
   if (!parsed || directiveKind === 'question-text' || found.taskChoices > 0 || found.numberedLists === 0) return parsed;
   if (!parsed.recommendation) return parsed;
   let numbered: ParsedQuestion | null = null;
@@ -1231,7 +1235,16 @@ export const parseQuestionBlock = (
     if (numbered) return parsed;
     numbered = candidate;
   }
-  return numbered ?? parsed;
+  if (!numbered) return parsed;
+  if (recommendationNamesByLabel(parsed) && !bulletsAreGlossaryOf(parsed, numbered)) return parsed;
+  return numbered;
+};
+
+/** Whether every plain-bullet choice of `bullets` has the label (normalized)
+ *  of one of `numbered`'s choices: the bullets then define the choices. */
+const bulletsAreGlossaryOf = (bullets: ParsedQuestion, numbered: ParsedQuestion): boolean => {
+  const labels = new Set(numbered.choices.map((c) => normalizeQuestionText(c.label)));
+  return bullets.choices.every((c) => labels.has(normalizeQuestionText(c.label)));
 };
 
 /** Whether a question's recommendation names its recommended choices by a
