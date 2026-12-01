@@ -294,6 +294,43 @@ describe("a move cut short is settled with nothing lost", () => {
     expect(readMoveLines(back.first.dir).at(-1)?.phase).toBe("aborted");
   });
 
+  test("a move back to the first Inbox cut short whose settle fails at the next start too: reads and writes stay on the whole copy", async () => {
+    const { dataDir, stores, thread } = await world();
+    stores.moveThread(thread, WORK);
+    expect(() => stores.moveThread(thread, INBOX_FIRST_ID, { fault: crash("lines") })).toThrow("crash");
+    // The disk is still full at the next start: the settle cannot rewrite the first Inbox's files.
+    faults.deleteThread = () => {
+      throw new Error("ENOSPC");
+    };
+    const full = open(dataDir);
+    expect(full.ofThread(thread)).toBe(full.opened(WORK));
+    const project = full.first.message(thread)!.project_id;
+    const reply = full.ofThread(thread)!.sendMessage({ project_id: project, author: agent, body: "written while the disk was full", reply_to: thread }).message;
+    faults.deleteThread = null;
+    const { again } = restartTwice(dataDir);
+    expect(holders(again, thread)).toEqual([WORK]);
+    expect(again.opened(WORK)!.message(reply.id)?.body).toBe("written while the disk was full");
+    expect(again.first.threadMessageIds(thread)).toEqual([]);
+  });
+
+  test("two copies of a move cut short that each took a write: the whole copy takes the other's lines, the other goes, moves work again", async () => {
+    const { dataDir, stores, thread } = await world();
+    stores.moveThread(thread, WORK);
+    expect(() => stores.moveThread(thread, INBOX_FIRST_ID, { fault: crash("lines") })).toThrow("crash");
+    const project = stores.first.message(thread)!.project_id;
+    // An older build read and wrote the copy that was not whole, and the whole one took a write too.
+    const partial = stores.first.sendMessage({ project_id: project, author: agent, body: "into the partial copy", reply_to: thread }).message;
+    const whole = stores.opened(WORK)!.sendMessage({ project_id: project, author: agent, body: "into the whole copy", reply_to: thread }).message;
+    const { again } = restartTwice(dataDir);
+    expect(holders(again, thread)).toEqual([WORK]);
+    const work = again.opened(WORK)!;
+    expect([work.message(partial.id)?.body, work.message(whole.id)?.body]).toEqual(["into the partial copy", "into the whole copy"]);
+    expect(again.first.threadMessageIds(thread)).toEqual([]);
+    expect(() => again.moveThread(thread, HOME)).not.toThrow();
+    expect(holders(again, thread)).toEqual([HOME]);
+    expect(again.opened(HOME)!.message(partial.id)?.body).toBe("into the partial copy");
+  });
+
   test("a lost journal with two copies that differ: the copy with every line is kept; when each has its own line, both stay", async () => {
     const { dataDir, stores, thread } = await world();
     expect(() => stores.moveThread(thread, WORK, { fault: crash("copied") })).toThrow("crash");

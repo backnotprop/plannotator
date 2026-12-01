@@ -261,7 +261,7 @@ import {
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
-import { InboxError, inboxDir } from "./schema";
+import { InboxError, inboxDir, parseInboxLine } from "./schema";
 import type { InboxLog, InboxLogFactory, InboxMoveAlso, InboxRawLine } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
@@ -7699,6 +7699,26 @@ export class InboxStore {
     const project = this.projectsById.get(projectId);
     if (!project) return new Set();
     return new Set(this.log.threadRaw(project, threadId, messageIds).map((line) => `${line.file}\n${line.raw}`));
+  }
+
+  /**
+   * A move's settle (Multiple Inboxes) when each copy of a thread has a line the other lacks: the other copy's lines
+   * this store lacks are added to project `projectId`'s files exactly as stored (seqs kept), then one quiet re-read
+   * (the feed already said each line). Lines are `file` + "\n" + raw, as `threadRawLines` gives them.
+   */
+  appendMovedLines(projectId: string, lines: readonly string[]): void {
+    const project = this.projectsById.get(projectId);
+    if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
+    if (lines.length === 0) return;
+    const raw = lines.map((line) => {
+      const at = line.indexOf("\n");
+      return { file: line.slice(0, at), raw: line.slice(at + 1), seq: parseInboxLine(line.slice(at + 1))?.seq ?? 0 };
+    });
+    try {
+      this.log.appendRaw(project, raw);
+    } finally {
+      this.reload(new Set(), true);
+    }
   }
 
   /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */

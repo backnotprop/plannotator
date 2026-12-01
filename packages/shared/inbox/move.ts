@@ -236,13 +236,20 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
   const ids = new Set(open.flatMap((store) => [...store.threadMessageIds(entry.thread)]));
   // The phase says which copy is whole (the source before `copied`, then the destination) and the other is evicted,
   // but only when every line it has of the thread is in another Inbox's copy. A copy with a line no other has (a write
-  // while one store was not open) is never evicted: the preferred copy goes instead when every line of it is elsewhere,
-  // and when neither can go both stay and the move stays unsettled.
+  // while one store was not open) is never evicted: the preferred copy goes instead when every line of it is elsewhere.
   const prefer = entry.phase === "copied" ? target : source;
-  const evict = [prefer === target ? source : target, prefer].find((store) => coveredElsewhere(store, open, entry.thread, entry.project, ids)) ?? null;
+  const other = prefer === target ? source : target;
+  let evict = [other, prefer].find((store) => coveredElsewhere(store, open, entry.thread, entry.project, ids)) ?? null;
   if (!evict) {
-    process.stderr.write(`plannotator inbox: a moved thread ${entry.thread} differs in two Inboxes; both are kept\n`);
-    return false;
+    // Each copy has a line the other lacks (a write into the copy that was not whole): the whole copy takes the other's
+    // lines it lacks, seqs kept, with the sent files they name; then the other copy is covered and goes as usual.
+    if (!prefer.project(entry.project)) return false;
+    const have = prefer.threadRawLines(entry.thread, entry.project, ids);
+    const files = other.threadForMove(entry.thread);
+    if (files) copyBlobsAndUploads(other.dir, prefer.dir, files.attachments, files.blobs, () => {});
+    prefer.appendMovedLines(entry.project, [...other.threadRawLines(entry.thread, entry.project, ids)].filter((line) => !have.has(line)));
+    if (!coveredElsewhere(other, open, entry.thread, entry.project, ids)) return false;
+    evict = other;
   }
   const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
   if (evict === source) source.evictMovedThread(entry.thread, entry.project, ids, also, true);
@@ -275,10 +282,17 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
   const last = new Map<string, InboxMoveEntry>();
   for (const entry of journal) last.set(entry.move, entry);
   for (const entry of last.values()) {
+    let settled = false;
     try {
-      settleInboxMove(stores, entry);
+      settled = settleInboxMove(stores, entry);
     } catch (error) {
       process.stderr.write(`plannotator inbox: a moved thread ${entry.thread} is not settled yet: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+    // Not settled now (a full disk, an Inbox that did not open): reads and writes stay on the copy that is whole for its
+    // phase, so no write lands in the partial one; the next start or the next move of it settles it.
+    if (!settled) {
+      const whole = stores.opened(entry.phase === "copied" ? entry.to : entry.from);
+      if (whole?.isThreadRoot(entry.thread)) stores.pinThread(entry.thread, whole);
     }
   }
   // A thread in two stores the journal does not account for (a lost journal): the copy with every line of the other is
@@ -394,6 +408,20 @@ function appendMoveLines(firstDir: string, entries: readonly InboxMoveEntry[]): 
 
 /** The sent files a thread names, from one store's folder to another's: each skipped when there, each landed by rename. */
 function copySentFiles(fromDir: string, toDir: string, threadId: string, attachments: ReadonlySet<string>, blobs: ReadonlySet<string>, written: () => void): void {
+  copyBlobsAndUploads(fromDir, toDir, attachments, blobs, written);
+  // The drafts are not content-addressed: the source's are the newest, so they replace the destination's (one an undone
+  // move left there), and one the source no longer has goes there too.
+  const drafts = [`${INBOX_REPLY_DRAFTS_DIR}/${threadId}.json`, ...draftNames(fromDir, threadId), ...draftNames(toDir, threadId)];
+  for (const name of new Set(drafts)) {
+    const src = join(fromDir, name);
+    const dst = join(toDir, name);
+    if (existsSync(src)) copyOne(src, dst, (temp) => copyFileSync(src, temp), written, true);
+    else rmSync(dst, { force: true });
+  }
+}
+
+/** Blobs by sha and upload folders by attachment id, from one store's folder to another's (each skipped when there). */
+function copyBlobsAndUploads(fromDir: string, toDir: string, attachments: ReadonlySet<string>, blobs: ReadonlySet<string>, written: () => void): void {
   for (const sha of blobs) {
     let src: string;
     try {
@@ -406,15 +434,6 @@ function copySentFiles(fromDir: string, toDir: string, threadId: string, attachm
   for (const id of attachments) {
     const src = join(fromDir, INBOX_UPLOADS_DIR, id);
     copyOne(src, join(toDir, INBOX_UPLOADS_DIR, id), (temp) => cpSync(src, temp, { recursive: true }), written);
-  }
-  // The drafts are not content-addressed: the source's are the newest, so they replace the destination's (one an undone
-  // move left there), and one the source no longer has goes there too.
-  const drafts = [`${INBOX_REPLY_DRAFTS_DIR}/${threadId}.json`, ...draftNames(fromDir, threadId), ...draftNames(toDir, threadId)];
-  for (const name of new Set(drafts)) {
-    const src = join(fromDir, name);
-    const dst = join(toDir, name);
-    if (existsSync(src)) copyOne(src, dst, (temp) => copyFileSync(src, temp), written, true);
-    else rmSync(dst, { force: true });
   }
 }
 
