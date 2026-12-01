@@ -254,15 +254,25 @@ async function openFolderMenu(page: Page, words: string, wantGroup: string): Pro
   await d.getByRole('textbox', { name: 'Thread name' }).fill('Staging certs');
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="claude-code"]').click();
-  // Mac mini's read lands on its own; the menu shows it once it is in.
+  // Mac mini's read lands on its own; the menu shows it once it is in: a phone's menu as a group caption, a computer's
+  // where panel as a row of its Computer rail ("Mac mini" over "2 running" / "asleep since …").
   await expect
     .poll(async () => {
       await d.locator('[data-compose-folder]').click();
-      const has = await page.locator(`[data-compose-folder-group="${mini.id}"]`).filter({ hasText: wantGroup }).count();
+      const has = await page.locator(`[data-compose-folder-group="${mini.id}"], [data-compose-panel="where"] [data-compose-rail="${mini.id}"]`).filter({ hasText: wantGroup }).count();
       if (!has) await page.keyboard.press('Escape');
       return has;
     }, { timeout: 20_000 })
     .toBe(1);
+}
+
+/** A computer's where panel shows one computer at a time: pick `machine` in its rail (a phone's menu lists them all). */
+async function onRail(page: Page, machine: string): Promise<void> {
+  const rail = page.locator(`[data-compose-panel="where"] [data-compose-rail="${machine}"]`);
+  if (await rail.count()) {
+    await rail.click();
+    await expect(rail).toHaveAttribute('aria-selected', 'true');
+  }
 }
 
 test('1. the folder menu groups projects by machine; a Mac mini project starts Claude Code on Mac mini', async ({ browser }) => {
@@ -281,13 +291,23 @@ test('1. the folder menu groups projects by machine; a Mac mini project starts C
   await closeEmpty(phone, 'cancel');
 
   await openFolderMenu(page, 'The staging certs expire in a week. Rotate them and update the three cron jobs that read them.', 'Mac mini');
-  const groups = page.locator('[data-compose-folder-group]');
-  await expect(groups).toHaveText(['MacBook · this computer', 'Mac mini']);
-  // billing-svc is on both machines: it shows under each.
+  // A computer's where panel: the Computer rail, this computer first, its projects listed.
+  const rail = page.locator('[data-compose-panel="where"] [data-compose-rail]');
+  expect(await rail.evaluateAll((els) => els.map((el) => el.getAttribute('data-compose-rail')))).toEqual(['self', mini.id]);
+  await expect(rail.first()).toHaveAttribute('aria-label', 'MacBook, this computer');
+  await expect(page.locator('[data-compose-folder-other]')).toHaveText(['Another folder…']);
+  await expect(page.locator('[data-compose-folder-other]')).toHaveAttribute('data-compose-folder-other', 'self');
+  // billing-svc is on both machines: words in the filter find it under each, under its computer's caption.
+  const filter = page.locator('[data-compose-panel="where"] input[role="combobox"]');
+  await filter.fill('billing-svc');
   await expect(page.locator('[data-compose-folder-option]').filter({ hasText: 'billing-svc' })).toHaveCount(2);
+  await expect(page.locator('[data-compose-folder-group]')).toHaveCount(2);
+  await filter.fill('');
+  await onRail(page, mini.id);
   await shot(page, 'menu-1440');
   await darkShot(page, 'menu-1440');
-  await expect(page.locator('[data-compose-folder-other]')).toHaveText(['Another folder on MacBook…', 'Another folder on Mac mini…']);
+  await expect(page.locator('[data-compose-folder-other]')).toHaveText(['Another folder…']);
+  await expect(page.locator('[data-compose-folder-other]')).toHaveAttribute('aria-label', 'Another folder on Mac mini');
   await folderShot(page, 'row');
   await page.locator(`[data-compose-folder-option][data-compose-folder-machine="${mini.id}"]`).filter({ hasText: 'infra' }).click();
   const folder = dialog(page).locator('[data-compose-folder]');
@@ -312,6 +332,7 @@ const homeOf = (m: Machine) => join(m.dataDir, 'agents-home');
 
 /** In the open folder menu: "Another folder on <machine>…", then a path typed in its field. */
 async function browse(page: Page, machine: string, path: string): Promise<void> {
+  await onRail(page, machine);
   await page.locator(`[data-compose-folder-other="${machine}"]`).click();
   await expect(page.locator('[data-home-folders-path]')).toBeFocused();
   await page.locator('[data-home-folders-path]').fill(path);
@@ -450,6 +471,7 @@ test('4. an untrusted folder picked there: the start stops on trust, and the run
   // Both windows read Mac mini once more while it is awake, so billing-reports is in the read they keep for its sleep.
   for (const window of contexts.map((c) => c.pages()[0]!)) {
     await openFolderMenu(window, 'Nothing to send.', 'Mac mini');
+    await onRail(window, mini.id);
     await expect(window.locator(`[data-compose-folder-option][data-compose-folder-machine="${mini.id}"]`).filter({ hasText: 'billing-reports' })).toHaveCount(1, { timeout: 20_000 });
     await window.keyboard.press('Escape');
     await expect(window.locator('[data-compose-folders]')).toHaveCount(0);
@@ -481,15 +503,20 @@ test("5. Mac mini asleep: Send waits for it, the toast says so, and Cancel takes
   // The earlier "Starting Claude Code" toast is not this picture's.
   await page.locator('.ib-toast [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
   await openFolderMenu(page, 'Rotate the staging database password and update the three cron jobs that read it.', 'asleep');
-  // The person started an agent on Mac mini last (billing-reports, case 4): its group leads, its last project first.
-  await expect(page.locator('[data-compose-folder-group]')).toHaveText(['Mac mini · asleep', 'MacBook · this computer']);
+  // The person started an agent on Mac mini last (billing-reports, case 4): it leads the rail, asleep, its last project first.
+  const rail = page.locator('[data-compose-panel="where"] [data-compose-rail]');
+  expect(await rail.evaluateAll((els) => els.map((el) => el.getAttribute('data-compose-rail')))).toEqual([mini.id, 'self']);
+  await expect(rail.first()).toHaveAttribute('aria-label', /^Mac mini, asleep since /);
+  await onRail(page, mini.id);
   await expect(page.locator('[data-compose-folder-option]').first()).toContainText('billing-reports · you started it here last');
   await shot(page, 'menu-asleep-1440');
   await darkShot(page, 'menu-asleep-1440');
   const reads = watchFolderReads(page);
-  // No "Another folder on Mac mini…" while it sleeps; MacBook's row is still there.
+  // No "Another folder…" on Mac mini while it sleeps; MacBook's is still there.
   await expect(page.locator(`[data-compose-folder-other="${mini.id}"]`)).toHaveCount(0);
+  await onRail(page, 'self');
   await expect(page.locator('[data-compose-folder-other="self"]')).toBeVisible();
+  await onRail(page, mini.id);
   await folderShot(page, 'asleep');
   expect(reads).toEqual([]);
   await page.locator(`[data-compose-folder-option][data-compose-folder-machine="${mini.id}"]`).filter({ hasText: 'infra' }).click();
