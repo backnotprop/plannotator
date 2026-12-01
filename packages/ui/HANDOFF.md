@@ -3475,3 +3475,50 @@ imageRegionCreate?: boolean // default true
 - **Default:** absent or true, exactly as before.
 
 Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
+
+## Native diagrams with the host's own comment cards (next ui release after 0.70.0; additive, opt-in, no core change)
+
+For a host app that turns on native diagram review (`NativeDiagramProvider`, the `plannotator-diagram` fence) and shows comments as its own cards beside the page, never as notes inside the drawing. Five `Viewer` props and one finder. A host that passes none of them gets exactly today's markup and behaviour; Plannotator passes none. The one change every host gets is an inert attribute: each comment pin now also carries `data-native-comment="<annotation id>"` (nothing in the package reads it).
+
+- **Find a comment's pin: `nativeDiagramPinInContainer(container, commentId): HTMLElement | null`**, exported from `@plannotator/ui/components/diagram`. The first pin for that comment in `container`, or null while the drawing is not drawn, when the comment's part is gone, or when its part has no pin in the frame. Use the page for the inline drawing and the pop-out (`[data-diagram-popout]`) for the drawing opened large. For `CommentsBeside`'s `marksOf`: `(c, id) => { const pin = nativeDiagramPinInContainer(c, id); return pin ? [pin] : []; }`, after the text finder.
+- **`onNativeDiagramPinsMove?: (blockId: string, view: 'inline' | 'popout') => void`.** Pins move inside the frame without the page scrolling: on a pan, a zoom, a fit, the drawing laid out again (a theme change), a frame resize, a pin added or gone, and when the pop-out opens. It is called at most once an animation frame, after the pins have moved, with the fence's block id and which drawing moved. When the pop-out closes it is called once with `'inline'`. Re-measure your cards in it. It is never called when absent.
+- **`nativeDiagramNotes?: 'frame' | 'host'`** (default `'frame'`: today). With `'host'`, no note and no comment editor ever opens inside the drawing:
+  - A pin press (mouse, touch, or Enter/Space on the focused pin, which is still a button named "Comment N on Part") calls `onSelectAnnotation(id)` with that comment's id, outlines the pin (`aria-pressed="true"` in place of `aria-expanded`), lights its part and pans to it. Pressed again, it calls `onSelectAnnotation(null)`.
+  - A `selectedAnnotationId` the host sets does the same: outlines, lights, pans, opens nothing. A `selectedAnnotationId` that is null or names a comment not on this drawing lets go of the pin.
+  - A part's card (its kind, title, references, Ask AI) still opens on a click. Its Comment hands the part to the host through `onHostDraft` (`intent: 'compose'`, the annotation to save with its `diagramAnchor` and `blockId`). Without `onHostDraft` there is no Comment. The part stays lit while the host's box is open, until the host calls the draft's `cancel()` (the person dropped it, or after the save, as for every `HostDraft`), or until an annotation with the draft's id arrives in `annotations`. A `cancel` from a draft that a newer draft replaced does nothing.
+  - Edit, Delete and replies are the host's, in its cards.
+  - The pop-out follows the same rule. Show your cards there with `renderNativeDiagramAside`.
+- **`nativeDiagramMatch?: (comment: { annotation; anchor; blockId }, blocks: readonly NativeDiagramFence[]) => string | undefined`.** Today a native comment belongs to the fence whose positional id (`block-N`) equals its `blockId`, so a fence inserted above moves comments to the wrong fence or orphans them. With this prop, the `Viewer` calls the function once per comment whose `diagramAnchor.family` is `'plannotator-diagram'`, with its stored anchor and `blockId` and the page's current native fences in document order (`{ blockId, specId }`, where `specId` is the JSON's own `id` and is undefined when the source does not parse). The fence list is built once when `blocks` changes. Return a `blockId` from that list, or undefined. Each comment gets one answer, so it is never drawn on two fences; if two fences share a spec id, return the one you want (for example the first). A comment with no fence (undefined, or an id not in the list) is drawn nowhere and reported unanchored through `onRestoreReport`. Absent: `blockId` equality, as before. `nativeDiagramSpecId(source)` (same export path) reads a spec's id the same way.
+- **`nativeDiagramPopoutContainer?: HTMLElement | null`.** Where a fence's pop-out portals. Absent: `document.body`. Pass the element your theme is scoped to: the drawing reads its palette from its ancestors.
+- **`renderNativeDiagramAside?: (ctx: { blockId; specId?; close }) => ReactNode`.** Your own column beside the drawing in the pop-out. It is 320 px wide to the right of the canvas, with its own scroll, and the canvas takes the rest. In a window 640 px wide or less it sits under the canvas, at most 45% of the height. `close()` closes the pop-out. It is drawn only while the pop-out is open. Absent, or null returned: the pop-out is the drawing alone, with today's markup (`.ndr-expanded` with one child).
+
+`NativeDiagramBlock` takes the same options as `match` (a boolean per fence; the `Viewer` builds it from `nativeDiagramMatch`), `notes`, `onPinsMove(view)`, `popoutContainer` and `renderExpandedAside(close)`. `NativeDiagramReview` takes `notes` and `onPinsMove()`.
+
+### Host recipe
+
+```tsx
+import { NativeDiagramProvider } from "@plannotator/ui/components/diagram/NativeDiagramProvider";
+import { nativeDiagramPinInContainer, nativeDiagramSpecId } from "@plannotator/ui/components/diagram";
+
+// Saving: store annotation.diagramAnchor and annotation.blockId exactly as given (the anchor's `point` must survive),
+// plus the spec id of the fence it was made on: nativeDiagramSpecId(block.content).
+<NativeDiagramProvider>
+  <Viewer
+    {...props}
+    onHostDraft={openMyComposer}            // new comments: call draft.cancel() on drop and after the save
+    nativeDiagramNotes="host"
+    selectedAnnotationId={selectedId}
+    onSelectAnnotation={setSelectedId}      // a pin press selects your card
+    nativeDiagramMatch={({ annotation }, fences) =>
+      fences.find((f) => f.specId === mySpecIdFor(annotation.id))?.blockId}
+    onNativeDiagramPinsMove={() => realignCards()}
+    nativeDiagramPopoutContainer={themeRoot}
+    renderNativeDiagramAside={({ blockId }) => <MyCards blockId={blockId} />}
+  />
+</NativeDiagramProvider>
+
+// Card alignment: CommentsBeside marksOf, or your own code:
+const pin = nativeDiagramPinInContainer(page, annotationId); // null: no pin to sit beside
+```
+
+Pinned by `components/diagram/NativeDiagramReview.hostSeams.test.tsx`: the finder by id, with null for a gone part or an unknown id; pins-move once after drawing, once for several pans in a frame, not for a render that moved nothing, `'popout'` in the pop-out and `'inline'` on close; host notes: a pin press selects by id and opens nothing, the host's selection lights and lets go, no Comment without a host composer, a drafted part lit until `cancel()` or the add; fence matching by spec id, with one fence per comment and the rest unanchored; the pop-out in the host's element; the aside beside the drawing with its fence and `close`. Each option has a matching "absent" test: today's note with Edit and pin markup, `blockId` matching, the pop-out in the body, and the pop-out with no column.
