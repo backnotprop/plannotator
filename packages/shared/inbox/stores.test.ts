@@ -6,7 +6,7 @@
  * the thread in another Inbox, and the router making a folder for a second Inbox nobody wrote to.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
@@ -98,6 +98,29 @@ describe("the Inbox router", () => {
     off();
     home.sendMessage({ project_id: ledger.id, author: agent, body: "unheard", subject: "Ledger 2" });
     expect(heard.map((line) => line.seq)).toEqual(seqs);
+  });
+
+  test("a second Inbox that cannot be read is skipped: the Inbox still starts, and the first reads and writes", () => {
+    const dataDir = tempDir();
+    const good = openInboxStores(dataDir);
+    const quill = good.of(HOME).ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+    good.of(HOME).sendMessage({ project_id: quill.id, author: agent, body: "kept", subject: "Quill" });
+    // A file where a box's folder should be, and a box whose projects folder is a file.
+    writeFileSync(join(dataDir, INBOXES_DIR, WORK), "not a folder");
+    const broken = `box_01KBRK${"0".repeat(20)}`;
+    mkdirSync(join(dataDir, INBOXES_DIR, broken));
+    writeFileSync(join(dataDir, INBOXES_DIR, broken, "projects"), "not a folder");
+    const stores = openInboxStores(dataDir);
+    expect(stores.boxes()).toEqual([INBOX_FIRST_ID, HOME]);
+    const fern = stores.first.ensureProject({ name: "fern-api", root: "/work/fern-api" });
+    const sent = stores.first.sendMessage({ project_id: fern.id, author: agent, body: "still here", subject: "Fern" }).message;
+    expect(stores.first.message(sent.id)?.body).toBe("still here");
+    expect(stores.first.messageCursor(sent.id)).toBeGreaterThan(good.cursor());
+
+    // `inboxes` itself a file: only the first Inbox.
+    const plain = tempDir();
+    writeFileSync(join(plain, INBOXES_DIR), "not a folder");
+    expect(openInboxStores(plain).boxes()).toEqual([INBOX_FIRST_ID]);
   });
 
   test("one store as a router answers every lookup with that store", () => {

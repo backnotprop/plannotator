@@ -111,11 +111,24 @@ export class InboxStores implements InboxRouter {
     this.first = InboxStore.open(dataDir, { ...this.storeOptions(), clock: this.clock });
     this.byBox.set(INBOX_FIRST_ID, this.first);
     // Every other Inbox on disk, before anything is written, so the clock starts above every seq anywhere.
+    // A box that cannot be read (a file where its folder should be, an unreadable folder) is skipped with one line,
+    // never a failed start: its lines already raised the first Inbox's floor, so the clock still starts above them.
     const others = join(dataDir, INBOXES_DIR);
     if (!existsSync(others)) return;
-    for (const box of readdirSync(others).sort()) {
+    let found: string[];
+    try {
+      found = readdirSync(others).sort();
+    } catch (error) {
+      skipped(others, error);
+      return;
+    }
+    for (const box of found) {
       if (box === INBOX_FIRST_ID || !isInboxBoxId(box)) continue;
-      this.openBox(box);
+      try {
+        this.openBox(box);
+      } catch (error) {
+        skipped(join(others, box), error);
+      }
     }
   }
 
@@ -215,6 +228,10 @@ export class InboxStores implements InboxRouter {
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
     return store;
   }
+}
+
+function skipped(dir: string, error: unknown): void {
+  process.stderr.write(`plannotator inbox: skipped the Inbox at ${dir}: ${error instanceof Error ? error.message : String(error)}\n`);
 }
 
 /** Open every Inbox store under `dataDir`: the first always, the others that are on disk. */
