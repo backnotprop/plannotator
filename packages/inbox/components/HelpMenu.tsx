@@ -9,9 +9,10 @@
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
  * the Inbox's bottom sheet ("Help" at its head) and leaves out Keyboard shortcuts, as the phone had no keyboard button.
  *
- * While the "What's new in X" notice above the row shows (this run updated; it stays for the run, notes opened or not),
- * the sidebar toggle's 7 px dot is on "?" and on the What's new row; both go when the notice goes. The row's name
- * never claims the notes are unread: the dot only echoes the notice. No shortcut opens the menu (the
+ * While the "What's new in X" notice above the row shows (this run updated; it stays for the run), the sidebar toggle's
+ * 7 px dot is on "?" and on the What's new row until that release's What's new page has been looked at, from anywhere
+ * (whatsNewSeen.ts: kept in this browser, so it stays gone after a reload and in other windows; a newer release brings
+ * it back). Both go when the notice goes too. The row's name never claims the notes are unread. No shortcut opens the menu (the
  * owner's rule for the Inbox); `?` still opens the shortcut map, whether or not the menu is shown. The product's menu
  * (`.ib-pm`, Base UI): the arrows, Home/End and type-ahead move in it, Enter or Space picks, Escape and Tab close it
  * and focus goes back to "?".
@@ -49,7 +50,7 @@ export interface HelpMenuProps {
   version: string;
   /** The release What's new opens (this run's update, else the running release); null: no row (a development build, or before the settings read). */
   whatsNew: string | null;
-  /** The "What's new in X" notice shows (this run updated): the dot. */
+  /** The "What's new in X" notice shows (this run updated) and its notes were not looked at yet: the dot. */
   unread: boolean;
   onWhatsNew: (version: string) => void;
   /** The shortcut map. Absent (a phone, the tour's sidebar): no row. */

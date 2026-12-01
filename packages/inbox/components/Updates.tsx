@@ -24,6 +24,7 @@ import { Icon } from '../icons';
 import { CopyButton } from './ConnectPicker';
 import { SidebarTrigger } from '../shell/sidebar';
 import { releasesBetween } from '../whatsNew';
+import { useMarkWhatsNewSeen } from '../whatsNewSeen';
 import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -681,6 +682,8 @@ export function WhatsNewPage({
   const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error;
   const missing = !model && err && (err.code === 'notes_unreachable' || err.code === 'notes_not_found');
   const loading = !model && !err && !!version;
+  // Shown: this release's notes are looked at, so its dots and its "What's new in X" notice go (whatsNewSeen.ts).
+  useMarkWhatsNewSeen(version);
 
   const [sheet, setSheet] = useState<{ focus: string | null } | null>(null);
   const page = useRef<HTMLDivElement>(null);
