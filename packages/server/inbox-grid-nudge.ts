@@ -91,14 +91,19 @@ export function gridStretchReader(
   };
 }
 
+/** `409 nudge_sent`'s sentence, in this one place (the owner's final words for it are pending). */
+export const GRID_NUDGE_SENT_WORDS = "That session already took this.";
+const MOVED_ON_WORDS = "The work moved on after this nudge was pressed, so it was not sent.";
+
 /**
  * Refuse a nudge (409, nothing written), whatever the window sent: on a thread that is archived (`thread_resolved`),
- * that waits on the person (`question_open`), that has no agent to wake (`ask_no_owner`), whose work moved after the
- * stretch the nudge was pressed in began (`thread_moved_on`: a step, a PR put on, a check run seen, by Grid's own
- * rule, this computer's `stretch`), or that had a nudge in this stretch within three hours (`nudge_sent`, whatever key
- * the caller sent). A nudge held while this computer was away is delivered hours after its press, and its words
- * ("quiet for 3 h 48 min") would then be wrong. An agent's message since is refused by `seen_through_seq` already. A
- * replay of the same key answers what it wrote.
+ * that waits on the person (`question_open`), that has no agent to wake (`ask_no_owner`), whose launched session is at
+ * work or starting (`thread_moved_on`: the list's run word, as neither window offers Nudge then), whose work moved
+ * after the stretch the nudge was pressed in began (`thread_moved_on`: a step, a PR put on, a check run seen, by
+ * Grid's own rule, this computer's `stretch`), or that had a nudge in this stretch within three hours (`nudge_sent`,
+ * whatever key the caller sent). A nudge held while this computer was away is delivered hours after its press, and
+ * its words ("quiet for 3 h 48 min") would then be wrong. An agent's message since is refused by `seen_through_seq`
+ * already. A replay of the same key answers what it wrote.
  */
 export function gridNudgeRefusal(
   store: { message(id: string): InboxMessage | null; replyByKey(messageId: string, key: string): InboxMessage | null },
@@ -118,10 +123,40 @@ export function gridNudgeRefusal(
   if (gridNudgeNeverStale(row)) throw new InboxError("question_open", "A question here waits on you: answer it, or Mark read.");
   const nudge = facts.nudge(row.thread_id);
   if (!nudge?.agent) throw new InboxError("ask_no_owner", "No agent owns this thread: nothing was saved.");
+  if (row.run === "working" || row.run === "starting") throw new InboxError("thread_moved_on", MOVED_ON_WORDS);
   const stretch = facts.stretch(row, nudge.last, facts.now);
-  if (stretch > from + MOVED_SLACK_MS) throw new InboxError("thread_moved_on", "The work moved on after this nudge was pressed, so it was not sent.");
+  if (stretch > from + MOVED_SLACK_MS) throw new InboxError("thread_moved_on", MOVED_ON_WORDS);
   const lastAt = nudge.last ? Date.parse(nudge.last.at) : Number.NaN;
-  if (lastAt >= stretch - MOVED_SLACK_MS && facts.now - lastAt < GRID_STALE_MS) throw new InboxError("nudge_sent", "That session already took this.");
+  if (lastAt >= stretch - MOVED_SLACK_MS && facts.now - lastAt < GRID_STALE_MS) throw new InboxError("nudge_sent", GRID_NUDGE_SENT_WORDS);
+}
+
+type StretchPulls = Parameters<typeof gridStretchReader>[0];
+type StretchSteps = NonNullable<Parameters<typeof gridStretchReader>[2]>;
+
+/**
+ * The reply route's check of a nudge (inbox.ts), from what this Inbox holds now, as the window's list read draws it:
+ * the thread's row through the list's launch decorator (`decorate`: a launched session blocked on a prompt is Stopped,
+ * one at work or starting carries its run word), and its stretch by Grid's rule with the checklist's steps counted
+ * only while the Checklist switch is on (`stepsOn`), as Grid's line (`steps_progress`) and the list's `quiet_from`
+ * count them. So a crafted call cannot nudge a thread no window would offer it on.
+ */
+export function gridNudgeCheck(
+  store: Parameters<typeof gridNudgeRefusal>[0] &
+    Pick<GridNudgeStore, "threadMessageIds" | "messageCursor"> & { listRow(threadId: string): InboxListRow | null; allThreadPulls(): StretchPulls; allSteps(): StretchSteps },
+  context: { live: Parameters<typeof gridStretchReader>[1]; decorate: (row: InboxListRow) => InboxListRow; stepsOn: () => boolean; now: number },
+  messageId: string,
+  body: { idempotency_key?: unknown; nudge?: unknown },
+): void {
+  let stretch: ReturnType<typeof gridStretchReader> | null = null;
+  gridNudgeRefusal(store, messageId, body, {
+    row: (threadId) => {
+      const row = store.listRow(threadId);
+      return row && context.decorate(row);
+    },
+    nudge: (threadId) => gridNudgeOfThread(store, threadId),
+    stretch: (row, last, now) => (stretch ??= gridStretchReader(store.allThreadPulls(), context.live, context.stepsOn() ? store.allSteps() : null))(row, last, now),
+    now: context.now,
+  });
 }
 
 /**

@@ -387,7 +387,7 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
-import { gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal, gridStretchReader } from "./inbox-grid-nudge";
+import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
@@ -9066,14 +9066,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             }
             // Grid's Nudge (inbox-grid-nudge.ts), held while this computer was away: refused when the work moved since
             // its quiet stretch began (a step, a PR put on, a check run seen to start or end). A replay answers what it wrote.
-            if (body.nudge !== undefined) {
-              gridNudgeRefusal(store, messageId, body, {
-                row: (threadId) => store.listRow(threadId),
-                nudge: (threadId) => gridNudgeOfThread(store, threadId),
-                stretch: gridStretchReader(store.allThreadPulls(), threadPullStates.live, stepsOn() ? store.allSteps() : null),
-                now: Date.now(),
-              });
-            }
+            // The row as the list draws it (the launch decorator), steps counted only while the Checklist is on.
+            if (body.nudge !== undefined) gridNudgeCheck(store, { live: threadPullStates.live, decorate: launch.rowDecorator(), stepsOn, now: Date.now() }, messageId, body);
             // The session that asked has ended and the person picked another
             // live session to take the reply: checked here as New message
             // checks its session (null: not live, 409 and nothing written).

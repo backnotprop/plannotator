@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseInboxThreadPullRefs, type InboxAuthor, type InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { gridNudgeKey } from "@plannotator/shared/inbox/grid-nudge-key";
-import { gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal, gridStretchReader } from "./inbox-grid-nudge";
+import { gridNudgeCheck, gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal, gridStretchReader } from "./inbox-grid-nudge";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { createThreadPullStates, type ThreadPullFixture } from "./inbox-thread-pulls";
 
@@ -245,6 +245,32 @@ describe("a nudge on the store", () => {
         now: clock.now,
       });
     expect(refused(noAgent)).toBe("ask_no_owner");
+  });
+
+  test("the route's check counts a step only while the Checklist switch is on, as Grid's line and the list's quiet_from do", () => {
+    const { store, clock, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    clock.now += 10 * 60_000;
+    store.setThreadSteps({ thread_id: asked.thread_id, agent: TIDE, steps: [{ step: "Fix the simulator test", status: "doing" }] });
+    clock.now += 3 * 3600_000;
+    const check = (stepsOn: boolean) =>
+      refused(() => gridNudgeCheck(store, { live: () => undefined, decorate: (row) => row, stepsOn: () => stepsOn, now: clock.now }, asked.id, { idempotency_key: "grid-nudge-steps", nudge: { quiet_from: asked.created_at } }));
+    expect(check(true)).toBe("thread_moved_on");
+    expect(check(false)).toBe("not refused");
+  });
+
+  test("the route's check reads the row as the list draws it (the launch decorator): Stopped on a prompt, or a launched session at work, is refused", () => {
+    const { store, clock, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    clock.now += 3 * 3600_000;
+    const check = (decorate: (row: InboxListRow) => InboxListRow) =>
+      refused(() => gridNudgeCheck(store, { live: () => undefined, decorate, stepsOn: () => false, now: clock.now }, asked.id, { idempotency_key: "grid-nudge-launch", nudge: { quiet_from: asked.created_at } }));
+    expect(check((row) => row)).toBe("not refused");
+    // A launched session blocked on a prompt: the list places it in Stopped, where the window offers no Nudge.
+    expect(check((row) => ({ ...row, section: "stopped" }))).toBe("question_open");
+    // A launched session at work, or starting: the window offers no Nudge either.
+    expect(check((row) => ({ ...row, run: "working" }))).toBe("thread_moved_on");
+    expect(check((row) => ({ ...row, run: "starting" }))).toBe("thread_moved_on");
   });
 
   test("a check run seen after the stretch began still refuses the nudge when the PR's last read failed (the real reader)", async () => {

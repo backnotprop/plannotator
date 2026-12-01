@@ -51,9 +51,10 @@ afterEach(() => {
 /**
  * Every request the window makes; a reply to the Laptop's thread is held in the outbox (the Laptop is away). `replayed`:
  * this Inbox's reply route answers a press already written (another window, Grid). `delivered`: the held one went to
- * the Laptop before Undo (its cancel refused; the outbox entry answers the reply it wrote there).
+ * the Laptop before Undo (its cancel refused; the outbox entry answers the reply it wrote there). `refused`: the held
+ * one reached the Laptop before Undo and the Laptop refused it (its cancel refused too; nothing was written there).
  */
-function serve(how: { replayed?: boolean; noReply?: boolean; delivered?: boolean } = {}) {
+function serve(how: { replayed?: boolean; noReply?: boolean; delivered?: boolean; refused?: boolean } = {}) {
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -66,6 +67,10 @@ function serve(how: { replayed?: boolean; noReply?: boolean; delivered?: boolean
     if (url.endsWith('/reply')) return Response.json({ message_id: 'msg_retry_9', questions: [], reply: how.noReply ? null : { id: how.replayed ? 'msg_nudge_old' : 'msg_nudge_1' }, replayed: !!how.replayed });
     if (how.delivered && url.endsWith('/cancel')) return Response.json({ error: 'It already went to Laptop, so it can’t be cancelled here.', code: 'outbox_already_sent' }, { status: 409 });
     if (how.delivered && url.startsWith('/api/inbox/outbox/')) return Response.json({ entry: outbox(decodeURIComponent(url.split('/').at(-1)!), 'delivered', { reply: { id: 'msg_far_5' }, replayed: false }) });
+    if (how.refused && url.endsWith('/cancel')) return Response.json({ error: 'It already went to Laptop, so it can’t be cancelled here.', code: 'outbox_already_sent' }, { status: 409 });
+    if (how.refused && url.startsWith('/api/inbox/outbox/')) {
+      return Response.json({ entry: outbox(decodeURIComponent(url.split('/').at(-1)!), 'refused', { error: 'The work moved on after this nudge was pressed, so it was not sent.', code: 'thread_moved_on' }) });
+    }
     return Response.json({ ok: true });
   }) as typeof fetch;
   return posts;
@@ -171,5 +176,13 @@ describe('Nudge on the list’s picks', () => {
     expect(urls).toContain(`/api/inbox/m/${LAPTOP}/messages/msg_far_5/take-back`);
     expect(undone).toEqual([['msg_retry', 'msg_ledger']]);
     expect(said).toEqual(['Moved back.']);
+  });
+
+  test('Undo of a held nudge the far computer refused meanwhile: nothing landed, so it counts as undone and nothing says it went', async () => {
+    const { urls, undone, said, toasts } = await undoWith({ refused: true });
+    expect(urls.filter((u) => u.includes('/take-back'))).toEqual(['/api/inbox/messages/msg_nudge_1/take-back']);
+    expect(undone).toEqual([['msg_retry', 'msg_ledger']]);
+    expect(said).toEqual(['Moved back.']);
+    expect(toasts.slice(1).map((t) => `${t.lead} ${t.detail ?? ''}`).join(' ')).not.toContain('already went');
   });
 });

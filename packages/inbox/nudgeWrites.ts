@@ -69,9 +69,12 @@ export function nudgeWriter() {
       try {
         return await inboxApi.cancelOutbox(key);
       } catch (cause) {
-        // Delivered while it was held: Take back the reply it wrote there.
+        // Delivered while it was held: Take back the reply it wrote there. Refused there (the work moved, a nudge
+        // already went): nothing was written, so nothing is left to take back, and it counts as undone.
         if (!(cause instanceof InboxApiError) || cause.code !== 'outbox_already_sent') throw cause;
-        const reply = deliveredReply((await apiGet<{ entry?: OutboxView }>(inboxUrl(`/outbox/${encodeURIComponent(key)}`))).entry);
+        const entry = (await apiGet<{ entry?: OutboxView }>(inboxUrl(`/outbox/${encodeURIComponent(key)}`))).entry;
+        if (entry?.state === 'refused') return null;
+        const reply = deliveredReply(entry);
         if (!reply) throw cause;
         return takeBack(item, reply);
       }
