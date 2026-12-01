@@ -289,11 +289,12 @@ div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
   }
 }
 
-/* On desktop the hero sentence left "ships." alone on its last line; balance the lines there.
-   Phones (below 900px, the page's own breakpoint) keep the page's wrapping. */
+/* The hero sentence's column on desktop: wider than the page's 440px. Change the width here only.
+   Phones (below 900px, the page's own breakpoint) keep the page's column. */
 @media (min-width: 900px) {
   div.sfd-r8 .hero .lede {
-    text-wrap: balance;
+    --hero-lede-max: 560px;
+    max-width: var(--hero-lede-max);
   }
 }
 
