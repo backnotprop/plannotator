@@ -176,6 +176,8 @@
     "./inbox/decision-post": "./inbox/decision-post.ts",
     "./inbox/store": "./inbox/store.ts",
     "./inbox/stores": "./inbox/stores.ts",
+    "./inbox/activity": "./inbox/activity.ts",
+    "./inbox/decisions": "./inbox/decisions.ts",
     "./inbox/move": "./inbox/move.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",

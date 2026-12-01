@@ -2635,7 +2635,13 @@ export class InboxStore {
    * thread's message times, its name only when it has a message in the span. Writes and logs nothing.
    */
   activity(span: { fromMs: number; toMs: number; projectId: string | null }): InboxActivityModel {
+    return inboxActivity(this.activitySources(span.fromMs), { ...span, inProject: span.projectId === null ? undefined : (projectId) => this.sameProject(projectId, span.projectId!) });
+  }
+
+  /** Activity's sources (`activity`): each thread with a message at or after `fromMs`, its message times. Multiple Inboxes merge them. */
+  activitySources(fromMs: number): Iterable<InboxActivitySource> {
     const store = this;
+    const span = { fromMs };
     function* sources(): Iterable<InboxActivitySource> {
       for (const [threadId, members] of store.threadMembers) {
         const root = store.messages.get(threadId);
@@ -2659,7 +2665,7 @@ export class InboxStore {
         };
       }
     }
-    return inboxActivity(sources(), { ...span, inProject: span.projectId === null ? undefined : (projectId) => this.sameProject(projectId, span.projectId!) });
+    return sources();
   }
 
   /** One row of the list: the thread's summary, its project label and its section. */

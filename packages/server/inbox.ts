@@ -191,6 +191,7 @@ import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } fr
 import { inboxRulesFitError } from "./inbox-rules";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { heldOnly, openInboxStores } from "@plannotator/shared/inbox/stores";
+import { activityEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
 import { listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectAnywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
@@ -2609,7 +2610,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const projectFilter = projectFilterOf(url);
     const offset = queryCount(url, "offset", 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = queryCount(url, "limit", INBOX_ARCHIVED_PAGE, 1, INBOX_ARCHIVED_PAGE_MAX);
-    const archived = inboxArchivedRows(store.listRows());
+    // Every Inbox's archived threads (inbox-list-stores.ts); one Inbox: the first's, as before.
+    const archived = inboxArchivedRows(listRowsEverywhere(stores));
     const counts = new Map<string, { id: string; name: string; archived: number }>();
     for (const row of archived) {
       const entry = counts.get(row.project.id) ?? { id: row.project.id, name: row.project.name, archived: 0 };
@@ -2619,7 +2621,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const shownProject = projectFilter && store.project(projectFilter) ? store.canonicalProjectId(projectFilter) : projectFilter;
     const scoped = shownProject ? archived.filter((row) => row.project.id === shownProject) : archived;
     // Each row's live tags, as the list's rows carry them: the Archived group's rows take their tag's colour.
-    const tagsOf = store.allThreadTags();
+    const tagsOf = threadTagsEverywhere(stores);
     return {
       serverSession,
       cursor: store.cursor(),
@@ -2640,11 +2642,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const own = archivedModel(url, true);
     const ask = archivedAskOf(own.project || null, !!own.project && !!store.project(own.project), machines.projectOwner);
     const far = ask ? await machines.archivedPages(own.offset + own.limit, own.project, ask.owner) : [];
-    const page = mergeArchived(own, far, (id) => store.message(id) !== null);
+    const page = mergeArchived(own, far, (id) => stores.ofMessage(id) !== null);
     if (!page.threads.some((row) => row.machine)) return page;
     // A far row's tags read as the merged list's, as listModel's far rows do.
     const farTagLists = machines.tagLists();
-    const { idOn } = inboxMachineTags(machines.selfId, store.initiatives().filter((tag) => tag.deleted_at === null), farTagLists);
+    const { idOn } = inboxMachineTags(machines.selfId, tagsEverywhere(stores).flatMap(({ tag }) => (tag.deleted_at === null ? [tag] : [])), farTagLists);
     const taken = new Set(farTagLists.map((list) => list.machine));
     return { ...page, threads: page.threads.map((row) => (row.machine ? farRowTags({ ...row, machine: row.machine }, taken, idOn) : row)) };
   };
@@ -6720,20 +6722,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // Each decision's project carries its repo (as a thread does), so refs on its card link there.
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
-        const snoozedNow = store.snoozedThreads();
-        const open = store.openDecisions({ projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
-        await writerReposRead(open.map((decision) => store.message(decision.message.id)?.from_project));
+        // Every Inbox's (inbox-reads-stores.ts), each thread read in the Inbox holding it; one Inbox: the first's.
+        const snoozedNow = snoozedEverywhere(stores);
+        const open = openDecisionsEverywhere(stores, { projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
+        await writerReposRead(open.map((decision) => stores.forMessage(decision.message.id).message(decision.message.id)?.from_project));
         const decisions = open.map((decision) => {
           // The thread's own folder: `thread.project` is the head of a combined project.
-          const root = store.thread(decision.thread.id)?.project.root;
+          const root = stores.forThread(decision.thread.id).thread(decision.thread.id)?.project.root;
           const repo = root ? repos.get(root) : null;
-          const from = store.message(decision.message.id)?.from_project;
+          const from = stores.forMessage(decision.message.id).message(decision.message.id)?.from_project;
           const writer = from ? { repo: repos.known(from.root) ? (repos.get(from.root) ?? repo) : null } : {};
           return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
         const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.read() : [];
-        return json({ serverSession, cursor: store.cursor(), decisions: mergeDecisions(decisions, far, (id) => !!store.thread(id), projectFilterOf(url)) });
+        return json({ serverSession, cursor: store.cursor(), decisions: mergeDecisions(decisions, far, (id) => !!stores.forThread(id).thread(id), projectFilterOf(url)) });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
@@ -6745,7 +6748,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const span = activitySpanOf(url);
-        return json(perfPhase("activity", () => store.activity({ ...span, projectId: projectFilterOf(url) })));
+        return json(perfPhase("activity", () => activityEverywhere(stores, { ...span, projectId: projectFilterOf(url) })));
       }
       // From another machine a Combine, and a Tidy with the person's words, start only from a press in a window there
       // (`forwardsNow`): its Inbox checked that and marked it; this door trusts its token, never a bare call.
