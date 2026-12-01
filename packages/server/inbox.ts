@@ -330,6 +330,7 @@ import { createInboxActed, laterActed } from "@plannotator/shared/inbox/acted";
 import { createInboxPriority } from "./inbox-priority";
 import { priorityIntroOpen, priorityIntroUnused, priorityIntroUsed } from "./inbox-priority-intro";
 import { createInboxThreadTags } from "./inbox-thread-tags";
+import { personTagChange, personTagCreate } from "./inbox-tags-stores";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
@@ -5933,9 +5934,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.
   const pins = createInboxPins({ store, stores, serverSession, readBody: (req) => readBody(req), json });
   // The person's Add to Priority and Remove from Priority (packages/server/inbox-priority.ts).
-  const priority = createInboxPriority({ store, serverSession, readBody: (req) => readBody(req), json });
+  const priority = createInboxPriority({ stores, serverSession, readBody: (req) => readBody(req), json });
   // Tags on threads (packages/server/inbox-thread-tags.ts).
-  const threadTags = createInboxThreadTags({ store, serverSession, readBody: (req) => readBody(req), json });
+  const threadTags = createInboxThreadTags({ stores, serverSession, readBody: (req) => readBody(req), json });
   const projectTagsRoute = createInboxProjectTagsRoute({ tags: projectTags, serverSession, readBody: (req) => readBody(req), json });
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
@@ -8228,7 +8229,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ initiative: store.createInitiative({ name: body.name, by: { kind: "person" } }) });
+        return json({ initiative: personTagCreate(stores, body.name) });
       }
       // One initiative: `op` rename (`name`), delete (its cards read as in none; no card is written) or restore (the window's Undo).
       const initiativeAt = /^\/api\/inbox\/initiatives\/([^/]+)$/.exec(path);
@@ -8239,11 +8240,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isInboxId("ini", id)) throw new InboxError("validation_error", "An initiative id (ini_).", { field: "initiative" });
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        if (body.op === "rename") return json({ initiative: store.renameInitiative(id, body.name) });
-        if (body.op === "delete") return json({ initiative: store.deleteInitiative(id) });
-        // The window's Undo of a delete: the name taken since answers 409 initiative_exists.
-        if (body.op === "restore") return json({ initiative: store.restoreInitiative(id) });
-        throw new InboxError("validation_error", "op: rename, delete or restore.", { field: "op" });
+        // The window's Undo of a delete: the name taken since answers 409 initiative_exists. Every Inbox's copy of the name.
+        return json({ initiative: personTagChange(stores, id, body) });
       }
       // The person opened the Board: the look runs through the store's cursor when that Board was read (never back, never ahead).
       if (path === "/api/inbox/cards/seen") {

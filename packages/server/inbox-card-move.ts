@@ -7,6 +7,8 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { storeHolding } from "./inbox-event-payload";
+// The merged Board's tag given to a card in another Inbox means that Inbox's tag of its name.
+import { otherInboxTagName } from "./inbox-tags-stores";
 
 /** The store holding card `id`; the first when none does (its 404 is the first store's, as before). */
 export function cardStoreOf(stores: InboxRouter, id: string): InboxStore {
@@ -59,19 +61,6 @@ export function personCardMove(stores: InboxRouter, id: string, body: Record<str
     }
   };
   return { card: moved(), store };
-}
-
-/**
- * Multiple Inboxes: the merged Board shows one tag per name, by the first Inbox to keep it (inbox-board-stores.ts
- * `tagsByName`), so a card in another Inbox can be given that id: it means the live tag of its name in the card's Inbox
- * (made when none is, as a linked machine's `name` is). The name; null for an id the card's Inbox keeps, or one no
- * Inbox has live. One Inbox: null, unasked.
- */
-function otherInboxTagName(stores: InboxRouter, store: InboxStore, initiative: unknown): string | null {
-  if (typeof initiative !== "string" || store.initiative(initiative)) return null;
-  const all = stores.everywhere("switcher");
-  if (all.length === 1) return null;
-  return all.map((one) => one.initiative(initiative)).find((tag) => tag?.deleted_at === null)?.name ?? null;
 }
 
 /**
