@@ -46,17 +46,32 @@ export function personCardMove(stores: InboxRouter, id: string, body: Record<str
       case "send":
         // Sent to an agent: `thread_id` is the thread the window just started for it (compose's Send).
         return store.sendCard(id, { thread_id: body.thread_id });
-      case "initiative":
+      case "initiative": {
         // The card's initiative (approval "board-initiatives"): an `ini_` id, or null for none. A linked machine's
         // window names it by `name` instead: the live tag of that name here, made when none is.
         if (body.initiative === undefined && body.name !== undefined) return store.setCardInitiativeNamed(id, body.name, by);
         if (body.initiative === undefined) throw new InboxError("validation_error", "initiative: an ini_ id, or null for none.", { field: "initiative" });
-        return store.setCardInitiative(id, body.initiative, by);
+        const name = otherInboxTagName(stores, store, body.initiative);
+        return name === null ? store.setCardInitiative(id, body.initiative, by) : store.setCardInitiativeNamed(id, name, by);
+      }
       default:
         throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send or initiative.", { field: "op" });
     }
   };
   return { card: moved(), store };
+}
+
+/**
+ * Multiple Inboxes: the merged Board shows one tag per name, by the first Inbox to keep it (inbox-board-stores.ts
+ * `tagsByName`), so a card in another Inbox can be given that id: it means the live tag of its name in the card's Inbox
+ * (made when none is, as a linked machine's `name` is). The name; null for an id the card's Inbox keeps, or one no
+ * Inbox has live. One Inbox: null, unasked.
+ */
+function otherInboxTagName(stores: InboxRouter, store: InboxStore, initiative: unknown): string | null {
+  if (typeof initiative !== "string" || store.initiative(initiative)) return null;
+  const all = stores.everywhere("switcher");
+  if (all.length === 1) return null;
+  return all.map((one) => one.initiative(initiative)).find((tag) => tag?.deleted_at === null)?.name ?? null;
 }
 
 /**

@@ -417,7 +417,7 @@ import { createProjectPictures, pictureSources, type ProjectPictureOptions } fro
 import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOpen, inboxPullItems, inboxPullSafeBranch, inboxPullStacks, inboxReviewLandingChanges, inboxReviewLinkOf, inboxReviewRows, inboxReviewStartOf, type InboxPullReason, type InboxReviewStart, inboxPullRepoKey } from "@plannotator/core/inbox-types";
 import { createInboxPullStates, readInboxReviewLink } from "./inbox-reviews";
 import { createInboxReviewIndexes, inboxKeepsProject, reviewRowsIn } from "./inbox-reviews-stores";
-import { boardCards, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
+import { boardCards, boardCardWires, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
 import { decisionDataEverywhere, diskUsageEverywhere } from "./inbox-stats-stores";
 import { moveThreadTelling } from "./inbox-moved-line";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
@@ -2278,8 +2278,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Every Inbox's tags (each its own), so a moved thread's tag names its tag; one Inbox: the first's, as before.
     const ownTags = tagsEverywhere(stores)
       .filter(({ tag }) => tag.deleted_at === null)
-      .map(({ tag, store: keeper }) => {
-        const look = keeper.tagLook(tag.id);
+      .map(({ tag, look }) => {
+        // One look per name over every Inbox (`tagsByName`); one Inbox: the tag's own.
         return look ? { ...tag, look } : tag;
       });
     const farTagLists = merged ? machines.tagLists() : [];
@@ -2490,7 +2490,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const columns = cardColumnsOf(url);
     // Multiple Inboxes: the stores of the Inbox the window shows (`?inbox=`; none or off: every Inbox's), inbox-board-stores.ts.
     const view = boardStores(stores, inboxes.shownOf(url), inboxes.known());
-    const cards = boardCards(stores, view, { projectIds: project ? new Set([project]) : null, columns }).map(({ card, store: own }) => own.cardWire(card));
+    const cards = boardCardWires(stores, view, { projectIds: project ? new Set([project]) : null, columns });
     // An agent's drops the person has not seen, in the project (or everywhere): the Board's "N dropped by an agent".
     const droppedUnseen = boardCards(stores, view, { projectIds: project ? new Set([project]) : null, columns: new Set(["dropped"]) }).filter(({ card }) => isInboxCardDropUnseen(card)).length;
     // `seen_seq` (additive): the person's last look at the Board (a store seq); a card an agent wrote to in a later line is unread (isInboxCardUnread).

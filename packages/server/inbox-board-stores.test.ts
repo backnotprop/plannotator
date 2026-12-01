@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { boardCards, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
+import { boardCards, boardCardWires, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
+import { tagsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -79,6 +80,28 @@ test("a card and a tagged thread caught mid-move are on the Board once", () => {
   expect(all.find(({ card }) => card.id === w.goes.id)!.store).toBe(w.stores.of(WORK));
   const tagged = Object.values(boardTagThreads(w.stores, boardStores(w.stores, null, live), {})).flatMap((read) => read.threads);
   expect(tagged.filter((id) => id === w.moving)).toHaveLength(1);
+});
+
+test("no Inbox named: a tag both Inboxes keep by one name is one tag on the Board and in the list, its cards and threads under it", () => {
+  const w = world();
+  w.stores.moveThread(w.moving, WORK);
+  const work = w.stores.of(WORK);
+  const mine = w.first.initiatives().find((tag) => tag.name === "Urgent")!;
+  const theirs = work.initiatives().find((tag) => tag.name === "Urgent")!;
+  expect(theirs.id).not.toBe(mine.id);
+  // The person coloured Work's: today's look rule picks it for the one tag.
+  work.setTagColour(theirs.id, "#336699", "2026-12-01T10:00:00.000Z");
+  const all = boardStores(w.stores, null, live);
+  expect(boardTags(all).filter((tag) => tag.name === "Urgent").map((tag) => tag.id)).toEqual([mine.id]);
+  expect(boardCardWires(w.stores, all, {}).find((card) => card.id === w.goes.id)!.initiative).toBe(mine.id);
+  expect(boardTagThreads(w.stores, all, {})[mine.id]?.threads).toEqual([w.moving]);
+  expect(boardTagThreads(w.stores, all, {})[theirs.id]).toBeUndefined();
+  const listed = tagsEverywhere(w.stores).filter(({ tag }) => tag.name === "Urgent");
+  expect(listed.map(({ tag }) => tag.id)).toEqual([mine.id]);
+  expect(listed[0]!.look?.colour).toBe("#336699");
+  expect(threadTagsEverywhere(w.stores).get(w.moving)).toEqual([mine.id]);
+  // An Inbox shown reads its own tag, as before.
+  expect(boardTags(boardStores(w.stores, WORK, live)).map((tag) => tag.id)).toEqual([theirs.id]);
 });
 
 test("with one Inbox every Board read is the first store's own answer", () => {

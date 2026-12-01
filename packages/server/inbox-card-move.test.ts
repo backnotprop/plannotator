@@ -46,6 +46,16 @@ test("a New card sent to a second Inbox's thread is made there, in that thread's
   expect(stores.first.changesSince(0)).toEqual([]);
 });
 
+test("the merged Board's tag (the first Inbox's id for a name both keep) put on a second Inbox's card is that Inbox's tag of the name", () => {
+  const { stores, box, project } = world();
+  const shown = stores.first.createInitiative({ name: "Payments", by: { kind: "person" } });
+  const own = box.createInitiative({ name: "payments", by: { kind: "person" } });
+  const { card } = box.createCard({ project_id: project.id, by: { kind: "person" }, title: "Retry worker" });
+  const moved = personCardMove(stores, card.id, { op: "initiative", initiative: shown.id });
+  expect(moved.card.initiative).toBe(own.id);
+  expect(box.initiatives().filter((tag) => tag.deleted_at === null).map((tag) => tag.id)).toEqual([own.id]);
+});
+
 test("the person's look at Dropped marks an agent's drop seen in the Inbox holding it", () => {
   const { stores, box, project } = world();
   const agent = { kind: "agent" as const, host: "claude-code", session: "ses_a", name: null };

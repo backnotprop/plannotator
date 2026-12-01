@@ -8,9 +8,10 @@
  * With one Inbox (every person today, the switch off) each reader is the first store's own call with the same
  * arguments, and returns that answer itself: no row, order, field or read changes (inbox-list-stores.test.ts).
  */
-import type { InboxInitiative, InboxListRow, InboxPin, InboxProject, InboxSteps, InboxThreadPull } from "@plannotator/core/inbox-types";
+import type { InboxInitiative, InboxListRow, InboxPin, InboxProject, InboxSteps, InboxTagLook, InboxThreadPull } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { tagsByName } from "./inbox-board-stores";
 import { everyInboxRows } from "./inbox-window-route";
 
 /** Every store the list reads (the switcher's counts need every Inbox), the first first. */
@@ -59,22 +60,19 @@ export function threadPullsEverywhere(router: InboxRouter): InboxThreadPull[] {
 export function threadTagsEverywhere(router: InboxRouter): Map<string, string[]> {
   const all = listStores(router);
   if (all.length === 1) return all[0]!.allThreadTags();
+  // Each tag as its shown tag (`tagsEverywhere`: one per name).
+  const { idOf } = tagsByName(all);
   const out = new Map<string, string[]>();
-  for (const store of all) for (const [threadId, tags] of store.allThreadTags()) if (router.holds(store, threadId)) out.set(threadId, tags);
+  for (const store of all) for (const [threadId, tags] of store.allThreadTags()) if (router.holds(store, threadId)) out.set(threadId, [...new Set(tags.map(idOf))]);
   return out;
 }
 
-/** Every Inbox's tags (each Inbox keeps its own, by id), the first's first; one Inbox: `first.initiatives()`. */
-export function tagsEverywhere(router: InboxRouter): { tag: InboxInitiative; store: InboxStore }[] {
-  const seen = new Set<string>();
-  const out: { tag: InboxInitiative; store: InboxStore }[] = [];
-  for (const store of listStores(router))
-    for (const tag of store.initiatives()) {
-      if (seen.has(tag.id)) continue;
-      seen.add(tag.id);
-      out.push({ tag, store });
-    }
-  return out;
+/**
+ * Every Inbox's tags as the person sees them, the first's first: a live name is one tag across Inboxes (plan §2.3,
+ * inbox-board-stores.ts `tagsByName`), with its look. One Inbox: `first.initiatives()`, each with its own look.
+ */
+export function tagsEverywhere(router: InboxRouter): { tag: InboxInitiative; store: InboxStore; look: InboxTagLook | undefined }[] {
+  return tagsByName(listStores(router)).tags;
 }
 
 /**
