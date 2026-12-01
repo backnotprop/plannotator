@@ -50,6 +50,16 @@ export function ownerReadsEverywhere(stores: InboxRouter): Pick<InboxStore, "thr
   };
 }
 
+/**
+ * "Send to another session" (inbox-compose.ts `readdress`): the Inbox holding message `messageId` (its message, the
+ * one it answers, the move and the row are read and written there), and the owner reads `takesOver` uses (every
+ * Inbox's, as the reply route's, when there are several). One Inbox, or no router: `store` for both.
+ */
+export function readdressStoresOf(stores: InboxRouter | undefined, store: InboxStore, messageId: string): { own: InboxStore; owners: Pick<InboxStore, "threadOwner" | "ownerCanEnd"> } {
+  if (!stores || stores.everywhere("clock").length === 1) return { own: store, owners: store };
+  return { own: stores.forMessage(messageId), owners: ownerReadsEverywhere(stores) };
+}
+
 export function launchStoreOf(stores: InboxRouter): InboxStore {
   const first = stores.first;
   const all = () => stores.everywhere("clock");

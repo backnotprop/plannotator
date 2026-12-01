@@ -58,6 +58,7 @@ import {
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxLaunch } from "./inbox-launch";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
+import { readdressStoresOf } from "./inbox-launch-stores";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 /** The Drafts page's "Replies not sent": the most recently drafted first. */
 const newestDraftFirst = (a: InboxReplyDraftRow, b: InboxReplyDraftRow) => (b.unsent!.reply_at ?? b.last_at).localeCompare(a.unsent!.reply_at ?? a.last_at) || a.thread_id.localeCompare(b.thread_id);
@@ -300,23 +301,25 @@ export function createInboxCompose(options: {
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
   const readdress = (messageId: string, body: Record<string, unknown>): Response => {
-    const message = store.message(messageId);
+    // Multiple Inboxes: the Inbox holding the message; its thread's owner read in every Inbox.
+    const { own, owners } = readdressStoresOf(options.stores, store, messageId);
+    const message = own.message(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const target = live.replyTarget(message.thread_id, body.to);
     // A move needs the session it waits on to have ended; `takesOver` says if it takes the thread too.
-    const asked = message.reply_to ? store.message(message.reply_to) : null;
+    const asked = message.reply_to ? own.message(message.reply_to) : null;
     const askedWakes = asked?.author.kind === "agent" && asked.wakes === true ? asked.author.session : null;
     const waitsOn = message.to?.session ?? askedWakes;
     const there = thereInThread(live, options.launch, message.thread_id);
     // Its session's connection claimed it and will never deliver it (its wake was killed mid-delivery): that session
     // does not get it, running or not, so it moves as off an ended one. Nothing delivers it again by itself.
     const stuck = !!waitsOn && (live.stuck(waitsOn, messageId) || live.inboxOff(waitsOn));
-    const next = store.readdressMessage(messageId, target, {
+    const next = own.readdressMessage(messageId, target, {
       targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
       askerEnded: stuck || replacesEndedAsker(asked, there),
-      tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
+      tookOver: takesOver(owners, message.thread_id, asked, waitsOn, there),
     });
-    return json({ message: next, row: store.listRow(next.thread_id) });
+    return json({ message: next, row: own.listRow(next.thread_id) });
   };
 
   /** The folder To names (`?trust_agent=&trust_project=`, a project id or the scratch pick): the one whose files are read. */
