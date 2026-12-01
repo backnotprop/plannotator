@@ -37,9 +37,12 @@
  *   (least recently used dropped first), answers no longer worth serving are
  *   dropped, and at most `REF_MAX_WAITING` lookups wait for a CLI (one past
  *   that answers `unavailable` at once, without caching it).
- * - Avatars are fetched once from the forge's own avatar hosts and inlined as
+ * - Avatars are fetched once, only from the service the link names (GitHub's
+ *   avatar host, the GitLab host itself, Bitbucket's own avatar host; never a
+ *   third party such as Gravatar, and no redirect is followed), and inlined as
  *   data URIs (a window whose CSP takes no remote image can still draw them),
  *   at most `AVATAR_CACHE_MAX` of them and `AVATAR_CACHE_MAX_BYTES` in all.
+ *   Any other avatar is not fetched: the card draws the person's initial.
  */
 
 import {
@@ -300,12 +303,19 @@ function personOf(v: unknown, login: "login" | "username", avatarOk: (url: strin
   return { login: name, avatarUrl: avatarOk(str(p.avatarUrl)) };
 }
 
+/*
+ * Avatars come only from the service the link names: GitHub's own avatar host for GitHub, the GitLab host itself for
+ * GitLab, Bitbucket's own (Atlassian's avatar host, or bitbucket.org) for Bitbucket. Never a third party such as
+ * Gravatar: fetching it when a person rests on a link would tell it whose card was read. Any other URL is no avatar,
+ * and the card draws the person's initial.
+ */
 const githubAvatar = (url: string) => (/^https:\/\/avatars\.githubusercontent\.com\//.test(url) ? url : null);
 const gitlabAvatar = (host: string) => (url: string) => {
   if (url.startsWith("/") && !url.startsWith("//")) return `https://${host}${url}`;
-  if (url.startsWith(`https://${host}/`) || /^https:\/\/secure\.gravatar\.com\/avatar\//.test(url)) return url;
-  return null;
+  return url.startsWith(`https://${host}/`) ? url : null;
 };
+const bitbucketAvatar = (url: string) =>
+  /^https:\/\/(bitbucket\.org|avatar-management--avatars\.[a-z0-9-]+\.prod\.public\.atl-paas\.net)\//.test(url) ? url : null;
 
 function linkedOf(list: unknown): ForgeRefLinked[] {
   return nodes(list).map((n) => ({
@@ -756,6 +766,7 @@ export function createRefCards(options: {
     });
     try {
       const data = await Promise.race([read({ workspace: ref.owner, repo: ref.repo, number: ref.number }, controller.signal), late]).finally(() => clearTimeout(timer));
+      for (const p of [data.author, data.lastComment?.author, ...data.assignees]) if (p?.avatarUrl) p.avatarUrl = bitbucketAvatar(p.avatarUrl);
       await inlineAvatars(data);
       return { ok: true, data, fetchedAt: now() };
     } catch (error) {

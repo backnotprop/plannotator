@@ -905,6 +905,8 @@ let SpacesSurface;
       var slots = all(root, ".pw"); if (!slots.length) return;
       var N = slots[0].children.length, idx = Math.max(0, Math.min(N - 1, +Q.get("word") || 0)), clock = 0;
       var calm = STILL || (window.matchMedia && matchMedia("(prefers-reduced-motion:reduce)").matches);
+      /* the step between words and the hold of the leaving word come from the motion block in r8-front.css (--pw-step, --pw-hold) */
+      var pwcs = getComputedStyle(slots[0]), PW_STEP = parseFloat(pwcs.getPropertyValue("--pw-step")) || 2200, PW_HOLD = parseFloat(pwcs.getPropertyValue("--pw-hold")) || 380;
       function measure() { slots.forEach(function (s) { if (!s.classList.contains("fit")) return;
         s._w = Array.prototype.map.call(s.children, function (k) { return Math.ceil(k.getBoundingClientRect().width * 100) / 100; });
         /* the block around the slot keeps the height of its tallest word, so nothing below it moves */
@@ -913,8 +915,9 @@ let SpacesSurface;
         blk.style.minHeight = Math.ceil(hi) + "px";
         s.style.width = s._w[idx] + "px"; void s.offsetWidth; s.style.transition = ""; }); }
       function show(n) { var p = idx; idx = n; slots.forEach(function (s) { var k = s.children;
-        if (p !== n) { var o = k[p]; o.classList.remove("on"); o.classList.add("out"); setTimeout(function () { o.classList.remove("out"); }, 380); }
-        k[n].classList.add("on"); if (s._w) { s.style.transitionDuration = s._w[n] > s._w[p] ? ".2s" : ".35s"; s.style.width = s._w[n] + "px"; } }); }
+        if (p !== n) { var o = k[p]; o.classList.remove("on"); o.classList.add("out"); setTimeout(function () { o.classList.remove("out"); }, PW_HOLD); }
+        /* the width's timing comes from the stylesheet (r8-front.css): data-w="grow" when the next word is wider */
+        k[n].classList.add("on"); if (s._w) { s.dataset.w = s._w[n] > s._w[p] ? "grow" : "shrink"; s.style.width = s._w[n] + "px"; } }); }
       if (idx) { slots.forEach(function (s) { s.children[0].classList.remove("on"); s.children[idx].classList.add("on"); }); }
       measure(); window.addEventListener("resize", measure);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
@@ -922,7 +925,7 @@ let SpacesSurface;
       var seen = {}, io2 = new IntersectionObserver(function (es) {
         es.forEach(function (e) { seen[e.target.className] = e.isIntersecting; });
         var vis = Object.keys(seen).some(function (k) { return seen[k]; });
-        if (vis && !clock) clock = setInterval(function () { show((idx + 1) % N); }, 2200);
+        if (vis && !clock) clock = setInterval(function () { show((idx + 1) % N); }, PW_STEP);
         if (!vis && clock) { clearInterval(clock); clock = 0; }
       }, { threshold: 0.05 });
       all(root, ".fanf,.fanh").forEach(function (el) { io2.observe(el); });
