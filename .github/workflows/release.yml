@@ -19,6 +19,9 @@ on:
       - 'scripts/smoke-*'
       - 'packages/server/inbox-launchd.ts'
       - 'packages/server/inbox-scheduled-login.ts'
+      - 'packages/server/inbox-login-item-path.ts'
+      - 'packages/shared/inbox/registry.ts'
+      - 'apps/hook/server/inbox-command.ts'
       - 'scripts/page-digests.ts'
       - 'scripts/ci-install-bun.sh'
       - 'build/**'
@@ -1050,7 +1053,8 @@ jobs:
   # docs/agent-guides/inbox-routines.md). With the routines login item installed for a scratch data dir, an Inbox
   # started from outside the GUI session (ssh to the runner itself) must end up as the item's launchd job in
   # gui/<uid>, whose child reads a login keychain item; also after `inbox restart` from outside, an older version's
-  # detached restart and the window's Restart. Only values the script makes (a random keychain item, a fresh ssh key);
+  # detached restart and an outside Inbox's Restart. The job's own Restart stays inside with its environment, and a
+  # second data dir never touches the job. Only values the script makes (a random keychain item, a fresh ssh key);
   # no secret, no token reaches the smoke step; it removes all of it at exit. Not a gate of the release job yet.
   login-session-macos:
     needs: build
