@@ -6066,6 +6066,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Running local sites shown in a thread through the live proxy (inbox-live.ts): this computer, and its owner over the tailnet. */
   const liveSites = createInboxLiveSites({
     store,
+    stores,
     serverSession,
     dataDir,
     readBody,

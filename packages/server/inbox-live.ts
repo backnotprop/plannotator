@@ -66,6 +66,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { INBOX_LIVE_SITES_MAX, INBOX_LIVE_URL_MAX, type InboxLiveSiteRef } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkWebPrototypeUrl, defaultWebFraming, isWebPrototype, webFramePage, type WebFraming } from "./inbox-web-prototypes";
 
@@ -199,6 +200,8 @@ export function prototypePlace(app: PrototypeAppTarget): string {
 
 export interface InboxLiveSitesOptions {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread's sites and annotations are read and written in the Inbox holding it. Absent: `store`. */
+  stores?: Pick<InboxRouter, "forThread">;
   serverSession: string;
   /** The data dir whose registries name the other Plannotator servers' ports. */
   dataDir: string;
@@ -243,7 +246,9 @@ export interface InboxLiveSites {
 }
 
 export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveSites {
-  const { store, json, errorResponse } = options;
+  const { json, errorResponse } = options;
+  /** The store of thread `threadId`: the Inbox holding it; one Inbox: the first, unasked. */
+  const storeOf = (threadId: string): InboxStore => options.stores?.forThread(threadId) ?? options.store;
   const idleMs = options.idleMs ?? INBOX_LIVE_IDLE_MS;
   const now = options.now ?? Date.now;
   const proxies = new Map<string, ProxyEntry>();
@@ -401,7 +406,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
   };
 
   const siteOf = (threadId: string, siteId: string): InboxLiveSiteRef => {
-    const site = store.liveSites(threadId).find((candidate) => candidate.id === siteId);
+    const site = storeOf(threadId).liveSites(threadId).find((candidate) => candidate.id === siteId);
     if (!site) throw new InboxError("live_site_not_found", "This thread shows no such site.");
     return site;
   };
@@ -417,7 +422,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
     if (!match) return json({ error: "Not found", code: "not_found" }, 404);
     const [, threadId, siteId, action] = match as unknown as [string, string, string | undefined, string | undefined];
     try {
-      const root = store.message(threadId);
+      const root = storeOf(threadId).message(threadId);
       if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       // No list and no open of the person's own (#2258's screens): only a site a prototype named.
       if (!siteId) return json({ error: "Not found", code: "not_found" }, 404);
@@ -445,7 +450,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
       }
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-      return json({ annotation: store.saveLiveAnnotation(threadId, siteId, body.annotation) });
+      return json({ annotation: storeOf(threadId).saveLiveAnnotation(threadId, siteId, body.annotation) });
     } catch (error) {
       return errorResponse(error);
     }
