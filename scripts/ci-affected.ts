@@ -303,11 +303,12 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   },
   'release.yml': {
     'release-eligibility': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
-    'install-script-smoke': 'paths', 'login-session-macos': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
+    'install-script-smoke': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
     'release-security': 'paths', 'npm-publish': 'tag',
   },
   'inbox-pi.yml': { 'inbox-pi': 'paths' },
   'inbox-claude-code.yml': { 'inbox-claude-code': 'paths' },
+  'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
   'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
   'mobile-contract.yml': { contract: 'paths', ledger: 'paths' },
