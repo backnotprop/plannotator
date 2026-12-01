@@ -272,6 +272,7 @@ import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { sweepStaleSendTempsEverywhere } from "./inbox-send-temps-stores";
 import { assertInboxUploadsPending, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
+import { replyMovedSince } from "./inbox-reply-where-held";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
@@ -8802,7 +8803,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const messageId = messageMatch[1]!;
         // Multiple Inboxes: the message's own Inbox answers (the first when no Inbox holds it: its 404 as before).
-        const own = stores.forMessage(messageId);
+        let own = stores.forMessage(messageId);
         // A launched session's permission prompt is answered from a window only: the page's own Origin and
         // this run's serverSession, never a bare local call (an agent's curl). A tightening, not a secret:
         // see "Permission prompts" in docs/agent-guides/inbox-launch.md.
@@ -8884,10 +8885,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const held = holdInboxSentFiles();
             let result: ReturnType<typeof store.sendReply>;
             let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
-            try {
-            attachments = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString(), own.dir, held) : [];
             // The same Send while this one copied is a replay, below; another Send of these files already has them.
-            if (fresh && !own.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, attachments, own.dir);
+            const copyInto = async (into: InboxStore) => {
+              const copied = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString(), into.dir, held) : [];
+              if (fresh && !into.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, copied, into.dir);
+              return copied;
+            };
+            try {
+            attachments = fresh ? await copyInto(own) : [];
+            // The thread moved to another Inbox during an await above: written there, its files copied there again.
+            const moved = replyMovedSince(stores, messageId, own, attachments, copyInto);
+            if (moved) ({ own, attachments } = await moved);
             try {
               result = own.sendReply(messageId, {
                 ...(attachments.length > 0 ? { attachments } : {}),
