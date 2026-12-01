@@ -109,7 +109,10 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onView: () => {},
     onMove: async (target, move) => {
       drawn.moves.push({ id: target.id, move });
-      return { ...target, column: move.op === 'move' ? move.column : target.column };
+      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, moved_at: new Date().toISOString() };
+      props.model = { ...props.model!, cards: props.model!.cards.map((c) => (c.id === moved.id ? moved : c)) };
+      root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>);
+      return moved;
     },
     onChanged: () => {},
     onSeeDrops: () => {},
@@ -139,7 +142,7 @@ test.if(hasDom)('List shows the lanes’ cards by status, Done folded to its wee
   act(() => $('[data-board-list-fold="done"]')!.click());
   expect(row('crd_week')!.closest('ul')!.hidden).toBe(false);
   expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('You: Read the copy, then say go');
-  expect(row('crd_review')!.querySelector('[data-row-project]')!.textContent).toBe('web');
+  expect(row('crd_review')!.querySelector('[data-row-project]')).toBeNull();
   expect(row('crd_todo')!.hasAttribute('data-unread')).toBe(true);
   expect(row('crd_hero')!.hasAttribute('data-unread')).toBe(false);
   act(() => row('crd_hero')!.querySelector<HTMLElement>('[data-card-open]')!.click());
@@ -172,4 +175,17 @@ test.if(hasDom)('a phone keeps its stacked list and has no switch, whatever was 
   expect($('.ib-bstack')).not.toBeNull();
   expect($('[data-board-list]')).toBeNull();
   expect($('[data-board-layout-pick]')).toBeNull();
+});
+
+test.if(hasDom)('a card the menu moves into a folded group leaves focus on that group’s heading, never on the page', async () => {
+  stored.set(BOARD_LAYOUT_COOKIE, 'list');
+  draw();
+  const open = row('crd_todo')!.querySelector<HTMLElement>('[data-card-open]')!;
+  act(() => open.focus());
+  act(() => void open.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })));
+  await wait(20);
+  act(() => $('[data-card-menu-to="done"]')!.click());
+  await wait(50);
+  expect(row('crd_todo')!.closest('ul')!.hidden).toBe(true);
+  expect(document.activeElement).toBe($('[data-board-list-fold="done"]'));
 });

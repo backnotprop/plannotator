@@ -67,7 +67,11 @@ export function CardMenu(props: CardMenuProps) {
       const card = props.cardOf(id);
       return card !== null && cardMenuItems(card, null).length > 0;
     },
-    buttonFor: (id) => cardEl(id)?.querySelector<HTMLElement>('[data-card-open]') ?? null,
+    buttonFor: (id) => {
+      const el = cardEl(id);
+      if (el?.closest('[hidden]')) return el.closest('[data-list-group], .ib-bgroup')?.querySelector<HTMLElement>('h2 button') ?? null;
+      return el?.querySelector<HTMLElement>('[data-card-open]') ?? null;
+    },
     slotOf,
     stateOf: (id) => props.cardOf(id)?.column ?? '',
     // A card moved to another lane is drawn again there: focus goes with it.

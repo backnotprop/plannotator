@@ -22,7 +22,7 @@ import { OnceButton } from './OnceButton';
 import { runCardTry } from './cardTry';
 import { useCardMarks } from './useCardMarks';
 import { BoardCard, type CardCommon } from './BoardCard';
-import { BoardList } from './BoardList';
+import { BoardList, LayoutSwitch } from './BoardList';
 import { useBoardLayout } from './boardLayout';
 import { useCardDrag } from './useCardDrag';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
@@ -47,14 +47,13 @@ import {
   newCardInitiative,
   inDoneLane,
   BOARD_FILTER_ROW_BELOW,
-  BOARD_SWITCH_ROW_BELOW,
+  BOARD_HEAD_COMPACT_BELOW,
   cardMenuToast,
   cardMessageBody,
   cardUndoStillApplies,
   messageKey,
   lanesThatFit,
   laneWindowStart,
-  initiativeName as tagNameOf,
   cardOwnerName,
   boardProjectNames,
   moveSaid,
@@ -506,13 +505,13 @@ export function BoardPage(props: BoardPageProps) {
   // A narrow page (a narrow window, or a wide sidebar): the Project chip takes a row of its own under the
   // header, as on a phone, so it is never cut to a few letters.
   const [narrowHead, setNarrowHead] = useState(false);
-  const [switchBelow, setSwitchBelow] = useState(false);
+  const [compactHead, setCompactHead] = useState(false);
   useLayoutEffect(() => {
     const el = pageRef.current;
     if (!el || phone) return;
     const measure = () => {
       setNarrowHead(el.clientWidth > 0 && el.clientWidth < BOARD_FILTER_ROW_BELOW);
-      setSwitchBelow(el.clientWidth > 0 && el.clientWidth < BOARD_SWITCH_ROW_BELOW);
+      setCompactHead(el.clientWidth > 0 && el.clientWidth < BOARD_HEAD_COMPACT_BELOW);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
@@ -564,15 +563,6 @@ export function BoardPage(props: BoardPageProps) {
     phone,
   };
   const filter = showFilter ? <BoardFilter {...filterProps} tokens={!phone && !narrowHead} /> : null;
-  const layoutSwitch = !phone && view === 'lanes' && model ? (
-    <div className="ib-seg ib-seg-sm ib-blayout">
-      {(['list', 'board'] as const).map((l) => (
-        <button key={l} type="button" className="ib-seg-o" data-on={layout === l ? '' : undefined} aria-pressed={layout === l} onClick={() => setLayout(l)} data-board-layout-pick={l}>
-          {l === 'list' ? 'List' : 'Board'}
-        </button>
-      ))}
-    </div>
-  ) : null;
   const tokenRow = showFilter && (phone || narrowHead) && filtered ? <BoardFilterTokens {...filterProps} /> : null;
   // What the filter shows, in words: "Shape", "plannotator", "Shape in plannotator".
   const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
@@ -630,11 +620,6 @@ export function BoardPage(props: BoardPageProps) {
         cards={cards}
         {...common}
         onMove={(card, column) => void move(card, { op: 'move', column })}
-        nameOf={(card) => {
-          const name = names.get(card.project_id);
-          return name ? { name, root: projectOf(card)?.root ?? '' } : null;
-        }}
-        tagOf={(card) => tagNameOf(initiatives, card.initiative ?? null)}
       />
     );
   else body = <Lanes cards={cards} {...common} openColumn={open?.column ?? null} onMove={(card, column) => void move(card, { op: 'move', column })} />;
@@ -678,7 +663,7 @@ export function BoardPage(props: BoardPageProps) {
 
   return (
     <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined}>
-      <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined}>
+      <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
         <SidebarTrigger />
         {view !== 'lanes' && !phone ? (
           <>
@@ -698,7 +683,7 @@ export function BoardPage(props: BoardPageProps) {
           </>
         )}
         <span className="ib-bsp" />
-        {!switchBelow && layoutSwitch}
+        {!phone && view === 'lanes' && model && <LayoutSwitch layout={layout} onLayout={setLayout} compact={compactHead} labelledBy={titleId} />}
         {/* The one filter (approval "board-initiatives"): its tokens, then its icon, right of the gap. */}
         {filter}
         {/* The "?" sits left of Done and Cancelled (the intro mock). */}
@@ -720,17 +705,12 @@ export function BoardPage(props: BoardPageProps) {
             </a>
           </nav>
         )}
-        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} phone={phone} onOpen={() => openCreate('backlog')} />}
+        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
         {props.tidy && (view === 'lanes' || phone) && (
           <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
         )}
       </div>
-      {(tokenRow || (switchBelow && layoutSwitch)) && (
-        <div className="ib-bfbar">
-          {switchBelow && layoutSwitch}
-          {tokenRow}
-        </div>
-      )}
+      {tokenRow && <div className="ib-bfbar">{tokenRow}</div>}
       {model && drops.length > 0 && view !== 'cancelled' && (
         <DroppedNotice drops={drops} onRestore={(card) => move(card, { op: 'restore' })} onSeen={() => props.onSeeDrops(drops.map((card) => card.id))} onOpenCancelled={phone ? null : () => props.onView('cancelled')} />
       )}
@@ -840,11 +820,11 @@ function SendDialog({
   );
 }
 
-function NewCardButton({ disabled, phone, onOpen }: { disabled: boolean; phone: boolean; onOpen: () => void }) {
+function NewCardButton({ disabled, bare, onOpen }: { disabled: boolean; bare: boolean; onOpen: () => void }) {
   const button = (
-    <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" disabled={disabled} aria-haspopup="dialog" onClick={onOpen} aria-label={phone ? 'New card' : undefined}>
+    <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" data-bare={bare ? '' : undefined} disabled={disabled} aria-haspopup="dialog" onClick={onOpen} aria-label={bare ? 'New card' : undefined}>
       <Icon name="plus" size={15} />
-      {!phone && 'New card'}
+      {!bare && 'New card'}
     </button>
   );
   return disabled ? <Tip content="A card needs a project: an agent's first message makes one.">{button}</Tip> : button;
