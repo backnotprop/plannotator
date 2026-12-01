@@ -1,23 +1,27 @@
 /**
  * New message's To on a phone (approval "inbox-phone-composer-picker"): the sheet the pill in the bottom row opens.
- * A computer keeps ToPicker.tsx; the rows, their order and the filter are the same rules (`compose/model.ts`).
+ * Its order is the who panel's (approval "new-message-launcher-v3", agent menu round 5; shot who-r5-r4-390-light), by the
+ * same rules (whoItems.ts):
  *
- * - Running sessions, each by its own title (issue #2450) with "<agent> · <project> · <time>" under it; a session
- *   with no title is its agent. A check on the one To names.
- * - Launch on, or two or more machines (approval "inbox-launcher-machine-switch"): "Running", then "Start new" with one
- *   row per agent kind ("Claude Code", "in kiln-render"); with two or more machines, chips that wrap choose the machine.
+ * - "Running sessions": one flat list, newest first, every one (no "N more running"); two lines each, "Claude Code ·
+ *   deploy-notes" over "harbor · Working", the start time at the right. A check on the one To names.
+ * - A foot that stays put under the list: "New session in <project>" over one row of quiet agent buttons (mark and
+ *   full name). Another computer's agents that can't start there say why under them, in core's words.
+ * - Two or more computers: chips choose the computer (approval "inbox-launcher-machine-switch"); typing looks across
+ *   every one, the chips aside.
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
- *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ and Enter work from it, as in ToPicker.
+ *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ walk the sessions, then the agents; Enter picks.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
 import { whenTime } from '../format';
-import { Icon } from '../icons';
+import { HostMark, Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
-import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
+import { HERE, type ToMachine } from './toMachines';
+import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export function PhoneToSheet({
@@ -44,20 +48,18 @@ export function PhoneToSheet({
   onStart?: (start: ComposeStart) => void;
   /** The compose dialog: the sheet is drawn in it (a modal dialog is the top layer). */
   host: HTMLElement | null;
-  /** Every machine To can reach, as ToPicker takes them. */
+  /** Every machine To can reach (ComposeDialog's `toMachines`). */
   machines?: readonly ToMachine[];
   /** The machine the chips open on. */
   opensOn?: string;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // Each opening starts with no filter, on the machine To's pick is on.
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setChosen(opensOn ?? HERE);
-    setExpanded(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const all = useMemo<readonly ToMachine[]>(
@@ -65,9 +67,11 @@ export function PhoneToSheet({
     [machines, groups, start],
   );
   const typing = query.trim() !== '';
-  const parts = inParts(all);
-  const items = useMemo(() => toItems({ machines: all, chosen, query, expanded, current: start?.current ?? null }), [all, chosen, query, expanded, start?.current]);
-  const options = useMemo(() => items.filter(pickable), [items]);
+  const items = useMemo(() => whoItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
+  const starts = items.starts.filter((s): s is Extract<WhoStart, { type: 'start' }> => s.type === 'start');
+  const notReady = items.starts.filter((s): s is Extract<WhoStart, { type: 'notReady' }> => s.type === 'notReady');
+  // What ↓ ↑ walk: the sessions that can take a message, then the agents.
+  const options = useMemo<(WhoSession | WhoStart)[]>(() => [...items.sessions.filter((s) => !s.machine.asleep), ...starts], [items]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
   const found = options.findIndex((o) => o.key === hlKey);
@@ -79,15 +83,15 @@ export function PhoneToSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, open, chosen]);
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
-  const optionId = (i: number) => `ib-to-o-${uid}-${i}`;
+  const optionId = (key: string) => `ib-to-o-${uid}-${options.findIndex((o) => o.key === key)}`;
+  const hlId = hl >= 0 && options[hl] ? optionId(options[hl]!.key) : undefined;
   useLayoutEffect(() => {
-    if (hl >= 0) document.getElementById(optionId(hl))?.scrollIntoView?.({ block: 'nearest' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hl]);
-  const pick = (option: ToItem | undefined) => {
-    if (option?.type === 'start') onStart?.(option.start);
-    else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
-    else if (option?.type === 'more') setExpanded((had) => new Set([...had, option.machine.key]));
+    if (hlId) document.getElementById(hlId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [hlId]);
+  const pick = (option: WhoSession | WhoStart | undefined) => {
+    if (!option) return;
+    if (!('type' in option)) onPick(option.row.target, option.machine.machine);
+    else if (option.type === 'start') onStart?.(option.start);
   };
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
@@ -100,7 +104,8 @@ export function PhoneToSheet({
       pick(hl >= 0 ? options[hl] : undefined);
     }
   };
-  const indexOf = new Map(options.map((o, i) => [o.key, i]));
+  const hasFoot = starts.length > 0 || notReady.length > 0 || items.notice !== null;
+  const footCaption = items.project ? `New session in ${items.project}` : null;
 
   return (
     <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }}>
@@ -113,7 +118,7 @@ export function PhoneToSheet({
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`ib-to-list-${uid}`}
-            aria-activedescendant={hl >= 0 && options[hl] ? optionId(hl) : undefined}
+            aria-activedescendant={hlId}
             aria-label="Find an agent or project"
             placeholder="Find an agent or project"
             autoComplete="off"
@@ -124,97 +129,85 @@ export function PhoneToSheet({
           />
         </label>
         {all.length > 1 && !typing && <MachineChips machines={all} chosen={chosen} onChoose={setChosen} />}
-        <div className="ib-sheet-list" role="listbox" id={`ib-to-list-${uid}`} aria-label="Live agent sessions">
-          {items.length === 0 && <div className="ib-sheet-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
-          {items.map((item) => {
-            const i = indexOf.get(item.key) ?? -1;
-            if (item.type === 'cap') {
-              return (
-                <div key={item.key} className="ib-sheet-cap" aria-hidden="true" data-compose-cap={item.key.split(':')[1]}>
-                  {item.words}
-                </div>
-              );
-            }
-            if (item.type === 'head') {
-              const m = item.machine;
-              return (
-                <div key={item.key} className="ib-sheet-cap ib-cp-mhd" aria-hidden="true" data-compose-machine-head={m.key}>
-                  <Icon name={m.asleep ? 'moon' : 'laptop'} size={14} />
-                  <bdi>{m.name}</bdi>
-                  {(m.self || m.asleep) && <span>· {m.self ? 'this computer' : asleepSince(m)}</span>}
-                </div>
-              );
-            }
-            if (item.type === 'notice') {
-              return (
-                <div key={item.key} className="ib-sheet-none" data-compose-start-notice="">
-                  {item.words}
-                </div>
-              );
-            }
-            if (item.type === 'missing') {
-              return <SheetRow key={item.key} host={item.agent} title={item.name} disabled end={<span className="ib-cp-stend">Not on {item.machine.name}</span>} attrs={{ 'data-compose-start-missing': item.agent }} />;
-            }
-            if (item.type === 'more') {
-              return (
-                <SheetRow
-                  key={item.key}
-                  id={optionId(i)}
-                  lead={<Icon name="chevD" size={16} />}
-                  title={`${item.count} more running`}
-                  quiet
-                  highlighted={i === hl}
-                  attrs={{ 'data-compose-more-running': item.machine.key }}
-                  onClick={() => pick(item)}
-                />
-              );
-            }
-            const on = toItemOn(item, selected, typing);
-            const check = on && <Icon name="check" size={18} className="ib-sheet-check" />;
-            if (item.type === 'start') {
-              const s = item.start;
-              const m = item.machine;
-              return (
-                <SheetRow
-                  key={item.key}
-                  id={optionId(i)}
-                  host={s.agent}
-                  title={s.name}
-                  detail={`in ${s.project.name}`}
-                  selected={on}
-                  highlighted={i === hl}
-                  end={check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null)}
-                  ariaLabel={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}`}
-                  attrs={{ 'data-compose-start': s.agent, 'data-compose-start-machine': m.key, 'data-compose-start-project': s.project.name }}
-                  onClick={() => pick(item)}
-                />
-              );
-            }
-            const { target } = item.row;
+        <div className="ib-sheet-list" role="listbox" id={`ib-to-list-${uid}`} aria-label="Running sessions">
+          <div className="ib-sheet-cap" aria-hidden="true">
+            {items.none ? 'Nothing running' : 'Running sessions'}
+          </div>
+          {!items.none && items.sessions.length === 0 && <div className="ib-sheet-none">{typing ? `Nothing matches “${query.trim()}”` : 'Nothing running'}</div>}
+          {items.sessions.map((s) => {
+            const { target } = s.row;
             const agent = hostLabel(target.host, target.runtime);
             const time = target.started_at ? whenTime(target.started_at) : null;
-            const asleep = item.machine.asleep;
+            const asleep = s.machine.asleep;
+            const state = asleep ? 'asleep' : busyWord(target);
+            const on = whoOn(s.key, s, selected);
             return (
               <SheetRow
-                key={item.key}
-                id={i >= 0 ? optionId(i) : undefined}
+                key={s.key}
+                id={asleep ? undefined : optionId(s.key)}
                 host={target.host}
                 agent={target.session}
-                // A session with a title leads with it and names its agent under it; one without is its agent.
-                title={target.label ?? agent}
-                detail={[target.label ? agent : null, target.project.name, time].filter(Boolean).join(' · ')}
+                title={target.label ? `${agent} · ${target.label}` : agent}
+                detail={`${target.project.name}${state ? ` · ${state}` : ''}`}
                 selected={on}
-                highlighted={i >= 0 && i === hl}
+                highlighted={!asleep && hlKey !== null && options[hl]?.key === s.key}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
-                end={check || (parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null)}
-                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
-                attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
-                onClick={() => pick(item)}
+                end={on ? <Icon name="check" size={18} className="ib-sheet-check" /> : time ? <span className="ib-cp-stend">{time}</span> : null}
+                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}${state ? `, ${state}` : ''}`}
+                attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': s.machine.key, 'data-session-label': target.label ? '' : undefined }}
+                onClick={() => pick(s)}
               />
             );
           })}
         </div>
+        {hasFoot && (
+          <div className="ib-to-foot" data-compose-to-foot="">
+            {footCaption && (
+              <div className="ib-sheet-cap" aria-hidden="true">
+                {footCaption}
+              </div>
+            )}
+            {items.notice && (
+              <div className="ib-sheet-none" data-compose-start-notice="">
+                {items.notice}
+              </div>
+            )}
+            {starts.length > 0 && (
+              <div className="ib-to-agents" role="listbox" aria-label={footCaption ?? 'New session'}>
+                {starts.map((s) => {
+                  const on = whoOn(s.key, s, selected);
+                  const asleep = s.machine.asleep;
+                  return (
+                    <button
+                      key={s.key}
+                      type="button"
+                      role="option"
+                      id={optionId(s.key)}
+                      aria-selected={on}
+                      aria-label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}${asleep ? ", starts when it's back" : ''}`}
+                      className={`ib-to-agent${options[hl]?.key === s.key && hlKey !== null ? ' ib-hl' : ''}`}
+                      data-current={on ? '' : undefined}
+                      data-compose-start={s.start.agent}
+                      data-compose-start-machine={s.machine.key}
+                      data-compose-start-project={s.start.project.name}
+                      onClick={() => pick(s)}
+                    >
+                      <HostMark host={s.start.agent} />
+                      <span>{s.start.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {notReady.map((n) => (
+              <div key={n.key} className="ib-to-notready" data-compose-start-missing={n.agent}>
+                {n.line}
+                {n.fix ? ` ${n.fix.replace(/`/g, '')}` : ''}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </BottomSheet>
   );

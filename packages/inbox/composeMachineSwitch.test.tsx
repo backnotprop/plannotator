@@ -277,6 +277,9 @@ test.skipIf(!hasDom)('a phone: the machines are chips over the list, a tap shows
   expect(chips.map((c) => c.textContent)).toEqual(['Lumen1', 'Atlas2']);
   click(chips[1]!);
   expect([...document.querySelectorAll('[data-compose-to-sheet] [data-compose-session]')].map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_certs', 'ses_queue']);
+  // The foot's agents are Atlas's, in Atlas's project.
+  expect(document.querySelector('[data-compose-to-foot] .ib-sheet-cap')!.textContent).toBe('New session in kiln-render');
+  expect([...document.querySelectorAll('[data-compose-to-foot] [data-compose-start]')].map((b) => `${b.getAttribute('data-compose-start')} ${b.getAttribute('data-compose-start-machine')}`)).toEqual([`claude-code ${ATLAS}`]);
   act(() => root?.unmount());
   host?.remove();
   machines = [SELF_VIEW];

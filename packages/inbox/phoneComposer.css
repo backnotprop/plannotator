@@ -95,6 +95,16 @@
 .ib-cp-mchip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-cp-mchip > svg.ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-sheet-cap.ib-cp-mhd { display: flex; align-items: center; gap: 6px; padding-top: 12px; font-weight: 600; color: var(--foreground); }
+/* To's sheet (PhoneToSheet.tsx): the running sessions scroll; under them a foot that stays put, "New session in <project>"
+   over one row of quiet agent buttons (it scrolls sideways when they don't fit), the one To names filled. */
+[data-compose-to-sheet] .ib-sheet-list { flex: 1 1 auto; }
+.ib-to-foot { flex: none; padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--ib-line); }
+.ib-to-agents { display: flex; gap: 4px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ib-to-agent { display: inline-flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-15, 15px); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ib-to-agent.ib-hl, .ib-to-agent[data-current] { background: var(--ib-sel); }
+.ib-to-agent:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-to-agent > .ib-agent-mark, .ib-to-agent > svg { flex: none; }
+.ib-to-notready { padding: 4px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-sheet-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; flex: none; min-height: 56px; padding: 8px 10px; border-radius: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-sheet-row[aria-disabled] { opacity: 0.5; cursor: default; }
 /* The chosen row is a fill, never a border. */
