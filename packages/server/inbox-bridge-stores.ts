@@ -10,7 +10,7 @@
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxStopNoticeReply } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 
 /** The store a delivery id is recorded in: a stop notice's id (a hand-off notice) is its reply's. */
@@ -58,7 +58,7 @@ export function deliveryIdWhereHeld(stores: InboxRouter, item: InboxMessage, ses
 
 /** A busy session's items that waited long enough go in by themselves: what it is owed in every Inbox. */
 export function autoSendDueEverywhere(stores: InboxRouter, session: string, options: Parameters<InboxStore["autoSendDue"]>[1]): InboxMessage[] {
-  return stores.everywhere("wake").flatMap((one) => one.autoSendDue(session, options));
+  return stores.everywhere("wake").flatMap((one) => heldOnly(stores, one, one.autoSendDue(session, options), (item) => item.thread_id));
 }
 
 /** Every Inbox's launched roots, the first's first. */

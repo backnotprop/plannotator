@@ -12,7 +12,7 @@
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxStopNoticeReply } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 
 type InboxSendInput = Parameters<InboxStore["sendMessage"]>[0];
 
@@ -21,8 +21,10 @@ export function pendingRepliesEverywhere(stores: InboxRouter, sessions: Readonly
   const [one, ...more] = stores.everywhere("wake");
   const out = one!.pendingRepliesFor(sessions, options);
   if (more.length === 0) return out;
+  // Mid-move a thread is in two stores: its items are handed from its holder only.
+  for (const [session, items] of out) out.set(session, heldOnly(stores, one!, items, (item) => item.thread_id));
   for (const other of more) {
-    for (const [session, items] of other.pendingRepliesFor(sessions, options)) out.set(session, [...(out.get(session) ?? []), ...items]);
+    for (const [session, items] of other.pendingRepliesFor(sessions, options)) out.set(session, [...(out.get(session) ?? []), ...heldOnly(stores, other, items, (item) => item.thread_id)]);
   }
   const seqOf = (item: InboxMessage) => stores.forMessage(item.id).messageCursor(item.id) ?? 0;
   for (const [session, items] of out) out.set(session, [...items].sort((a, b) => seqOf(a) - seqOf(b)));

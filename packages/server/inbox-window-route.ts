@@ -4,10 +4,10 @@
  * nothing read or written changes (`stores-bytes.test.ts`).
  */
 import type { InboxListRow } from "@plannotator/core/inbox-types";
-import type { InboxRouter, InboxStoresWhy } from "@plannotator/shared/inbox/stores";
+import { heldOnly, type InboxRouter, type InboxStoresWhy } from "@plannotator/shared/inbox/stores";
 import { newestFirst } from "./inbox-mcp-route";
 
 /** Every Inbox's list rows as one list, newest activity first (the list's own order); one Inbox: its `listRows()`. */
 export function everyInboxRows(router: InboxRouter, why: InboxStoresWhy): InboxListRow[] {
-  return newestFirst(router.everywhere(why).map((store) => store.listRows()));
+  return newestFirst(router.everywhere(why).map((store) => heldOnly(router, store, store.listRows(), (row) => row.thread_id)));
 }

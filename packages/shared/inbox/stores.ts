@@ -68,6 +68,17 @@ export interface InboxRouter extends InboxLineFeed {
    * hook): what is set up once at start on every store misses an Inbox made after. Returns the undo.
    */
   eachStore(setUp: InboxStoreSetUp): () => void;
+  /** Whether `store` is where thread `threadId` is counted (mid-move a thread is in two stores and counted in one). */
+  holds(store: InboxStore, threadId: string): boolean;
+}
+
+/**
+ * Of `items` read from `store`, those whose thread `store` holds: a merged reader's one de-dup rule (a thread caught
+ * in two stores mid-move is said once, by its holder). One Inbox: `items` itself, no lookup.
+ */
+export function heldOnly<T>(router: InboxRouter, store: InboxStore, items: T[], threadOf: (item: T) => string): T[] {
+  if (router.everywhere("gc").length === 1) return items;
+  return items.filter((item) => router.holds(store, threadOf(item)));
 }
 
 /** One store as a router: every lookup is that store. */
@@ -79,6 +90,7 @@ export function oneInbox(store: InboxStore): InboxRouter {
     ofMessage: (messageId) => (store.message(messageId) ? store : null),
     forThread: () => store,
     forMessage: () => store,
+    holds: () => true,
     eachStore: (setUp) => {
       const off = setUp(store, INBOX_FIRST_ID);
       return () => void off?.();
