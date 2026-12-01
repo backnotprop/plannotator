@@ -53,7 +53,7 @@ import {
 } from '../attachments';
 import { whenTime, formatBytes } from '../format';
 export { relocateCodeRange };
-import { useRefRepo } from '../links';
+import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
 import { useCommentPictures } from '../commentPictures';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
@@ -1499,7 +1499,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     contentsFocusRef.current = null;
     target.focus({ preventScroll: true });
   }, [contentsShown, railFits, contentsButton]);
-  const refRepo = useRefRepo(props.repo);
+  const fileRefLinks = useFileRefLinks(props.repo); // refRepo, and the forge rule for a bare `@name` (mentionLinks.ts)
   const wrapCode = useMemo(() => view !== null && isCode && hasLineLongerThan(view.text, CODE_WRAP_LINE_CHARS), [view, isCode]);
   // Code comments drawn under their lines; one whose lines no longer read as they did is unanchored, and so is a text
   // comment left on a data or log file before it was drawn as code (inboxViewKind).
@@ -2798,7 +2798,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 quickLabels={false}
                 onSide={sideFrom}
                 sideButton={sideButton}
-                refRepo={refRepo}
+                {...fileRefLinks}
                 readOnly={props.readOnly}
                 onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
