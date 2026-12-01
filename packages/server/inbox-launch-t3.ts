@@ -572,6 +572,13 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
         // It may have made the thread: the line says so, and its Try again takes it. Never a second start beside it.
         if (result.timedOut || result.exitCode === 0) return { ok: false as const, code: "failed" as const, text: t3StartUncertain(result, startTimeoutMs) };
         if (T3_NOT_RUNNING.test(t3LastLine(said(result)))) return away("absent", "T3 Code isn't open on this computer.");
+        // A new worktree from a branch that is gone since the Send's check: not the model's fault, so no second start
+        // on another model and no model named as refused; and not T3 away, so nothing starts elsewhere in its place.
+        const base = startPlaceBranchOk(launch.t3?.worktree) ? launch.t3!.worktree! : null;
+        if (base && tries === 0 && (await ctx.branchThere?.(launch.folder, base)) === false) {
+          ctx.startLog(launch.id, `The branch ${base} isn't in ${launch.folder} now: no second start`);
+          return { ok: false as const, code: "failed" as const, text: "T3 Code didn't start the thread." };
+        }
         // T3 refused it and made nothing. Only the effort (T3: "… rejected options: …"): once more on the same model
         // without it. Else once more on T3's own model for the agent (the newest thread's, else its list; the token
         // only when the project's own threads give no other model). The first refusal is the one the line names.

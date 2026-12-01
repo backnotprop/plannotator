@@ -119,7 +119,7 @@ import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONL
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { checkStartInPair, composeStartIn } from "./inbox-launch-start-in";
-import { createStartPlaces, gitBranches, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
+import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import type { InboxStartIn, InboxStartPlace } from "@plannotator/core/inbox-types";
 
@@ -594,6 +594,7 @@ export function createInboxLaunch(options: {
     bridge: options.live,
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
+    branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
     t3StartingBeside: (launchId, folder, title) =>
       roots().some((m) => {
         const other = m.launch!;
@@ -621,7 +622,8 @@ export function createInboxLaunch(options: {
     orca,
     rex: options.rex?.sessions ? { sessions: (key) => options.rex!.sessions!(key) } : null,
     branches: (folder, ms) => gitBranches(gitRuntime, folder, ms),
-    now,
+    branchThere: (folder, branch, ms) => gitBranchThere(gitRuntime, folder, branch, ms),
+    outsideHome: (path) => outsideHome(options.homeDir, path),
     ...(options.placesWaitMs ? { waitMs: options.placesWaitMs } : {}),
   });
   /** The apps that run a launch's agent in their own window (T3 Code, Orca): no agent of their own. */
@@ -1173,6 +1175,8 @@ export function createInboxLaunch(options: {
     log(`Inbox launch ${launch.id}: Rex ${opened.opened ? "made the tab" : opened.sent ? "was asked, no answer" : !opened.opened && opened.refused ? "said no" : "is not here"}`);
     if (opened.opened) return { ok: true, session: made.session, ref: made.ref, line: opened.line, pane: opened.block ? { kind: "rex", session: opened.session, block: opened.block } : null };
     if (opened.sent) return { ok: true, session: made.session, ref: made.ref, line: null, pane: null };
+    // The session picked for this message closed since the Send's check: it starts nowhere else.
+    if (opened.gone) return { ok: false, code: "failed", text: "That session isn't in Rex now. Nothing was sent." };
     return { away: opened.refused ? "refused" : opened.shared ? "shared" : absent };
   };
 
@@ -1285,8 +1289,10 @@ export function createInboxLaunch(options: {
       // What T3 refused rides along (the line says it): why, and the person's model or effort it didn't take.
       const said = result as { why?: LaunchStartWhy; declined?: string; declined_effort?: string };
       const declinedOf = { ...(said.declined ? { declined: said.declined } : {}), ...(said.declined_effort ? { declined_effort: said.declined_effort } : {}) };
-      const own = appAway && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
-      if (appAway) {
+      // A place the person picked in that app for this message ("Starts in"): it starts there or not at all.
+      const pickedThere = (host === orca && !!launch.orca?.workspace) || (host === t3 && !!launch.t3?.worktree);
+      const own = appAway && !pickedThere && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
+      if (appAway && !pickedThere) {
         startLog(launch.id, `${host.name} ${appAway === "absent" ? "isn't open" : appAway === "missing" ? "isn't on this computer" : "said no"} (${result.ok ? "" : result.text}): starting in the background`);
         if (own) {
           used = own;
@@ -1978,6 +1984,8 @@ ${result.text}`);
     if (runtime !== "orca" && runtime !== "rex" && runtime !== "t3") return json({ error: 'start_in: "orca", "rex" or "t3".', code: "validation_error" }, 422);
     const project = store.project(query.get("project") ?? "");
     if (!project) return json({ error: `No project ${query.get("project") ?? ""}.`, code: "project_not_found" }, 404);
+    // A project on another drive: that drive answers first (off this process), or the list is quietly unread.
+    if (outsideHome(options.homeDir, project.root) && !(await reader.resolve(project.root)).ok) return json({ start_in: runtime, places: [], unavailable: true });
     return json(await startPlaces.list(runtime, { key: project.id, folder: project.root, name: project.name }));
   };
 
@@ -2543,13 +2551,10 @@ ${result.text}`);
       // New message's "Starts in" for this message, else the setting. A pair that can't work is refused, never moved.
       checkStartInPair(target.start_in, host);
       const startIn = target.start_in ?? config().startIn;
-      // A place picked in that runtime ("Starts in"'s list): one of a project's, and one the runtime lists (lately or
-      // now), or a new one. Refused here otherwise, before anything is written.
-      if (target.place) {
-        const placed = "project_id" in target && !target.resume ? store.project(target.project_id) : null;
-        if (!placed) throw new InboxError("validation_error", "to.launch.place: only for a project's folder.", { field: "to.launch.place" });
-        await startPlaces.check(target.place, { key: placed.id, folder: placed.root, name: placed.name });
-      }
+      // A place picked in that runtime ("Starts in"'s list): only for a project. The runtime is asked whether it has it
+      // below, once the project's drive answered, before anything is written.
+      const placed = target.place ? ("project_id" in target && !target.resume ? store.project(target.project_id) : null) : null;
+      if (target.place && !placed) throw new InboxError("validation_error", "to.launch.place: only for a project's folder.", { field: "to.launch.place" });
       const placeRecord = startPlaceRecord(target.place);
       // A folder (not a project yet): by the folder listing's rules; it becomes a project below. Outside home it is
       // read off this process first: a drive that doesn't answer is said, and nothing more of it is touched.
@@ -2601,6 +2606,8 @@ ${result.text}`);
       if (chosen && !isFolder(chosen.root)) {
         throw new InboxError("folder_missing", `${options.displayFolder(chosen.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
       }
+      // The pick, asked of its runtime now (never a list the window showed earlier): refused if it's gone.
+      if (target.place && placed) await startPlaces.check(target.place, { key: placed.id, folder: placed.root, name: placed.name });
       // In the folder it will start in, with that folder's own settings (a project can turn Claude Code's plugin on or
       // off for itself). A scratch folder or one still to be made has none: the machine's own setup.
       const startsIn = chosen ? chosen.root : toMake ? null : folderTarget;

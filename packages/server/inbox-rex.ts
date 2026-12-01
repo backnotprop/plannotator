@@ -229,7 +229,7 @@ export function inboxRaiseApp(pid: number, platform: NodeJS.Platform = process.p
  * Rex server here is another account's (named by `REX_SERVER`), and nothing was asked of it: an agent started there
  * would run as that account, with this person's folder, paths and thread name.
  */
-export type InboxRexOpened = { opened: true; session: string; window: string; block: string | null; line: string } | { opened: false; sent: boolean; refused?: true; shared?: true };
+export type InboxRexOpened = { opened: true; session: string; window: string; block: string | null; line: string } | { opened: false; sent: boolean; refused?: true; shared?: true; gone?: true };
 
 /**
  * One Rex session New message's "Starts in" lists (`sessions`): its id and label, `inbox` when the Inbox made it (and
@@ -637,8 +637,9 @@ export function createInboxRex(options: InboxRexOptions) {
       const keptOne = kept.of(request.projectKey);
       let own: string | null = null;
       let ownLabel = project;
-      // The session the person picked for this message ("Starts in"), theirs too, while Rex still has it; gone by now,
-      // the Inbox's own session as with no pick. `new`: a session of its own for this one start, never kept.
+      // The session the person picked for this message ("Starts in"), theirs too, while Rex still has it. Gone by now:
+      // nothing opens (`gone`), never the Inbox's own session or a new one in its place. `new`: a session of its own
+      // for this one start, never kept.
       const picked = request.place && SESSION_ID.test(request.place) ? request.place : null;
       if (picked) {
         let resolved: Record<string, unknown>;
@@ -648,10 +649,9 @@ export function createInboxRex(options: InboxRexOptions) {
           return refusedBy(error);
         }
         const result = resultsOf(resolved)[0];
-        if (result?.status === "resolved" && result.target?.session_id === picked) {
-          own = picked;
-          ownLabel = cleanName(result.target?.label) || project;
-        }
+        if (result?.status !== "resolved" || result.target?.session_id !== picked) return { opened: false, sent: false, gone: true };
+        own = picked;
+        ownLabel = cleanName(result.target?.label) || project;
       }
       if (!own && keptOne && request.place !== "new") {
         let resolved: Record<string, unknown>;

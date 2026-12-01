@@ -177,6 +177,55 @@ describe("Starts in: a runtime's places", () => {
     expect(t.background).toHaveLength(0);
   });
 
+  test("a pick gone by Send is refused, whatever the window listed: Orca and Rex asked again, T3's branch looked up", async () => {
+    const sessions: InboxRexListedSession[] = [{ id: SESSION_LEDGER, label: "ledger-ops", inbox: false, project: false }];
+    const t = setup({ rexSessions: sessions });
+    expect((await t.list("orca")).body.places).toHaveLength(1);
+    expect((await t.list("rex")).body.places).toHaveLength(1);
+    expect((await t.list("t3")).body.places.map((p) => p.name)).toContain("release/2.4");
+    // Each place goes away after the window listed it.
+    t.orca.set({ worktrees: { "repo-1": [{ id: "wt-shop", path: t.shop, branch: "main", displayName: "shop" }] } });
+    sessions.splice(0);
+    git(t.shop, "branch", "-D", "release/2.4");
+    const listsBefore = t.orcaCalls("worktree list").length;
+    await expect(t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Nine.")).rejects.toMatchObject({ code: "place_unavailable", message: "That workspace isn't in Orca now. Nothing was sent." });
+    expect(t.orcaCalls("worktree list").length).toBe(listsBefore + 1);
+    await expect(t.prepare("claude-code", { start_in: "rex", place: { rex_session: SESSION_LEDGER } }, "Ten.")).rejects.toMatchObject({ code: "place_unavailable", message: "That session isn't in Rex now. Nothing was sent." });
+    await expect(t.prepare("codex", { start_in: "t3", model: "gpt-5.5", place: { t3_worktree: { base: "release/2.4" } } }, "Eleven.")).rejects.toMatchObject({ code: "place_unavailable", message: "There's no branch release/2.4 in shop now. Nothing was sent." });
+    expect(t.store.listRows()).toHaveLength(0);
+    expect(t.orcaCalls("agent launch")).toHaveLength(0);
+    expect(t.rexOpens).toHaveLength(0);
+    expect(t.starts()).toHaveLength(0);
+    expect(t.background).toHaveLength(0);
+  }, 20_000);
+
+  test("T3: a branch deleted between the check and the start is said as T3 not starting, never as the model refused", async () => {
+    const t = setup();
+    // The stand-in refuses a base named no-such-branch in T3's words; here it exists at the Send's check only.
+    git(t.shop, "branch", "no-such-branch");
+    const prepared = await t.prepare("codex", { start_in: "t3", model: "gpt-5.5", place: { t3_worktree: { base: "no-such-branch" } } }, "Twelve.");
+    git(t.shop, "branch", "-D", "no-such-branch");
+    const message = t.store.startPersonThread({ project_id: t.project.id, body: "Twelve.", to: prepared.to, idempotency_key: "send-twelve", thread_name: "Twelve.", launch: prepared.launch }).message;
+    t.launch.begin(message);
+    await until("the start's end", () => t.store.message(message.id)!.launch!.error);
+    expect(t.store.message(message.id)!.launch!.error).toMatchObject({ code: "failed", text: "T3 Code didn't start the thread." });
+    // One start: no second on another model, nothing said refused of the model, nothing started in the background.
+    expect(t.starts()).toHaveLength(1);
+    expect(t.store.message(message.id)!.launch!.t3 ?? {}).not.toHaveProperty("declined");
+    expect(t.background).toHaveLength(0);
+  }, 20_000);
+
+  test("Orca: a workspace closed between the check and the start: the start fails, and nothing starts in the background instead", async () => {
+    const t = setup();
+    const prepared = await t.prepare("claude-code", { start_in: "orca", place: { orca_workspace: "wt-fix" } }, "Thirteen.");
+    t.orca.set({ worktrees: { "repo-1": [{ id: "wt-shop", path: t.shop, branch: "main", displayName: "shop" }] } });
+    const message = t.store.startPersonThread({ project_id: t.project.id, body: "Thirteen.", to: prepared.to, idempotency_key: "send-thirteen", thread_name: "Thirteen.", launch: prepared.launch }).message;
+    t.launch.begin(message);
+    await until("the start's end", () => t.store.message(message.id)!.launch!.error);
+    expect(t.orcaCalls("agent launch")).toHaveLength(1);
+    expect(t.background).toHaveLength(0);
+  }, 20_000);
+
   test("the list is the person's window's only, and a linked machine's window reads it through the forward's door", async () => {
     const t = setup();
     const bare = await t.list("orca", {});
@@ -217,5 +266,13 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     const fresh = await rex.open({ project: "harbor", projectKey: "prj-harbor", tab: "Claude Code", command: "true", place: "new" });
     expect(fresh.opened && fresh.session).not.toBe((own as { session: string }).session);
     expect((await rex.sessions("prj-harbor"))!.find((s) => s.project)?.id).toBe((own as { session: string }).session);
+    // A picked session that closed before the tab is asked for: nothing opens, not the Inbox's session nor a new one.
+    const closing = fake.addSession("scratch", "zsh");
+    fake.sessions.splice(fake.sessions.findIndex((s) => s.session_id === closing.session), 1);
+    const windowsBefore = fake.sessions.map((s) => s.windows.length);
+    const count = fake.sessions.length;
+    expect(await rex.open({ project: "harbor", projectKey: "prj-harbor", tab: "Claude Code", command: "true", place: closing.session })).toEqual({ opened: false, sent: false, gone: true });
+    expect(fake.sessions.length).toBe(count);
+    expect(fake.sessions.map((s) => s.windows.length)).toEqual(windowsBefore);
   });
 });

@@ -13,8 +13,10 @@
  *
  * Each read waits at most START_PLACES_WAIT_MS; one that doesn't come back in time, or a runtime that isn't open, is
  * `unavailable` and the default place still stands. A Send's pick (`to.launch.place`) is checked on the computer that
- * starts it, before anything is written: a place that runtime listed lately, or listed again now, or a "new" form.
- * No pick: step 1 exactly (inbox-launch-start-in.ts).
+ * starts it, before anything is written: Orca and Rex are asked again at every Send (a list the window showed may be
+ * stale), a T3 base branch is looked up in the folder's git, and a "new" form needs nothing. No pick: step 1 exactly
+ * (inbox-launch-start-in.ts). A folder outside home is listed or checked only after the drive answered (the caller's
+ * `reader.resolve`), so a drive that stopped answering never holds the server in a realpath.
  */
 import { realpathSync } from "node:fs";
 import { startPlaceBranchOk, startPlaceKey, startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
@@ -28,8 +30,6 @@ import type { InboxRexListedSession } from "./inbox-rex";
 
 /** The longest a list waits for its runtime (Orca's two spawns, Rex's read, git's branches). */
 export const START_PLACES_WAIT_MS = 4_000;
-/** How long what a list showed counts as "just listed" for a Send's check; older, the Send lists again. */
-export const START_PLACES_KEEP_MS = 10 * 60_000;
 /** The most branches T3 Code's list offers (newest first). */
 const BRANCHES_MAX = 200;
 
@@ -86,28 +86,42 @@ function within<T>(value: Promise<T | null>, ms: number): Promise<T | null> {
   return Promise.race([value.catch(() => null), late]).finally(() => clearTimeout(timer));
 }
 
+/** Whether the folder has the local branch `branch` (`git show-ref`, nothing reached); null when git can't say. */
+export async function gitBranchThere(runtime: ReviewGitRuntime, folder: string, branch: string, timeoutMs: number): Promise<boolean | null> {
+  if (!startPlaceBranchOk(branch)) return false;
+  const answer = await offlineGit(runtime)
+    .runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: folder, timeoutMs })
+    .catch(() => null);
+  if (!answer) return null;
+  // show-ref --verify --quiet: 0 there, 1 not there; anything else is git not reading the folder.
+  return answer.exitCode === 0 ? true : answer.exitCode === 1 ? false : null;
+}
+
 export interface StartPlacesDeps {
   orca: { workspaces(folder: string, timeoutMs?: number): Promise<OrcaWorkspace[] | null> };
   rex?: { sessions(projectKey: string): Promise<InboxRexListedSession[] | null> } | null;
   branches(folder: string, timeoutMs: number): Promise<string[] | null>;
-  now(): number;
+  /** Whether the folder has that local branch now (a Send's check of a T3 pick); null when git can't say. */
+  branchThere(folder: string, branch: string, timeoutMs: number): Promise<boolean | null>;
+  /** A path outside home (its drive is read off this process, never resolved here). */
+  outsideHome(path: string): boolean;
   waitMs?: number;
 }
 
 /** The lists, and the Send's check of a pick against them. */
 export function createStartPlaces(deps: StartPlacesDeps) {
   const waitMs = deps.waitMs ?? START_PLACES_WAIT_MS;
-  /** What each list last showed, by runtime and project: the places' keys, and when. */
-  const heard = new Map<string, { at: number; keys: Set<string> }>();
   const keyOf = startPlaceKey;
 
   const read = async (runtime: InboxStartInPlace, project: StartPlacesProject): Promise<InboxStartPlaceItem[] | null> => {
     if (runtime === "orca") {
       const listed = await within(deps.orca.workspaces(project.folder, waitMs), waitMs);
       if (!listed) return null;
-      // The folder's own workspace is the default row; the others, by Orca's names.
+      // The folder's own workspace is the default row; the others, by Orca's names. The same path needs no realpath, and
+      // a workspace path outside home is never resolved here (its drive may not answer; the folder's own did).
       const own = real(project.folder);
-      return listed.filter((ws) => !ws.path || real(ws.path) !== own).map((ws) => ({ place: { orca_workspace: ws.id }, name: ws.name, ...(ws.branch && ws.branch !== ws.name ? { sub: ws.branch } : {}) }));
+      const isOwn = (path: string) => path === project.folder || path === own || (!deps.outsideHome(path) && real(path) === own);
+      return listed.filter((ws) => !ws.path || !isOwn(ws.path)).map((ws) => ({ place: { orca_workspace: ws.id }, name: ws.name, ...(ws.branch && ws.branch !== ws.name ? { sub: ws.branch } : {}) }));
     }
     if (runtime === "rex") {
       if (!deps.rex) return null;
@@ -124,22 +138,25 @@ export function createStartPlaces(deps: StartPlacesDeps) {
   const list = async (runtime: InboxStartInPlace, project: StartPlacesProject): Promise<InboxStartPlaces> => {
     const places = await read(runtime, project);
     if (!places) return { start_in: runtime, places: [], unavailable: true };
-    heard.set(`${runtime}\u0000${project.key}`, { at: deps.now(), keys: new Set(places.map((item) => keyOf(item.place))) });
     return { start_in: runtime, places };
   };
 
   return {
     list,
     /**
-     * A Send's pick, before anything is written: a "new" form, or a place its runtime listed for this project within
-     * START_PLACES_KEEP_MS, or lists again now. Otherwise `place_unavailable`, in the refusals' words.
+     * A Send's pick, before anything is written: a "new" form, or a place its runtime has now. Orca and Rex are asked
+     * again every time (what the window listed may be gone: a pick never starts somewhere else); a T3 base branch is
+     * looked up in the folder's git. Otherwise `place_unavailable`, in the refusals' words.
      */
     async check(place: InboxStartPlace, project: StartPlacesProject): Promise<void> {
       if ("rex_new_session" in place) return;
       const runtime = startPlaceRuntime(place);
       const key = keyOf(place);
-      const last = heard.get(`${runtime}\u0000${project.key}`);
-      if (last && deps.now() - last.at <= START_PLACES_KEEP_MS && last.keys.has(key)) return;
+      if ("t3_worktree" in place) {
+        const there = await within(deps.branchThere(project.folder, key, waitMs), waitMs);
+        if (there === true) return;
+        throw new InboxError("place_unavailable", placeRefusal(runtime, there === null, project.name, key), { field: "to.launch.place" });
+      }
       const again = await list(runtime, project);
       if (again.places.some((item) => keyOf(item.place) === key)) return;
       throw new InboxError("place_unavailable", placeRefusal(runtime, again.unavailable === true, project.name, key), { field: "to.launch.place" });
