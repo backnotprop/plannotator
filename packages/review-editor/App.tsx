@@ -60,7 +60,7 @@ import { monoFontStack, normalizeCssFontSize } from '@plannotator/ui/utils/cssFo
 import { getAgentSwitchSettings, getEffectiveAgentName } from '@plannotator/ui/utils/agentSwitch';
 import { adoptServerSession, currentServerSession, noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '@plannotator/ui/utils/serverSession';
 import { aiChatStorageKey } from '@plannotator/ui/utils/aiChatPersistence';
-import { assertSendOk, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { assertSendOk, decisionSendSignal, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
 import { dismissSendFailureToast, sendSettled, sendStarted, showSendFailureToast } from '@plannotator/ui/components/SendFailureToast';
 import { agentGoneReasonFor, dismissAgentGoneNotice, noteSendFailureForAgentGone, showAgentGoneNotice } from './components/AgentGoneNotice';
 import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSessionReplacedBanner';
@@ -88,6 +88,7 @@ import { readPowerUpRejected, writePowerUpRejected, type PowerUpConfig, type Pow
 import { PowerUpStatusSlot } from './semDiff/PowerUpStatusSlot';
 import { usePowerUpConfig } from './semDiff/usePowerUpConfig';
 import { computeReviewSemanticDiff, loadReviewSemanticDiff, setSemanticDiffSource, type ReadFileContents } from './semDiff/semanticDiffSource';
+import { loadReviewFileContents } from './utils/loadReviewFileContents';
 import type { SemanticDiffChange, SemanticDiffResponse } from '@plannotator/shared/semantic-diff-types';
 
 import type { SemDiffAdvert } from '@plannotator/shared/sem-diff-assets';
@@ -906,21 +907,16 @@ const ReviewApp: React.FC = () => {
       setSemanticDiffSource(null);
       return;
     }
-    const read: ReadFileContents = async (file, signal) => {
-      const params = new URLSearchParams({ path: file.path });
-      if (file.oldPath) params.set('oldPath', file.oldPath);
-      const { base, snapshot } = semContentRef.current;
-      if (base) params.set('base', base);
-      if (snapshot) params.set('snapshot', snapshot);
-      const res = await fetch(`/api/file-content?${params}`, { signal });
-      return res.ok ? res.json() : null;
-    };
     let cached: { key: string; promise: Promise<SemanticDiffResponse> } | null = null;
     setSemanticDiffSource(() => {
       const { files, base, snapshot, generated, powerUp: current } = semContentRef.current;
       const opinion = current?.active ? current : undefined;
       const key = `${base ?? ''}|${snapshot ?? ''}|${[...generated].join(',')}|${opinion ? `power:${opinion.settingsRevision}:${opinion.rejected.join(',')}:${opinion.retry}` : 'plain'}|${files.map((file) => `${file.path}#${file.patch.length}`).join('|')}`;
       if (cached?.key === key) return cached.promise;
+      // Shared with the all-files view's read of the same file (#4147).
+      const patchOf = new Map(files.map((file) => [file.path, file.patch]));
+      const read: ReadFileContents = (file, signal) =>
+        loadReviewFileContents({ path: file.path, oldPath: file.oldPath, base, snapshot, patch: patchOf.get(file.path) ?? '' }, signal);
       const promise = computeReviewSemanticDiff(files, semDiffClient, read, new AbortController().signal, generated, opinion);
       cached = { key, promise };
       return promise;
@@ -5005,6 +5001,7 @@ const ReviewApp: React.FC = () => {
 
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({
           draftGeneration: getDraftGeneration(),
@@ -5076,6 +5073,7 @@ const ReviewApp: React.FC = () => {
       await flushReviewProgress();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(buildReviewApprovalBody({
           draftGeneration: getDraftGeneration(),
