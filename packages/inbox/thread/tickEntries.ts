@@ -112,11 +112,14 @@ export function carriedWords(c: Carried): string {
 /** A question's mark and the words a person still reads under it: the pick, or the one word its muted mark leaves unclear. */
 function questionCard(q: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
   const words = questionWords(q);
-  const open = q.state === 'open' || q.state === 'picked';
+  const open = isOpen(q);
   // Closed with nothing more to say: the muted mark alone says it.
   const sub = open || words === 'Closed' ? null : words;
-  return { mark: { kind: 'question', state: open ? 'open' : 'settled' }, sub, said: open ? 'Open question' : `Question, ${lowerFirst(words)}` };
+  return { mark: { kind: 'question', state: open ? 'open' : 'settled' }, sub, said: open ? OPEN_QUESTION : `Question, ${lowerFirst(words)}` };
 }
+
+/** An open question's words for a screen reader, on its entry and on a merged tick that holds one. */
+export const OPEN_QUESTION = 'Open question';
 
 /** An action item's mark and the one word a person still reads where its mark cannot say it. */
 function actionCard(action: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'said'> {
@@ -128,9 +131,12 @@ function actionCard(action: InboxQuestion): Pick<TickEntry, 'mark' | 'sub' | 'sa
 
 const lowerFirst = (words: string) => words.charAt(0).toLowerCase() + words.slice(1);
 
+/** Still waiting on the person: open, or picked and not sent yet. */
+const isOpen = (q: InboxQuestion) => q.state === 'open' || q.state === 'picked';
+
 /** A question's state in words (the rail's screen-reader text): open, or the pick. */
 export function questionWords(q: InboxQuestion): string {
-  if (q.state === 'open' || q.state === 'picked') return 'Open';
+  if (isOpen(q)) return 'Open';
   if (q.state === 'superseded') return 'Replaced';
   if (q.state === 'answered_in_reply') return 'Answered in your reply';
   if (q.state === 'closed' && q.set_aside_at) return 'Set aside';
@@ -198,7 +204,8 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
       entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
       return;
     }
-    const question = message.questions?.[0];
+    // The message's question still open, else its first: a message that still asks something shows it, on its tick too.
+    const question = message.questions?.find(isOpen) ?? message.questions?.[0];
     if (question) { entries.push({ id: message.id, title: plainLine(question.prompt), ...questionCard(question), carried: carriedBy(message, 'question') }); return; }
     const action = message.actions?.[0];
     if (action) entries.push({ id: message.id, title: plainLine(action.prompt), ...actionCard(action), carried: carriedBy(message, 'action') });
@@ -235,6 +242,23 @@ export function mergeTicks(entries: readonly TickEntry[], slots: number): Tick[]
   const ticks: Tick[] = [];
   for (let i = 0; i < slots; i++) ticks.push({ entries: entries.slice(Math.floor((i * n) / slots), Math.floor(((i + 1) * n) / slots)) });
   return ticks;
+}
+
+/** A tick that holds (on a merged tick, in any of its entries) a question still open: drawn in the waiting colour. */
+export const holdsOpenQuestion = (tick: Tick) => tick.entries.some((e) => e.mark?.kind === 'question' && e.mark.state === 'open');
+
+/**
+ * The entry nearest where the person reads (the rail's Tab stop starts at its tick): at the thread's end the last;
+ * else the last whose top passed the reading line (`above`). With none above (scrolled to the top, or the entries
+ * above the line folded away), the one just before the first drawn entry below the line: entries in a fold sit
+ * where the fold is, above that entry. None drawn at all: the last.
+ */
+export function readingEntry(ids: readonly string[], atEnd: boolean, above: ReadonlySet<string>, drawn: { has(id: string): boolean }): number {
+  if (atEnd) return ids.length - 1;
+  for (let i = ids.length - 1; i >= 0; i--) if (above.has(ids[i]!)) return i;
+  // None above: the first drawn one is below the line.
+  const below = ids.findIndex((id) => drawn.has(id));
+  return below < 0 ? ids.length - 1 : Math.max(0, below - 1);
 }
 
 /** A tick's length: 6 px at rest; with the pointer on the rail (or focus on a tick) 16 on it, then 12, 9, 7. */
