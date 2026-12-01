@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { StatusMark } from './StatusMark';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxCardColumn, InboxCardWire, InboxInitiative, InboxListRow } from '@plannotator/core/inbox-types';
@@ -33,8 +34,8 @@ function cardButtonOf(target: EventTarget | null): HTMLElement | null {
 }
 
 /** The list a card sits in (a lane, the Done or Cancelled list, a phone's group) and its heading. */
-const LIST = '[data-lane], .ib-blist';
-const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button';
+const LIST = '[data-lane], .ib-blist, [data-board-list]';
+const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button, .ib-blgroup-h button';
 
 /**
  * A Board card's right-click menu (approval "inbox-board-card-menu", layout
@@ -67,7 +68,11 @@ export function CardMenu(props: CardMenuProps) {
       const card = props.cardOf(id);
       return card !== null && cardMenuItems(card, null).length > 0;
     },
-    buttonFor: (id) => cardEl(id)?.querySelector<HTMLElement>('[data-card-open]') ?? null,
+    buttonFor: (id) => {
+      const el = cardEl(id);
+      if (el?.closest('[hidden]')) return el.closest('[data-list-group], .ib-bgroup')?.querySelector<HTMLElement>('h2 button') ?? null;
+      return el?.querySelector<HTMLElement>('[data-card-open]') ?? null;
+    },
     slotOf,
     stateOf: (id) => props.cardOf(id)?.column ?? '',
     // A card moved to another lane is drawn again there: focus goes with it.
@@ -107,11 +112,7 @@ export function CardMenu(props: CardMenuProps) {
   );
   const column = (item: Extract<CardMenuItem, { kind: 'column' }>) => (
     <Menu.RadioItem key={item.column} value={item.column} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.column}>
-      {item.column === 'done' ? (
-        <Icon name="checkCircle" size={15} />
-      ) : (
-        <span className="ib-lane-dot" data-col={item.column} aria-hidden="true" />
-      )}
+      <StatusMark column={item.column} size={15} />
       {item.label}
       {item.current && <Icon name="check" size={15} className="ib-pmi-check" />}
     </Menu.RadioItem>
