@@ -14,6 +14,7 @@ import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxListSections } from "@plannotator/shared/inbox/list";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { INBOX_SESSION_INBOXES_FILE, INBOX_THREAD_INBOXES_FILE } from "@plannotator/shared/inbox/inboxes";
 import { archiveProject, markProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { createInboxInboxes } from "./inbox-inboxes";
@@ -27,10 +28,12 @@ afterEach(() => {
 const agent = (session: string): InboxAuthor => ({ kind: "agent", host: "claude-code", session, name: null });
 const SESSION = "srv-session";
 
-function setup(dir?: string) {
+function setup(dir?: string, routed = false) {
   const root = dir ?? mkdtempSync(join(tmpdir(), "plannotator-inbox-inboxes-"));
   if (!dir) roots.push(root);
-  const store = InboxStore.open(root);
+  // `routed`: the server's own wiring, every Inbox's store behind the router (Move to Inbox… moves the records).
+  const stores = routed ? openInboxStores(root) : null;
+  const store = stores?.first ?? InboxStore.open(root);
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
   let changes = 0;
   store.inboxes.onChange(() => void (changes += 1));
@@ -40,6 +43,7 @@ function setup(dir?: string) {
     // The feature's switch on (config.json `inboxMultipleInboxes`); off is inbox-inboxes-off.test.ts.
     on: () => true,
     store,
+    ...(stores ? { moveThread: (threadId: string, to: string) => stores.moveThread(threadId, to), holderOf: (threadId: string) => stores.forThread(threadId) } : {}),
     serverSession: SESSION,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
@@ -54,7 +58,7 @@ function setup(dir?: string) {
   const send = (session: string, body: string, thread: string) => store.sendMessage({ project_id: project.id, author: agent(session), body, thread }).message;
   // The window had focus showing this Inbox (POST /api/inbox/window's `used` with `inbox`).
   const shown = (id: string) => store.inboxes.setLastShown(id);
-  return { root, store, project, inboxes, call, send, shown, continues, changes: () => changes, setCrossSite: (on: boolean) => void (crossSite = on) };
+  return { root, stores, store, project, inboxes, call, send, shown, continues, changes: () => changes, setCrossSite: (on: boolean) => void (crossSite = on) };
 }
 
 const sectionsOf = (rows: InboxListRow[]) => inboxListSections(rows);
@@ -109,6 +113,27 @@ describe("the Inboxes' routes", () => {
     expect(t.inboxes.inboxOfThread(a.id)).toBe(INBOX_FIRST_ID);
     expect(t.store.rowsIn({ inbox: "all" }).map((row) => row.thread_id).sort()).toEqual([a.id, b.id].sort());
     expect(t.store.rowsIn({ inbox: INBOX_FIRST_ID }).map((row) => row.thread_id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  test("Move to Inbox… moves the thread's records into that Inbox's store, and a restart finds it there", async () => {
+    const t = setup(undefined, true);
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    const b = t.send("ses_b", "Invoice rounding", "Invoices");
+    const moved = await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    expect(moved.body).toEqual({ thread_id: a.id, inbox: lab.id });
+    expect(t.stores!.opened(lab.id)!.isThreadRoot(a.id)).toBe(true);
+    expect(t.store.isThreadRoot(a.id)).toBe(false);
+    expect(t.store.isThreadRoot(b.id)).toBe(true);
+    expect((await t.call("GET", `/api/inbox/inboxes?thread=${a.id}`)).body.thread_inbox).toBe(lab.id);
+    // Moved back: the first Inbox's store holds it again.
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: INBOX_FIRST_ID });
+    expect(t.store.isThreadRoot(a.id)).toBe(true);
+    await t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: lab.id });
+    const again = openInboxStores(t.root);
+    expect(again.opened(lab.id)!.isThreadRoot(a.id)).toBe(true);
+    expect(again.first.isThreadRoot(a.id)).toBe(false);
+    await expect(t.call("POST", "/api/inbox/threads/msg_01KZZZZZZZZZZZZZZZZZZZZZZZ/inbox", { inbox: lab.id })).rejects.toMatchObject({ code: "thread_not_found" });
   });
 
   test("Move to Inbox… checks the id's form only: a well-formed id not known here is kept (a forwarded write must not get a 4xx)", async () => {

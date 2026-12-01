@@ -54,6 +54,10 @@ export function createInboxInboxes(options: {
    * list, the batch actions and the window's report read as before the feature.
    */
   on?: () => boolean;
+  /** Multiple Inboxes' stores (`InboxStores.moveThread`): Move to Inbox… moves the thread's records. None: the side file only. */
+  moveThread?: (threadId: string, to: string) => unknown;
+  /** The store holding a thread (`InboxStores.forThread`); none: `store`. */
+  holderOf?: (threadId: string) => Pick<InboxesStore, "message">;
 }) {
   const { store, serverSession, json } = options;
   const on = options.on ?? (() => false);
@@ -154,7 +158,7 @@ export function createInboxInboxes(options: {
     if (!one && !move && url.pathname !== INBOX_INBOXES_PATH) return null;
     if (req.method === "GET" && url.pathname === INBOX_INBOXES_PATH) {
       const thread = url.searchParams.get("thread");
-      const root = thread ? store.message(thread) : null;
+      const root = thread ? (options.holderOf?.(thread) ?? store).message(thread) : null;
       return json({ inboxes: state.list(), ...(thread && root && root.id === root.thread_id ? { thread_inbox: inboxOfThread(thread) } : {}) });
     }
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -167,8 +171,15 @@ export function createInboxInboxes(options: {
       const to = body.inbox;
       // By form only: an id not known here yet is kept (see the head of this file).
       if (!isInboxBoxId(to)) throw new InboxError("validation_error", "inbox: the id of an Inbox.", { field: "inbox" });
-      const root = store.message(threadId);
-      if (!root || root.id !== root.thread_id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+      if (options.moveThread) {
+        // The thread's records move into that Inbox's store (shared/inbox/move.ts; `thread_not_found` when none holds it).
+        options.moveThread(threadId, to);
+      } else {
+        const root = store.message(threadId);
+        if (!root || root.id !== root.thread_id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+      }
+      // The window's lists still read a thread's Inbox from the side file (until each Inbox's view reads its store), and
+      // its change is what tells the windows (`event: inboxes`).
       state.setThread(threadId, to);
       return json({ thread_id: threadId, inbox: inboxOfThread(threadId) });
     }
