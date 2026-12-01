@@ -26,6 +26,7 @@ import { inboxApi } from '../api';
 import { InboxApiError } from '../apiError';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
+import { useListNoticeKeys } from '../pulls/listNotices';
 import { usePullRisk } from '../pulls/usePullRisk';
 import { Named, Person } from '../pulls/Face';
 import { facesOnce } from '../pulls/words';
@@ -205,6 +206,8 @@ export function SheetPage(props: SheetPageProps) {
   const sheet = useMemo(() => (model ? sheetModel(model, now, risk) : null), [model, now, risk]);
   const merged = useMemo(() => (model && view === 'merged' ? mergedModel(model, now) : null), [model, now, view]);
   const notices = useMemo(() => (model ? pullsNotices(model) : []), [model]);
+  const listSays = useListNoticeKeys();
+  const boardNotices = inPane ? notices.filter((n) => !listSays.has(n.key)) : notices;
   const q = query.trim();
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -1082,10 +1085,10 @@ export function SheetPage(props: SheetPageProps) {
           </div>
         )}
         <ClosedLines onUndo={(batch) => undoClose(batch.id)} />
-        {/* Beside Reviews' list (`pane`) the list says these: one place per page, never the same line twice. */}
-        {model && notices.length > 0 && !empty && mode !== 'pane' && (
+        {/* Beside Reviews' list (`pane`) the lines the list says are left out: never the same line twice on a page. */}
+        {model && boardNotices.length > 0 && !empty && (
           <div className="ib-prs-notices">
-            {notices.map((n) => (
+            {boardNotices.map((n) => (
               <p key={n.key}>
                 {n.line}
                 {n.link && (

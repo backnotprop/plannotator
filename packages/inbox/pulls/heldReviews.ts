@@ -1,19 +1,25 @@
 /**
  * Reviews' list holds still while the person reads (the owner, 2026-12-01: "the list keeps changing on me while I'm
  * like actively reading a review"). What is drawn is a snapshot of the order and grouping the person saw: a later read
- * updates each row in place (its title, state, counts) but moves no row, takes none away and adds none while something
- * is open beside the list (a PR's page, a diff closed back to it, a review thread). New rows wait behind the held
- * list's own "N new · Show" (HeldNoticeLine.tsx, the Inbox list's words). The notices above the rows are held the same
- * way, so a line coming or going never shoves the rows. With nothing open, a new order is taken at most once every
- * `HOLD_TIMING.minMs`, and never while the pointer is over the list or focus is in it.
+ * updates each row in place (its title, state, counts; a PR's row that became its review's row too) but moves no row,
+ * takes none away and adds none while something is open beside the list (a PR's page, a local diff, a review thread),
+ * or for a short while the person's hand is on the list (the pointer over it, keys pressed in it). Never silently:
+ * while the rows on screen are not the latest read's, the held list's own line says what came and went
+ * ("N new · Show", "N new, M gone · Show"; HeldNoticeLine.tsx), and a row gone from the latest read takes the latest
+ * read when pressed instead of opening a PR the list no longer has. The notices above the rows are held the same way,
+ * so a line coming or going never shoves the rows. With nothing held, a new order is taken at most every
+ * `HOLD_TIMING.minMs`.
  */
 import { useEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import type { InboxReviewRow } from '@plannotator/core/inbox-types';
 import type { PullsNotice } from './notices';
-import { readRoute } from '../app/route';
+import { readRoute, type Route } from '../app/route';
 
-/** With nothing open, the order is taken again at most this often (`minMs`; a test shortens it and puts it back). */
-export const HOLD_TIMING = { minMs: 4_000 };
+/**
+ * With nothing held, the order is taken again at most this often (`minMs`); the hand on the list holds it at most this
+ * long after it last moved there (`handMs`). A test shortens them and puts them back.
+ */
+export const HOLD_TIMING = { minMs: 4_000, handMs: 15_000 };
 
 /** Rows by their place on screen: each group's, in order (the risk filter's "Not ranked" too). */
 export type ReviewPlaces = Record<string, readonly InboxReviewRow[]>;
@@ -38,28 +44,58 @@ export function takeHold(scope: string, places: ReviewPlaces, notices: readonly 
   return { scope, order, last, notices };
 }
 
+/** What makes two rows the same row whatever their id: a PR's key, a stack's id. */
+const sameness = (row: InboxReviewRow): string[] => [...row.pull_keys.map((key) => `pr\n${key}`), ...row.stacks.map((stack) => `stack\n${stack.id}`)];
+
+export interface HeldView {
+  places: ReviewPlaces;
+  notices: readonly PullsNotice[];
+  /** Rows the latest read has that the held list does not draw. */
+  added: number;
+  /** Held rows the latest read no longer has (drawn as last seen): their ids. */
+  stale: ReadonlySet<string>;
+}
+
 /**
- * What the held list draws: its places in its order, each row as the latest read has it (else as last drawn, unless
- * the person hid it: `gone`), the notices it held, and how many rows the latest read has that it does not (`added`).
+ * What the held list draws: its places in its order, each row as the latest read has it (a row whose id changed, a PR's
+ * row now its review's, found by its PRs and stacks), else as last drawn unless the person hid it (`hidden`), the
+ * notices it held, and what the latest read has that it does not draw (`added`) or no longer has (`stale`).
  */
-export function heldPlaces(fresh: ReviewPlaces, held: HeldReviews, gone: (row: InboxReviewRow) => boolean): { places: ReviewPlaces; notices: readonly PullsNotice[]; added: number } {
+export function heldPlaces(fresh: ReviewPlaces, held: HeldReviews, hidden: (row: InboxReviewRow) => boolean): HeldView {
   const now = new Map<string, InboxReviewRow>();
   for (const rows of Object.values(fresh)) for (const row of rows) now.set(row.id, row);
+  const heldIds = new Set(Object.values(held.order).flat());
+  const unheld = new Map<string, InboxReviewRow>();
+  for (const row of now.values()) if (!heldIds.has(row.id)) for (const key of sameness(row)) if (!unheld.has(key)) unheld.set(key, row);
   const drawn = new Set<string>();
+  const stale = new Set<string>();
+  const successor = (was: InboxReviewRow) => sameness(was).map((key) => unheld.get(key)).find((row) => row && !drawn.has(row.id)) ?? null;
   const places: Record<string, InboxReviewRow[]> = {};
   for (const name of Object.keys(fresh)) {
     const rows: InboxReviewRow[] = [];
     for (const id of held.order[name] ?? []) {
-      const row = now.get(id) ?? held.last.get(id);
-      if (!row || drawn.has(id) || (!now.has(id) && gone(row))) continue;
-      drawn.add(id);
+      if (drawn.has(id) || stale.has(id)) continue;
+      let row = now.get(id) ?? null;
+      if (!row) {
+        const was = held.last.get(id);
+        if (!was) continue;
+        row = successor(was);
+        if (!row) {
+          if (hidden(was)) continue;
+          stale.add(id);
+          rows.push(was);
+          continue;
+        }
+      }
+      if (drawn.has(row.id)) continue;
+      drawn.add(row.id);
       rows.push(row);
     }
     places[name] = rows;
   }
   let added = 0;
   for (const id of now.keys()) if (!drawn.has(id)) added += 1;
-  return { places, notices: held.notices, added };
+  return { places, notices: held.notices, added, stale };
 }
 
 /** The latest read would draw something else: another order, a row come or gone, another notice. */
@@ -71,11 +107,16 @@ export function holdDiffers(fresh: ReviewPlaces, notices: readonly PullsNotice[]
   return notices.length !== held.notices.length || notices.some((n, i) => n.key !== held.notices[i]!.key || n.line !== held.notices[i]!.line);
 }
 
+const rowCount = (places: ReviewPlaces): number => Object.values(places).reduce((sum, rows) => sum + rows.length, 0);
+
 /**
  * One Reviews list per window: its hold outlives the list drawn again (a review thread opened from it, a diff closed
  * back to the PR's page), and is taken up again only while something is still open.
  */
 let kept: HeldReviews | null = null;
+
+/** Something open on Reviews that the list is drawn again under: a PR's page or diff, a local diff, a review thread. */
+const openOnReviews = (route: Route): boolean => (route.page === 'reviews' && !!(route.stack || route.layer || route.local)) || !!route.reviews;
 
 // Gone from Reviews (its list, a PR's page or diff, a thread opened from it): the next visit draws the list afresh.
 if (typeof window !== 'undefined') {
@@ -85,32 +126,63 @@ if (typeof window !== 'undefined') {
   });
 }
 
-/** The pointer is over the list, or focus is in it: no new order then. */
+/**
+ * The person's hand is on the list: the pointer over it, or keys pressed in it (keyboard focus moving through the
+ * rows), and it moved there (a pointer move, a key) within `HOLD_TIMING.handMs`. A pointer resting there longer holds
+ * nothing, nor does focus alone (a click, or a closed pane giving focus back to its row, leaves it there).
+ */
 function useInHand(body: RefObject<HTMLElement | null> | undefined): boolean {
   const [hand, setHand] = useState(false);
   useEffect(() => {
     const el = body?.current;
     if (!el) return;
     let over = false;
-    const update = () => setHand(over || el.contains(document.activeElement));
+    let keyed = false;
+    let movedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const update = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const left = movedAt + HOLD_TIMING.handMs - Date.now();
+      const held = (over || keyed) && left > 0;
+      setHand(held);
+      if (held) timer = setTimeout(update, left);
+    };
+    // A move while held only pushes the time out: the timer looks again when it fires.
+    const moved = () => {
+      movedAt = Date.now();
+      if (!timer) update();
+    };
     const enter = () => {
       over = true;
-      update();
+      moved();
     };
     const leave = () => {
       over = false;
       update();
     };
-    // Focus leaving moves on only once it has landed (focusout fires before the next element has it).
-    const out = () => setTimeout(update, 0);
+    const key = () => {
+      keyed = true;
+      moved();
+    };
+    // Focus leaving the list ends the keys' hold once it has landed (focusout fires before the next element has it).
+    const out = () =>
+      setTimeout(() => {
+        if (el.contains(document.activeElement)) return;
+        keyed = false;
+        update();
+      }, 0);
     el.addEventListener('pointerenter', enter);
+    el.addEventListener('pointermove', moved);
     el.addEventListener('pointerleave', leave);
-    el.addEventListener('focusin', update);
+    el.addEventListener('keydown', key);
     el.addEventListener('focusout', out);
     return () => {
+      if (timer) clearTimeout(timer);
       el.removeEventListener('pointerenter', enter);
+      el.removeEventListener('pointermove', moved);
       el.removeEventListener('pointerleave', leave);
-      el.removeEventListener('focusin', update);
+      el.removeEventListener('keydown', key);
       el.removeEventListener('focusout', out);
     };
   }, [body]);
@@ -118,17 +190,18 @@ function useInHand(body: RefObject<HTMLElement | null> | undefined): boolean {
 }
 
 /**
- * The list to draw: held while `open` (and while the pointer or focus is on it, `body`), else taken afresh at most
- * every `HOLD_TIMING.minMs`. `show` takes the latest read now (the "N new" line's Show).
+ * The list to draw: held while `open` and while the person's hand is on it (`body`, for a short while), else taken
+ * afresh at most every `HOLD_TIMING.minMs`. A hold that would draw no row takes the latest read. `show` takes the
+ * latest read now (the line's Show, a stale row pressed).
  */
 export function useHeldReviews(
   scope: string,
   fresh: ReviewPlaces,
   notices: readonly PullsNotice[],
   open: boolean,
-  gone: (row: InboxReviewRow) => boolean,
+  hidden: (row: InboxReviewRow) => boolean,
   body?: RefObject<HTMLElement | null>,
-): { places: ReviewPlaces; notices: readonly PullsNotice[]; added: number; show: () => void } {
+): HeldView & { gone: number; show: () => void } {
   const inHand = useInHand(body);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const held = useRef<HeldReviews | null>(null);
@@ -140,7 +213,21 @@ export function useHeldReviews(
     held.current = takeHold(scope, fresh, notices);
     takenAt.current = Date.now();
   }
+  let view = heldPlaces(fresh, held.current, hidden);
+  // A held list with no row (the first answer had none) never keeps the rows that came behind a line.
+  if (rowCount(view.places) === 0 && rowCount(fresh) > 0) {
+    held.current = takeHold(scope, fresh, notices);
+    takenAt.current = Date.now();
+    view = heldPlaces(fresh, held.current, hidden);
+  }
   kept = held.current;
+  // Left with nothing open under it (another page, Code review turned off): no later list takes this hold up.
+  useEffect(
+    () => () => {
+      if (!openOnReviews(readRoute())) kept = null;
+    },
+    [],
+  );
   const holding = open || inHand;
   const differs = holdDiffers(fresh, notices, held.current);
   const latest = useRef({ scope, fresh, notices });
@@ -157,6 +244,5 @@ export function useHeldReviews(
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holding, differs, fresh, notices]);
-  const view = heldPlaces(fresh, held.current, gone);
-  return { ...view, show: take };
+  return { ...view, gone: view.stale.size, show: take };
 }

@@ -196,7 +196,7 @@ test.skipIf(!hasDom)('after a calm moment on Reviews it asks with the count and 
   expect(asking()!.querySelector('p')!.textContent).toBe('You turned on guided reviews for High. Make one now?');
 });
 
-test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says why and Not now still asks the server; a failed Not now closes at once all the same, and the page drawn again never brings it back', async () => {
+test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says why and Not now still asks the server; the page drawn again never brings it back; a failed Not now says so once and the next Escape lets the person out without the server', async () => {
   spy('pullRisk', async () => ANSWER);
   const sent: unknown[] = [];
   let down = false;
@@ -225,7 +225,7 @@ test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says w
   await wait(SETTLED * 3);
   expect(asking()).toBeNull();
 
-  // A new window's question: Not now while the server is down closes at once, says nothing, and stays closed.
+  // A new window's question: a failed Not now says so once, and the next Escape lets the person out without the server.
   if (root) await act(async () => root!.unmount());
   document.body.innerHTML = '';
   RISK_ASKED.clear();
@@ -233,14 +233,15 @@ test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says w
   await mount();
   await opened();
   await armed();
-  const before = sent.length;
   await press(asking()!);
-  expect(asking()).toBeNull();
-  expect(sent).toHaveLength(before + 1);
   expect(sent.at(-1)).toEqual({ not_now: true, keys: [key(1), key(2)] });
-  await wait(SETTLED * 3);
+  expect(asking()!.querySelector('[role="alert"]')!.textContent).toBe('That could not be saved.');
+  const before = sent.length;
+  await keyOn(asking()!, 'Escape');
   expect(asking()).toBeNull();
-  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(sent).toHaveLength(before);
+  await wait(SETTLED * 2);
+  expect(asking()).toBeNull();
 });
 
 test.skipIf(!hasDom)('an answer that briefly names no agent keeps an open dialog; one with the pick off closes it', async () => {

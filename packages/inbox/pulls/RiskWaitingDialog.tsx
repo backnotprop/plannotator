@@ -70,13 +70,16 @@ function RiskWaitingAsk({ shown, pulls, onAnswer, onClose }: { shown: Shown; pul
     onAnswer(next);
     onClose();
   });
+  const [stuck, setStuck] = useState(false);
   const reviewOff = (result: { failed: unknown } | null) => result?.failed instanceof InboxApiError && result.failed.code === 'code_review_off';
-  // Not now (and Escape, and the scrim) closes at once: the server hears it in the background, and a failure never
-  // brings the question back (its PRs stay asked, RISK_ASKED).
+  // A failed save says so once; the next Not now (or Escape) lets the person out, and its PRs stay asked (RISK_ASKED).
   const notNow = () => {
     if (choice.busy || !gate.ok()) return;
-    void choice.notNow();
-    onClose();
+    if (stuck) return onClose();
+    void choice.notNow().then((result) => {
+      if (reviewOff(result)) onClose();
+      else if (result) setStuck(true);
+    });
   };
   const makeNow = () => {
     if (choice.busy || !gate.ok()) return;

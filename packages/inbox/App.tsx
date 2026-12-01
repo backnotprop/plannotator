@@ -34,7 +34,8 @@ import { applyStreamRecord } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
-import { useListShown } from './app/useListView'; import { escapeOnPage } from './app/reviewsEscape';
+import { useListShown } from './app/useListView';
+import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
@@ -2026,8 +2027,7 @@ function Inbox() {
       }
       // System's drawing in Reviews (approval "system-inbox", 4b: "Reviews, top left, or Esc goes back"): one layer per
       // press, the full window, then the drawing. The drawing's own Escape (a card, a sheet inside) runs first and marks
-      // the key used. A PR's pane open over it owns the screen.
-      // While System does not show, a leftover `&system=` is not on the ladder: Escape is today's.
+      // the key used. A PR's pane open over it owns the screen. While System does not show, `&system=` is not on it.
       const systemBack = event.key === 'Escape' ? systemEscapeTo(routeRef.current, systemShown(settingsRef.current)) : null;
       if (systemBack) {
         const from = keyTarget(event);

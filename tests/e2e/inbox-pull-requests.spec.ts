@@ -3307,7 +3307,7 @@ test('a saved line comment over a push: labelled, posted at the commit read, the
     writeFileSync(join(world.forge, 'gh-head-880'), `${pushed}\n`);
     writeFileSync(named(`${endpoint}/commits?per_page=100`), `${read}\n${pushed}\n`);
     writeFileSync(join(world.forge, 'gh-pulls.json'), list.replaceAll(read, pushed).replace(/("number":880,[^}]*?"updatedAt":")[^"]+/g, `$1${new Date().toISOString()}`));
-    // The list reads again on focus, at most every 20 s.
+    // The list reads again on focus after 20 s, the forge at most once a minute (usePulls): within the 90 s.
     await expect(async () => {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByText('ms-8').first()).toBeVisible({ timeout: 2_000 });

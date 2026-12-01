@@ -16,15 +16,16 @@ export const PULLS_FOCUS_REFRESH_MS = 60_000;
 /** While the page stays open, the list is read again this often (the server answers from its cache in between). */
 export const PULLS_TICK_MS = 2 * 60_000;
 /**
- * Others is read in the background (the server never waits for it): while it is on its way, ask again this soon, then
- * twice as long each time it is still on its way, up to `PULLS_PENDING_MAX_MS` (a slow forge is never asked every few
- * seconds).
+ * Others is read in the background (the server never waits for it): while it is on its way, ask again this soon for
+ * the first `PULLS_PENDING_STEADY` asks (a first answer lands as soon as it did), then twice as long each time it is
+ * still on its way, up to `PULLS_PENDING_MAX_MS` (a slow forge is never asked every few seconds).
  */
-export const PULLS_PENDING_MS = 5_000;
+export const PULLS_PENDING_MS = 2_000;
+export const PULLS_PENDING_STEADY = 5;
 export const PULLS_PENDING_MAX_MS = 60_000;
 
 /** The wait before the `step`th ask (from 0) while an answer is still on its way. */
-export const pullsPendingMs = (step: number): number => Math.min(PULLS_PENDING_MAX_MS, PULLS_PENDING_MS * 2 ** Math.max(0, step));
+export const pullsPendingMs = (step: number): number => Math.min(PULLS_PENDING_MAX_MS, PULLS_PENDING_MS * 2 ** Math.max(0, step - PULLS_PENDING_STEADY + 1));
 
 export interface PullsState {
   model: InboxPullsAnswer | null;
@@ -133,12 +134,15 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
       setLoading(false);
       return;
     }
+    // The page opened: Others' asks start again from the first, quick ones.
+    pendingStep.current = 0;
     read(false);
-    // Focus back asks the forges again at most once a minute (the page's opening read counts); a read on its way
-    // (Others pending) is never cut short.
     lastForcedAt.current = Date.now();
+    // Focus back reads again after `PULLS_FOCUS_MS`: the forges at most once a minute (the page's opening read counts)
+    // and never while Others is on its way (that read is not cut short); else the server's cache.
     const onFocus = () => {
-      if (Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && Date.now() - lastAt.current >= PULLS_FOCUS_MS && !pendingTimer.current) read(true);
+      if (Date.now() - lastAt.current < PULLS_FOCUS_MS) return;
+      read(Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && !pendingTimer.current);
     };
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') read(false);

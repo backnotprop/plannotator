@@ -44,12 +44,13 @@ export function backOnClose(route: Route, phone: boolean, history: HistoryLike):
  * so Back never reopens what was just closed. When this entry was opened from the screen it closes to, the close is
  * the browser's Back to it (so Back from an open pane closes it, and closing leaves Forward to reopen it). A diff goes
  * back to where it was opened: a layer's row in the list (its list, that layer selected) or the PR's page. Otherwise
- * (a link, a reload) the screen under it takes this entry's place.
+ * (a link, a reload) the screen under it takes this entry's place. The entry Back lands on is then written as the
+ * close wants it: an old `&back=` there never shows another layer selected.
  */
 export function closeInPlace(route: Route, history: HistoryLike = window.history): void {
   const list = listUnder(route);
   for (const screen of list ? [list, route] : [route]) {
-    if (backTo(backHashOf(screen), history, sameScreen, screen.backLayer ? () => writeRoute(screen, { replace: true }) : undefined)) return;
+    if (backTo(backHashOf(screen), history, sameScreen, () => writeRoute(screen, { replace: true }))) return;
   }
   writeRoute(route, { replace: true });
 }

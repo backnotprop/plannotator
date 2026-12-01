@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { PULLS_FOCUS_REFRESH_MS, PULLS_TICK_MS, pullsPendingMs } from '../pulls/usePulls';
+import { PULLS_FOCUS_MS, PULLS_FOCUS_REFRESH_MS, PULLS_TICK_MS, pullsPendingMs } from '../pulls/usePulls';
 import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../pulls/hiddenPulls';
 import type { Route } from '../app/route';
 import { boardInProject, boardProjectName, sheetModel } from './sheetModel';
@@ -16,7 +16,7 @@ export interface SheetPullsState {
 
 /**
  * The Pull requests page's list (`GET /api/inbox/pulls?everywhere=1&machines=1`, with each linked machine's): read only while the page (or a PR opened from
- * it) is on screen, on the same clock as the Reviews page (on open, on focus after `PULLS_FOCUS_REFRESH_MS`, every
+ * it) is on screen, on the same clock as the Reviews page (on open, on focus after `PULLS_FOCUS_MS`, every
  * `PULLS_TICK_MS` while visible). The server answers from its cache in between: no extra polling of the forges.
  */
 export function useSheetPulls(enabled: boolean): SheetPullsState {
@@ -27,6 +27,7 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
   const lastAt = useRef(0);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingStep = useRef(0);
+  const lastForcedAt = useRef(0);
 
   const read = useCallback(
     (refresh: boolean) => {
@@ -72,13 +73,19 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
       inFlight.current?.abort();
       inFlight.current = null;
       if (pendingTimer.current) clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
       setLoading(false);
       return;
     }
+    pendingStep.current = 0;
     read(false);
+    lastForcedAt.current = Date.now();
     const onFocus = () => {
-      // The forges again at most once a minute, never cutting short a read still on its way.
-      if (Date.now() - lastAt.current >= PULLS_FOCUS_REFRESH_MS && !pendingTimer.current) read(true);
+      // As the Reviews list (usePulls.ts): the forges at most once a minute, never cutting short a read on its way.
+      if (Date.now() - lastAt.current < PULLS_FOCUS_MS) return;
+      const forced = Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && !pendingTimer.current;
+      if (forced) lastForcedAt.current = Date.now();
+      read(forced);
     };
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') read(false);

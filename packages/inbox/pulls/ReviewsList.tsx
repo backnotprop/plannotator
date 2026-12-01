@@ -26,9 +26,10 @@ import { shipTarget, useShipAgents, type ShipOption, type ShipTarget } from './s
 import { ShipAgentSheet, ShipMenuItems } from './ShipMenu';
 import { useHeldReviews } from './heldReviews';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/HeldNoticeLine';
-import { countLine } from '../newsWords';
+import { heldCountLine } from '../newsWords';
+import { useShowListNotices } from './listNotices';
 
-/** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and focus. */
+/** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
 
 const NO_ROWS: readonly InboxReviewRow[] = [];
@@ -400,13 +401,15 @@ export function ReviewsList({
   const freshPlaces = useMemo(() => ({ ...(risk === 'all' ? inboxReviewGroups(rows) : riskOrder(inboxReviewGroups(rows), judgments)), not_ranked: notRanked }), [rows, risk, judgments, notRanked]);
   const freshNotices = useMemo(() => pullsNotices(model, filter), [model, filter]);
   // A row the person hid leaves at once, held or not.
-  const gone = useMemo(() => {
+  const hiddenRow = useMemo(() => {
     const keys = new Set((answer.hidden ?? []).map((h) => h.key));
     const repos = new Set((answer.hidden_repos ?? []).map((r) => r.key));
     return (row: InboxReviewRow) => row.pull_keys.length > 0 && row.pull_keys.every((key) => keys.has(key) || repos.has(inboxPullRepoOfKey(key)));
   }, [answer.hidden, answer.hidden_repos]);
   const body = useContext(ListBody);
-  const view = useHeldReviews(`${filter}\n${project ?? ''}\n${risk}`, freshPlaces, freshNotices, held, gone, body);
+  const view = useHeldReviews(`${filter}\n${project ?? ''}\n${risk}`, freshPlaces, freshNotices, held, hiddenRow, body);
+  // A held row the latest read no longer has opens nothing: pressed, it takes the latest read.
+  const openRow = (row: InboxReviewRow) => (view.stale.has(row.id) ? view.show() : onOpen(row));
   const { not_ranked: heldNotRanked = NO_ROWS, ...placed } = view.places;
   // The held places are the groups' own names (heldPlaces keeps the fresh ones'), each a list of rows.
   const groups = placed as unknown as ReturnType<typeof inboxReviewGroups>;
@@ -450,8 +453,10 @@ export function ReviewsList({
   const notRankedOpen = notRankedFolded || notRanked.some(isOpenRow);
   // Held with the rows (a line coming or going would move them), and said by no live region: a read is no news.
   const notices = view.notices;
-  // New rows the held list keeps back: the Inbox list's own line, "N new · Show".
-  const news = view.added > 0 ? countLine(view.added, null) : null;
+  // The board beside the list leaves these out (listNotices.ts).
+  useShowListNotices(notices);
+  // Rows the held list keeps back or still draws though gone: the Inbox list's own line, "N new · Show", "N new, M gone · Show".
+  const news = heldCountLine(view.added, view.gone);
   const newsBar = (
     <>
       <HoldViewOnBar body={body ?? NO_BODY} lines={news ? 1 : 0}>
@@ -500,7 +505,7 @@ export function ReviewsList({
     const stack = row.stacks[0];
     const many = !!stack && stack.layers.length > 1;
     const unfolded = many && stackUnfolded(row);
-    const props = { row, links, place: placeOf(row), selected: isOpenRow(row), phone, now, judgments, riskFailed, autoRuns, menu: menuRow === row.id, ship: rowShip(row, ships, unfolded, now), ships, onOpen: () => onOpen(row) };
+    const props = { row, links, place: placeOf(row), selected: isOpenRow(row), phone, now, judgments, riskFailed, autoRuns, menu: menuRow === row.id, ship: rowShip(row, ships, unfolded, now), ships, onOpen: () => openRow(row) };
     // A stack of several PRs unfolds its layers under its row; the choice lasts while the list is shown.
     if (many) {
       // An open layer shown on its own row takes the selection from the stack's row.
@@ -514,7 +519,7 @@ export function ReviewsList({
           onToggle={() => toggleStack(row)}
           openLayer={openLayer}
           menuItem={menuRow}
-          onOpenLayer={(layer) => (onOpenLayer ? onOpenLayer(row, layer) : onOpen(row))}
+          onOpenLayer={(layer) => (view.stale.has(row.id) ? view.show() : onOpenLayer ? onOpenLayer(row, layer) : onOpen(row))}
         />
       );
     }

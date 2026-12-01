@@ -86,6 +86,7 @@ import { RiskRulesDialog } from './RiskRulesDialog';
 import { usePullRisk } from './usePullRisk';
 import { RISK_ASKED, RiskWaitingDialog } from './RiskWaitingDialog';
 import { useClearUnfoundStack, useFocusBackToRow } from './paneClose';
+import { useUnsentPaneWords } from './paneWords';
 import { landsNextLayer, layerBaseWords, stackLink, startLayer } from './topology';
 import type { PullsState } from './usePulls';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
@@ -331,7 +332,7 @@ export function PullsPage(given: PullsPageProps) {
             projectNames={props.projectNames}
             selected={props.threadId ?? listed?.stack.id ?? null}
             selectedLayer={selectedLayerOf(listed?.stack.id ?? null, props)}
-            held={!!props.threadId || !!props.stackId}
+            held={!!props.threadId || !!open || !!localOpen}
             phone={phone}
             onOpen={(row) => {
               opener.current = row.id;
@@ -884,6 +885,8 @@ function StackReply({ link, agent, onOpenThread }: { link: InboxPullLink; agent:
   useEffect(() => {
     if (open) box.current?.focus();
   }, [open]);
+  // Escape never closes the pane over these words (paneWords.ts).
+  useUnsentPaneWords(words.trim() !== '');
   const send = async () => {
     const text = words.trim();
     if (!text || sending || !link.last) return;
