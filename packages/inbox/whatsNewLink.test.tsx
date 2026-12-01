@@ -138,9 +138,11 @@ test.skipIf(!hasDom)("the link shows after an update installed by hand, and open
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the Inbox again');
   expect(window.history.length).toBe(entries);
   expect(window.location.hash).toBe('');
-  // The notes were looked at: the link is gone, with the Help menu's dot.
-  expect(el.querySelector('[data-whats-new-link]')).toBeNull();
+  // The notes were looked at: the link goes, with the Help menu's dot, once the Inbox has the mark (this page's
+  // cookies do not stick under happy-dom, so the Inbox's answer is what clears it here), and the Inbox keeps it.
+  await until(() => !el.querySelector('[data-whats-new-link]'), 'the link to go once the notes were looked at');
   expect(el.querySelector('[data-help-dot]')).toBeNull();
+  expect(JSON.parse((await loopback('/api/inbox/threads')).text).whats_new_seen).toBe('0.28.19');
 });
 
 test.skipIf(!hasDom)('update checks off and no notes saved: no link', async () => {

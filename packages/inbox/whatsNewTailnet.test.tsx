@@ -151,7 +151,8 @@ test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings 
   await until(() => !!el.querySelector('[data-whats-new-page="0.28.19"]'), 'the notes from the sidebar link');
   act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
-  expect(el.querySelector('[data-whats-new-link]')).toBeNull();
+  // Gone once the Inbox has the mark (this page's cookies do not stick under happy-dom: the Inbox's answer clears it).
+  await until(() => !el.querySelector('[data-whats-new-link]'), 'the link to go once the notes were looked at');
 
   // Settings → About: the computer's block, with the link to the release this Inbox runs.
   act(() => {
