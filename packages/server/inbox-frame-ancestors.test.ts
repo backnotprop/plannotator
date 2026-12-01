@@ -131,9 +131,21 @@ test("with a list, the window's port: no X-Frame-Options and frame-ancestors exa
   expect(ancestorsOf(again)).toEqual(HOSTS);
 });
 
+test("a remote list by itself frames the window's port", async () => {
+  const inbox = await start(world({ inboxFrameAncestorsRemote: REMOTE_HOSTS }));
+  const page = await fetch(`${base(inbox)}/`);
+  expect(page.status).toBe(200);
+  expect(page.headers.get("x-frame-options")).toBeNull();
+  expect(ancestorsOf(page)).toEqual(REMOTE_HOSTS);
+});
+
 test("a list of refused entries only, or none, changes nothing: DENY and the window's policy as it was, the documents' policies as they were", async () => {
-  for (const frameAncestors of [["*", "'self'", "file://", "https://example.com", "http://[::1]:5173"], undefined]) {
-    const inbox = await start(world({ inboxFrameAncestorsRemote: [] }), frameAncestors ? { frameAncestors } : {});
+  for (const [frameAncestors, inboxFrameAncestorsRemote] of [
+    [["*", "'self'", "file://", "https://example.com", "http://[::1]:5173"], ["https://*.example.com", "http://app.example.com"]],
+    [undefined, []],
+    [undefined, undefined],
+  ] as const) {
+    const inbox = await start(world({ inboxFrameAncestorsRemote }), frameAncestors ? { frameAncestors: [...frameAncestors] } : {});
     const page = await fetch(`${base(inbox)}/`);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("content-security-policy")).toBe(INBOX_WINDOW_CSP);
@@ -144,7 +156,7 @@ test("a list of refused entries only, or none, changes nothing: DENY and the win
 });
 
 test("with a list, the documents the window frames itself send 'self' plus the list: an attached page, the gone page, an html fence, the tour's mock", async () => {
-  const inbox = await start(world(), { frameAncestors: HOSTS });
+  const inbox = await start(world(), { frameAncestors: LOCAL_HOSTS });
   // The frame's own navigation, from inside the window: same-origin, as a browser sends it inside the host too.
   const nav = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" };
   const page = await fetch(`${base(inbox)}${await keep(inbox, "pages", "<!doctype html><h1>Attached</h1>")}`, { headers: nav });
@@ -163,8 +175,8 @@ test("with a list, the documents the window frames itself send 'self' plus the l
 });
 
 test("framing grants the host page nothing: its own writes and reads are refused as another site's, a listed origin or not", async () => {
-  const inbox = await start(world(), { frameAncestors: HOSTS });
-  for (const [origin, site] of [["app://hermes", "cross-site"], ["http://localhost:5173", "same-site"], ["null", "cross-site"]] as const) {
+  const inbox = await start(world(), { frameAncestors: LOCAL_HOSTS });
+  for (const [origin, site] of [["app://hermes", "cross-site"], ["http://localhost:5173", "same-site"], [REMOTE_HOSTS[0]!, "cross-site"], ["null", "cross-site"]] as const) {
     const write = await fetch(`${base(inbox)}/api/inbox/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin, "Sec-Fetch-Site": site },

@@ -15,7 +15,7 @@
  * own origin, and a request from the host page itself still meets the write
  * and read guards (`Origin` and `Sec-Fetch-Site`) as any other site does.
  *
- * Only exact origins of an app on this computer are kept: `http(s)` on
+ * `inboxFrameAncestors` keeps exact origins of an app on this computer: `http(s)` on
  * `localhost`, a `.localhost` name or 127/8, with a port or without one (the
  * scheme's default port only), or an app scheme with a host (`app://hermes`,
  * `tauri://localhost`). A wildcard, `'self'`, `file:`, a scheme alone, a path,
@@ -50,6 +50,7 @@ const REFUSED_SCHEMES = new Set([
 ]);
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const DNS_HOST = new RegExp(`^${LABEL}(?:\\.${LABEL})*$`);
 /** `scheme://host[:port]`, nothing after: parsed by hand, since `new URL("app://x").origin` is "null". */
 const APP_ORIGIN = new RegExp(`^([a-z][a-z0-9+.-]*)://${LABEL}(?:\\.${LABEL})*(?::(\\d{1,5}))?$`);
 
@@ -95,7 +96,7 @@ export function inboxFrameAncestorRemote(entry: unknown): string | null {
   if (!value.startsWith("https://") || !URL.canParse(value)) return null;
   const url = new URL(value);
   if (value !== url.origin && value !== `${url.origin}:443`) return null;
-  if (isIP(url.hostname) !== 0 || !new RegExp(`^${LABEL}(?:\\.${LABEL})*$`).test(url.hostname)) return null;
+  if (isIP(url.hostname) !== 0 || !DNS_HOST.test(url.hostname)) return null;
   if (url.hostname.length > 253 || url.hostname.split(".").some((label) => label.length > 63)) return null;
   return url.origin;
 }
@@ -103,7 +104,8 @@ export function inboxFrameAncestorRemote(entry: unknown): string | null {
 function resolveFrameAncestors(value: unknown, key: string, validate: (entry: unknown) => string | null, warn: (line: string) => void): readonly string[] {
   if (value === undefined || value === null) return NO_FRAME_ANCESTORS;
   if (!Array.isArray(value)) {
-    warn(`Inbox: config.json ${key} is not a list of origins, so nothing may frame the Inbox.\n`);
+    const result = key === "inboxFrameAncestors" ? "so nothing may frame the Inbox" : "so no origins from it are used";
+    warn(`Inbox: config.json ${key} is not a list of origins, ${result}.\n`);
     return NO_FRAME_ANCESTORS;
   }
   const kept: string[] = [];
