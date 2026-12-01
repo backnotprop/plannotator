@@ -67,6 +67,15 @@ export interface SidebarFeatures {
  */
 export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'];
 
+/**
+ * What the window's Customize panel lists (App.tsx), from the switches the window knows: the capabilities that draw a
+ * row (Board, Plans, Grid, Routines, Reviews) and Usage. Every row the sidebar draws for them is in the panel too;
+ * Routines was once left out, so the panel never offered it.
+ */
+export function customizerDrawnItems(on: { board: boolean; plans: boolean; grid: boolean; scheduled: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
+  return drawnSidebarItems(on);
+}
+
 /** The items this Inbox draws now, in registry order. */
 export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxSidebarItem> {
   const off = new Set<InboxSidebarItem>();

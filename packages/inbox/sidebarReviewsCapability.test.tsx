@@ -169,9 +169,9 @@ for (const [state, codeReview] of [['off', false], ['never decided', null]] as c
     draw(codeReview);
     expect(reviewsRow()).toBeNull();
     await act(async () => openSidebarCustomizer(null));
-    // In its saved place (the default's: after Artifacts, before Drafts).
+    // In its saved place (the default's: after Artifacts, last in the top stack).
     const lines = topLines();
-    expect(lines.slice(lines.indexOf('reviews') - 1, lines.indexOf('reviews') + 2)).toEqual(['artifacts', 'reviews', 'drafts']);
+    expect(lines.slice(lines.indexOf('reviews') - 1)).toEqual(['artifacts', 'reviews']);
     expect(panelRow()!.hasAttribute('data-off')).toBe(true);
     expect(reviewsSwitch()!.getAttribute('aria-checked')).toBe('false');
     await click(reviewsSwitch());
@@ -239,7 +239,7 @@ test.skipIf(!hasDom)('a layout saved with Reviews hidden (before this rule), wit
   // A later change elsewhere never writes it hidden.
   await act(async () => openSidebarCustomizer(null));
   await click(document.querySelector('[data-sidebar-customizer] [data-sidebar-switch="board"]'));
-  expect(sidebarWrites().at(-1)!.hidden).toEqual(['board', 'drafts']);
+  expect(sidebarWrites().at(-1)!.hidden).toEqual(['drafts', 'board']);
 });
 
 test.skipIf(!hasDom)('code review only (Code review held on): Reviews is locked in the panel and left out of the menu; nothing is written', async () => {
