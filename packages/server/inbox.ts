@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -117,7 +117,6 @@ import {
   type InboxProjectRepo,
   type InboxRestartAgents,
   type InboxTag,
-  inboxStepsProgress,
 } from "@plannotator/core/inbox-types";
 import { checkServerSession, createServerSessionNonce, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
@@ -164,8 +163,8 @@ import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
+import { createInboxReplyCommand, inboxHostAgentName, inboxThreadPageUrl } from "./inbox-reply-command";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -180,7 +179,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
-import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
+import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
@@ -190,8 +189,6 @@ import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_MAX_MS,
   INBOX_BRIDGE_POLL_PATH,
-  inboxHandedAwayLine,
-  inboxReaskItemsOf,
   INBOX_MAX_REQUEST_BYTES,
   INBOX_REMOVED_ACTION,
   INBOX_REMOVED_ACTION_TEXT,
@@ -199,10 +196,8 @@ import {
   INBOX_SESSION_LIVE_MS,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
-  inboxStopNoticeId,
   inboxReminderRulesText,
   type InboxPlace,
-  type InboxReplyCommand,
 } from "@plannotator/shared/inbox/connection";
 import {
   createInboxToken,
@@ -258,7 +253,7 @@ import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
-import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { assertInboxUploadsPending, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
@@ -391,7 +386,7 @@ import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
-import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
+import { shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -420,7 +415,7 @@ import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { FAR_WOKEN_HOSTS, farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
 import { farAgentReply, farReplyDeps } from "./inbox-mcp-far-reply";
-import { createThreadPullStates, createThreadPullsRoute, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
+import { createThreadPullStates, createThreadPullsRoute, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createInboxStepsRoute, inboxStepsStale, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
 import { createInboxDebugLog } from "./inbox-debug-log";
 import { keepPullClose } from "./inbox-pull-closes";
@@ -4829,19 +4824,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waits for are read from the store (`pendingReplies`), so a reply is handed
   // out again on every poll until it is delivered or an agent read it, and it
   // survives an Inbox restart.
-  const threadPageUrl = (base: string, threadId: string) => `${base}#thread=${threadId}`;
-  /** The session a person's message without `to` goes to: the author of the message it answers. */
-  const recipientOf = (reply: InboxMessage): string | null => {
-    const parent = reply.reply_to ? store.message(reply.reply_to) : null;
-    return parent?.author.kind === "agent" ? parent.author.session : null;
-  };
-  /**
-   * An agent named from a known host only (`Claude Code`), never from a name
-   * or a host string it chose itself: these go into another session's
-   * prompt. Anything else is "another agent" (`fallback`).
-   */
-  const hostAgentName = (host: string | null | undefined, fallback = "another agent"): string =>
-    host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : fallback;
+  const threadPageUrl = inboxThreadPageUrl;
+  const hostAgentName = inboxHostAgentName;
   /**
    * The reply route's `tags`, with each one's mode from the reply box's line
    * (approval "inbox-tag-handoff", A2): none is an Ask (today's tag), `add`
@@ -4899,137 +4883,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
     };
   };
-  /**
-   * `sendNow`: the polling connection said it can deliver into a running turn;
-   * only then does a Send now reply carry `now`. `session`: the polling
-   * session, when the reply may tag it (approval "inbox-tag-agents"): a
-   * session the reply tags gets the tagged wake, and the owner of a reply
-   * that tags others is told who else it went to.
-   */
-  const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
-    const command = replyCommandOf(reply, sendNow, session);
-    // A Tidy body is written when the run starts: with steps turned off since, it goes without its steps lines.
-    if (command.tidy && !stepsOn()) return { ...command, body: inboxTidyBodyStepsOff(command.body) };
-    // Never on a Tidy, a 👍, a hand-off notice or the note that questions moved: those are not about the thread's work.
-    if (command.tidy || command.ack_of || command.handed_away || command.moved) return command;
-    const receiver = session ?? store.recipientOf(reply)?.session ?? null;
-    // The details line (approval "inbox-wake-context"). A brand new thread has nothing to say yet: its only message is this one.
-    const context = command.new_thread ? {} : wakeContextOf(reply, receiver);
-    // Thread steps (approval "inbox-thread-steps"): the session's own list in this thread, one wake line, only while
-    // the person has steps on.
-    // A thread's PRs (approval "inbox-pr-binding"): what the person changed since the thread's owner last saw it, one line.
-    const pulls = receiver ? pullsChangedFor(reply.thread_id, receiver) : null;
-    const withPulls = pulls ? { pulls_changed: pulls } : {};
-    // No list of the session's there yet: a reply that answers its questions carries the line that says when to start
-    // one (`steps_start`), never a plain reply or a 👍, and never once the session has kept a list there.
-    if (!stepsOn() || !receiver) return { ...command, ...context, ...withPulls };
-    const list = store.stepsOf(reply.thread_id, receiver);
-    if (!list) return { ...command, ...context, ...withPulls, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
-    const { done, total, doing } = inboxStepsProgress(list.steps);
-    return { ...command, ...context, ...withPulls, ...(total > 0 ? { steps: { done, total, doing } } : {}) };
-  };
-  /**
-   * What the person changed in a thread's PRs since `session` last saw the thread (a read, a delivery to it, its own
-   * message, its own PR change), for a wake to the thread's owner only; null when nothing, or another session. An edit
-   * alone never wakes anyone: it rides the next wake, and once that is delivered it is seen.
-   */
-  const pullsChangedFor = (threadId: string, session: string) => threadPullsChangedForWake(store, threadId, session);
-  /** Words for the wake, never a condition of it: with no context, the reply goes as it would from an older Inbox. */
-  const wakeContextOf = (reply: InboxMessage, receiver: string | null): Pick<InboxReplyCommand, "context"> => {
-    try {
-      return { context: store.wakeContext(reply, receiver) };
-    } catch {
-      return {};
-    }
-  };
-  const replyCommandOf = (reply: InboxMessage, sendNow: boolean, session: string | null): InboxReplyCommand => {
-    const tag = session && !store.isOwner(reply, session) ? (reply.tags?.find((t) => t.session === session) ?? null) : null;
-    // Every wake's title, decided once: null on a plain reply in a thread with no name (an older connection says `a reply` too).
-    const subject = store.agentTitle(reply, session);
-    // The former owner of a handed-off thread: the notice alone (its body, so an older connection still says it).
-    if (tag?.handed_away) {
-      const to = hostAgentName(reply.to?.host);
-      return {
-        type: "reply",
-        id: inboxStopNoticeId(reply.id),
-        thread_id: reply.thread_id,
-        reply_to: reply.reply_to,
-        subject,
-        body: inboxHandedAwayLine(to),
-        url: threadPageUrl(baseUrl, reply.thread_id),
-        handed_away: { to },
-      };
-    }
-    if (tag) {
-      return {
-        type: reply.to && !reply.reply_to ? "message" : "reply",
-        id: reply.id,
-        thread_id: reply.thread_id,
-        reply_to: reply.reply_to,
-        subject,
-        body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-        url: threadPageUrl(baseUrl, reply.thread_id),
-        tagged: { owner: hostAgentName(store.recipientOf(reply)?.host) },
-        // Added to the thread ("Add instead"): it works alongside the owner.
-        ...(tag.joined ? { added: true } : {}),
-        ...(tag.deliver_now_at && sendNow ? { now: true } : {}),
-      };
-    }
-    const alsoTagged = (reply.tags ?? []).filter((t) => !t.handed_away).map((t) => hostAgentName(t.host));
-    // Handed this thread ("Hand off instead"): the wake says it is this session's now.
-    const handedFrom = reply.handoff && !reply.handoff.undone_at && reply.to ? { handoff: { from: hostAgentName(reply.handoff.from?.host) } } : {};
-    return { ...ownerCommand(reply, sendNow, subject), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
-  };
-  const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
-    // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
-    if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
-    }
-    // A reply the person sent to another session because the one that asked
-    // had ended: the wake says so, naming the agent that asked.
-    const asked = store.redirectedFrom(reply);
-    // Named from the host (`Claude Code`), never from the name the agent gave
-    // itself: this line goes into another session's prompt.
-    const redirected = asked ? hostAgentName(asked.host, "agent") : null;
-    // More words in a thread the person started, handed to a session that has
-    // seen nothing of it (the person moved them there): read the thread first.
-    const continues = store.continuesThread(reply);
-    const launchedWake = inboxLaunchedWakeOf(reply);
-    return {
-      type: reply.to && !reply.reply_to ? "message" : "reply",
-      id: reply.id,
-      thread_id: reply.thread_id,
-      reply_to: reply.reply_to,
-      subject,
-      body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-      url: threadPageUrl(baseUrl, reply.thread_id),
-      ...(redirected ? { redirected_from: redirected } : {}),
-      // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
-      ...(reply.started_by_person && reply.thread_id === reply.id ? { new_thread: true } : {}),
-      ...(continues && !redirected ? { continues_thread: true } : {}),
-      // Send now: the connection delivers it at once, into the running turn when one runs.
-      ...(reply.deliver_now_at && sendNow ? { now: true } : {}),
-      // A launched thread's root, to the session its launch started: the wake says the person reads the Inbox
-      // (approval "inbox-launched-agent-note"). Only the root, so only that session's first wake.
-      ...(launchedWake ? { launched: launchedWake } : {}),
-      // A thread the person started with no name yet, handed to a session that may name it: the wake asks it to.
-      ...(!reply.ack_of && !reply.moved_note && !reply.ship_note && store.canNameThread(reply.thread_id, reply.to?.session ?? recipientOf(reply)) ? { name_thread: true } : {}),
-      // The person's 👍 Looks good (amended 2026-10-16): the wake is the one ack line,
-      // with the tray reaction the ack had when its window closed (approval "inbox-reaction-tray").
-      ...(reply.ack_of ? { ack_of: reply.ack_of, ...(reply.ack_reaction ? { ack_reaction: reply.ack_reaction } : {}) } : {}),
-      // The Inbox's note that this session's questions moved to another thread: the wake is a notice with no reply
-      // instruction (INBOX_MOVED_WAKE_INSTRUCTION). An older connection words it as a reply. Ship's note to the shipping
-      // agent is the same kind of notice with its own first line (`notice`, SHIP_NOTE_WAKE_INSTRUCTION): it is about the
-      // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`).
-      ...inboxNoticeOf(reply),
-      // The person's Re-ask (approval "inbox-reask"): the wake takes INBOX_REASK_INSTRUCTION.
-      ...((reply.reask?.length ?? 0) > 0 ? { reask: true } : {}),
-      // What the note lists (#2059): the wake names action items only when it lists some.
-      ...(inboxReaskItemsOf(reply.reask) ? { reask_items: inboxReaskItemsOf(reply.reask) } : {}),
-      // A note that lists one question or action item: the wake says it in the singular.
-      ...(reply.reask?.length === 1 ? { reask_one: true } : {}),
-    };
-  };
+  // The wake command for one item, read in the Inbox holding it (inbox-reply-command.ts).
+  const { replyCommand } = createInboxReplyCommand({ stores, baseUrl: () => baseUrl, stepsOn });
 
   const bridgeSession = (body: Record<string, unknown>): string => {
     const session = typeof body.session === "string" ? body.session.trim() : "";
