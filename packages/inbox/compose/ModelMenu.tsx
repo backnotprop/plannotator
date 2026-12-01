@@ -142,6 +142,12 @@ function ModelMenu({ choice, choices, onChoice, onClose }: { choice: InboxLaunch
       if (inSide || side) return closeSide();
       return onClose(true);
     }
+    // ⌘↵ (Ctrl+Enter) in the menu is its Enter: the focused row (the filter picks its own), never compose's Send.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      if (!event.defaultPrevented && target.matches(ITEMS)) target.click();
+      event.preventDefault();
+      return;
+    }
     if (target.matches('input')) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const list = target.closest('.ib-mm-main, .ib-mm-side');

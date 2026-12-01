@@ -447,6 +447,21 @@ test.skipIf(!hasDom)('Create a folder: picked, To carries the new-folder mark, a
   expect(requests.filter((r) => r.method === 'POST')[0]!.body!.to).toEqual({ launch: { agent: AGENT, folder: '~/code/pricing-page', create: true } });
 });
 
+test.skipIf(!hasDom)('⌘↵ in the where panel\'s folder browser is its Enter (Create picked), never Send: the message is hidden there', async () => {
+  await browseHere('~/code/pricing-page');
+  await until(() => inDialog('[data-home-folder-create]') !== null, 'the Create row');
+  type(inDialog('textarea') as HTMLTextAreaElement, 'Add a pricing page.');
+  act(() => void pathField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
+  const chip = inDialog('[data-compose-folder]')!;
+  expect(chip.hasAttribute('data-compose-folder-new')).toBe(true);
+  expect(chip.querySelector('bdi')!.textContent).toBe('pricing-page');
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  expect(sent).toHaveLength(0);
+  expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+});
+
 test.skipIf(!hasDom)('A10: a folder that can not be written offers no Create, and its folders are still there', async () => {
   await browseHere('~/Documents/Archive/q3');
   await until(() => line() !== null, 'the line');

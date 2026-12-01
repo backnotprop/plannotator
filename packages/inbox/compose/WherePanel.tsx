@@ -90,8 +90,16 @@ export function WherePanel(props: FolderMenuProps & { side?: { column: PanelColu
   if (browser && menu.other) {
     // "Another folder…" or a drive: that computer's folder browser takes the panel; its own keys and its own way back.
     return (
-      <div ref={browserRef} className="ib-pnl ib-pnl-browse" data-compose-panel="where" data-compose-folders="" data-other-folder={menu.other.machine ?? 'self'}>
-        <HomeFolderBrowser key={browserKey} {...browser} />
+      <div
+        ref={browserRef}
+        className="ib-pnl ib-pnl-browse"
+        data-compose-panel="where"
+        data-compose-folders=""
+        data-other-folder={menu.other.machine ?? 'self'}
+        // ⌘↵ on one of its buttons is never compose's Send either: the message is hidden.
+        onKeyDown={(event) => event.key === 'Enter' && (event.metaKey || event.ctrlKey) && event.preventDefault()}
+      >
+        <HomeFolderBrowser key={browserKey} {...browser} inPanel />
       </div>
     );
   }

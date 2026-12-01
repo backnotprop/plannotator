@@ -29,11 +29,19 @@ let sent: Record<string, unknown> = {};
 const said: string[] = [];
 /** Escapes that reach the dialog around the menu (one there would close the whole New message). */
 let dialogEscapes = 0;
+/** ⌘↵ / Ctrl+Enter that reach the dialog unhandled (ComposeDialog's rule sends on each). */
+let dialogSends = 0;
 function Compose({ choices, phone = false, defaultFor = PROJECT }: { choices: InboxLaunchChoices; phone?: boolean; defaultFor?: string | null }) {
   const launch = useLaunchChoice(':opencode', choices, phone, { defaultFor, say: (words) => said.push(words) });
   sent = launch.send;
   return (
-    <div className="pn-inbox" onKeyDown={(event) => event.key === 'Escape' && dialogEscapes++}>
+    <div
+      className="pn-inbox"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') dialogEscapes++;
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) dialogSends++;
+      }}
+    >
       {launch.button('ib-cp-tobtn')}
       {launch.menu()}
     </div>
@@ -48,6 +56,7 @@ function mount(choices: InboxLaunchChoices, phone = false, defaultFor: string | 
   root = createRoot(host);
   said.length = 0;
   dialogEscapes = 0;
+  dialogSends = 0;
   act(() => root!.render(<Compose choices={choices} phone={phone} defaultFor={defaultFor} />));
   const rerender = (next: InboxLaunchChoices, nextFor: string | null = defaultFor) => act(() => root!.render(<Compose choices={next} phone={phone} defaultFor={nextFor} />));
   const button = () => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn');
@@ -243,6 +252,21 @@ test.skipIf(!hasDom)('keys: ↓ walks the list, → opens the row\'s side list, 
   key('Escape');
   expect(t.menu()).toBeNull();
   expect(dialogEscapes).toBe(0);
+});
+
+test.skipIf(!hasDom)('⌘↵ or Ctrl+Enter in the menu is its Enter: it picks the focused row and never reaches Send', async () => {
+  const t = mount({ ...claude, last: { model: 'opus' } });
+  t.open();
+  const press = (init: KeyboardEventInit) => act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })));
+  act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  expectFocusOn(host!.querySelector<HTMLElement>('[data-compose-choice-value="sonnet"]')!, 'sonnet');
+  press({ metaKey: true });
+  expect(sent).toEqual({ model: 'sonnet' });
+  act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.focus());
+  press({ ctrlKey: true });
+  await act(async () => await new Promise((r) => setTimeout(r, 30)));
+  expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
+  expect(dialogSends).toBe(0);
 });
 
 test.skipIf(!hasDom)("OpenCode keeps every option: its long list with Find a model, a Variant row and an Agent row; Pi's thinking list is the menu", () => {
