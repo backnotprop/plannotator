@@ -18,6 +18,7 @@ import { ComposerTokenTextarea, type ComposerMentionChips } from './ComposerToke
 import { useMentionAutocomplete } from '../hooks/useMentionAutocomplete';
 import { MentionAutocompleteMenu, mentionActiveOptionId } from './MentionAutocomplete';
 import type { MentionSource } from '../utils/mentions';
+import { globalCommentLabel } from '../utils/globalCommentLabels';
 import {
   hasPrimaryCoarsePointer,
   layoutViewportHeight,
@@ -996,7 +997,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   };
 
   const headerLabel = headerText ?? (isGlobal
-    ? 'Global Comment'
+    ? globalCommentLabel('label', 'Global Comment')
     : contextText
       ? `"${contextText.length > 50 ? contextText.slice(0, 50) + '...' : contextText}"`
       : 'Comment');
@@ -1101,7 +1102,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           data-expanded={cardExpanded ? '' : undefined}
           data-phone={cardPhone ? '' : undefined}
           role="dialog"
-          aria-label={isGlobal ? 'Global comment' : on ? `Comment on ${on}` : 'Comment'}
+          aria-label={isGlobal ? globalCommentLabel('label', 'Global comment') : on ? `Comment on ${on}` : 'Comment'}
           tabIndex={-1}
           className={`pn-cbox${yieldClass}`}
           data-dragged={cardDragged ? '' : undefined}
@@ -1144,7 +1145,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             title={quote ?? undefined}
             {...(cardDraggable ? { ...dragHandleProps, 'data-comment-card-handle': '', onMouseDown: (e: React.MouseEvent) => e.preventDefault() } : {})}
           >
-            {isGlobal ? 'Global comment' : on ?? 'Comment'}
+            {isGlobal ? globalCommentLabel('label', 'Global comment') : on ?? 'Comment'}
           </div>
           {errorRow}
           {before}
@@ -1157,7 +1158,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
               onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
               onKeyDown={handleKeyDown}
               onSelectCaret={readComposerCaret}
-              placeholder={isGlobal ? 'Add a global comment…' : 'Comment…'}
+              placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment…') : 'Comment…'}
               sizeClassName={cardExpanded ? 'pn-cbox-ta pn-cbox-ta-full' : 'pn-cbox-ta'}
               skillReferences={skillReferences}
               tokens={skillAc.referenceTokens}
@@ -1264,7 +1265,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           ref={popoverRef}
           role="dialog"
           aria-modal="true"
-          aria-label={isGlobal ? 'Global comment' : 'Comment'}
+          aria-label={isGlobal ? globalCommentLabel('label', 'Global comment') : 'Comment'}
           tabIndex={-1}
           className={`relative w-full max-w-xl max-h-full min-h-0 bg-popover border border-border rounded-xl shadow-2xl flex flex-col ${
             showsSkillMenu ? 'overflow-visible' : 'overflow-hidden'
@@ -1335,7 +1336,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
               onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
               onKeyDown={handleKeyDown}
               onSelectCaret={readComposerCaret}
-              placeholder={isGlobal ? 'Add a global comment...' : 'Add a comment...'}
+              placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment...') : 'Add a comment...'}
               sizeClassName="min-h-32 max-h-full"
               skillReferences={skillReferences}
               tokens={skillAc.referenceTokens}
@@ -1506,7 +1507,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
           onKeyDown={handleKeyDown}
           onSelectCaret={readComposerCaret}
-          placeholder={isGlobal ? 'Add a global comment...' : 'Add a comment...'}
+          placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment...') : 'Add a comment...'}
           sizeClassName="max-h-64 min-h-[4.5rem]"
           skillReferences={skillReferences}
           tokens={skillAc.referenceTokens}

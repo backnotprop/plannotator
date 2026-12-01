@@ -25,6 +25,7 @@ import {
   ANNOTATION_TEXT_CLASS,
   ANNOTATION_TYPE_COLOR,
   ANNOTATION_TYPE_LABEL,
+  annotationTypeLabel,
   AnnotationCardByline,
 } from './AnnotationCardParts';
 // The plan-annotation card is its own export (AnnotationCard.tsx), so a host
@@ -35,7 +36,6 @@ import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
 // The card's parts (type word and colour, byline, quote and text styles) live
 // in AnnotationCardParts so the contents rail's mark card reads the same.
 const TYPE_COLOR = ANNOTATION_TYPE_COLOR;
-const TYPE_LABEL = ANNOTATION_TYPE_LABEL;
 const CardByline = AnnotationCardByline;
 export { ANNOTATION_TYPE_COLOR, ANNOTATION_TYPE_LABEL, AnnotationCardByline, ANNOTATION_QUOTE_CLASS, ANNOTATION_TEXT_CLASS };
 
@@ -1002,7 +1002,7 @@ const CodeAnnotationCard: React.FC<{
       {/* Header: type word + author · time + actions */}
       <div className="mb-1.5 flex items-center gap-1.5">
         {isGlobal
-          ? <span className={cn('text-[11px] font-medium', TYPE_COLOR[AnnotationType.GLOBAL_COMMENT])}>{TYPE_LABEL[AnnotationType.GLOBAL_COMMENT]}</span>
+          ? <span className={cn('text-[11px] font-medium', TYPE_COLOR[AnnotationType.GLOBAL_COMMENT])}>{annotationTypeLabel(AnnotationType.GLOBAL_COMMENT)}</span>
           : <span className="text-[11px] font-medium text-primary">Code</span>}
         <CardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdAt} codeAnnotation={annotation} />
         {!readOnly && (

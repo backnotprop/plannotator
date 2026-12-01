@@ -30,7 +30,7 @@ import {
   ANNOTATION_QUOTE_CLASS,
   ANNOTATION_TEXT_CLASS,
   ANNOTATION_TYPE_COLOR,
-  ANNOTATION_TYPE_LABEL,
+  annotationTypeLabel,
   AnnotationCardByline,
 } from './AnnotationCardParts';
 import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
@@ -308,7 +308,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
   };
 
   const typeColor = ANNOTATION_TYPE_COLOR[annotation.type] ?? 'text-muted-foreground';
-  const typeLabel = ANNOTATION_TYPE_LABEL[annotation.type] ?? 'Note';
+  const typeLabel = annotationTypeLabel(annotation.type) ?? 'Note';
   const isGlobal = annotation.type === AnnotationType.GLOBAL_COMMENT;
 
   // The edit box, mounted only while editing (see AnnotationEditComposer).

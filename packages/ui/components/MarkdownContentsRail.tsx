@@ -115,7 +115,7 @@ import {
   ANNOTATION_QUOTE_CLASS,
   ANNOTATION_TEXT_CLASS,
   ANNOTATION_TYPE_COLOR,
-  ANNOTATION_TYPE_LABEL,
+  annotationTypeLabel,
   AnnotationCardByline,
 } from './AnnotationCardParts';
 
@@ -1455,7 +1455,7 @@ export function MarkdownContentsRail({
         <div ref={cardRef} className="pn-contents-rail-card" role="tooltip">
           <div className="mb-1.5 flex items-center gap-1.5">
             <span className={`text-[11px] font-medium ${ANNOTATION_TYPE_COLOR[cardAnnotation.type] ?? ''}`}>
-              {ANNOTATION_TYPE_LABEL[cardAnnotation.type] ?? 'Comment'}
+              {annotationTypeLabel(cardAnnotation.type) ?? 'Comment'}
             </span>
             <AnnotationCardByline
               author={cardAnnotation.author}
