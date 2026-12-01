@@ -331,19 +331,27 @@ test.skipIf(!hasDom)("the row's hover action toggles: Mark read on a row that wa
   expect(rowButton(id)!.classList.contains('ib-u')).toBe(true);
 });
 
-test.skipIf(!hasDom)('a thread marked read: ⋯ More offers Move back to the top and Mark unread, which marks it unread, its question still set aside', async () => {
+test.skipIf(!hasDom)('a thread marked read: ⋯ More leads with Mark unread and has no Move back; it ends the read, reopens the question and brings the thread back bold', async () => {
   const id = ids.waiting;
   await loopback(`/api/inbox/threads/${id}/read`, 'POST', '{}');
   await renderApp(`#thread=${id}`);
   await until(() => !!head()?.querySelector('[data-thread-more]'), 'the header');
   const item = await moreUnreadItem();
-  expect(document.querySelector('[data-thread-menu] [data-thread-move-back-item]')).not.toBeNull();
   expect(item).not.toBeNull();
+  // The owner, 2026-12-01: "drop 'Move back to the top'; Mark unread brings the thread back up".
+  expect(document.querySelector('[data-thread-menu]')!.textContent).not.toContain('Move back');
+  expect(document.querySelector('[data-thread-menu] [role="menuitem"]')?.textContent?.trim()).toBe('Mark unread');
   const messages = (await threadOf(id)).thread.messages.length;
   await act(async () => item!.click());
-  await expectBackInNew(id, messages);
-  // Not Waiting: Mark unread reopens nothing (Move back does).
-  expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);
+  expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${id}/mark-unread`);
+  await until(() => !window.location.hash.includes('thread='), 'the thread to close');
+  // The Mark read no longer stands: its question is open again, so the row is bold in Waiting on you.
+  await until(() => sectionOfRow(id) === 'waiting', 'the row drawn in Waiting on you');
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(true);
+  const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
+  expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)).toMatchObject({ section: 'waiting', unread: true, read_at: null });
+  expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+  expect((await threadOf(id)).thread.messages.length).toBe(messages);
 });
 
 test.skipIf(!hasDom)("Undo after a question arrives during the toast: it never closes that question, and the new message stays new", async () => {
@@ -365,10 +373,11 @@ test.skipIf(!hasDom)("Undo after a question arrives during the toast: it never c
   });
   await until(() => posted.at(-1)!.path === `/api/inbox/threads/${id}/seen`, 'the Undo');
   await until(() => !toast(), 'the toast to go');
-  // No fresh Mark read: the new question is open, and the thread waits on the person with its message still new.
+  // No fresh Mark read: the new question is open (and the first, which Mark unread reopened), and the thread waits on
+  // the person with its message still new.
   expect(posted.filter((p) => p.path.endsWith(`/${id}/read`)).length).toBe(reads);
   const states = (await threadOf(id)).thread.messages.map((m) => (m.questions ?? []).map((q) => q.state));
-  expect(states).toEqual([['closed'], ['open']]);
+  expect(states).toEqual([['open'], ['open']]);
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)).toMatchObject({ section: 'waiting', unseen: 1, unread: true });
 });
@@ -389,24 +398,6 @@ test.skipIf(!hasDom)('a stale row: when the thread is new already the server wri
   await until(() => rowButton(id)?.classList.contains('ib-u') === true && rowAction(id, 'read') !== null, 'the row refreshed in place');
   expect(sectionOfRow(id)).toBe('quiet');
   expect(toast()).toBeNull();
-});
-
-test.skipIf(!hasDom)('Mark read on a row whose Mark read stands gives the look back; its Undo is Mark unread again, never a Move back', async () => {
-  const id = ids.waiting;
-  await loopback(`/api/inbox/threads/${id}/read`, 'POST', '{}');
-  await loopback(`/api/inbox/threads/${id}/mark-unread`, 'POST', '{}');
-  await renderList(id);
-  await until(() => !!rowAction(id, 'read'), 'Mark read on the row');
-  await act(async () => rowAction(id, 'read')!.click());
-  await until(async () => (await serverSection(id)) === 'quiet', 'the row back in Quiet');
-  await until(() => !!toast(), 'the toast');
-  await act(async () => {
-    toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
-  });
-  await until(async () => (await serverSection(id)) === 'new', 'the row back in New');
-  expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${id}/mark-unread`);
-  expect(posted.some((p) => p.path === `/api/inbox/threads/${id}/unread`)).toBe(false);
-  expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);
 });
 
 test.skipIf(!hasDom)('an opened thread whose question waits: the row and ⋯ offer Mark unread, ⋯ keeps Mark read, and it stays in Waiting on you, its question open', async () => {

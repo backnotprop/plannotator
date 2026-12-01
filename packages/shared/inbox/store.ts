@@ -3218,9 +3218,10 @@ export class InboxStore {
    * that Mark read closed (not an earlier one's) exactly as they were, a
    * saved pick included (its revision goes up by one, so a pick in flight is
    * refused rather than lost). No write when nothing changes. An archived
-   * thread refuses.
+   * thread refuses. `keepAck` (Mark unread's move back): a 👍 standing on the
+   * Mark read stays, since the person did not take it back.
    */
-  markRead(threadId: string, read: boolean): InboxListRow {
+  markRead(threadId: string, read: boolean, keepAck = false): InboxListRow {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     // An archived thread refuses, except for what an agent wrote after the
@@ -3279,7 +3280,7 @@ export class InboxStore {
           );
         }
       } else if ((root.person_seen_seq ?? 0) < latestAgent) {
-        // Mark unread took the look back and the Mark read still stands: give the look back. A new Mark read
+        // The look was taken back (takeLookBack) and the Mark read still stands: give the look back. A new Mark read
         // here would lose the questions the standing one closed, which Move back reopens by its seq.
         this.appendMessage({ ...root, person_seen_seq: latestAgent }, this.stamp());
       }
@@ -3295,7 +3296,7 @@ export class InboxStore {
         // on a thread the person moved back to the top.
         // A delivered one stays: the agent has it, and the message takes no second one. A reaction on its own
         // (`standalone`) made no Mark read, so it stays too.
-        for (const message of members) {
+        for (const message of keepAck ? [] : members) {
           if (message.author.kind === "agent" && message.ack && !message.ack.standalone && root.person_read_seq != null && message.ack.read_seq === root.person_read_seq && this.ackDeliveredAt(message.ack) === null) {
             this.appendMessage({ ...message, ack: null }, at);
           }
@@ -3375,20 +3376,38 @@ export class InboxStore {
    * Mark unread (the owner's ask, 2026-10-31: "I need a way to mark a
    * message unread"): the thread's latest agent message counts as not looked
    * at again, so the row is New and bold, as if the person had not opened
-   * it. Only the look moves, and nothing is sent to any agent. A Mark read
-   * that stands is left alone: the questions it set aside stay closed (the
-   * agent is told about them as before), Move back, `markRead(id, false)`,
-   * still reopens them, and the next look puts the row back as read.
+   * it. On a thread marked read it is also the way back to the top (the
+   * owner, 2026-12-01, replacing Move back in the menus): the Mark read no
+   * longer stands, and what it closed is reopened as `markRead(id, false)`
+   * reopens it (the agent is told when it was told they were set aside), but
+   * a 👍 standing on that read stays: the person did not take it back. Before
+   * that, Mark unread left a standing Mark read alone (d5877c27fc).
    *
-   * `wrote` is false when there was nothing to make unread: no agent message,
-   * the person's own reply after the latest one (a reply is a look), or the
-   * latest one already new. `through_seq` is that latest agent message: a look
-   * capped there (`markSeen(id, through_seq)`) is the exact Undo, since it
-   * puts this look back and covers nothing that arrived since. Every archived
+   * `wrote` is false when there was nothing to change: no Mark read standing,
+   * and no agent message, the person's own reply after the latest one (a
+   * reply is a look), or the latest one already new. `through_seq` is that
+   * latest agent message: a look capped there (`markSeen(id, through_seq)`)
+   * puts this look back and covers nothing that arrived since (the window's
+   * Undo marks a thread that was read read again after it). Every archived
    * thread refuses, one that came back too: its Mark read sends it to the
    * archive, and the window offers Mark unread on none of them.
    */
   markUnread(threadId: string): { thread: InboxListRow; wrote: boolean; through_seq: number } {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
+    const read = root.person_read_seq != null && this.readAt(root) !== null;
+    if (read) this.markRead(threadId, false, true);
+    const look = this.takeLookBack(threadId);
+    return { ...look, wrote: look.wrote || read };
+  }
+
+  /**
+   * The look alone of Mark unread: the latest agent message is new again, a
+   * standing Mark read left as it is. Mark all as read's Undo uses it for the
+   * threads whose standing Mark read it only gave the look back to (`looked`).
+   */
+  takeLookBack(threadId: string): { thread: InboxListRow; wrote: boolean; through_seq: number } {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");

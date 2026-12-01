@@ -263,43 +263,38 @@ describe("read_thread on a reply that answers several messages (approval inbox-e
 });
 
 describe("POST /api/inbox/threads/:id/mark-unread", () => {
-  test("a thread marked read goes back to New, bold; its question stays closed and the agent gets only the set-aside note", async () => {
-    const { server, client, threadId, messageId } = await setup();
+  test("a thread marked read comes back bold and no longer read; its question reopens and the agent is told nothing", async () => {
+    const { server, threadId, messageId } = await setup();
     await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
     const res = await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
     expect(res.status).toBe(200);
     const answer = (await res.json()) as { thread: InboxListRow; wrote: boolean; through_seq: number };
-    expect(answer.thread).toMatchObject({ section: "new", unread: true, unseen: 1 });
+    expect(answer.thread).toMatchObject({ read_at: null, section: "waiting", unread: true });
     expect(answer.wrote).toBe(true);
     expect(answer.through_seq).toBe(server.store.messageCursor(messageId));
-    expect((await rowOf(server, threadId)).section).toBe("new");
-    expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["closed"]);
-    // Mark unread writes nothing to the thread; the Mark read's own note still goes, once.
-    expect(server.store.thread(threadId)!.messages).toHaveLength(1);
+    expect((await rowOf(server, threadId)).read_at).toBeNull();
+    expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["open"]);
+    // Nothing is set aside any more, so no set-aside note goes.
     await Bun.sleep(DELAY + 400);
-    const messages = server.store.thread(threadId)!.messages;
-    expect(messages).toHaveLength(2);
-    expect(messages[1]!.body.split("\n")[0]).toBe(INBOX_SET_ASIDE_HEADING);
-    expect((await lastMessage(client, threadId)).body.split("\n")[0]).toBe(INBOX_SET_ASIDE_HEADING);
-    // The agent reading the thread does not make it read for the person.
+    expect(server.store.thread(threadId)!.messages).toHaveLength(1);
     expect((await rowOf(server, threadId)).unread).toBe(true);
   });
 
-  test("a second click writes nothing and says so; /unread still moves the Mark read back and reopens the question", async () => {
+  test("a second click writes nothing and says so", async () => {
     const { server, threadId } = await setup();
     await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
     await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
     const again = await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
     expect(((await again.json()) as { wrote: boolean }).wrote).toBe(false);
-    await post(server, `/api/inbox/threads/${threadId}/unread`, { serverSession: server.serverSession });
     expect((await questionsOf(server, threadId)).map((q) => q.state)).toEqual(["open"]);
     expect((await rowOf(server, threadId)).read_at).toBeNull();
   });
 
-  test("Mark all as read names the row in `looked`, and its Undo makes it unread again without reopening the question", async () => {
+  test("Mark all as read names a row whose look was taken back in `looked`, and its Undo takes the look back again without reopening the question", async () => {
     const { server, threadId } = await setup();
     await post(server, `/api/inbox/threads/${threadId}/read`, { serverSession: server.serverSession });
-    await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
+    // An older Inbox's Mark unread left the Mark read standing with its look taken back.
+    server.store.takeLookBack(threadId);
     const projectId = (await rowOf(server, threadId)).project.id;
     const batch = (await (await post(server, `/api/inbox/projects/${projectId}/read`, { serverSession: server.serverSession })).json()) as { batch: { read: string[]; looked: string[] } };
     expect(batch.batch).toEqual({ read: [], looked: [threadId] });

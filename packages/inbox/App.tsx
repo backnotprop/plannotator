@@ -203,6 +203,7 @@ import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } 
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
+import { undoMarkUnread } from './undoMarkUnread';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
@@ -2808,11 +2809,9 @@ function Inbox() {
   /**
    * Mark unread (the owner's ask, 2026-10-31; markRead.ts `canMarkUnread`):
    * the latest agent message is new again: the row is bold in New (or, with questions waiting, in their group, its
-   * questions as they were), as if never opened. Nothing is sent to the agent, and a Mark read stands, so Move back
-   * still reopens what it closed. From the open thread the thread closes, as a mail app's Mark unread does: left
-   * open, its next look would read it again, and the list shows the row where it now goes. Undo is a look capped at the message Mark unread took back, so it
-   * puts back exactly what was there and leaves anything that arrived since
-   * new. When the server wrote nothing (a stale row: the thread was new
+   * questions as they were), as if never opened; on a thread marked read the Mark read ends too, what it closed reopened
+   * (store.markUnread). From the open thread the thread closes, as a mail app's Mark unread does: left
+   * open, its next look would read it again, and the list shows the row where it now goes. Undo: undoMarkUnread.ts. When the server wrote nothing (a stale row: the thread was new
    * already, an agent having written there behind "N new") the row on screen
    * takes the server's row in place, bold with Mark read: no toast, nothing to
    * undo, and no dead click left behind.
@@ -2870,7 +2869,7 @@ function Inbox() {
         dismissToast();
         void (async () => {
           try {
-            await inboxApi.seen(threadId, written.through_seq);
+            await undoMarkUnread(threadId, written.through_seq, (before?.read_at ?? null) !== null);
           } catch (cause) {
             showError(cause);
             return;
@@ -3099,13 +3098,13 @@ function Inbox() {
   };
   /**
    * A thread row's right-click menu and its swipe. Copy link and Copy thread ID say so in the window's one toast; Mark
-   * read, Move back and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
+   * read, Mark unread and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
    * and Archive hand back their write (a row's swipe brings an archived row back once it lands).
    */
   const rowAction = (row: InboxListRow, action: RowMenuAction): Promise<boolean | void> | void => {
     if (action === 'pin' || action === 'unpin') return void setPin(row, action === 'pin');
     if (action === 'priority-add' || action === 'priority-remove') return void setPriority(row, action === 'priority-add');
-    if (action === 'read' || action === 'unread') return markRead(row.thread_id, action === 'read');
+    if (action === 'read') return markRead(row.thread_id, true);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
     if (action === 'archive') return archive(row.thread_id, row.thread_id, true);

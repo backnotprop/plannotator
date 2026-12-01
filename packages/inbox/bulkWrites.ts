@@ -11,6 +11,7 @@ import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plann
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxSnoozeRunning, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { InboxHeldError, inboxApi, type ListModel } from './api';
+import { undoMarkUnread } from './undoMarkUnread';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
 import { archivedRowPatch, patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
@@ -348,7 +349,7 @@ export function bulkWrites(host: BulkHost) {
     if (routeRef.current.thread && ids(outcomes).includes(routeRef.current.thread)) host.closeThread();
     finish('unread', outcomes, undoWith(outcomes, (o) => {
       const written = o.value as Awaited<ReturnType<typeof inboxApi.markUnread>> | undefined;
-      return written?.wrote ? inboxApi.seen(o.row.thread_id, written.through_seq) : Promise.resolve();
+      return written?.wrote ? undoMarkUnread(o.row.thread_id, written.through_seq, (o.row.read_at ?? null) !== null) : Promise.resolve();
     }));
   };
 

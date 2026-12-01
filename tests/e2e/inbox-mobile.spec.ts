@@ -643,7 +643,7 @@ for (const phone of [
       // A phone's Mark read leads the ⋯ sheet (approval "inbox-thread-header"); the bar has no read button.
       await expect(pane.locator('.ib-phead [data-mark-read]')).toHaveCount(0);
       // A thread marked read draws no bar of its own (the owner, 2026-12-01): whether it stands read is the Inbox's
-      // own list row, and the way back is the ⋯ sheet's Move back to the top.
+      // own list row, and the way back is the ⋯ sheet's Mark unread (no Move back item).
       const isRead = () =>
         page.evaluate(async (id) => {
           const model = (await (await fetch('/api/inbox/threads?archived=exclude&snoozed=exclude')).json()) as { sections: { threads: { thread_id: string; read_at?: string | null }[] }[] };
@@ -653,11 +653,17 @@ for (const phone of [
         await pane.locator('[data-thread-more]').click();
         await page.locator('[data-thread-menu] [data-thread-read-item]').click();
       };
-      const moveBack = async () => {
+      // Mark unread ends the read and closes the open thread, as a mail app's does; the thread is opened again for
+      // the next step.
+      const backToTop = async () => {
         await pane.locator('[data-thread-more]').click();
-        await page.locator('[data-thread-menu] [data-thread-move-back-item]').click();
+        await expect(page.locator('[data-thread-menu]')).not.toContainText('Move back');
+        await page.locator('[data-thread-menu] [data-thread-unread-item]').click();
+        await expect.poll(isRead).toBe(false);
+        await page.goto(`${world.url}#thread=${world.threads.holding}`);
+        await expect(pane.getByRole('heading', { name: /Install page/ })).toBeVisible();
       };
-      // Undo and Move back are done once the live region says "Moved back." (Undo's toast is gone by then). The row
+      // Undo is done once the live region says "Moved back." (Undo's toast is gone by then). The row
       // alone proves nothing: an event's list read can show it moved back before the Undo ends, whose late close
       // would then take the next Mark read's toast.
       const live = page.locator('[data-inbox-live]');
@@ -748,8 +754,7 @@ for (const phone of [
       await tapPast(6);
       await expect(toast).toHaveCount(0);
       await expect.poll(isRead).toBe(true);
-      await moveBack();
-      await movedBack();
+      await backToTop();
 
       // Swipe it away with a finger (touch pointer events): a short drag springs back, one past 40% of its
       // width dismisses it, and its Undo goes with it (the thread stays read).
@@ -791,8 +796,7 @@ for (const phone of [
       await expect.poll(isRead).toBe(true);
       // Back for the tests after this one.
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await moveBack();
-      await movedBack();
+      await backToTop();
     });
 
     test('Settings fits the window', async () => {
