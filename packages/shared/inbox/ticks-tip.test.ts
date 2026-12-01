@@ -90,7 +90,42 @@ describe("shown means seen: hold, then seen", () => {
     expect(ticksTipClaim(held, "old-page-1", plus(DAY_LATER, 10_000))).toEqual({ show: false, save: null });
     // The holding tab crashed: past the hold, the other window is shown it.
     const later = plus(DAY_LATER, TICKS_TIP_HOLD_MS + 1);
-    expect(ticksTipClaim(held, "tab-key-2", later, "hold")).toEqual({ show: true, save: { heldKey: "tab-key-2", heldAt: later } });
+    expect(ticksTipClaim(held, "tab-key-2", later, "hold")).toEqual({ show: true, save: { holds: 2, heldKey: "tab-key-2", heldAt: later } });
+  });
+
+  test("left unseen again and again: the third drawing ever is the last, the same tab or not, across reloads", () => {
+    const one = ticksTipClaim(state(), "tab-key-1", DAY_LATER, "hold");
+    expect(one.save).toEqual({ holds: 1, heldKey: "tab-key-1", heldAt: DAY_LATER });
+    // The same tab (its kept key) draws it again on another thread or after a reload: a second drawing.
+    const two = ticksTipClaim(state({ saved: one.save! }), "tab-key-1", plus(DAY_LATER, 70_000), "hold");
+    expect(two.save?.holds).toBe(2);
+    expect(two.save?.shownAt).toBeUndefined();
+    // Another device, once the hold lapsed: the third, shown and final at its claim.
+    const at = plus(DAY_LATER, 70_000 + TICKS_TIP_HOLD_MS + 1);
+    const three = ticksTipClaim(state({ saved: two.save! }), "phone-key-2", at, "hold");
+    expect(three).toEqual({ show: true, save: { holds: 3, shownAt: at, key: "phone-key-2" } });
+    const done = state({ saved: three.save! });
+    expect(ticksTipDue(done, plus(at, 1_000))).toBe(false);
+    expect(ticksTipClaim(done, "tab-key-1", plus(at, TICKS_TIP_HOLD_MS + 1), "hold").show).toBe(false);
+    // The third card itself stays up (its hold renewed on the person's return) and its seen writes nothing.
+    expect(ticksTipClaim(done, "phone-key-2", plus(at, 5_000), "keep")).toEqual({ show: true, save: null });
+    expect(ticksTipSeen(done, "phone-key-2", plus(at, 2_000))).toEqual({ seen: true, save: null });
+  });
+
+  test("renewing the hold of a card still up (`keep`) never counts as another drawing", () => {
+    const held = ticksTipClaim(state(), "tab-key-1", DAY_LATER, "hold").save!;
+    const kept = ticksTipClaim(state({ saved: held }), "tab-key-1", plus(DAY_LATER, 90_000), "keep");
+    expect(kept).toEqual({ show: true, save: { holds: 1, heldKey: "tab-key-1", heldAt: plus(DAY_LATER, 90_000) } });
+    // Another window's live hold refuses it.
+    expect(ticksTipClaim(state({ saved: held }), "tab-key-2", plus(DAY_LATER, 10_000), "keep")).toEqual({ show: false, save: null });
+  });
+
+  test("a clock stepped back never stretches another window's hold", () => {
+    const held = state({ saved: ticksTipClaim(state(), "tab-key-1", DAY_LATER, "hold").save! });
+    // The server's clock stepped back an hour: the hold reads as lapsed, not as live for an hour and two minutes.
+    const back = plus(DAY_LATER, -60 * 60 * 1000);
+    expect(ticksTipClaim({ ...held, firstUseAt: "2026-10-01T09:00:00.000Z" }, "tab-key-2", back, "hold").show).toBe(true);
+    expect(ticksTipSeen(held, "tab-key-2", back).seen).toBe(true);
   });
 
   test("an older page that sends no step keeps today's rule: stamped as shown at its claim", () => {

@@ -444,7 +444,7 @@ type RevealClaimAnswer = Awaited<ReturnType<typeof inboxApi.claimReveal>>;
  * answer was lost (the phone's network dropped after the Inbox stamped it) is sent again, once, and is shown it again.
  * An answer from the Inbox (any status) is final; another window's or device's key still gets `show: false`.
  */
-export async function claimRevealOnce(id: InboxRevealClaimId, key: string, step?: 'hold' | 'seen'): Promise<RevealClaimAnswer> {
+export async function claimRevealOnce(id: InboxRevealClaimId, key: string, step?: 'hold' | 'keep' | 'seen'): Promise<RevealClaimAnswer> {
   try {
     return await inboxApi.claimReveal(id, key, undefined, step);
   } catch (cause) {

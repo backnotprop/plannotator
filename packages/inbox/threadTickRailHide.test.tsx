@@ -67,6 +67,8 @@ let setSettings: ((next: SettingsModel | null) => void) | null = null;
 /** The page as the person has it: hidden (another tab) or not in front (another app's window). */
 let pageHidden = false;
 let pageFocused = true;
+/** What the window's polite region said. */
+let said: string[] = [];
 
 function stub<T extends object>(target: T, key: string, descriptor: PropertyDescriptor) {
   const saved = Object.getOwnPropertyDescriptor(target, key);
@@ -88,7 +90,8 @@ beforeEach(() => {
   pref.resetTickRailForTests();
   tip.resetTickRailTipForTests();
   reveal.resetOneTimeDialogShownForTests();
-  Object.assign(tip.TICK_RAIL_TIP_TIMES, { settleMs: 30, recheckMs: 10, seenMs: 60, leaveMs: 10 });
+  Object.assign(tip.TICK_RAIL_TIP_TIMES, { settleMs: 30, recheckMs: 10, seenMs: 60, leaveMs: 10, againMs: 0 });
+  said = [];
   pageHidden = false;
   pageFocused = true;
   stub(document, 'visibilityState', { get: () => (pageHidden ? 'hidden' : 'visible') });
@@ -158,7 +161,7 @@ const settingsWith = (on: boolean | null, tipDue = false) => ({ ...(on === null 
 function Window({ thread, initial, offered }: { thread: InboxThread; initial: SettingsModel | null; offered: boolean }) {
   const [settings, set] = useState<SettingsModel | null>(initial);
   setSettings = set;
-  pref.useTickRailHost(settings, offered && settings?.reveal?.ticks_tip === true, (t) => void toasts.push(t), () => {});
+  pref.useTickRailHost(settings, offered && settings?.reveal?.ticks_tip === true, (t) => void toasts.push(t), (words) => void said.push(words));
   return (
     <div className="pn-inbox">
       <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
@@ -400,12 +403,13 @@ test.skipIf(!hasDom)('a yes that lands after the person left the thread is not l
   await act(async () => open());
   await wait(40);
   expect(document.querySelector('[data-thread-ticks-tip]')).toBeNull();
-  // The next thread with a rail: asked again with this page's key (the Inbox says yes without a new stamp), and drawn.
+  // The next thread with a rail: asked again with this page's key, renewing that hold (never counted as another
+  // drawing), and drawn.
   await render(railed('msg_R2'), settingsWith(true, true), true);
   await until(() => !!document.querySelector('[data-thread-ticks-tip]'), 'the tip on the next rail');
-  const keys = posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step === 'hold').map((p) => p.body.key);
-  expect(keys).toHaveLength(2);
-  expect(keys[1]).toBe(keys[0]);
+  const asks = posts.filter((p) => p.path.endsWith('/api/inbox/reveal')).map((p) => [p.body.step, p.body.key]);
+  expect(asks.map(([step]) => step)).toEqual(['hold', 'keep']);
+  expect(asks[1]![1]).toBe(asks[0]![1]);
 });
 
 test.skipIf(!hasDom)('the window reloads (an Inbox update) right after the claim, before the card was seen: the tip is still owed and the next load shows it, same tab key', async () => {
@@ -497,6 +501,49 @@ test.skipIf(!hasDom)('left a moment after it appeared, unread: the next thread w
   await press(document.querySelector<HTMLElement>('[data-thread-ticks-tip-hide]')!);
   await until(() => seens().length === 2, 'Hide it is seen');
   expect(rail()).toBeNull();
+});
+
+test.skipIf(!hasDom)('left unseen: a later card on this load neither says it again nor starts the other one-time things’ gap again', async () => {
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 5_000;
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  expect(said).toHaveLength(1);
+  expect(reveal.oneTimeDialogShownThisLoad()).toBe(true);
+  // The gap from the first card, as if it had run out: a second card must not start it again.
+  reveal.resetOneTimeDialogShownForTests();
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await until(tipUp, 'the tip on the next thread');
+  expect(said).toHaveLength(1);
+  expect(reveal.oneTimeDialogShownThisLoad()).toBe(false);
+});
+
+test.skipIf(!hasDom)('left unseen: not again within the calm wait, and never again on a thread it was left on this load', async () => {
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 5_000;
+  tip.TICK_RAIL_TIP_TIMES.againMs = 400;
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  // Quick j/k: the next thread a moment later draws no card while the wait runs, then draws it once the wait is over.
+  await render(railed('msg_R2'), settingsWith(true, true), true);
+  await wait(200);
+  expect(tipUp()).toBe(false);
+  expect(claims()).toEqual(['ticks_tip']);
+  await until(tipUp, 'the tip once the wait is over');
+  // Back on the first thread, well past the wait: it was left there once on this load, so no card and no claim.
+  await render(railed(), settingsWith(true, true), true);
+  await wait(600);
+  expect(tipUp()).toBe(false);
+  expect(claims()).toEqual(['ticks_tip', 'ticks_tip']);
+});
+
+test.skipIf(!hasDom)('an owed card keeps App’s own holds: once App withdraws the offer (the tour, a stale page, another tip up), it never comes back', async () => {
+  tip.TICK_RAIL_TIP_TIMES.seenMs = 5_000;
+  await render(railed(), settingsWith(true, true), true);
+  await until(tipUp, 'the tip');
+  // Left unseen, and App now holds the tip back.
+  await render(railed('msg_R2'), settingsWith(true, true), false);
+  await wait(150);
+  expect(tipUp()).toBe(false);
+  expect(claims()).toEqual(['ticks_tip']);
 });
 
 test.skipIf(!hasDom)('two windows: refused while another window holds it, and asked again at the next rail of this load', async () => {

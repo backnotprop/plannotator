@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { SettingsModel } from '../api';
 import type { InboxToastModel } from '../components/Toast';
 import { saveThreadTicks } from '../data/actions/threadTicks';
+import { oneTimeDialogShownThisLoad } from '../reveal';
 
 export const TICK_RAIL_WORDS = {
   hide: 'Hide message rail',
@@ -61,14 +62,16 @@ let fromSettings: boolean | null = null;
  * then never reports it due (ticks-tip.ts `hiddenAt`). Someone who hid the rail knows it.
  */
 let hidThisLoad = false;
-/** App offers the tip (the Inbox has it due and nothing else one-time holds it back). */
-let hostOffered = false;
+/** App offers the tip but for the gap after a one-time thing shown on this load (the tour, a stale page, another up: no). */
+let hostFree = false;
+/** And no one-time thing was shown on this load within the gap. */
+let gapFree = false;
 /**
  * This load drew the tip and it was not seen yet (thread/tickRailTip.ts): still offered, though the tip's own show
- * holds the other one-time things back (App's `revealBlocked`), so the next rail can draw it again.
+ * starts this load's gap for the other one-time things, so the next rail can draw it again. Never past App's own holds.
  */
 let owedHere = false;
-const tipNow = () => (hostOffered || owedHere) && !hidThisLoad;
+const tipNow = () => hostFree && (gapFree || owedHere) && !hidThisLoad;
 function hid(): void {
   hidThisLoad = true;
   if (state.tip) emit({ tip: false });
@@ -102,12 +105,13 @@ export function tickRailSetting(settings: SettingsModel | null): boolean | null 
 
 /**
  * App's side: the settings it holds (taken only when their value changes, so a read from before a save lands never
- * puts the old choice back), whether the tip is offered, its toast and its polite region.
+ * puts the old choice back), whether the tip is offered but for this load's gap (`tipFree`), its toast and its polite region.
  */
-export function useTickRailHost(settings: SettingsModel | null, tipOffered: boolean, showToast: Toast, speak: (words: string) => void): void {
+export function useTickRailHost(settings: SettingsModel | null, tipFree: boolean, showToast: Toast, speak: (words: string) => void): void {
   toast = showToast;
   say = speak;
   const setting = tickRailSetting(settings);
+  const outOfGap = !oneTimeDialogShownThisLoad();
   useLayoutEffect(() => {
     if (setting === null || setting === fromSettings) return;
     fromSettings = setting;
@@ -116,9 +120,10 @@ export function useTickRailHost(settings: SettingsModel | null, tipOffered: bool
     if (!setting) hid();
   }, [setting]);
   useEffect(() => {
-    hostOffered = tipOffered;
+    hostFree = tipFree;
+    gapFree = outOfGap;
     if (state.tip !== tipNow()) emit({ tip: tipNow() });
-  }, [tipOffered]);
+  }, [tipFree, outOfGap]);
 }
 
 /** The rail shows: the person's choice on its way, else what the Inbox kept. */
@@ -187,7 +192,8 @@ export function resetTickRailForTests(): void {
   state = { saved: !readHiddenHere(), asked: null, tip: false };
   fromSettings = null;
   hidThisLoad = false;
-  hostOffered = false;
+  hostFree = false;
+  gapFree = false;
   owedHere = false;
   toast = null;
   say = null;

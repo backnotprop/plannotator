@@ -3741,7 +3741,7 @@ function Inbox() {
   // Only `reveal.next` is armed (`lineLatch`); an older Inbox reports no queue: its Snooze rule alone (reveal.ts `revealArmed`).
   const snoozeIntroRows = useMemo(() => latestSections.flatMap((section) => section.threads), [latestSections]);
   oneTimeRows.current = snoozeIntroRows;
-  const revealBlocked = snoozeIntroBlockedBy({
+  const blockedButGap = snoozeIntroBlockedBy({
     tour: tourThisLoad.current,
     updating: updatingThisLoad.current,
     // With a line, each as it is now: a dialog that closed ('shown') no longer holds the rest of the load (the gap is
@@ -3752,10 +3752,10 @@ function Inbox() {
     listIntro: lineKept && listIntro === 'shown' ? 'none' : listIntro,
     voiceWanted: voiceIntro.wanted && !(lineKept && voiceIntro.stage === 'shown'),
     voiceStage: lineKept && voiceIntro.stage === 'shown' ? 'none' : voiceIntro.stage,
-    // Another dialog of the line is claimed or open now, or one outside its hooks (the Board's welcome, the star
-    // ask's card, the Sidebar tip) showed within the gap.
-    board: oneTimeDialogShownThisLoad() || lineStagesBusy || lineTipBusy,
+    // Another dialog of the line claimed or open now. `revealBlocked` adds one outside its hooks shown within the gap.
+    board: lineStagesBusy || lineTipBusy,
   });
+  const revealBlocked = blockedButGap || oneTimeDialogShownThisLoad();
   const revealAt = {
     blocked: revealBlocked,
     rows: snoozeIntroRows,
@@ -4564,10 +4564,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
-  // Not while this page is older than the Inbox (`stalePage.inbox`): a new release is what brings the tip, and its page
-  // is the one to show it, after the reload.
-  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
+  // The thread's message rail: shown or not (every window), and its one-time tip (thread/tickRailPref.ts): not on a stale page.
+  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {

@@ -355,7 +355,8 @@ import {
   type RevealState,
 } from "@plannotator/shared/inbox/reveals";
 import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } from "@plannotator/shared/inbox/launch-tip";
-import { sidebarTipClaim, sidebarTipDue, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
+import { seenTipWritten, type SeenTipStep } from "@plannotator/shared/inbox/seen-tip";
+import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { bandTipClaim, bandTipDue, bandTipUsed, type BandTipState } from "@plannotator/shared/inbox/band-tip";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
 import { ticksTipClaim, ticksTipDue, ticksTipOnHide, ticksTipSeen, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
@@ -4221,14 +4222,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // At start too (after `capabilities`, which the save reads): an Inbox upgraded after a day of agents drops the pill
   // before its first page asks.
   connectPillOff.check();
-  const claimSidebarTip = (key: string | null): boolean => {
+  /** `step`: held for that page until it says the card was seen (seen-tip.ts); none: an older page, stamped now. */
+  const claimSidebarTip = (key: string | null, step: SeenTipStep | null): boolean => {
     const at = new Date().toISOString();
-    const claim = sidebarTipClaim(sidebarTipState(), key, at);
+    const claim = sidebarTipClaim(sidebarTipState(), key, at, step);
     if (!claim.save) return claim.show;
     // Inside the gap after a dialog or the other tip: not now (nothing is spent; a later moment asks again).
     if (!tipFree()) return false;
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, sidebar_tip: claim.save } });
     // Not written (a read-only data dir): showing it anyway would show it on every load.
+    return seenTipWritten(loadConfig().inboxReveals?.sidebar_tip, at);
+  };
+  const seenSidebarTip = (key: string): boolean => {
+    const at = new Date().toISOString();
+    const seen = sidebarTipSeen(sidebarTipState(), key, at);
+    if (!seen.save) return seen.seen;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, sidebar_tip: seen.save } });
     return loadConfig().inboxReveals?.sidebar_tip?.shownAt === at;
   };
   /**
@@ -4290,8 +4299,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     tenure: snoozeIntroRelease,
     saved: loadConfig().inboxReveals?.ticks_tip,
   });
-  /** `step: "hold"`: held for that page until it says the card was seen (ticks-tip.ts); none: an older page, stamped now. */
-  const claimTicksTip = (key: string | null, step: "hold" | null): boolean => {
+  /** `step`: held for that page until it says the card was seen (seen-tip.ts); none: an older page, stamped now. */
+  const claimTicksTip = (key: string | null, step: SeenTipStep | null): boolean => {
     const at = new Date().toISOString();
     const claim = ticksTipClaim(ticksTipState(), key, at, step);
     if (!claim.save) return claim.show;
@@ -4299,8 +4308,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!tipFree()) return false;
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, ticks_tip: claim.save } });
     // Not written (a read-only data dir): showing it anyway would show it on every thread.
-    const kept = loadConfig().inboxReveals?.ticks_tip;
-    return step === "hold" ? kept?.heldAt === at : kept?.shownAt === at;
+    return seenTipWritten(loadConfig().inboxReveals?.ticks_tip, at);
   };
   /** The holding page saw it: shown for good, and the other tips' gap starts. */
   const seenTicksTip = (key: string): boolean => {
@@ -8201,8 +8209,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(key))) throw new InboxError("validation_error", "key: 8 to 64 letters, digits, - or _.", { field: "key" });
         // `used`: the Group tip only, a band's menu opened (it retires the tip, never shows it).
         if (body.used !== undefined && (body.used !== true || id !== "band_tip")) throw new InboxError("validation_error", "used: true, with id band_tip only.", { field: "used" });
-        // `step`: the message rail tip only, with a key: "hold" claims it for that page, "seen" makes it shown for good.
-        if (body.step !== undefined && ((body.step !== "hold" && body.step !== "seen") || id !== "ticks_tip" || typeof key !== "string")) throw new InboxError("validation_error", "step: hold or seen, with id ticks_tip and a key only.", { field: "step" });
+        // `step`: the message rail and Sidebar tips only, with a key (seen-tip.ts): "hold" claims it for that page, "keep"
+        // renews that hold, "seen" makes it shown for good.
+        if (body.step !== undefined && ((body.step !== "hold" && body.step !== "keep" && body.step !== "seen") || (id !== "ticks_tip" && id !== "sidebar_tip") || typeof key !== "string")) throw new InboxError("validation_error", "step: hold, keep or seen, with id ticks_tip or sidebar_tip and a key only.", { field: "step" });
         const load = revealLoadId(req.headers.get("x-plannotator-load"));
         // Not now on an offer already shown: the line waits three days. Nothing is claimed.
         if (body.answer === "not_now") {
@@ -8215,7 +8224,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // The Sidebar tip: outside the line too (packages/shared/inbox/sidebar-tip.ts).
         if (id === "sidebar_tip") {
-          return json({ show: claimSidebarTip(key ?? null), reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+          const show = body.step === "seen" ? seenSidebarTip(key as string) : claimSidebarTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
+          return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The Group tip: outside the line, its own stamp only (packages/shared/inbox/band-tip.ts).
         if (id === "band_tip") {
@@ -8244,7 +8254,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // The message rail tip: outside the line, its own stamp only (packages/shared/inbox/ticks-tip.ts).
         if (id === "ticks_tip") {
-          const show = body.step === "seen" ? seenTicksTip(key as string) : claimTicksTip(key ?? null, body.step === "hold" ? "hold" : null);
+          const show = body.step === "seen" ? seenTicksTip(key as string) : claimTicksTip(key ?? null, (body.step as SeenTipStep | undefined) ?? null);
           return json({ show, reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The star ask: its claim waits on the already-starred check (gh, up to 3 s) and says how the button works.
