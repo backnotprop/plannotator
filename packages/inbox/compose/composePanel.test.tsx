@@ -13,7 +13,7 @@ import type { PanelColumn, PanelCursor } from './panelKeys';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
-const { ComposePanel, PanelRow } = (hasDom ? await import('./ComposePanel') : {}) as typeof import('./ComposePanel');
+const { ComposePanel, PanelRow, usePressOutside } = (hasDom ? await import('./ComposePanel') : {}) as typeof import('./ComposePanel');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -142,4 +142,52 @@ test.skipIf(!hasDom)('with words in the filter, ← moves the caret, not the col
   // A click on a row picks it.
   act(() => void document.querySelector<HTMLElement>('[data-row="harbor"]')!.click());
   expect(picked).toEqual([{ col: 'main', key: 'harbor' }]);
+});
+
+test.skipIf(!hasDom)('a press-outside watch with nothing drawn yet (the folder browser, closed) closes nothing: a press on the rail keeps the panel', () => {
+  let browserClosed = 0;
+  function Unopened() {
+    const nothing = { current: null };
+    usePressOutside(nothing, '[data-opener]', () => browserClosed++);
+    return <Harness />;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Unopened />);
+  });
+  act(() => void document.querySelector('[data-row="laptop"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  act(() => void input().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  expect(browserClosed).toBe(0);
+  expect(closed).toBe(0);
+});
+
+test.skipIf(!hasDom)("a pick that sent the keys to the message while the panel hid it: once the panel is gone, they are in the message", () => {
+  // Compose hides its body while a panel is open, so the message can't take focus at the moment of the pick (the
+  // browser drops it on the page). Here the pick's own focus call finds nothing to focus, as in the real dialog.
+  let close: () => void = () => {};
+  function InDialog() {
+    const [open, setOpen] = useState(true);
+    close = () => setOpen(false);
+    return (
+      <dialog open data-compose="">
+        <textarea aria-label="Message" />
+        {open && (
+          <ComposePanel kind="who" placeholder="Find an agent or project" query="" onQuery={() => {}} columns={COLUMNS} cursor={{ col: 'main', key: null }} onCursor={() => {}} onEnter={() => {}} onClose={() => {}} opener="[data-opener]">
+            {() => null}
+          </ComposePanel>
+        )}
+      </dialog>
+    );
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<InDialog />);
+  });
+  expectFocusOn(input(), 'the panel filter');
+  act(() => close());
+  expectFocusOn(document.querySelector('textarea')!, 'the message');
 });

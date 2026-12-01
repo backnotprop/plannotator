@@ -23,12 +23,15 @@ export interface PanelApi {
   hover: (col: string, key: string) => void;
 }
 
-/** A press outside the panel closes it; a press on the control that opened it (`opener`) is that control's own. */
+/**
+ * A press outside the panel closes it; a press on the control that opened it (`opener`) is that control's own. Nothing
+ * drawn under `ref` (the where panel's folder browser while it is not open): no press closes anything.
+ */
 export function usePressOutside(ref: RefObject<HTMLElement | null>, opener: string, onClose: () => void): void {
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (target && !ref.current?.contains(target) && !target.closest(opener)) onClose();
+      if (target && ref.current && !ref.current.contains(target) && !target.closest(opener)) onClose();
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
@@ -86,6 +89,12 @@ export function ComposePanel({
 
   useEffect(() => {
     inputRef.current?.focus();
+    // A pick sends the keys to the message while the panel still hides it, so that focus is lost to the page: once
+    // the panel is gone (the message shows again), put it there.
+    const host = ref.current?.closest('dialog');
+    return () => {
+      if (host?.isConnected && host.open && (!document.activeElement || document.activeElement === document.body)) host.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    };
   }, []);
   useLayoutEffect(() => {
     if (active) document.getElementById(active)?.scrollIntoView?.({ block: 'nearest' });
