@@ -138,6 +138,65 @@ describe("what moves with a thread", () => {
   }
 });
 
+describe("a move undone leaves no tag it made", () => {
+  const crashAfterLines = (w: World) =>
+    expect(() =>
+      w.stores.moveThread(w.thread, WORK, {
+        fault: (at) => {
+          if (at === "lines") throw new Error("crash");
+        },
+      }),
+    ).toThrow("crash");
+  const urgentIn = (store: InboxStore) => store.initiatives().filter((tag) => tag.name === "Urgent");
+
+  test("a crash after its lines, then a start: the tag it made in the new Inbox is gone, colour and all", () => {
+    const w = world();
+    crashAfterLines(w);
+    expect(urgentIn(w.stores.opened(WORK)!)).toHaveLength(1);
+    const made = urgentIn(w.stores.opened(WORK)!)[0]!.id;
+    const again = openInboxStores(w.dataDir);
+    const work = again.opened(WORK)!;
+    expect(urgentIn(work)).toEqual([]);
+    expect(work.tagLook(made)?.colour ?? null).toBeNull();
+    expect(withThread(again.first, w)).toEqual(moved(w));
+    // Gone from its file too: another start reads none.
+    expect(urgentIn(openInboxStores(w.dataDir).opened(WORK)!)).toEqual([]);
+  });
+
+  test("a stage that throws after its lines landed (not a crash): undone at once, the tag it made gone", () => {
+    const w = world();
+    const work = w.stores.of(WORK);
+    const real = work.takeMovedThread.bind(work);
+    // The copy lands whole (lines, tags), then the stage fails (a full disk): the move is undone in place.
+    work.takeMovedThread = (...args: Parameters<typeof real>) => {
+      real(...args);
+      throw new Error("disk full");
+    };
+    expect(() => w.stores.moveThread(w.thread, WORK)).toThrow("disk full");
+    work.takeMovedThread = real;
+    expect(urgentIn(work)).toEqual([]);
+    expect(withThread(w.stores.first, w)).toEqual(moved(w));
+    expect(withThread(work, w)).toEqual(none);
+  });
+
+  test("a tag the new Inbox had before, or one something there took meanwhile, stays", () => {
+    const had = world();
+    const before = had.stores.of(WORK).createInitiative({ name: "Urgent", by: person });
+    crashAfterLines(had);
+    expect(urgentIn(openInboxStores(had.dataDir).opened(WORK)!).map((tag) => tag.id)).toEqual([before.id]);
+
+    const taken = world();
+    crashAfterLines(taken);
+    const work = taken.stores.opened(WORK)!;
+    const harbor = work.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const mine = work.sendMessage({ project_id: harbor.id, author: agent, body: "mine", subject: "Mine" }).message.id;
+    work.setThreadTag(mine, urgentIn(work)[0]!.id, true);
+    const again = openInboxStores(taken.dataDir).opened(WORK)!;
+    expect(urgentIn(again)).toHaveLength(1);
+    expect(again.threadTags(mine)).toEqual([urgentIn(again)[0]!.id]);
+  });
+});
+
 /** The router a routine's clock reads (inbox-scheduled.ts `homeOf`): the Inbox whose routines list it. */
 function routineHome(stores: InboxStores, id: string): string | null {
   return stores.boxes().find((box) => stores.opened(box)!.scheduledThread(id)) ?? null;

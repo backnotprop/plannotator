@@ -47,6 +47,10 @@ export function flooringFirstInbox(inner: InboxLogFactory, firstDir: string): In
         floor(seq);
         log.deleteProject(project, seq);
       },
+      dropInitiatives: (ids, seq) => {
+        floor(seq);
+        log.dropInitiatives(ids, seq);
+      },
       cardLines: (project, cardId) => log.cardLines(project, cardId),
       usage: (project) => log.usage(project),
     };

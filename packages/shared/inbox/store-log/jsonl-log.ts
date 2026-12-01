@@ -188,6 +188,27 @@ class JsonlInboxLog implements InboxLog {
     rmSync(this.folder(project), { recursive: true, force: true });
   }
 
+  dropInitiatives(ids: ReadonlySet<string>, seq: number): void {
+    const path = join(this.dir, INITIATIVES_FILE);
+    let text: string;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch {
+      return;
+    }
+    const lines = text.split("\n");
+    const ofDropped = (raw: string) => {
+      const line = parseInboxLine(raw);
+      return line?.kind === "initiative" && ids.has(line.record.id);
+    };
+    if (!lines.some(ofDropped)) return;
+    this.keepSeqFloor(seq);
+    const kept = lines.filter((raw) => parseInboxLine(raw) !== null && !ofDropped(raw));
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
+    renameSync(temp, path);
+  }
+
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[] {
     let text = "";
     try {

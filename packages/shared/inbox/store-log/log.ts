@@ -61,6 +61,8 @@ export interface InboxLog {
   appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
+  /** Multiple Inboxes: remove every line of these tags (ones an undone move made, unused); keep `seq` as the floor. */
+  dropInitiatives(ids: ReadonlySet<string>, seq: number): void;
   /** Every stored line of one card, in any order: its History. */
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
   /** What a project takes on disk. */

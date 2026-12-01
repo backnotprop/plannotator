@@ -189,6 +189,7 @@ import { checkInboxPinOrder, checkInboxPinRestore, readInboxPins, writeInboxPins
 import { InboxInboxes } from "./inboxes";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } from "./artifact-pins";
+import { readInboxProjectTags } from "./project-tags";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
 import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
@@ -7625,6 +7626,26 @@ export class InboxStore {
       }
     }
     this.dropEmptyProject(projectId);
+  }
+
+  /**
+   * A move undone (Multiple Inboxes): of the tags it made here by name (`InboxMoveEntry.made_tags`), each live one
+   * nothing here uses (no thread's mark, no card, no project) goes, its lines removed as if never written, its colour
+   * with it. One a thread, card or project took meanwhile stays.
+   */
+  dropMovedTags(names: readonly string[]): void {
+    if (names.length === 0) return;
+    const keys = new Set(names.map(inboxInitiativeNameKey));
+    const used = new Set<string>();
+    for (const marks of this.threadTagMarks.values()) for (const mark of marks.values()) used.add(mark.tag);
+    for (const card of this.cards.values()) if (card.initiative) used.add(card.initiative);
+    for (const tags of readInboxProjectTags(this.dir).values()) for (const tag of tags) used.add(tag);
+    const drop = new Set([...this.initiativesById.values()].filter((tag) => tag.deleted_at === null && keys.has(inboxInitiativeNameKey(tag.name)) && !used.has(tag.id)).map((tag) => tag.id));
+    if (drop.size === 0) return;
+    this.log.dropInitiatives(drop, this.seq);
+    this.reload(new Set(), true);
+    const looks = new Map([...this.tagColourState.looks].filter(([id]) => !drop.has(id)));
+    if (looks.size !== this.tagColourState.looks.size) this.commitTagColours({ ...this.tagColourState, looks });
   }
 
   /**

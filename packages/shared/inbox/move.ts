@@ -12,12 +12,12 @@
  */
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { inboxId } from "@plannotator/core/inbox-types";
+import { inboxId, inboxInitiativeNameKey } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "./attachments";
 import { INBOX_REPLY_DRAFTS_DIR } from "./reply-drafts";
 import { INBOX_MOVED_FILES_KEEP_MS, keepMovedFiles } from "./move-keep";
 import { InboxError } from "./schema";
-import type { InboxStore } from "./store";
+import type { InboxMovedSide, InboxStore } from "./store";
 import type { InboxMoveAlso } from "./store-log/log";
 import { INBOX_UPLOADS_DIR } from "./uploads";
 
@@ -39,6 +39,8 @@ export interface InboxMoveEntry {
   /** The cards whose only thread it is and the routines posting to it: they go with it (absent: none). */
   cards?: string[];
   routines?: string[];
+  /** The tag names the move makes in the destination (none of that name there at `begin`): undone, those unused go. */
+  made_tags?: string[];
   /** A placement the start-up fold carried out (the person did not move it now): no agent is told it moved. */
   placed?: true;
   /** The agent sessions that had seen the thread when it moved: each is told once (absent: none). */
@@ -100,7 +102,8 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   // The destination already has lines of this thread (two copies a lost journal kept): copying again would say them twice.
   if (target.threadMessageIds(threadId).length > 0) throw new InboxError("validation_error", "This thread is still moving. Try again.");
   const now = options.now ?? (() => new Date());
-  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(options.placed ? { placed: true as const } : {}), ...(options.seenBy?.length ? { seen_by: [...options.seenBy] } : {}) };
+  const madeTags = tagsMadeBy(thread.side, target);
+  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(madeTags.length > 0 ? { made_tags: madeTags } : {}), ...(options.placed ? { placed: true as const } : {}), ...(options.seenBy?.length ? { seen_by: [...options.seenBy] } : {}) };
   const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
   // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
   let crashed = false;
@@ -183,7 +186,11 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
   }
   const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
   if (evict === source) source.evictMovedThread(entry.thread, entry.project, ids, also, true);
-  else target.evictMovedThread(entry.thread, entry.project, ids, also);
+  else {
+    target.evictMovedThread(entry.thread, entry.project, ids, also);
+    // Undone: the tags it made there by name go again, unless something there took them meanwhile.
+    target.dropMovedTags(Array.isArray(entry.made_tags) ? entry.made_tags.filter((name): name is string => typeof name === "string") : []);
+  }
   dropCommentDrafts(evict.dir, entry.thread);
   appendMoveLine(stores.first.dir, { ...entry, phase: evict === source ? "done" : "aborted", at: new Date().toISOString() });
   stores.pinThread(entry.thread, null);
@@ -247,6 +254,15 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
       }
     }
   }
+}
+
+/** The tag names landing the thread's side entries makes in `target` (no live tag of that name there yet), each once. */
+function tagsMadeBy(side: InboxMovedSide, target: InboxStore): string[] {
+  const have = new Set(target.initiatives().flatMap((tag) => (tag.deleted_at === null ? [inboxInitiativeNameKey(tag.name)] : [])));
+  const wanted = [...side.tags.flatMap((mark) => (mark.on ? [mark.name] : [])), ...Object.values(side.cardTags).flatMap((named) => (named ? [named.name] : []))];
+  const made = new Map<string, string>();
+  for (const name of wanted) if (!have.has(inboxInitiativeNameKey(name)) && !made.has(inboxInitiativeNameKey(name))) made.set(inboxInitiativeNameKey(name), name);
+  return [...made.values()];
 }
 
 function alsoFields(also: InboxMoveAlso): Pick<InboxMoveEntry, "cards" | "routines"> {
