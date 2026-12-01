@@ -6420,7 +6420,7 @@ export class InboxStore {
     messageId: string,
     resolved: boolean,
     by: "person" | "agent" = "agent",
-    movedTo?: { to: string; session: string | null },
+    movedTo?: { to: string; session: string | null; in?: InboxStore },
   ): InboxThreadSummary {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -6584,26 +6584,30 @@ export class InboxStore {
     );
   }
 
-  /** resolveThread's `movedTo`, checked: the thread it names and its subject, or a refusal (nothing written). */
-  private movedToOf(root: InboxMessage, resolved: boolean, movedTo: { to: string; session: string | null }): InboxMovedTo {
+  /**
+   * resolveThread's `movedTo`, checked: the thread it names and its subject, or a refusal (nothing written). Multiple
+   * Inboxes: `in`, the store holding the thread it names (another Inbox's; one clock, so its seqs compare with these).
+   */
+  private movedToOf(root: InboxMessage, resolved: boolean, movedTo: { to: string; session: string | null; in?: InboxStore }): InboxMovedTo {
     const refuse = (why: string, code: "validation_error" | "thread_resolved" = "validation_error") =>
       new InboxError(code, `moved_to: ${why} Nothing was archived.`, { field: "moved_to" });
     if (!resolved) throw refuse("only with resolved true (it archives this thread).");
-    const named = this.messages.get(movedTo.to.trim());
-    const target = named ? this.messages.get(named.thread_id) : undefined;
+    const there = movedTo.in ?? this;
+    const named = there.messages.get(movedTo.to.trim());
+    const target = named ? there.messages.get(named.thread_id) : undefined;
     if (!target || target.taken_back_at) throw refuse(`no thread or message ${movedTo.to}.`);
     if (target.id === root.id) throw refuse("names this same thread; give the thread its questions went to.");
     if (!this.sameProject(target.project_id, root.project_id)) throw refuse(`thread ${target.id} is in another project; questions move only within a project.`);
     if (target.resolved_at !== null) throw refuse(`thread ${target.id} is archived; move the questions to an open thread.`, "thread_resolved");
     const session = movedTo.session?.trim() || null;
     if (session === null) throw refuse("needs your session (agent_session).");
-    const members = this.threadMessages(target.id);
+    const members = there.threadMessages(target.id);
     const wrote = members.some((m) => m.author.kind === "agent" && m.author.session === session);
     if (!wrote) throw refuse(`thread ${target.id} has no message from your session; name the thread you sent the questions in.`);
     // A thread where the caller asked nothing would swallow the old thread's questions. One the person already
     // answered and sent counts (they answered the brief quickly); a withdrawn or Mark-read-closed one does not.
     const asking = members.filter((m) =>
-      this.questionsOf(m.id).some(
+      there.questionsOf(m.id).some(
         (q) => q.kind !== "action" && q.asked_by_agent_id === session && (q.state === "open" || q.state === "picked" || q.state === "sent"),
       ),
     );
@@ -6612,8 +6616,8 @@ export class InboxStore {
     // looks like the place they went (it would silence this thread's asker with a believable link).
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     const newestOpen = Math.max(0, ...this.openAskingMessages(root.id).map(seqOf));
-    if (!asking.some((m) => seqOf(m) > newestOpen)) throw refuse(`thread ${target.id} has no question from your session asked after this thread's open questions; ask them again there first.`);
-    return { thread_id: target.id, subject: this.threadSubject(target.id) };
+    if (!asking.some((m) => (there.messageSeq.get(m.id) ?? 0) > newestOpen)) throw refuse(`thread ${target.id} has no question from your session asked after this thread's open questions; ask them again there first.`);
+    return { thread_id: target.id, subject: there.threadSubject(target.id) };
   }
 
   // ─────────────────────────── attachments and annotations ───────────────────────────

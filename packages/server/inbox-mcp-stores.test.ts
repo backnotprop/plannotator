@@ -190,3 +190,16 @@ test("a new thread from a session whose other thread is in a second Inbox still 
   expect(w.stores.first.message(String(sent.structuredContent!.message_id))).not.toBeNull();
   expect(w.work.message(String(sent.structuredContent!.message_id))).toBeNull();
 });
+
+test("resolve_message with moved_to naming a thread in another Inbox checks that thread where it is held, and archives", async () => {
+  const w = world();
+  const ask = (prompt: string) => [":::question", prompt, "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
+  const author = { kind: "agent" as const, host: "claude-code", session: "ses_orch", name: null };
+  // The old thread asks in the first Inbox; the brief that asks again is in Work.
+  const old = w.stores.first.sendMessage({ project_id: w.project.id, author, subject: "Retry policy", body: ask("Retry failed charges?") }).message;
+  const brief = w.work.sendMessage({ project_id: w.project.id, author, subject: "Morning brief", body: ask("Retry failed charges? (again)") }).message;
+  const resolved = await w.tools().resolve_message!.handler({ message_id: old.id, moved_to: brief.id, agent_session: "ses_orch" }, {});
+  expect(resolved.isError).toBeUndefined();
+  expect(w.stores.first.message(old.id)!.moved_to?.thread_id).toBe(brief.id);
+  expect(w.stores.first.listRow(old.id)!.resolved_at).not.toBeNull();
+});

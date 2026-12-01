@@ -1791,9 +1791,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
       guarded(() => {
         const context = onStore(outer, storeOfId(outer, input.message_id));
         const store = context.store;
-        const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
+        // Multiple Inboxes: the thread it names is checked in the Inbox holding it (one Inbox: `store`).
+        const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null, in: storeOfId(outer, input.moved_to) };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.
-        const far = movedTo && !store.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;
+        const far = movedTo && !movedTo.in.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;
         if (far) throw new InboxError("thread_on_other_machine", `moved_to: ${farThreadWords(movedTo!.to.trim(), far)} Nothing was archived.`, { field: "moved_to" });
         const summary = store.resolveThread(ownMessageId(store, input.message_id), input.resolved ?? true, "agent", movedTo);
         const moved = summary.resolved_at ? store.message(summary.thread_id)?.moved_to : null;
