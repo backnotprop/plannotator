@@ -151,7 +151,7 @@ export interface SidebarProps {
   /** The update control's model (packages/server/inbox-updates.ts): the Update button above Settings. */
   update: InboxHealth['update'];
   restarting: boolean;
-  /** This run started on a newer version: "What's new in X" above Settings. */
+  /** This run started on a newer version: "What's new in X" above Settings until its notes were looked at, and the Help menu's dots. */
   updated: string | null;
   /**
    * Checking for updates has failed for hours (and no Update button shows):
@@ -273,8 +273,8 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
-  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots. The "What's new in X"
-  // notice stays for the run, a plain link. A newer release is not looked at yet, so the dots come back with it.
+  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
+  // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
@@ -948,7 +948,7 @@ export function Sidebar(props: SidebarProps) {
         <UpdateButton
           update={props.update}
           restarting={props.restarting}
-          updated={props.updated}
+          updated={unseenUpdate}
           onPress={pick(props.onUpdate)}
           onWhatsNew={(version) => pick(() => props.onWhatsNew(version))()}
         />

@@ -144,6 +144,13 @@ test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings 
   await until(() => !!el.querySelector('[data-whats-new-link="0.28.19"]'), "the sidebar's What's new link");
   expect(el.querySelector('.ib-upd')).toBeNull();
 
+  // The sidebar's link opens the notes; looked at, it goes.
+  act(() => (el.querySelector('[data-whats-new-link="0.28.19"]') as HTMLButtonElement).click());
+  await until(() => !!el.querySelector('[data-whats-new-page="0.28.19"]'), 'the notes from the sidebar link');
+  act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
+  await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
+  expect(el.querySelector('[data-whats-new-link]')).toBeNull();
+
   // Settings → About: the computer's block, with the link to the release this Inbox runs.
   act(() => {
     window.location.hash = '#settings/about';
@@ -160,10 +167,6 @@ test.skipIf(!hasDom)("the owner over the tailnet: the sidebar link and Settings 
   expect(el.querySelector('[data-whats-new-update]')).toBeNull();
   act(() => (el.querySelector('[data-whats-new-back]') as HTMLButtonElement).click());
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the window again');
-
-  // The sidebar's link opens them too.
-  act(() => (el.querySelector('[data-whats-new-link="0.28.19"]') as HTMLButtonElement).click());
-  await until(() => !!el.querySelector('[data-whats-new-page="0.28.19"]'), 'the notes from the sidebar link');
 
   expect(updateActions()).toEqual([]);
 });

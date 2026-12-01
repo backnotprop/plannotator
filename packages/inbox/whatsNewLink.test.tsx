@@ -135,6 +135,9 @@ test.skipIf(!hasDom)("the link shows after an update installed by hand, and open
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the Inbox again');
   expect(window.history.length).toBe(entries);
   expect(window.location.hash).toBe('');
+  // The notes were looked at: the link is gone, with the Help menu's dot.
+  expect(el.querySelector('[data-whats-new-link]')).toBeNull();
+  expect(el.querySelector('[data-help-dot]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('update checks off and no notes saved: no link', async () => {
