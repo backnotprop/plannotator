@@ -238,36 +238,55 @@ test.skipIf(!hasDom)("the Effort list opens on the menu's left when beside it on
   const W = window.innerWidth;
   const box = (left: number, right: number, top = 100, bottom = 500) => ({ left, right, top, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) }) as DOMRect;
   let dialogRight = 0;
+  let menuLeft = W - 540;
   const rect = HTMLElement.prototype.getBoundingClientRect;
   const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     if (this.tagName === 'DIALOG') return box(dialogRight - 736, dialogRight);
-    if (this.classList.contains('ib-mm')) return box(W - 540, W - 300, 180, 380);
+    if (this.classList.contains('ib-mm')) return box(menuLeft, W - 300, 180, 380);
     if (this.classList.contains('ib-mm-at')) return box(W - 420, W - 300, 400, 432);
     return rect.call(this);
   };
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return this.classList.contains('ib-mm-side') ? 168 : 0; } });
+  const sideOf = () => host!.querySelector<HTMLElement>('[data-compose-choices]')!.getAttribute('data-side');
+  const mountEffort = (right: number, from = W - 540) => {
+    dialogRight = right;
+    menuLeft = from;
+    host = document.createElement('dialog');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<Compose choices={claude} />));
+    act(() => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn')!.click());
+    act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.click());
+    expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
+  };
+  const unmount = () => {
+    act(() => root!.unmount());
+    host!.remove();
+    root = null;
+    host = null;
+  };
   try {
-    const openEffort = (right: number) => {
-      dialogRight = right;
-      host = document.createElement('dialog');
-      document.body.append(host);
-      root = createRoot(host);
-      act(() => root!.render(<Compose choices={claude} />));
-      act(() => host!.querySelector<HTMLButtonElement>('.ib-cp-lchbtn')!.click());
-      act(() => host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!.click());
-      expect(host!.querySelector('[data-compose-choice-menu="effort"]')).not.toBeNull();
-      const side = host!.querySelector<HTMLElement>('[data-compose-choices]')!.getAttribute('data-side');
-      act(() => root!.unmount());
-      host!.remove();
-      root = null;
-      host = null;
+    const openEffort = (right: number, from?: number) => {
+      mountEffort(right, from);
+      const side = sideOf();
+      unmount();
       return side;
     };
     // The dialog ends 200 px from the window's edge: on the right the list would end 74 px past it.
     expect(openEffort(W - 200)).toBe('left');
     // The dialog ends 100 px from the edge: the list fits on the right, inside it.
     expect(openEffort(W - 100)).toBeNull();
+    // No room on the left either (the menu starts 100 px from the window's left edge, the list needs 182): it stays on
+    // the right rather than open off-screen.
+    expect(openEffort(W - 200, 100)).toBeNull();
+    // Measured again on a resize while the list is open: the dialog's edge moves in, and the list goes to the left.
+    mountEffort(W - 100);
+    expect(sideOf()).toBeNull();
+    dialogRight = W - 200;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(sideOf()).toBe('left');
+    unmount();
   } finally {
     HTMLElement.prototype.getBoundingClientRect = rect;
     if (width) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width);

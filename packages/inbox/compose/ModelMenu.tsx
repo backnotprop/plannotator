@@ -84,8 +84,9 @@ function ModelMenu({ choice, choices, onChoice, onClose }: { choice: InboxLaunch
   const effortWord = choices.effort_word;
 
   // Upward from the button while it fits (or above has more room); its side list beside it, on the left when the right
-  // has no room: inside the window, and inside the dialog's right edge (it never hangs past the dialog).
-  useLayoutEffect(() => {
+  // has no room (inside the window, and inside the dialog's right edge: it never hangs past the dialog) and the left has
+  // room inside the window; otherwise on the right. Measured again when the window is resized while the side list is open.
+  const measure = () => {
     const menu = ref.current;
     const at = menu?.parentElement?.getBoundingClientRect();
     if (!menu || !at) return;
@@ -93,9 +94,18 @@ function ModelMenu({ choice, choices, onChoice, onClose }: { choice: InboxLaunch
     const sideList = menu.querySelector<HTMLElement>('.ib-mm-side');
     const dialogRight = menu.closest('dialog')?.getBoundingClientRect().right;
     const edge = Math.min(window.innerWidth - 8, dialogRight || Infinity);
-    const left = !!sideList && menu.getBoundingClientRect().right + 6 + sideList.offsetWidth > edge;
+    const menuRect = menu.getBoundingClientRect();
+    const left = !!sideList && menuRect.right + 6 + sideList.offsetWidth > edge && menuRect.left - 6 - sideList.offsetWidth >= 8;
     setPlace((was) => (was.dir === next.dir && was.max === next.max && was.left === left ? was : { ...next, left }));
-  }, [side, filter, choices.reading, choices.unread]);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(measure, [side, filter, choices.reading, choices.unread]);
+  useEffect(() => {
+    if (!side) return;
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side]);
 
   const focusIn = (list: Element | null | undefined) => {
     const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
