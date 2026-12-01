@@ -27,6 +27,16 @@
 .pn-inbox .ib-cp-opt.ib-cp-sinopt[aria-disabled="true"] { cursor: default; }
 .ib-cp-sin .ib-cp-opt.ib-cp-fnotice { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
 .ib-cp-sin .ib-cp-fnotice > svg.ib-ic { margin-top: 2px; }
+.ib-cp-sin .ib-cp-fnotice > .ib-spin { flex: none; margin: 3px 2px 0 1px; }
+
+/* The runtime's own places (StartsInPlaces.tsx; approval "starts-in-places", variant B): the place column is the wider
+   one; under the default place, "Choose …" with its arrow opens the list in the same column, a "Find a …" field over it. */
+.ib-cp-picker.ib-cp-sin:not([data-phone]) { width: min(600px, calc(100% - 24px)); }
+.ib-cp-sin:not([data-phone]) .ib-cp-lchcols { grid-template-columns: minmax(0, 1fr); grid-auto-columns: minmax(0, 1.9fr); }
+.ib-cp-sinplaces { display: contents; }
+.ib-cp-sinchoose > svg.ib-ic { justify-self: end; color: var(--muted-foreground); }
+.ib-cp-sin .ib-cp-lchfilter { margin-bottom: 4px; }
+.ib-cp-sin .ib-cp-cap.ib-cp-sincap2 { margin: 4px -6px 0; padding-left: 14px; padding-right: 14px; border-top: 1px solid var(--ib-line); }
 
 /* A phone: the button sits in the start line under To, as the model button does; the menu is the picker's sheet. */
 .ib-cp-startline:has(> .ib-cp-sinbtn) { flex-wrap: wrap; row-gap: 0; }
