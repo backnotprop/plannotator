@@ -45,7 +45,7 @@ import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-re
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
-import type { OutboxFile } from "./inbox-outbox-files";
+import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
 import { createMachineBranches } from "./inbox-machine-branches";
@@ -1278,7 +1278,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // (inbox-canvas-fold.ts), so what the person draws while that machine is away is one entry, from any window.
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     const folded = policy.fold && key !== "" && !outbox.get(key) ? foldIntoWaiting(machine, route, body) : null;
-    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place);
+    // Files New message uploaded here (it does whatever its To says) go with its write, as a held answer's do: through
+    // that machine's `uploads` route with this link's token, held with the write while it is away (inbox-outbox-files.ts).
+    const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
+    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
     if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
     if (peer.state === "online") peer.flush();
