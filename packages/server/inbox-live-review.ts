@@ -48,7 +48,8 @@ export function createInboxLiveReview(options: {
   store: InboxStore;
   /**
    * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): a review's open, a comment's take back and its resolved
-   * mark run in the Inbox holding it. Finding or starting a review's thread stays on `store` (step 5). Absent: `store`.
+   * mark run in the Inbox holding it, and a review's thread is found (and written) in any Inbox; a new one starts on
+   * `store` (placement is step 5). Absent: `store`.
    */
   stores?: InboxRouter;
   serverSession: string;
@@ -64,18 +65,23 @@ export function createInboxLiveReview(options: {
   /** The Inbox holding message `id`; one Inbox: `store`. */
   const storeOf = (id: string): InboxStore => (options.stores ? options.stores.forMessage(id) : store);
 
+  /** Every Inbox, the first first (a moved review's thread is found where it is); one Inbox: `store`. */
+  const every = (): readonly InboxStore[] => (options.stores ? options.stores.everywhere("door") : [store]);
+
   const threadOf = async (projectPath: string, key: string): Promise<InboxMessage | null> => {
     const { projects } = await options.findProjects(projectPath);
     for (const project of projects) {
-      const found = store.reviewLiveThread(store.canonicalProjectId(project.id), key) ?? store.reviewLiveThread(project.id, key);
-      if (found) return found;
+      for (const one of every()) {
+        const found = one.reviewLiveThread(one.canonicalProjectId(project.id), key) ?? one.reviewLiveThread(project.id, key);
+        if (found) return found;
+      }
     }
     return null;
   };
 
   const answer = (root: InboxMessage | null) => {
     if (!root) return { serverSession, thread: null, messages: [] };
-    const thread = store.thread(root.thread_id);
+    const thread = storeOf(root.thread_id).thread(root.thread_id);
     return {
       serverSession,
       thread: { id: root.thread_id, title: root.review_live?.title ?? root.thread_name ?? null, to: root.to ?? null, project_id: root.project_id },
@@ -95,9 +101,10 @@ export function createInboxLiveReview(options: {
     const words = typeof body.words === "string" ? body.words.trim() : "";
     const tags = tagsOf(body.tags);
     const batch = comments.length > 1 ? `rb_${key.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 48)}` : null;
-    const replayed = store.personThreadByKey(`${key}:root`);
+    const replayed = every().reduce<InboxMessage | null>((hit, one) => hit ?? one.personThreadByKey(`${key}:root`), null);
     if (replayed) {
-      const siblings = comments.map((_, i) => store.replyByKey(replayed.id, `${key}:${i}`)?.id).filter((id): id is string => !!id);
+      const held = storeOf(replayed.id);
+      const siblings = comments.map((_, i) => held.replyByKey(replayed.id, `${key}:${i}`)?.id).filter((id): id is string => !!id);
       return json({ ...answer(replayed), sent: [replayed.id, ...siblings], replayed: true });
     }
     let root = await threadOf(body.project_path, review.key);
@@ -133,16 +140,18 @@ export function createInboxLiveReview(options: {
       }
       return json({ ...answer(root), sent: written.map((m) => m.id) });
     }
-    const replyTo = typeof body.reply_to === "string" && store.message(body.reply_to)?.thread_id === root.thread_id ? body.reply_to : root.thread_id;
+    // The review's thread is written where it is (a moved one in its new Inbox).
+    const own = storeOf(root.thread_id);
+    const replyTo = typeof body.reply_to === "string" && own.message(body.reply_to)?.thread_id === root.thread_id ? body.reply_to : root.thread_id;
     if (comments.length === 1 && !words) {
-      const reply = store.sendReply(replyTo, { words: comments[0]!.words, idempotency_key: `${key}:0`, review_anchor: comments[0]!.anchor, ...(tags && tags.length > 0 ? { tags } : {}), sent_from: sentFrom }).reply;
+      const reply = own.sendReply(replyTo, { words: comments[0]!.words, idempotency_key: `${key}:0`, review_anchor: comments[0]!.anchor, ...(tags && tags.length > 0 ? { tags } : {}), sent_from: sentFrom }).reply;
       return json({ ...answer(root), sent: [reply.id] });
     }
     for (const [i, comment] of comments.entries()) {
-      written.push(store.sendReply(replyTo, { words: comment.words, idempotency_key: `${key}:${i}`, review_anchor: comment.anchor, review_batch: { id: batch ?? `rb_${key}`, lead: false }, sent_from: sentFrom }).reply);
+      written.push(own.sendReply(replyTo, { words: comment.words, idempotency_key: `${key}:${i}`, review_anchor: comment.anchor, review_batch: { id: batch ?? `rb_${key}`, lead: false }, sent_from: sentFrom }).reply);
     }
     written.push(
-      store.sendReply(replyTo, {
+      own.sendReply(replyTo, {
         words: words || reviewLeadWords(comments.length),
         idempotency_key: `${key}:lead`,
         review_batch: { id: batch ?? `rb_${key}`, lead: true },

@@ -340,7 +340,9 @@ export function createInboxScheduled(deps: {
     const store = homeOf(record.id);
     const path = "path" in record.folder ? record.folder.path : null;
     const resolved = path && existsSync(path) ? await deps.resolveProject(path).catch(() => null) : null;
-    if (resolved) return resolved.id;
+    // The server's lookup answers the first Inbox's project; a routine in another Inbox files in its own project of
+    // that folder (as the launched run does). One Inbox: the lookup's project itself.
+    if (resolved) return store === first ? resolved.id : (store.projectByRoot(resolved.root) ?? store.ensureProject({ name: resolved.name, root: resolved.root })).id;
     const madeIn = record.made_by?.thread_id ? stores.forMessage(record.made_by.thread_id).message(record.made_by.thread_id)?.project_id : null;
     if (madeIn && store.project(madeIn)) return madeIn;
     const scratch = launch.settingsState().scratch_dir;
@@ -358,10 +360,11 @@ export function createInboxScheduled(deps: {
     try {
       // The routine's Inbox: its run's line, thread and files are written there.
       const store = homeOf(id);
-      const first = found(id);
+      // The routine as it was when the run began (its settings start the launch).
+      const atStart = found(id);
       const currentForRun = (): InboxScheduledThread => {
         const record = found(id);
-        if (due.by === "schedule" && (!deps.on() || !deps.launchOn() || !sameSchedule(first, record))) {
+        if (due.by === "schedule" && (!deps.on() || !deps.launchOn() || !sameSchedule(atStart, record))) {
           throw new InboxError("routine_schedule_changed", "The routine's schedule or settings changed while it was starting.");
         }
         return record;
@@ -378,14 +381,14 @@ export function createInboxScheduled(deps: {
         ...(due.missed_before > 0 ? { missed_before: due.missed_before } : {}),
       });
       const key = `sch:${id}:${due.due_at}`;
-      const where = first.folder;
-      const target = ("project_id" in where ? { agent: first.agent, project_id: where.project_id } : "path" in where ? { agent: first.agent, folder: where.path } : { agent: first.agent, scratch: true }) as InboxLaunchTarget;
-      if (first.model || first.effort) target.choice = { ...(first.model ? { model: first.model } : {}), ...(first.effort ? { effort: first.effort } : {}) };
+      const where = atStart.folder;
+      const target = ("project_id" in where ? { agent: atStart.agent, project_id: where.project_id } : "path" in where ? { agent: atStart.agent, folder: where.path } : { agent: atStart.agent, scratch: true }) as InboxLaunchTarget;
+      if (atStart.model || atStart.effort) target.choice = { ...(atStart.model ? { model: atStart.model } : {}), ...(atStart.effort ? { effort: atStart.effort } : {}) };
       let prepared: Awaited<ReturnType<InboxLaunch["prepare"]>>;
       try {
         if (!deps.launchOn()) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
         // A routine's run starts in the background whatever "Start new agents in" says: never a new Rex tab per run.
-        prepared = await launch.prepare(target, { name: first.name, body: bodyOf(first), resolveProject: deps.resolveProject, background: true });
+        prepared = await launch.prepare(target, { name: atStart.name, body: bodyOf(atStart), resolveProject: deps.resolveProject, background: true });
       } catch (error) {
         const before = currentForRun();
         const project = projectOf(before) ?? (await firstProject(before));
@@ -416,9 +419,9 @@ export function createInboxScheduled(deps: {
       }
       const current = live();
       const previous = threadOf(current) ? (store.scheduledRunOf(current.thread_id!) ?? store.message(current.thread_id!)) : null;
-      // The launch's project is the first Inbox's; a routine in another Inbox files its line in that Inbox's own project
-      // of the same folder (as `firstProject`'s scratch project). One Inbox: the launch's project itself.
-      const homeProject = store === stores.first ? prepared.project : (store.projectByRoot(prepared.project.root) ?? store.ensureProject({ name: prepared.project.name, root: prepared.project.root }));
+      // The launch's project (the first Inbox's for a folder path); a routine in another Inbox files its line in that
+      // Inbox's own project of the same folder (as `firstProject` does). One Inbox: the launch's project itself.
+      const homeProject = store === first ? prepared.project : (store.projectByRoot(prepared.project.root) ?? store.ensureProject({ name: prepared.project.name, root: prepared.project.root }));
       let written: ReturnType<InboxStore["writeScheduledLine"]>;
       try {
         written = store.writeScheduledLine({
@@ -435,7 +438,7 @@ export function createInboxScheduled(deps: {
       } catch (error) {
         // No line, so nothing will start it: the prepared launch is given up, as a routine changed while starting is.
         // Only in another Inbox than the first for now: with one Inbox this stays main's own behaviour (the hard rule).
-        if (store !== stores.first) launch.abandon(prepared.launch, prepared.project);
+        if (store !== first) launch.abandon(prepared.launch, prepared.project);
         throw error;
       }
       const { message, replayed } = written;

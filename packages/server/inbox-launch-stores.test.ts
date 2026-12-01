@@ -138,6 +138,17 @@ test("a routine run in a second Inbox whose line cannot be written gives its pre
   expect(w.fake.calls.filter((call) => call.startsWith("start "))).toEqual([]);
 });
 
+test("a routine in a second Inbox whose launch fails to prepare files its didn't-start line in its own Inbox's project", async () => {
+  const w = world(true);
+  w.launch.prepare = async () => {
+    throw new Error("The agent is not installed.");
+  };
+  const { message } = await w.scheduled.runNow(w.routine.id, { kind: "person" });
+  expect(message.scheduled_run?.failed).toBe("The agent is not installed.");
+  expect(w.box.message(message.id)?.project_id).toBe(w.project.id);
+  expect(w.stores.first.listRows()).toEqual([]);
+});
+
 test("a routine in a second Inbox runs there: its run's launch starts and settles there, and its thread's run line reads it", async () => {
   const w = world();
   expect(w.scheduled.list().map((row) => row.id)).toEqual([w.routine.id]);

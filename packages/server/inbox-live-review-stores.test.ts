@@ -54,6 +54,46 @@ function world() {
   return { box, lead, member, post };
 }
 
+test("a live review whose thread moved to another Inbox is found there, and the next comments go into it", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-live-review-moved-")));
+  roots.push(root);
+  const repo = join(root, "ledger");
+  mkdirSync(repo, { recursive: true });
+  const stores = openInboxStores(join(root, "data"));
+  const project = stores.first.ensureProject({ name: "ledger", root: repo });
+  const lead = stores.first.startPersonThread({
+    project_id: project.id,
+    body: "Retry once.",
+    to: { host: "claude-code", session: "ses_a" },
+    idempotency_key: "k:root",
+    review_live: { key: "branch:main", title: "main" },
+    review_anchor: ANCHOR,
+  }).message;
+  stores.moveThread(lead.thread_id, BOX);
+  const box = stores.of(BOX);
+  const review = createInboxLiveReview({
+    store: stores.first,
+    stores,
+    serverSession: "srv",
+    live: {} as never,
+    resolveProject: async () => project,
+    findProjects: async () => ({ projects: [project] }),
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+  });
+  const url = new URL(`http://127.0.0.1/api/inbox/review-threads?project_path=${encodeURIComponent(repo)}&key=branch%3Amain&serverSession=srv`);
+  const read = (await (await review.route(new Request(url), url))!.json()) as { thread: { id: string } | null; messages: unknown[] };
+  expect(read.thread?.id).toBe(lead.thread_id);
+  expect(read.messages).toHaveLength(1);
+  const sendUrl = new URL("http://127.0.0.1/api/inbox/review-threads/send");
+  const body = { serverSession: "srv", idempotency_key: "k2", project_path: repo, review: { key: "branch:main", title: "main" }, comments: [{ anchor: ANCHOR, words: "And log it." }] };
+  const sent = (await (await review.route(new Request(sendUrl, { method: "POST", body: JSON.stringify(body) }), sendUrl))!.json()) as { sent: string[]; thread: { id: string } };
+  expect(sent.thread.id).toBe(lead.thread_id);
+  expect(box.message(sent.sent[0]!)?.thread_id).toBe(lead.thread_id);
+  // No second review thread in the first Inbox.
+  expect(stores.first.listRows()).toEqual([]);
+});
+
 test("a comment in a second Inbox's review is marked resolved there", async () => {
   const w = world();
   const response = await w.post(`/api/inbox/review-threads/comments/${w.member.id}/resolve`, { resolved: true });

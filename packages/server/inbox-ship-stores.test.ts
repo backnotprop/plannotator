@@ -64,3 +64,35 @@ test("Ship's instruction to a live agent goes into the thread in the Inbox holdi
   expect(w.box.message(sent.message_id)?.reply_to).toBe(w.asked.id);
   expect(sent.agent).toEqual({ host: "claude-code", session: "ses_a", name: "Claude Code" });
 });
+
+test("Ship's instruction to a new session goes into the thread where it is after the launch was prepared (moved meanwhile)", async () => {
+  const w = world();
+  const OTHER = "box_01M8PV5Z31XYPWTBAVWNMJYG7E";
+  const begun: string[] = [];
+  const send = createShipInstruction({
+    stores: w.stores,
+    launch: {
+      enabled: () => true,
+      target: () => ({ agent: "codex", scratch: true }) as never,
+      // The person moves the thread while the new session's launch is being prepared.
+      prepare: async () => {
+        w.stores.moveThread(w.asked.thread_id, OTHER);
+        return { to: { host: "codex", session: "launch:k1" }, launch: { id: "k1", agent: "codex", session_ref: null, folder: "/work/ledger", scratch: false, started_at: "2026-11-30T09:00:00.000Z" }, project: w.box.projectByRoot("/work/ledger")! } as never;
+      },
+      abandon: () => {
+        throw new Error("not abandoned");
+      },
+      begin: (message) => begun.push(message.id),
+    },
+    replyTarget: () => null,
+    resolveProject: async () => {
+      throw new Error("not reached");
+    },
+    agentOf: () => null,
+  });
+  const sent = await send({ threadId: w.asked.thread_id, to: { launch: { agent: "codex" } } as never, words: "Ship it.", idempotencyKey: "k1", req: new Request("http://127.0.0.1/") });
+  const moved = w.stores.of(OTHER);
+  expect(moved.message(sent.message_id)?.reply_to).toBe(w.asked.id);
+  expect(w.box.message(sent.message_id)).toBeNull();
+  expect(begun).toEqual([sent.message_id]);
+});

@@ -78,9 +78,11 @@ export function createShipInstruction(deps: InboxShipInstructionDeps): InboxShip
       const target = launch.target(to);
       if (!target) throw new InboxError("launch_off", "That agent can't be started here.");
       const prepared = await launch.prepare(target, { name: null, body: words, resolveProject: deps.resolveProject });
+      // Read again after the wait: a thread the person moved meanwhile is written where it is now (one Inbox: `store`).
+      const here = deps.stores.forThread(threadId);
       let result: ReturnType<typeof store.sendReply>;
       try {
-        result = store.sendReply(answered.id, { words, to: prepared.to, launch: prepared.launch, took_over: true, questions: [], idempotency_key: idempotencyKey } as never);
+        result = here.sendReply(answered.id, { words, to: prepared.to, launch: prepared.launch, took_over: true, questions: [], idempotency_key: idempotencyKey } as never);
       } catch (error) {
         launch.abandon(prepared.launch, prepared.project);
         throw error;
