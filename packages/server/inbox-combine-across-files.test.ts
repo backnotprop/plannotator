@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxCombineRecord } from "@plannotator/core/inbox-types";
 import { openInboxAttachmentVersion, readInboxAttachmentSent, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
+import { captureInboxInlineImages } from "@plannotator/shared/inbox/inline-images";
 import { inboxUploadAttachments, receiveInboxUpload, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { agent, cleanUp, engine, roots, route, tick, world, type Computer } from "./inbox-combine.scenarios";
 
@@ -195,6 +196,46 @@ test("this computer's files and pictures on the new thread are its own copies: t
     if (current.ok) await current.handle.close();
   }
   expect(readFileSync(on[0]!.path, "utf8")).toBe(`${"local-0.md".padEnd(29, ".")}\n`);
+});
+
+/** A paired cloud agent's author, as the agent door writes it. */
+const CLOUD = { kind: "agent", host: "cloud", session: "cloud.0123456789ab", name: "Fixer" } as const;
+
+/** A thread the person started on `c`: a file they attached, and a picture their words show, captured from that computer's disk. */
+async function personThread(c: Computer, stem: string) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-combine-person-")));
+  roots.push(folder);
+  writeFileSync(join(folder, `${stem}.md`), `${stem}\n`);
+  writeFileSync(join(folder, `${stem}.png`), Buffer.concat([PNG, Buffer.from(stem)]));
+  const attachments = await recordInboxAttachments(c.store.dir, [`${stem}.md`], { base: folder, at: new Date().toISOString() });
+  const started = c.store.startPersonThread({ project_id: c.project, body: `Like this ![${stem}](${stem}.png)`, to: { host: "claude-code", session: "ses_other" }, idempotency_key: `k-${stem}`, attachments }).message;
+  const captured = await captureInboxInlineImages(c.store.dir, { body: started.body, root: folder, anywhere: false, sentAt: started.created_at, capturedOnOpenAt: new Date().toISOString() });
+  await captured.commit();
+  expect(c.store.addCapturedImages(started.id, captured.images).inline_images!.map((image) => image.name)).toEqual([`${stem}.png`]);
+  return started;
+}
+
+/** Studio's and Mini's person threads combined by `writer` (a cloud agent that wrote in Studio's, or an agent here): the names on the new thread. */
+async function combinedBy(writer: "cloud" | "local") {
+  const { studio, mini } = world();
+  const here = await personThread(studio, "here");
+  const there = await personThread(mini, "there");
+  studio.store.sendMessage({ project_id: studio.project, author: CLOUD, reply_to: here.id, body: "On it." } as never);
+  studio.live.set(CLOUD.session, "next_call");
+  const author = writer === "cloud" ? CLOUD : agent("ses_studio");
+  const record = (await route(studio, "POST", "/api/inbox/combine", { thread_ids: [here.id, there.id], session: author.session, idempotency_key: `k-${writer}` })).body.combine as InboxCombineRecord;
+  await until(() => keptFiles(studio).every((f) => f.upload || (f as { local?: true }).local));
+  const made = studio.store.sendMessage({ project_id: studio.project, author, subject: "Combined", body: "Where it stands.", idempotency_key: record.id } as never).message;
+  await until(() => keptFiles(studio).every((f) => f.attached || f.missed));
+  return (studio.store.message(made.id)!.attachments ?? []).map((a) => a.name);
+}
+
+test("a cloud agent's Combine copies the person's attached files, never a picture their message showed from either computer's disk", async () => {
+  expect(await combinedBy("cloud")).toEqual(["here.md", "there.md"]);
+});
+
+test("an agent on this computer's Combine of the same threads still copies the person's pictures", async () => {
+  expect(await combinedBy("local")).toEqual(["here.md", "here.png", "there.md", "there.png"]);
 });
 
 test("a copy whose bytes are not the ones the other computer named is left out and named, never attached", async () => {

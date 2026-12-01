@@ -1068,12 +1068,12 @@ export class PlannotatorMod {
    * `context` (no turn starts). `toolName` is `plannotator_inbox` as this
    * session registered it, when it did.
    */
-  async openInbox(toolName?: string | null): Promise<{ text: string; context?: string[] }> {
+  async openInbox(toolName?: string | null, brief = true): Promise<{ text: string; context?: string[] }> {
     const result = await this.host
       .run(inboxOpenArgv(), { env: { PLANNOTATOR_DATA_DIR: this.session.dataDir }, timeoutMs: INBOX_OPEN_TIMEOUT_MS })
       .catch((error: unknown) => ({ exitCode: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }))
     const text = inboxOpenAnswer(result)
-    return inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
+    return brief && inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
   }
 
   /** `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`: open and return at once. */

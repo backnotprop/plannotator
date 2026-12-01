@@ -5935,6 +5935,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
   public var lastAgent: InboxListRowLastAgent?
   public var guide: Bool
   public var guideWalkthrough: Bool?
+  public var guideUnanswered: Bool?
   public var addressee: InboxAddressee?
   public var run: InboxListRowRun?
   public var scheduledRunning: Bool?
@@ -5960,9 +5961,9 @@ public struct InboxListRow: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["project", "machine", "thread_name", "latest_preview", "section", "session_ended", "unread", "answered_not_sent", "unsent", "waiting_since", "pinned_at", "acted_at", "tags", "snoozed", "priority", "snooze_back", "steps_waiting", "pulls", "grid_seen", "grid_hidden", "steps_progress", "hide_pulls", "unseen", "sent", "participants", "last_agent_at", "last_agent", "guide", "guide_walkthrough", "addressee", "run", "scheduled_running", "combining", "read_at", "ack", "agent_after_archive", "back_from_archive", "reask_pending", "delivery", "waits", "thread_id", "project_id", "subject", "author", "created_at", "last_at", "last_author", "message_count", "resolved_at", "questions", "waiting_on_person"]
+  static let knownKeys: Set<String> = ["project", "machine", "thread_name", "latest_preview", "section", "session_ended", "unread", "answered_not_sent", "unsent", "waiting_since", "pinned_at", "acted_at", "tags", "snoozed", "priority", "snooze_back", "steps_waiting", "pulls", "grid_seen", "grid_hidden", "steps_progress", "hide_pulls", "unseen", "sent", "participants", "last_agent_at", "last_agent", "guide", "guide_walkthrough", "guide_unanswered", "addressee", "run", "scheduled_running", "combining", "read_at", "ack", "agent_after_archive", "back_from_archive", "reask_pending", "delivery", "waits", "thread_id", "project_id", "subject", "author", "created_at", "last_at", "last_author", "message_count", "resolved_at", "questions", "waiting_on_person"]
 
-  public init(project: InboxListRowProject, machine: String? = nil, threadName: String? = nil, latestPreview: String? = nil, section: InboxSectionId, sessionEnded: Bool? = nil, unread: Bool, answeredNotSent: Bool, unsent: InboxRowUnsent? = nil, waitingSince: String? = nil, pinnedAt: String? = nil, actedAt: String? = nil, tags: [String]? = nil, snoozed: InboxRowSnooze? = nil, priority: InboxRowPriority? = nil, snoozeBack: String? = nil, stepsWaiting: Bool? = nil, pulls: InboxThreadPullsSummary? = nil, gridSeen: InboxListRowGridSeen? = nil, gridHidden: Bool? = nil, stepsProgress: InboxListRowStepsProgress? = nil, hidePulls: [String]? = nil, unseen: Double, sent: InboxListRowSent? = nil, participants: [InboxParticipant]? = nil, lastAgentAt: String? = nil, lastAgent: InboxListRowLastAgent? = nil, guide: Bool, guideWalkthrough: Bool? = nil, addressee: InboxAddressee? = nil, run: InboxListRowRun? = nil, scheduledRunning: Bool? = nil, combining: Bool? = nil, readAt: String? = nil, ack: InboxListRowAck? = nil, agentAfterArchive: Bool? = nil, backFromArchive: Bool? = nil, reaskPending: Bool? = nil, delivery: InboxRowDelivery? = nil, waits: [InboxRowWait]? = nil, threadId: ThreadID, projectId: ProjectID, subject: String? = nil, author: InboxAuthor, createdAt: String, lastAt: String, lastAuthor: InboxListRowLastAuthor, messageCount: Int64, resolvedAt: String? = nil, questions: InboxQuestionSummary, waitingOnPerson: Bool, unknownFields: [String: JSONValue] = [:]) {
+  public init(project: InboxListRowProject, machine: String? = nil, threadName: String? = nil, latestPreview: String? = nil, section: InboxSectionId, sessionEnded: Bool? = nil, unread: Bool, answeredNotSent: Bool, unsent: InboxRowUnsent? = nil, waitingSince: String? = nil, pinnedAt: String? = nil, actedAt: String? = nil, tags: [String]? = nil, snoozed: InboxRowSnooze? = nil, priority: InboxRowPriority? = nil, snoozeBack: String? = nil, stepsWaiting: Bool? = nil, pulls: InboxThreadPullsSummary? = nil, gridSeen: InboxListRowGridSeen? = nil, gridHidden: Bool? = nil, stepsProgress: InboxListRowStepsProgress? = nil, hidePulls: [String]? = nil, unseen: Double, sent: InboxListRowSent? = nil, participants: [InboxParticipant]? = nil, lastAgentAt: String? = nil, lastAgent: InboxListRowLastAgent? = nil, guide: Bool, guideWalkthrough: Bool? = nil, guideUnanswered: Bool? = nil, addressee: InboxAddressee? = nil, run: InboxListRowRun? = nil, scheduledRunning: Bool? = nil, combining: Bool? = nil, readAt: String? = nil, ack: InboxListRowAck? = nil, agentAfterArchive: Bool? = nil, backFromArchive: Bool? = nil, reaskPending: Bool? = nil, delivery: InboxRowDelivery? = nil, waits: [InboxRowWait]? = nil, threadId: ThreadID, projectId: ProjectID, subject: String? = nil, author: InboxAuthor, createdAt: String, lastAt: String, lastAuthor: InboxListRowLastAuthor, messageCount: Int64, resolvedAt: String? = nil, questions: InboxQuestionSummary, waitingOnPerson: Bool, unknownFields: [String: JSONValue] = [:]) {
     self.project = project
     self.machine = machine
     self.threadName = threadName
@@ -5992,6 +5993,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     self.lastAgent = lastAgent
     self.guide = guide
     self.guideWalkthrough = guideWalkthrough
+    self.guideUnanswered = guideUnanswered
     self.addressee = addressee
     self.run = run
     self.scheduledRunning = scheduledRunning
@@ -6048,6 +6050,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     self.lastAgent = try c.decodeIfPresent(InboxListRowLastAgent.self, forKey: WireKey("last_agent"))
     self.guide = try c.decode(Bool.self, forKey: WireKey("guide"))
     self.guideWalkthrough = try c.decodeIfPresent(Bool.self, forKey: WireKey("guide_walkthrough"))
+    self.guideUnanswered = try c.decodeIfPresent(Bool.self, forKey: WireKey("guide_unanswered"))
     self.addressee = try c.decodeIfPresent(InboxAddressee.self, forKey: WireKey("addressee"))
     self.run = try c.decodeIfPresent(InboxListRowRun.self, forKey: WireKey("run"))
     self.scheduledRunning = try c.decodeIfPresent(Bool.self, forKey: WireKey("scheduled_running"))
@@ -6104,6 +6107,7 @@ public struct InboxListRow: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.lastAgent, forKey: WireKey("last_agent"))
     try c.encode(self.guide, forKey: WireKey("guide"))
     try c.encodeIfPresent(self.guideWalkthrough, forKey: WireKey("guide_walkthrough"))
+    try c.encodeIfPresent(self.guideUnanswered, forKey: WireKey("guide_unanswered"))
     try c.encodeIfPresent(self.addressee, forKey: WireKey("addressee"))
     try c.encodeIfPresent(self.run, forKey: WireKey("run"))
     try c.encodeIfPresent(self.scheduledRunning, forKey: WireKey("scheduled_running"))
@@ -11558,6 +11562,7 @@ public struct ListModel: Codable, Hashable, Sendable {
   public var cursor: Int64
   public var update: InboxUpdate?
   public var updated: String?
+  public var whatsNewSeen: String?
   public var restartClaudeCode: Double?
   public var restartAgents: InboxRestartAgents?
   public var updateCheckFailing: UpdateCheckFailing?
@@ -11576,9 +11581,9 @@ public struct ListModel: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours"]
+  static let knownKeys: Set<String> = ["self", "machines", "serverSession", "version", "cursor", "update", "updated", "whats_new_seen", "restart_claude_code", "restart_agents", "update_check_failing", "notice", "projects", "project", "sections", "snoozed", "pins", "list_version", "session_labels", "session_titles", "agents", "tags", "tag_colours"]
 
-  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(selfValue: String? = nil, machines: [MachineView]? = nil, serverSession: String, version: String, cursor: Int64, update: InboxUpdate? = nil, updated: String? = nil, whatsNewSeen: String? = nil, restartClaudeCode: Double? = nil, restartAgents: InboxRestartAgents? = nil, updateCheckFailing: UpdateCheckFailing? = nil, notice: String? = nil, projects: [ProjectFolder], project: String? = nil, sections: [InboxListSection], snoozed: [InboxListRow]? = nil, pins: [InboxListRow]? = nil, listVersion: String? = nil, sessionLabels: [String: String]? = nil, sessionTitles: [String: String]? = nil, agents: [InboxAgentsGroup]? = nil, tags: [ListModelTagsItem]? = nil, tagColours: InboxTagColours? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.selfValue = selfValue
     self.machines = machines
     self.serverSession = serverSession
@@ -11586,6 +11591,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.cursor = cursor
     self.update = update
     self.updated = updated
+    self.whatsNewSeen = whatsNewSeen
     self.restartClaudeCode = restartClaudeCode
     self.restartAgents = restartAgents
     self.updateCheckFailing = updateCheckFailing
@@ -11613,6 +11619,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     self.cursor = try c.decode(Int64.self, forKey: WireKey("cursor"))
     self.update = try c.decodeIfPresent(InboxUpdate.self, forKey: WireKey("update"))
     self.updated = try c.decodeIfPresent(String.self, forKey: WireKey("updated"))
+    self.whatsNewSeen = try c.decodeIfPresent(String.self, forKey: WireKey("whats_new_seen"))
     self.restartClaudeCode = try c.decodeIfPresent(Double.self, forKey: WireKey("restart_claude_code"))
     self.restartAgents = try c.decodeIfPresent(InboxRestartAgents.self, forKey: WireKey("restart_agents"))
     self.updateCheckFailing = try c.decodeIfPresent(UpdateCheckFailing.self, forKey: WireKey("update_check_failing"))
@@ -11640,6 +11647,7 @@ public struct ListModel: Codable, Hashable, Sendable {
     try c.encode(self.cursor, forKey: WireKey("cursor"))
     try c.encode(self.update, forKey: WireKey("update"))
     try c.encodeIfPresent(self.updated, forKey: WireKey("updated"))
+    try c.encodeIfPresent(self.whatsNewSeen, forKey: WireKey("whats_new_seen"))
     try c.encodeIfPresent(self.restartClaudeCode, forKey: WireKey("restart_claude_code"))
     try c.encodeIfPresent(self.restartAgents, forKey: WireKey("restart_agents"))
     try c.encodeIfPresent(self.updateCheckFailing, forKey: WireKey("update_check_failing"))
@@ -13533,6 +13541,8 @@ public enum DoorRoutes {
   public static let postRoutineDelete = DoorRoute(name: "POST scheduled/:id/delete", method: .post, path: "scheduled/{routine}/delete", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `POST scheduled/:id/restore`: the window's `/api/inbox/scheduled/{routine}/restore`.
   public static let postRoutineRestore = DoorRoute(name: "POST scheduled/:id/restore", method: .post, path: "scheduled/{routine}/restore", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
+  /// `POST scheduled/:id/seen`: the window's `/api/inbox/scheduled/{routine}/seen`.
+  public static let postRoutineSeen = DoorRoute(name: "POST scheduled/:id/seen", method: .post, path: "scheduled/{routine}/seen", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
   /// `GET capabilities`: the window's `/api/inbox/capabilities`.
   public static let getCapabilities = DoorRoute(name: "GET capabilities", method: .get, path: "capabilities", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `POST capabilities`: the window's `/api/inbox/settings`.
@@ -13573,7 +13583,7 @@ public enum DoorRoutes {
   public static let getUpdate = DoorRoute(name: "GET update", method: .get, path: "update", grant: .machine, needsToken: true, kind: .read, key: nil, answer: .json, range: false, relay: true)
   /// `POST update`.
   public static let postUpdate = DoorRoute(name: "POST update", method: .post, path: "update", grant: .machine, needsToken: true, kind: .hold, key: .body, answer: .json, range: false, relay: true)
-  public static let all: [DoorRoute] = [getHealth, getThreads, getProjects, getWhatsNew, getWhatsNewReleases, getWhatsNewImage, getProjectPicture, getThreadsArchived, getThread, postThreadSeen, postGridSeen, postGridHidden, postThreadRead, postThreadUnread, postThreadMarkUnread, postThreadSnooze, postThreadPin, postPins, postThreadPriority, postAgentFaces, postThreadTags, postInitiative, postProjectTags, postTagColours, getCards, getCard, getCardRefs, postCard, postCardsSeen, postCardsDroppedSeen, getPulls, getReviewsBranches, getThreadCanvas, getThreadCanvasFile, getCanvases, postThreadCanvas, postThreadCanvasUndo, postThreadCanvasFiles, postThreadCanvasPicture, postCanvasJob, getPullsRisk, getPullsPull, getPullsDetails, getPullsDiff, getPullsFile, getPullsRepoFiles, getPullsRepoFile, getPullsAvatar, getPullsMedia, getPullsMediaSizes, postPullsClose, postPullsReopen, postPullsMerge, postPullsOwner, getShips, getShipsLog, postShips, postShipsStop, postShipsNewer, postPullsLooked, getThreadPulls, postThreadPulls, postArtifactPins, getArtifacts, getEvents, postMessagePicks, postMessageReply, postMessageResolve, postMessageTo, postMessageAck, postMessageSendNow, postMessageTakeBack, postMessageReask, postMessageReopen, postMessageHandoffUndo, postThreadName, postThreadRemoveAgent, postThreadRemoveAgentUndo, postMessageAction, getMessageRun, postMessageRun, postMessageSecret, postThreadDelete, getThreadDraft, postThreadDraft, postThreadDraftDelete, getThreadAttachments, getThreadDecisions, getDecisions, getAttachmentView, getAttachmentImage, getAttachmentVideo, getAttachmentAudio, getAttachmentDownload, getAttachmentMarkdownImage, getAttachmentLinkedPage, getMarkup, getMessageImage, getHtmlAsset, postAnnotations, postAnnotationRemove, getMessageGuide, postMessageGuideReviewed, postMessageGuideAnnotations, getMessageGuideFile, getMessageGuideReviewImage, getMessageGuideReviewMarkdownImage, getMessageGuidePackageChanges, postMessageGuideViewed, getThreadSteps, postMessageAnnotations, getThreadSessions, getThreadTaggable, postThreadMessage, getSessions, postMessages, getSearch, postProjectRead, postProjectUnread, postProjectResolve, getSkills, getSkillsContent, postUploadsReuse, postUploads, postMarkups, getUploadText, getUploadImage, getTidy, postTidy, getCombine, postCombine, postCombineCancel, postCombineUndo, postCombineHold, postLaunchStop, postLaunchRetry, postLaunchTrust, postLaunchDelete, postMessageResume, postRexShow, getOpenInFileView, getOpenInFileRaw, getOpenInFileCode, getOpenInFile, postOpenInFileAttach, getLaunchFolders, getLaunchClone, getLaunchCloneCheck, getScheduled, getRoutine, postScheduled, postScheduledPreview, postRoutine, postRoutineOn, postRoutineOff, postRoutineRun, postRoutineStop, postRoutineDelete, postRoutineRestore, getCapabilities, postCapabilities, postPair, postRevoke, getAccounts, getAgentRead, getAgentFile, getAgentSearch, getAgentThreads, getTaggableAgents, postFarWake, postAgentReply, postFarDelivered, postLinkBack, postUnlink, postLinkThroughAsk, postLinkThroughOffer, postLinkThroughIntroduce, getUpdate, postUpdate]
+  public static let all: [DoorRoute] = [getHealth, getThreads, getProjects, getWhatsNew, getWhatsNewReleases, getWhatsNewImage, getProjectPicture, getThreadsArchived, getThread, postThreadSeen, postGridSeen, postGridHidden, postThreadRead, postThreadUnread, postThreadMarkUnread, postThreadSnooze, postThreadPin, postPins, postThreadPriority, postAgentFaces, postThreadTags, postInitiative, postProjectTags, postTagColours, getCards, getCard, getCardRefs, postCard, postCardsSeen, postCardsDroppedSeen, getPulls, getReviewsBranches, getThreadCanvas, getThreadCanvasFile, getCanvases, postThreadCanvas, postThreadCanvasUndo, postThreadCanvasFiles, postThreadCanvasPicture, postCanvasJob, getPullsRisk, getPullsPull, getPullsDetails, getPullsDiff, getPullsFile, getPullsRepoFiles, getPullsRepoFile, getPullsAvatar, getPullsMedia, getPullsMediaSizes, postPullsClose, postPullsReopen, postPullsMerge, postPullsOwner, getShips, getShipsLog, postShips, postShipsStop, postShipsNewer, postPullsLooked, getThreadPulls, postThreadPulls, postArtifactPins, getArtifacts, getEvents, postMessagePicks, postMessageReply, postMessageResolve, postMessageTo, postMessageAck, postMessageSendNow, postMessageTakeBack, postMessageReask, postMessageReopen, postMessageHandoffUndo, postThreadName, postThreadRemoveAgent, postThreadRemoveAgentUndo, postMessageAction, getMessageRun, postMessageRun, postMessageSecret, postThreadDelete, getThreadDraft, postThreadDraft, postThreadDraftDelete, getThreadAttachments, getThreadDecisions, getDecisions, getAttachmentView, getAttachmentImage, getAttachmentVideo, getAttachmentAudio, getAttachmentDownload, getAttachmentMarkdownImage, getAttachmentLinkedPage, getMarkup, getMessageImage, getHtmlAsset, postAnnotations, postAnnotationRemove, getMessageGuide, postMessageGuideReviewed, postMessageGuideAnnotations, getMessageGuideFile, getMessageGuideReviewImage, getMessageGuideReviewMarkdownImage, getMessageGuidePackageChanges, postMessageGuideViewed, getThreadSteps, postMessageAnnotations, getThreadSessions, getThreadTaggable, postThreadMessage, getSessions, postMessages, getSearch, postProjectRead, postProjectUnread, postProjectResolve, getSkills, getSkillsContent, postUploadsReuse, postUploads, postMarkups, getUploadText, getUploadImage, getTidy, postTidy, getCombine, postCombine, postCombineCancel, postCombineUndo, postCombineHold, postLaunchStop, postLaunchRetry, postLaunchTrust, postLaunchDelete, postMessageResume, postRexShow, getOpenInFileView, getOpenInFileRaw, getOpenInFileCode, getOpenInFile, postOpenInFileAttach, getLaunchFolders, getLaunchClone, getLaunchCloneCheck, getScheduled, getRoutine, postScheduled, postScheduledPreview, postRoutine, postRoutineOn, postRoutineOff, postRoutineRun, postRoutineStop, postRoutineDelete, postRoutineRestore, postRoutineSeen, getCapabilities, postCapabilities, postPair, postRevoke, getAccounts, getAgentRead, getAgentFile, getAgentSearch, getAgentThreads, getTaggableAgents, postFarWake, postAgentReply, postFarDelivered, postLinkBack, postUnlink, postLinkThroughAsk, postLinkThroughOffer, postLinkThroughIntroduce, getUpdate, postUpdate]
 }
 
 /// The door's routes as requests: `Door.postThreadSeen(thread: id)`.
@@ -13751,6 +13761,7 @@ public enum Door {
   public static func postRoutineStop(routine: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postRoutineStop, path: "scheduled/\(segment(routine))/stop") }
   public static func postRoutineDelete(routine: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postRoutineDelete, path: "scheduled/\(segment(routine))/delete") }
   public static func postRoutineRestore(routine: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postRoutineRestore, path: "scheduled/\(segment(routine))/restore") }
+  public static func postRoutineSeen(routine: String) -> DoorRequest { DoorRequest(route: DoorRoutes.postRoutineSeen, path: "scheduled/\(segment(routine))/seen") }
   public static func getCapabilities() -> DoorRequest { DoorRequest(route: DoorRoutes.getCapabilities, path: "capabilities") }
   public static func postCapabilities() -> DoorRequest { DoorRequest(route: DoorRoutes.postCapabilities, path: "capabilities") }
   public static func postPair() -> DoorRequest { DoorRequest(route: DoorRoutes.postPair, path: "pair") }

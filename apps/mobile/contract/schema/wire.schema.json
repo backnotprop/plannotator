@@ -4227,6 +4227,10 @@
         "guide_walkthrough": {
           "type": "boolean"
         },
+        "guide_unanswered": {
+          "type": "boolean",
+          "const": true
+        },
         "addressee": {
           "anyOf": [
             {
@@ -8168,6 +8172,16 @@
           ]
         },
         "updated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "whats_new_seen": {
           "anyOf": [
             {
               "type": "string"

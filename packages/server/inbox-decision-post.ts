@@ -17,7 +17,8 @@
  * and the answer's `fallback` says why.
  */
 import { forgeHostTrusted } from "@plannotator/core/forge-ref-card";
-import { inboxThreadPullRefOfKey, inboxThreadPullText, parseInboxThreadPullRef } from "@plannotator/core/inbox-types";
+import { readGitlabShortMr } from "@plannotator/core/forge-refs";
+import { inboxThreadPullRefOfKey, inboxThreadPullText, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { DECISION_POST_COMMENT_MARKER, DECISION_POST_SECTION_END, DECISION_POST_SECTION_START, decisionExportForPost, decisionPostDestinationOf, renderDecisionComment, renderDecisionSection, renderDecisionSummary, type DecisionPostPlatform } from "@plannotator/shared/inbox/decision-post";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { PRMarkedBrokenSectionError, PRMarkedForbiddenError, PRMarkedRaceError, PRMarkedTooLongError, type PRMarkedDestination, type PRMarkedResult } from "@plannotator/shared/pr-marked";
@@ -73,6 +74,21 @@ function prRefOf(key: string, url: string): PRRef | null {
   }
 }
 
+/**
+ * A short `group/project!45` names no host, and the thread's row is on its project's GitLab (or the person's, #4270),
+ * not on gitlab.com where the ref alone reads: the thread's one GitLab merge request with that path and number.
+ */
+function gitlabRowNamedShort<T extends Pick<InboxThreadPull, "pull" | "url">>(pulls: readonly T[], value: unknown): T | undefined {
+  const short = typeof value === "string" ? readGitlabShortMr(value.trim()) : null;
+  if (!short) return undefined;
+  const path = `${short.namespace}/${short.project}`.toLowerCase();
+  const rows = pulls.filter((pull) => {
+    const ref = inboxThreadPullRefOfKey(pull.pull, pull.url);
+    return ref?.platform === "gitlab" && ref.number === short.number && `${ref.owner}/${ref.repo}`.toLowerCase() === path;
+  });
+  return rows.length === 1 ? rows[0] : undefined;
+}
+
 /** Post (or update) a thread's decisions on one of its pull requests (`agent`: an agent's `export-decisions --pr`). */
 export async function postThreadDecisions(
   store: InboxStore,
@@ -84,7 +100,8 @@ export async function postThreadDecisions(
   if (!built) return refused(404, "thread_not_found", "No such thread.");
   const parsed = parseInboxThreadPullRef(input.pull);
   if ("error" in parsed) return refused(422, "validation_error", `pull: ${parsed.error}`);
-  const linked = store.threadPulls(threadId).find((pull) => pull.pull === parsed.key);
+  const pulls = store.threadPulls(threadId);
+  const linked = pulls.find((pull) => pull.pull === parsed.key) ?? gitlabRowNamedShort(pulls, input.pull);
   if (!linked) return refused(409, "pull_not_on_thread", "That pull request is not on this thread. Add it to the thread first, then post.");
   const doc = decisionExportForPost(built.doc);
   if (doc.decisions.length + doc.others.length === 0) return refused(409, "no_decisions", "This thread has no questions to post.");

@@ -4,9 +4,11 @@
  * HOVER_OPEN_DELAY and not before; moving into the panel keeps it; leaving
  * closes it after HOVER_CLOSE_GRACE; a click (or a press in the hover-opened
  * panel) pins it; touch and pen never hover-open; a button down or a wheel
- * over the rail holds the hover off; a closed rail's dot shows its card and
- * does not open the panel. In a long document (the closed rail shows 10 of
- * its headings, the open list all) the rested-on row opens under the pointer
+ * over the rail holds the hover off. With comments the closed rail has no
+ * dots (owner, 2026-11-29): resting anywhere on a tick, the end where dots
+ * were included, opens the panel, whose rows end with them. In a long
+ * document (the closed rail shows 10 of its headings, the open list all) the
+ * rested-on row opens under the pointer
  * and a press just after the open only pins; the lit row is the one under
  * the pointer. Escape on an unpinned panel closes it and uses the key (one
  * Escape, one layer), as on a pinned one.
@@ -355,18 +357,27 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     act(() => root.unmount());
   });
 
-  test('a closed rail’s dot shows its card and does not open the panel', async () => {
+  test('with comments, the closed rail has no dot: resting on a commented tick opens the panel, its row ending with the dot', async () => {
     const root = mountRail({ annotations: [ANNOTATION], onSelectAnnotation: () => {} });
     await wait(25);
-    const dot = document.querySelector<HTMLButtonElement>('.pn-contents-rail-mark')!;
-    moveOnto(dot, null);
-    await wait(HOVER_OPEN_DELAY + 80);
+    expect(document.querySelector('.pn-contents-rail-mark, .pn-contents-rail-more')).toBeNull();
+    // Where the dot was (the tick's row, right of its line): the tick itself, and the rest opens the panel.
+    const at = { clientX: 1100, clientY: closedSlotY(1, 5) };
+    moveOnto(ticks()[1]!, null, at);
+    await wait(HOVER_OPEN_DELAY - 80);
     expect(open()).toBe(false);
-    expect(document.querySelector('.pn-contents-rail-card')).not.toBeNull();
-    // From the dot onto a tick: the rest starts there.
-    moveOnto(ticks()[1]!, dot);
-    await wait(HOVER_OPEN_DELAY + 40);
+    await wait(120);
     expect(open()).toBe(true);
+    expect(peeking()).toBe(true);
+    expect(lit()).toBe(1);
+    const dot = document.querySelector<HTMLButtonElement>('.pn-contents-rail-list > .pn-contents-rail-mark[data-row="1"]')!;
+    expect(dot).not.toBeNull();
+    // Onto the open row's dot: its card, the panel kept, the row still lit.
+    moveOnto(dot, ticks()[1]!, at);
+    await wait(HOVER_CLOSE_GRACE + 40);
+    expect(open()).toBe(true);
+    expect(document.querySelector('.pn-contents-rail-card')).not.toBeNull();
+    expect(lit()).toBe(1);
     act(() => root.unmount());
   });
 
@@ -485,20 +496,23 @@ describe.if(hasDom)('Contents rail: open on hover as well as on click', () => {
     }
   });
 
-  test('a long document: resting on a closed row’s “more” opens the list at that row, under the pointer', async () => {
+  test('a long document: a sampled row with comments draws no dot closed; resting on it opens the list at its row, which ends with them', async () => {
     const ids = ['m1', 'm2', 'm3', 'm4'];
     const annotations = ids.map((id) => ({ ...ANNOTATION, id }));
     // Slot 7 of 60 headings (items 42 to 47) is drawn by item 44: its section holds four annotations.
     const root = mountRail({ annotations, onSelectAnnotation: () => {} }, LONG_MARKDOWN, new Map([[44, ids]]));
     await wait(25);
-    const more = document.querySelector<HTMLButtonElement>('.pn-contents-rail-more')!;
-    expect(more).not.toBeNull();
-    const row = Number(more.dataset.row);
+    expect(document.querySelector('.pn-contents-rail-mark, .pn-contents-rail-more')).toBeNull();
+    const rested = ticks()[7]!;
+    expect(Number(rested.dataset.contentsIndex)).toBe(44);
+    expect(rested.getAttribute('aria-label')).toBe('Open document contents at Section 45, 4 annotations');
     const y = closedSlotY(7);
-    moveOnto(more, null, { clientY: y });
+    moveOnto(rested, null, { clientY: y });
     await wait(HOVER_OPEN_DELAY + 40);
     expect(peeking()).toBe(true);
-    expect(openRowAt(y, 60)).toBe(row);
+    expect(openRowAt(y, 60)).toBe(44);
+    expect(lit()).toBe(44);
+    expect([...document.querySelectorAll<HTMLElement>('.pn-contents-rail-mark[data-row="44"]')].map((dot) => dot.dataset.markId)).toEqual(ids);
     act(() => root.unmount());
   });
 

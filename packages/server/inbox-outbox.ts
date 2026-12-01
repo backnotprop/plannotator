@@ -429,6 +429,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/stop": "set",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/delete": "set",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "set",
+  // The person looked at a cloud agent's change there: a state (that change, seen), taken when that computer is back.
+  "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
   "POST link-back": "set",

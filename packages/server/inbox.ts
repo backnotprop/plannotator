@@ -225,6 +225,7 @@ import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-revie
 import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-package-changes";
 import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
+import { createProjectRepoHost } from "./inbox-project-host";
 import { classifyForgeHost, normalizeForgeHost } from "@plannotator/core/forge-refs";
 import { systemSetupRoute } from "./inbox-system-setup";
 import { SYSTEM_READ_PATHS, systemFilesCache, systemReadRoute, systemSwitch } from "./inbox-system";
@@ -446,6 +447,7 @@ import { createInboxCfAccess, type InboxCfAccess, type InboxCfAccessContext } fr
 import { CF_ACCESS_ROUTE, createCfAccessRoutes, type CfAccessRouteHooks } from "./inbox-cf-access-routes";
 import { hasCfEdgeHeaders } from "@plannotator/shared/inbox/cf-access";
 import { createInboxUpdates, type InboxUpdatesOptions } from "./inbox-updates";
+import { readWhatsNewSeen, whatsNewSeenRoute } from "./inbox-whats-new-seen";
 import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-new-images";
 
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
@@ -1487,6 +1489,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     onRestartWanted: () => requestRestart(),
   });
+  // The newest release whose What's new the person opened (inbox-whats-new-seen.ts): kept here, read once at start.
+  let whatsNewSeenNow = readWhatsNewSeen(dataDir);
 
   // Each project's git `origin` (#1840), for the window's `#123` links:
   // resolved for every known project once the server listens (below) and
@@ -1498,14 +1502,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const name = normalizeForgeHost(host);
     return !!name && classifyForgeHost(name) === "gitlab";
   };
-  /** A project's remote host. It decides where a short `group/project!45` points, so it waits for a first read (at most INBOX_REPO_GIT_TIMEOUT_MS). */
-  const projectRepoHost = async (projectId: string): Promise<string | null> => {
-    const project = store.project(projectId);
-    if (!project) return null;
-    const repo = repos.get(project.root) ?? (await repos.refresh(project.root));
-    await learnGitlabRemote(repo);
-    return repo?.host ?? null;
-  };
+  /** Where a short `group/project!45` points: the project's remote host, or the person's GitLab when it has none (inbox-project-host.ts). */
+  const projectRepoHost = createProjectRepoHost({ store, repos, gitlabHosts });
   // Until the startup read of every project's origin has begun, an empty cache says nothing yet about Tidy's suggestions.
   let repoReadsBegun = false;
 
@@ -2016,7 +2014,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: (input, nextStep, working) => (machines ? farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working) : Promise.resolve(null)),
+    farReply: (input, nextStep, working, sent) => (machines ? farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working, sent) : Promise.resolve(null)),
     // search and read_thread's list ask the linked machines too, naming a project by its git remote (inbox-mcp-far-find.ts).
     findOnMachines: () => machines?.agentFind ?? null,
     projectRemoteKey: (root, waitMs) => farRemoteOf(repos, root, waitMs),
@@ -2311,6 +2309,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       update: updates.current(),
       /** This Inbox started on a newer version than the last one: the sidebar's "What's new in X" link. */
       updated: updates.updated(),
+      /** The newest release whose What's new the person opened: the Help menu's dot goes once it reaches `updated`. Additive. */
+      whats_new_seen: whatsNewSeenNow,
       ...restartStatus(),
       /** Checking for updates has failed for hours: the sidebar's quiet "Can't check for updates". Additive. */
       update_check_failing: updates.checkFailing(),
@@ -4656,7 +4656,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `restart_claude_code` (additive): the sidebar's "Reload Claude Code N" follows the sessions as they restart.
         const onStatus = (restartAgents: InboxRestartAgents) =>
           send(
-            `event: status\ndata: ${JSON.stringify({ update: updates.current(), updated: updates.updated(), ...restartStatus(restartAgents), update_check_failing: updates.checkFailing(), update_no_change: updates.noChange() })}\n\n`,
+            `event: status\ndata: ${JSON.stringify({ update: updates.current(), updated: updates.updated(), whats_new_seen: whatsNewSeenNow, ...restartStatus(restartAgents), update_check_failing: updates.checkFailing(), update_no_change: updates.noChange() })}\n\n`,
           );
         statusListeners.add(onStatus);
         // An Inbox window (not the phone's door): counted while its stream is open, with what it reported.
@@ -8132,6 +8132,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const show = claimSoundDialog(revealLoadId(req.headers.get("x-plannotator-load")));
         return json({ show, sound: soundState() });
       }
+
+      // What's new was looked at (inbox-whats-new-seen.ts): a person's write only, as answering a permission prompt is.
+      const whatsNewSeenAnswer = await whatsNewSeenRoute(req, path, {
+        dataDir,
+        serverSession,
+        readBody,
+        json,
+        door: (request) => fromDeviceDoor.get(request),
+        newestKnownRelease: () => updates.newestKnownRelease(),
+        changed: () => {
+          whatsNewSeenNow = readWhatsNewSeen(dataDir);
+          const restartAgents = live.restartAgents();
+          for (const listener of statusListeners) listener(restartAgents);
+        },
+      });
+      if (whatsNewSeenAnswer) return whatsNewSeenAnswer;
 
       // The one-time list options dialog (approval "inbox-list-options-intro"): the first of the owner's pages to
       // ask gets `show: true`, once per machine.

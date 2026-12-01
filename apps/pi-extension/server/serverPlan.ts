@@ -28,6 +28,7 @@ import {
 	saveAnnotations,
 	saveFinalSnapshot,
 	saveToHistory,
+	samePlanText,
 } from "../generated/storage.ts";
 import { createEditorAnnotationHandler } from "./annotations.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
@@ -875,7 +876,7 @@ export async function startPlanReviewServer(options: {
 		},
 		updatePlan: (plan) => {
 			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
-			if (plan === currentPlan) {
+			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
 			// Same bookkeeping a resubmission gets from a fresh server: slug from
