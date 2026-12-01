@@ -59,6 +59,7 @@ import {
 import { cutText } from "@plannotator/core/inbox-questions";
 import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
 import { InboxError } from "./schema";
+import type { InboxSentFilesHold } from "./sent-files-held";
 
 export const INBOX_UPLOADS_DIR = "uploads";
 
@@ -452,7 +453,7 @@ export async function inboxUploadFromAttachment(
  * received in. The attachment folders and each blob are written there, so that Inbox's sweeps keep them and the
  * receiving Inbox's sweep (which keeps only its own messages' files) never removes them. Default: `inboxDirPath`.
  */
-export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into: string = inboxDirPath): Promise<InboxAttachment[]> {
+export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly unknown[], at: string, into: string = inboxDirPath, held?: InboxSentFilesHold): Promise<InboxAttachment[]> {
   const uploads = ids.map((id, index) => {
     const upload = readInboxUpload(inboxDirPath, id);
     if (!upload || !existsSync(inboxBlobPath(inboxDirPath, upload.sha256))) {
@@ -468,6 +469,8 @@ export async function inboxUploadAttachments(inboxDirPath: string, ids: readonly
     if (into !== inboxDirPath) ensureDir(blobsDir);
     for (const upload of uploads) {
       const id = inboxAttachmentId();
+      // Kept from a sweep of `into` until the send that holds it lets go (sent-files-held.ts), before the first copy.
+      held?.add(into, { sha256: upload.sha256, id });
       const dir = join(uploadsDir(into), id);
       const target = join(dir, upload.name);
       const blob = inboxBlobPath(inboxDirPath, upload.sha256);

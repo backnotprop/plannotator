@@ -46,6 +46,7 @@ import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly 
 import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
+import { holdInboxSentFiles, type InboxSentFilesHold } from "@plannotator/shared/inbox/sent-files-held";
 import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { agentStores, firstInboxDir, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
@@ -312,9 +313,9 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
   /**
    * Record the files a message attaches (realpath, from anywhere on disk, the
    * file rules, a blob of the bytes): `base` resolves relative paths. Absent:
-   * attachments are refused.
+   * attachments are refused. `held`: the send's hold, which keeps each file from a sweep until its message is stored.
    */
-  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string, dir?: string) => Promise<InboxAttachment[]>;
+  recordAttachments?: (paths: readonly string[], project: InboxProject, base: string, dir?: string, held?: InboxSentFilesHold) => Promise<InboxAttachment[]>;
   /** A thread's PRs and a file's text at one as kept in memory, for `links_not_found` (never a forge read at send). Absent: no PR is asked. */
   linkPulls?: InboxSendLinkPulls;
   /**
@@ -940,15 +941,23 @@ export function refuseBadSubject(subject: unknown): void {
   if (!checked.ok) throw new InboxError("validation_error", `subject: ${checked.message}`, { field: "subject" });
 }
 
+/** What `sendAgentMessage` answers. `store`: the Inbox the message was written in (multiple Inboxes: read again right before the write). */
+export type AgentSent = { store: InboxStore; structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; naming: InboxSendResult["naming"] | null; priority: boolean | null };
+
 /** An agent's message into `project`, routed by the store (send_message, submit_guide). */
-export async function sendAgentMessage(
-  context: InboxMcpContext,
-  project: InboxProject,
-  input: AgentSendInput,
-  guide?: InboxGuideRef,
-  wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
-  const { store } = context;
+export async function sendAgentMessage(context: InboxMcpContext, project: InboxProject, input: AgentSendInput, guide?: InboxGuideRef, wakes = false): Promise<AgentSent> {
+  // The files this send copies into a store's folder are kept from its sweeps (a move's or a delete's re-read) until
+  // its message is stored or the send fails (sent-files-held.ts).
+  const held = holdInboxSentFiles();
+  try {
+    return await sendHeld(context, project, input, guide, wakes, held);
+  } finally {
+    held.release();
+  }
+}
+
+async function sendHeld(context: InboxMcpContext, project: InboxProject, input: AgentSendInput, guide: InboxGuideRef | undefined, wakes: boolean, held: InboxSentFilesHold): Promise<AgentSent> {
+  let { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
@@ -958,15 +967,19 @@ export async function sendAgentMessage(
   const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, input.attachments) : null;
   const attachmentInput = uploaded ? uploaded.attachments : input.attachments;
   const base = here && isAbsolute(here) ? here : project.root;
-  let attachments: InboxAttachment[] | undefined;
-  if (attachmentInput && attachmentInput.length > 0) {
-    if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
-    // Into the folder of the Inbox the message lands in (multiple Inboxes): its own sweep keeps what its messages name.
-    attachments = await context.recordAttachments(attachmentInput, project, base, store.dir);
-  }
-  // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
-  const attachmentQuestions = attachments && attachments.length > 0 ? await readInboxAttachmentQuestions(store.dir, attachments) : [];
-  const pictureIt = attachments && attachments.length > 0 ? await readInboxPictureItPage(store.dir, attachments) : null;
+  // Into the folder of the Inbox the message lands in (multiple Inboxes): its own sweep keeps what its messages name.
+  const recordFiles = async (into: InboxStore) => {
+    let recorded: InboxAttachment[] | undefined;
+    if (attachmentInput && attachmentInput.length > 0) {
+      if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
+      recorded = await context.recordAttachments(attachmentInput, project, base, into.dir, held);
+    }
+    // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
+    const questions = recorded && recorded.length > 0 ? await readInboxAttachmentQuestions(into.dir, recorded) : [];
+    const page = recorded && recorded.length > 0 ? await readInboxPictureItPage(into.dir, recorded) : null;
+    return { recorded, questions, page };
+  };
+  let { recorded: attachments, questions: attachmentQuestions, page: pictureIt } = await recordFiles(store);
   const fromProject = await senderProject(context, input.project_path, project);
   const basePath = await sendBasePath(context, here, project, working, fromProject?.root);
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
@@ -988,32 +1001,48 @@ export async function sendAgentMessage(
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
   // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
   const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
-  const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
-    ? await captureInboxInlineImages(store.dir, {
-        body: input.body,
-        root: project.root,
-        base: basePath,
-        anywhere: true,
-        sentAt: new Date().toISOString(),
-        stage: true,
-        ...(uploaded && fromBytes
-          ? {
-              files: uploaded.pictures,
-              refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
-              max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
-            }
-          : {}),
-      })
-    : null;
-  // A picture sent as bytes that could not be shown is attached below the message instead, so its file is kept.
-  const notShownUploads = uploaded ? [...new Set((captured?.failures ?? []).flatMap((failure) => uploaded.pictures.get(failure.ref)?.id ?? []))] : [];
-  if (notShownUploads.length > 0) {
-    try {
-      attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base, store.dir))];
-    } catch (error) {
-      await captured?.discard();
-      throw error;
+  const captureImages = async (into: InboxStore) => {
+    const images = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
+      ? await captureInboxInlineImages(into.dir, {
+          body: input.body,
+          root: project.root,
+          base: basePath,
+          anywhere: true,
+          sentAt: new Date().toISOString(),
+          stage: true,
+          ...(uploaded && fromBytes
+            ? {
+                files: uploaded.pictures,
+                refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
+                max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
+              }
+            : {}),
+        })
+      : null;
+    // A picture sent as bytes that could not be shown is attached below the message instead, so its file is kept.
+    const notShownUploads = uploaded ? [...new Set((images?.failures ?? []).flatMap((failure) => uploaded.pictures.get(failure.ref)?.id ?? []))] : [];
+    if (notShownUploads.length > 0) {
+      try {
+        attachments = [...(attachments ?? []), ...(await context.recordAttachments!(notShownUploads, project, base, into.dir, held))];
+      } catch (error) {
+        await images?.discard();
+        throw error;
+      }
     }
+    return images;
+  };
+  let captured = await captureImages(store);
+  // Multiple Inboxes: the thread's Inbox read again right before the write. The person may have moved the thread while
+  // this send read its files: they are written again into the Inbox that holds it now, so a name never starts a twin
+  // thread in the old Inbox and a reply_to never misses. One Inbox: `store` itself, no lookup (sendStoreNow).
+  for (let tries = 0; context.stores && tries < 3; tries++) {
+    const now = sendStoreNow(context, input, project.id, store);
+    if (now === store) break;
+    await captured?.discard();
+    store = now;
+    context = onStore(context, now);
+    ({ recorded: attachments, questions: attachmentQuestions, page: pictureIt } = await recordFiles(store));
+    captured = await captureImages(store);
   }
   let result: ReturnType<InboxStore["sendMessage"]>;
   try {
@@ -1107,6 +1136,7 @@ export async function sendAgentMessage(
   const choicesWithoutPictures = questionsWithoutPictureChoices(message.body);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
+    store,
     notFramed,
     imagesNotShown: notShown,
     mediaNotShown: notPlayed,
@@ -1481,6 +1511,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           store = sendStore;
         }
         const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...titled, working_folder: callerWorkingFolder(ctx) }, undefined, wakes);
+        // Written in the Inbox that held the thread right before the write (the person may have moved it meanwhile).
+        if (sent.store !== context.store) {
+          context = onStore(outer, sent.store);
+          store = sent.store;
+        }
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {

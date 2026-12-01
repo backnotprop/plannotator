@@ -179,6 +179,7 @@
     "./inbox/activity": "./inbox/activity.ts",
     "./inbox/decisions": "./inbox/decisions.ts",
     "./inbox/move": "./inbox/move.ts",
+    "./inbox/sent-files-held": "./inbox/sent-files-held.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",
     "./inbox/person-pictures": "./inbox/person-pictures.ts",

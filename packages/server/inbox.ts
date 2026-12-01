@@ -271,6 +271,7 @@ import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { sweepStaleSendTempsEverywhere } from "./inbox-send-temps-stores";
 import { assertInboxUploadsPending, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { holdInboxSentFiles } from "@plannotator/shared/inbox/sent-files-held";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
@@ -1953,8 +1954,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
     // `dir`: the folder of the Inbox the message lands in (multiple Inboxes); the first's with one.
-    recordAttachments: (paths, project, base, dir) =>
-      recordInboxAttachments(dir ?? store.dir, paths, { base, at: new Date().toISOString() }),
+    recordAttachments: (paths, project, base, dir, held) =>
+      recordInboxAttachments(dir ?? store.dir, paths, { base, at: new Date().toISOString(), ...(held ? { held } : {}) }),
     linkPulls: sendLinkPulls,
     // A question's running-app prototypes, checked and probed before anything is written (inbox-live.ts).
     checkPrototypeApps: (apps, probing) => liveSites.checkPrototypeApps(apps, probing),
@@ -8878,11 +8879,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const replayKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
             const fresh = uploads.length > 0 && !own.replyByKey(messageId, replayKey);
             if (fresh && !own.message(messageId)) throw new InboxError("message_not_found", `No message ${messageId}.`);
-            // Received in the first Inbox's folder; the attachments are written in the folder of the Inbox the reply lands in.
-            const attachments = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString(), own.dir) : [];
+            // Received in the first Inbox's folder; the attachments are written in the folder of the Inbox the reply lands in,
+            // kept from its sweeps (a move's or a delete's re-read) until the reply is stored or refused (sent-files-held.ts).
+            const held = holdInboxSentFiles();
+            let result: ReturnType<typeof store.sendReply>;
+            let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
+            try {
+            attachments = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString(), own.dir, held) : [];
             // The same Send while this one copied is a replay, below; another Send of these files already has them.
             if (fresh && !own.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, attachments, own.dir);
-            let result: ReturnType<typeof store.sendReply>;
             try {
               result = own.sendReply(messageId, {
                 ...(attachments.length > 0 ? { attachments } : {}),
@@ -8930,6 +8935,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 return json({ message_id: messageId, questions: own.questionsOf(messageId), reply: null, replayed: false, nothing_to_send: true });
               }
               throw error;
+            }
+            } finally {
+              held.release();
             }
             // A /create-routine Send's grant, before its session (a new one too) can read the reply.
             if (!result.replayed) noteSend(req, body, result.reply);

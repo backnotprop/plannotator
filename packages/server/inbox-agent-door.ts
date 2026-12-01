@@ -125,11 +125,11 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       // Only the files it sent as bytes in this send, each once, in its order: a path is never opened here.
       // Received in the first Inbox's folder; written, blob and all, in the folder of the Inbox the message lands in
       // (`dir`, multiple Inboxes), so the first Inbox's upload sweep never removes another Inbox's attachment.
-      recordAttachments: async (items, _project, _base, dir) => {
+      recordAttachments: async (items, _project, _base, dir, held) => {
         const path = items.findIndex((item) => typeof item !== "string" || !sent.has(item));
         if (path >= 0) throw notSentFileRefusal(path);
         if (new Set(items).size !== items.length) throw new InboxError("validation_error", "attachments: each file once.");
-        return inboxUploadAttachments(store.dir, [...items], new Date(local.now?.() ?? Date.now()).toISOString(), dir ?? store.dir);
+        return inboxUploadAttachments(store.dir, [...items], new Date(local.now?.() ?? Date.now()).toISOString(), dir ?? store.dir, held);
       },
       // Branch reviews: a cloud agent's report is a branch that lives wherever it pushed it (inbox-mcp-branch.ts).
       cloudAgent: { homeRoot },

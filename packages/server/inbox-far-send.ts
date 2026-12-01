@@ -37,10 +37,10 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
     farAuthor: { id: input.machine, name: input.machine_name },
     cloudAgent: { homeRoot: FAR_HOME },
     inlineImageFiles: uploads,
-    recordAttachments: async (items, _project, _base, dir) => {
+    recordAttachments: async (items, _project, _base, dir, held) => {
       if (!items.every((item) => typeof item === "string" && sent.has(item))) throw new InboxError("validation_error", "attachments: each one a file sent to this computer.");
       // Received in the first Inbox's folder; kept in the folder of the Inbox the message lands in (`dir`).
-      return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString(), dir ?? store.dir);
+      return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString(), dir ?? store.dir, held);
     },
     sessionWakes: async () => true,
   };

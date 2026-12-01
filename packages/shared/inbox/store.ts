@@ -179,6 +179,7 @@ import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotato
 import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
 import { dropExpiredMovedFiles, movedFilesKept } from "./move-keep";
+import { inboxSentFilesHeld } from "./sent-files-held";
 import { INBOX_VIEWING_TIME, inboxStorePath, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
 import type { DecisionExportInput } from "./decision-export";
@@ -7829,7 +7830,7 @@ export class InboxStore {
 
   /**
    * The sent files this store's messages name (blobs by sha, upload folders by attachment id), the person's pending
-   * uploads' blobs, and the files a moved thread left here, kept for a day (move-keep.ts).
+   * uploads' blobs, the files of a send not stored yet, and the files a moved thread left here, kept for a day (move-keep.ts).
    */
   private sentFilesInUse(): { used: Set<string>; attachmentIds: Set<string> } {
     const used = pendingInboxUploadBlobs(this.dir);
@@ -7841,6 +7842,12 @@ export class InboxStore {
       }
       for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
       if (message.guide) used.add(message.guide.sha256);
+    }
+    // A send in progress: the files it copied here before its message line lands (sent-files-held.ts).
+    const sending = inboxSentFilesHeld(this.dir);
+    if (sending) {
+      for (const sha of sending.blobs) used.add(sha);
+      for (const id of sending.uploads) attachmentIds.add(id);
     }
     if (!this.movedFiles) return { used, attachmentIds };
     const kept = movedFilesKept(this.dir, this.now());
