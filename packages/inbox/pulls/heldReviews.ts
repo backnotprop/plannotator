@@ -6,7 +6,9 @@
  * or for a short while the person's hand is on the list (the pointer over it, keys pressed in it). Never silently:
  * while the rows on screen are not the latest read's, the held list's own line says what came and went
  * ("N new · Show", "N new, M gone · Show"; HeldNoticeLine.tsx), and a row gone from the latest read takes the latest
- * read when pressed instead of opening a PR the list no longer has. The notices above the rows are held the same way,
+ * read when pressed instead of opening a PR the list no longer has. Only what comes by itself waits: a row the person's
+ * own action brought (the review they just started, open beside the list; a PR they showed again) is drawn at once and
+ * never counted as new (`withOwnRows`). The notices above the rows are held the same way,
  * so a line coming or going never shoves the rows. With nothing held, a new order is taken at most every
  * `HOLD_TIMING.minMs`.
  */
@@ -96,6 +98,41 @@ export function heldPlaces(fresh: ReviewPlaces, held: HeldReviews, hidden: (row:
   let added = 0;
   for (const id of now.keys()) if (!drawn.has(id)) added += 1;
   return { places, notices: held.notices, added, stale };
+}
+
+/**
+ * The person's own rows are never held back: a row `own` names (the review they just started and have open beside the
+ * list, a PR they showed again) that the held list does not draw takes its place in the latest read, after the row
+ * above it there, and the hold keeps it from then on. A row the hold already draws stays where it is (updated in
+ * place). `placed`: the ids it put in.
+ */
+export function withOwnRows(fresh: ReviewPlaces, held: HeldReviews, hidden: (row: InboxReviewRow) => boolean, own: (row: InboxReviewRow) => boolean): { hold: HeldReviews; placed: string[] } {
+  const drawn = new Set(Object.values(heldPlaces(fresh, held, hidden).places).flatMap((rows) => rows.map((row) => row.id)));
+  const placed: string[] = [];
+  let order: Record<string, string[]> | null = null;
+  let last: Map<string, InboxReviewRow> | null = null;
+  for (const [name, rows] of Object.entries(fresh)) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (drawn.has(row.id) || !own(row)) continue;
+      order ??= Object.fromEntries(Object.entries(held.order).map(([place, ids]) => [place, [...ids]]));
+      last ??= new Map(held.last);
+      const ids = (order[name] ??= []);
+      let at = 0;
+      for (let above = i - 1; above >= 0; above -= 1) {
+        const k = ids.indexOf(rows[above]!.id);
+        if (k >= 0) {
+          at = k + 1;
+          break;
+        }
+      }
+      ids.splice(at, 0, row.id);
+      last.set(row.id, row);
+      drawn.add(row.id);
+      placed.push(row.id);
+    }
+  }
+  return { hold: order && last ? { ...held, order, last } : held, placed };
 }
 
 /** The latest read would draw something else: another order, a row come or gone, another notice. */
@@ -191,7 +228,8 @@ function useInHand(body: RefObject<HTMLElement | null> | undefined): boolean {
 
 /**
  * The list to draw: held while `open` and while the person's hand is on it (`body`, for a short while), else taken
- * afresh at most every `HOLD_TIMING.minMs`. A hold that would draw no row takes the latest read. `show` takes the
+ * afresh at most every `HOLD_TIMING.minMs`. A hold that would draw no row takes the latest read. The person's own rows
+ * (`own`) come in at once whatever holds the list (`withOwnRows`; `placed`, those it put in now). `show` takes the
  * latest read now (the line's Show, a stale row pressed).
  */
 export function useHeldReviews(
@@ -201,7 +239,8 @@ export function useHeldReviews(
   open: boolean,
   hidden: (row: InboxReviewRow) => boolean,
   body?: RefObject<HTMLElement | null>,
-): HeldView & { gone: number; show: () => void } {
+  own?: (row: InboxReviewRow) => boolean,
+): HeldView & { gone: number; show: () => void; placed: readonly string[] } {
   const inHand = useInHand(body);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const held = useRef<HeldReviews | null>(null);
@@ -219,6 +258,11 @@ export function useHeldReviews(
     held.current = takeHold(scope, fresh, notices);
     takenAt.current = Date.now();
     view = heldPlaces(fresh, held.current, hidden);
+  }
+  let placed: readonly string[] = [];
+  if (own) {
+    ({ hold: held.current, placed } = withOwnRows(fresh, held.current, hidden, own));
+    if (placed.length > 0) view = heldPlaces(fresh, held.current, hidden);
   }
   kept = held.current;
   // Left with nothing open under it (another page, Code review turned off): no later list takes this hold up.
@@ -244,5 +288,5 @@ export function useHeldReviews(
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holding, differs, fresh, notices]);
-  return { ...view, gone: view.stale.size, show: take };
+  return { ...view, gone: view.stale.size, show: take, placed };
 }

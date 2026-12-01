@@ -7,6 +7,7 @@
  *    pointer rests there or focus stays in the list;
  *  - the held list silent about rows gone from the read, or a gone row pressed opening a PR the list no longer has;
  *  - a PR row that became its review row held back as new; a held list with no rows hiding every row behind the line;
+ *  - the review the person just started (open beside the list) held back behind "1 new", or counted in the line;
  *  - a list left with nothing open taken up by the next one drawn;
  *  - Escape closing no PR pane, diff or local diff, or closing over words not sent; a close adding a history entry
  *    (Back reopening what was closed), or landing on an old entry with another layer selected;
@@ -210,6 +211,35 @@ test.skipIf(!hasDom)('a PR row that becomes its review row (a review started fro
   expect(order()).toBe('3 2* 1');
   expect(document.querySelector('[data-reviews-row="thr_review_2"]')).not.toBeNull();
   expect(document.querySelector('[data-inbox-notice]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('the list held by the hand on it: a review the person starts is in the list at once, open, never "1 new"; what came by itself still waits', async () => {
+  HOLD_TIMING.minMs = 20;
+  const a = pull(1, { updated_at: ago(3 * 3_600_000) });
+  const b = pull(2, { updated_at: ago(2 * 3_600_000) });
+  draw(model([a, b]), null);
+  expect(order()).toBe('2 1');
+  // The pointer just used on the list (the + is pressed): the list is held.
+  const body = document.querySelector<HTMLElement>('.ib-lbody')!;
+  act(() => body.dispatchEvent(new Event('pointerenter')));
+  // Started: its thread opens beside the list and the next read has its row; PR 5 arrived by itself in the same read.
+  const started = (rows: InboxReviewRow[]) => rows.map((row) => (row.pull_keys.includes(pull(4).key) ? { ...row, id: 'thr_started', reviewed: true, thread_id: 'thr_started', updated_at: ago(10) } : row));
+  draw(model([a, b, pull(4, { updated_at: ago(10) }), pull(5, { updated_at: ago(20) })]), 'thr_started', started);
+  await wait(40);
+  const row = document.querySelector<HTMLElement>('[data-reviews-row="thr_started"]');
+  expect(row).not.toBeNull();
+  expect(row!.getAttribute('aria-current')).toBe('true');
+  // Only PR 5 is counted: the person's own row is never "new".
+  const line = document.querySelector('[data-inbox-notice]')?.textContent ?? '';
+  expect(line).toContain('1 new');
+  expect(order()).not.toContain('5');
+  expect(order()).toContain('4*');
+  // The thread closed, the pointer still there: the started row stays, PR 5 still waits.
+  draw(model([a, b, pull(4, { updated_at: ago(10) }), pull(5, { updated_at: ago(20) })]), null, started);
+  await wait(40);
+  expect(document.querySelector('[data-reviews-row="thr_started"]')).not.toBeNull();
+  expect(order()).not.toContain('5');
+  expect(document.querySelector('[data-inbox-notice]')?.textContent).toContain('1 new');
 });
 
 test.skipIf(!hasDom)('a held list with no rows (the first answer had none) takes the next read whole, never hiding it behind the line', () => {

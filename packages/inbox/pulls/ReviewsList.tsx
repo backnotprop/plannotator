@@ -20,7 +20,7 @@ import { layerItem, ReviewRowItem, ReviewStack } from './ReviewRow';
 import { ReviewGroup, type ReviewGroupFold } from './ReviewGroup';
 import type { InboxPullRiskAutoRun } from '@plannotator/core/inbox-types';
 import { useContextMenuTrigger } from '../components/useContextMenuTrigger';
-import { focusWhenGone, hiddenInProject, hiddenLabel, hiddenRepo, itemsBy, repoChangeKey } from './hiddenPulls';
+import { focusWhenGone, hiddenInProject, hiddenLabel, hiddenRepo, itemsBy, repoChangeKey, useHiddenChanges } from './hiddenPulls';
 import { shipActive, shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-handoff';
 import { shipTarget, useShipAgents, type ShipOption, type ShipTarget } from './shipStart';
 import { ShipAgentSheet, ShipMenuItems } from './ShipMenu';
@@ -407,7 +407,18 @@ export function ReviewsList({
     return (row: InboxReviewRow) => row.pull_keys.length > 0 && row.pull_keys.every((key) => keys.has(key) || repos.has(inboxPullRepoOfKey(key)));
   }, [answer.hidden, answer.hidden_repos]);
   const body = useContext(ListBody);
-  const view = useHeldReviews(`${filter}\n${project ?? ''}\n${risk}`, freshPlaces, freshNotices, held, hiddenRow, body);
+  const isOpenRow = (row: InboxReviewRow) => selected !== null && (row.thread_id === selected || row.id === selected || row.stacks.some((stack) => stack.id === selected || stack.layers.some((l) => l.key === selected)));
+  // The person's own rows never wait behind the line: the one open beside the list (the review they just started) and
+  // the PRs they showed again here.
+  const changes = useHiddenChanges();
+  const shownAgain = (key: string) => changes.get(key)?.hide === false || changes.get(repoChangeKey(inboxPullRepoOfKey(key)))?.hide === false;
+  const ownRow = (row: InboxReviewRow) => isOpenRow(row) || row.pull_keys.some(shownAgain);
+  const view = useHeldReviews(`${filter}\n${project ?? ''}\n${risk}`, freshPlaces, freshNotices, held, hiddenRow, body, ownRow);
+  // The review just put in beside the list is scrolled to, as the row the person has open.
+  const openPlaced = view.placed.find((id) => Object.values(view.places).some((rows) => rows.some((row) => row.id === id && isOpenRow(row)))) ?? null;
+  useLayoutEffect(() => {
+    if (openPlaced) body?.current?.querySelector(`[data-reviews-row="${CSS.escape(openPlaced)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [openPlaced, body]);
   // A held row the latest read no longer has opens nothing: pressed, it takes the latest read.
   const openRow = (row: InboxReviewRow) => (view.stale.has(row.id) ? view.show() : onOpen(row));
   const { not_ranked: heldNotRanked = NO_ROWS, ...placed } = view.places;
@@ -431,7 +442,6 @@ export function ReviewsList({
     saveReviewFolds(next);
   };
   const local = localGroup && risk === 'all' ? localGroup({ open: folds.local, onToggle: () => toggle('local') }) : null;
-  const isOpenRow = (row: InboxReviewRow) => selected !== null && (row.thread_id === selected || row.id === selected || row.stacks.some((stack) => stack.id === selected || stack.layers.some((l) => l.key === selected)));
   // A row opened from a folded group keeps its group open.
   const waitingOpen = unfolded('waiting') || groups.waiting.some(isOpenRow);
   const listedOpen = unfolded('not_reviewed') || groups.not_reviewed.some(isOpenRow);
