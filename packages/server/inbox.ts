@@ -1335,7 +1335,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return !door || (door.platform === MACHINE_PLATFORM && door.window);
   };
   // Search (packages/server/inbox-search.ts): the index is built on the first search, not here.
-  const search = createInboxSearchRoutes({ store, serverSession, index: options.searchIndex });
+  // Search reads every Inbox's index (inbox-search-stores.ts); one Inbox: the first's alone, as before.
+  const search = createInboxSearchRoutes({ store, stores, serverSession, index: options.searchIndex });
   // Mark read: the note to the asking agents goes once the Undo window has passed.
   const setAsideDelayMs = options.setAsideDelayMs ?? INBOX_SET_ASIDE_DELAY_MS;
   // 👍 Looks good, a hand-off and an action item's Done wait the same Undo window (inbox-undo-settles.ts), each in its own Inbox.
@@ -1953,7 +1954,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A question's running-app prototypes, checked and probed before anything is written (inbox-live.ts).
     checkPrototypeApps: (apps, probing) => liveSites.checkPrototypeApps(apps, probing),
     // The agents' read-only search reads the window's own ⌘K index, and finds projects without making one.
-    searchIndex: search.index,
+    searchIndex: search.reader,
     findProjects,
     help: options.inboxHelp,
     // A Claude Code, Pi or OpenCode session whose bridge polls now is woken by the reply, whoever sent for it
@@ -9261,7 +9262,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       agentRead: { read: (url, device) => agentReadDoorAnswer(mcpContext, url, machines?.readerNameOfDevice(device.id, device.name) ?? ""), file: (url) => agentFileDoorAnswer(store, url, mcpContext) },
       // ...and search and list them (inbox-far-find.ts): a project named by its git remote (unknown while git has not said).
       agentFind: {
-        search: (url) => agentSearchDoorAnswer({ store, searchIndex: search.index, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
+        search: (url) => agentSearchDoorAnswer({ store, searchIndex: search.reader, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
         threads: (url) => agentThreadsDoorAnswer({ store, remoteOf: (root, waitMs) => farRemoteOf(repos, root, waitMs) }, url),
       },
       // Tag an agent on another computer (inbox-far-tags.ts): this Inbox's agents for that computer's `@` list, a wake

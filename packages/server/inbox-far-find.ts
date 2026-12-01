@@ -9,8 +9,8 @@
  */
 
 import { inboxSearchTerms, INBOX_SEARCH_LIMIT_MAX, INBOX_SEARCH_QUERY_MAX, type InboxSearchMessageRow } from "@plannotator/core/inbox-search";
-import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxSearchReader } from "./inbox-search-stores";
 import { FAR_REMOTE_UNKNOWN, farProjectMatches, farScopeFromQuery, type FarProjectAsk, type FarRemote, type FarSearchAnswer, type FarSearchRow, type FarThreadsAnswer } from "./inbox-machine-agent-find";
 import { agentThreadRow, listScopedRows } from "./inbox-mcp";
 import { rowOf } from "./inbox-mcp-search";
@@ -22,7 +22,7 @@ const FAR_DOOR_REMOTE_WAIT_MS = 1_000;
 
 export interface AgentFindHost {
   store: InboxStore;
-  searchIndex?: InboxSearchIndex;
+  searchIndex?: InboxSearchReader;
   /**
    * A project root's git remote as `farRemoteKey` writes it: the cache's, else git's within `waitMs`, else
    * `FAR_REMOTE_UNKNOWN` (`farRemoteOf`). Absent: every remote is unknown.

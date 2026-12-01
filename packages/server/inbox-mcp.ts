@@ -65,7 +65,7 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
-import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
+import type { InboxSearchReader } from "./inbox-search-stores";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
@@ -323,8 +323,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
   checkPrototypeApps?: (apps: readonly PrototypeAppTarget[], probing?: boolean) => Promise<Omit<InboxLiveSiteRef, "opened_at">[]>;
   /** The clock (epoch ms) send_message's "not read since" line compares with (inbox-session-reads.ts). Default: Date.now. Tests inject. */
   now?: () => number;
-  /** The ⌘K search index (packages/server/inbox-search.ts), for the agents' read-only search tool. */
-  searchIndex?: InboxSearchIndex;
+  /** The ⌘K search index (packages/server/inbox-search.ts; every Inbox's, inbox-search-stores.ts), for the agents' read-only search tool. */
+  searchIndex?: InboxSearchReader;
   /**
    * The projects a path names, WITHOUT making one (search writes nothing):
    * the project at its root, plus the one an older Inbox kept for the very
