@@ -11,10 +11,20 @@ export { useRefCardReviews } from './refCardReviews';
 
 /** The window got its focus back: the list is read again, at most this often. */
 export const PULLS_FOCUS_MS = 20_000;
+/** The page open, focus coming back asks the forges again (not the server's cache) at most this often. */
+export const PULLS_FOCUS_REFRESH_MS = 60_000;
 /** While the page stays open, the list is read again this often (the server answers from its cache in between). */
 export const PULLS_TICK_MS = 2 * 60_000;
-/** Others is read in the background (the server never waits for it): while it is on its way, ask again this soon. */
-export const PULLS_PENDING_MS = 2_000;
+/**
+ * Others is read in the background (the server never waits for it): while it is on its way, ask again this soon, then
+ * twice as long each time it is still on its way, up to `PULLS_PENDING_MAX_MS` (a slow forge is never asked every few
+ * seconds).
+ */
+export const PULLS_PENDING_MS = 5_000;
+export const PULLS_PENDING_MAX_MS = 60_000;
+
+/** The wait before the `step`th ask (from 0) while an answer is still on its way. */
+export const pullsPendingMs = (step: number): number => Math.min(PULLS_PENDING_MAX_MS, PULLS_PENDING_MS * 2 ** Math.max(0, step));
 
 export interface PullsState {
   model: InboxPullsAnswer | null;
@@ -49,6 +59,8 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
   const [loading, setLoading] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
   const lastAt = useRef(0);
+  const lastForcedAt = useRef(0);
+  const pendingStep = useRef(0);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rowsInFlight = useRef<AbortController | null>(null);
   const others = useRef(othersView);
@@ -65,6 +77,10 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
       const controller = new AbortController();
       inFlight.current = controller;
       lastAt.current = Date.now();
+      if (refresh) {
+        lastForcedAt.current = lastAt.current;
+        pendingStep.current = 0;
+      }
       setLoading(true);
       inboxApi
         .pulls(refresh, controller.signal, enabled && others.current)
@@ -80,7 +96,9 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
           setError(null);
           // Others still on its way: its answer lands on the server's next answer (a cache read, no forge call). The
           // same for a linked machine's reported branches, read in the background too.
-          if (answer.hosts.some((h) => h.others_pending) || rows.branches_pending) pendingTimer.current = setTimeout(() => readRef.current(false), PULLS_PENDING_MS);
+          // Asked again later and later while it stays on its way (`pullsPendingMs`), from the start once it answers.
+          if (answer.hosts.some((h) => h.others_pending) || rows.branches_pending) pendingTimer.current = setTimeout(() => readRef.current(false), pullsPendingMs(pendingStep.current++));
+          else pendingStep.current = 0;
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
@@ -116,8 +134,9 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
       return;
     }
     read(false);
+    // Focus back asks the forges again at most once a minute; a read on its way (Others pending) is never cut short.
     const onFocus = () => {
-      if (Date.now() - lastAt.current >= PULLS_FOCUS_MS) read(true);
+      if (Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && Date.now() - lastAt.current >= PULLS_FOCUS_MS && !pendingTimer.current) read(true);
     };
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') read(false);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { PULLS_FOCUS_MS, PULLS_PENDING_MS, PULLS_TICK_MS } from '../pulls/usePulls';
+import { PULLS_FOCUS_REFRESH_MS, PULLS_TICK_MS, pullsPendingMs } from '../pulls/usePulls';
 import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../pulls/hiddenPulls';
 import type { Route } from '../app/route';
 import { boardInProject, boardProjectName, sheetModel } from './sheetModel';
@@ -16,7 +16,7 @@ export interface SheetPullsState {
 
 /**
  * The Pull requests page's list (`GET /api/inbox/pulls?everywhere=1&machines=1`, with each linked machine's): read only while the page (or a PR opened from
- * it) is on screen, on the same clock as the Reviews page (on open, on focus after `PULLS_FOCUS_MS`, every
+ * it) is on screen, on the same clock as the Reviews page (on open, on focus after `PULLS_FOCUS_REFRESH_MS`, every
  * `PULLS_TICK_MS` while visible). The server answers from its cache in between: no extra polling of the forges.
  */
 export function useSheetPulls(enabled: boolean): SheetPullsState {
@@ -26,6 +26,7 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
   const inFlight = useRef<AbortController | null>(null);
   const lastAt = useRef(0);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingStep = useRef(0);
 
   const read = useCallback(
     (refresh: boolean) => {
@@ -46,7 +47,9 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
           setError(null);
           // Others (the projects' other PRs) and a linked machine's board still being read: on the server's next answer.
           const pending = answer.hosts.some((h) => h.others_pending) || Object.values(answer.machines ?? {}).some((m) => m.pending);
-          if (pending) pendingTimer.current = setTimeout(() => readRef.current(false), PULLS_PENDING_MS);
+          // Later and later while it stays on its way, as the Reviews list asks (usePulls.ts `pullsPendingMs`).
+          if (pending) pendingTimer.current = setTimeout(() => readRef.current(false), pullsPendingMs(pendingStep.current++));
+          else pendingStep.current = 0;
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
@@ -74,7 +77,8 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
     }
     read(false);
     const onFocus = () => {
-      if (Date.now() - lastAt.current >= PULLS_FOCUS_MS) read(true);
+      // The forges again at most once a minute, never cutting short a read still on its way.
+      if (Date.now() - lastAt.current >= PULLS_FOCUS_REFRESH_MS && !pendingTimer.current) read(true);
     };
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') read(false);
