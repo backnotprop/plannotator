@@ -75,6 +75,13 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip]))
 .ib-pnl-row.ib-pnl-wrap .ib-cp-check { display: none; }
 /* A computer in the rail is never checked: its row gives the check's room to "this computer". */
 .ib-pnl-rail .ib-pnl-row .ib-cp-check { display: none; }
+/* A running session that lives in Rex: Rex's logo before the project on the second line (Rex's own line its tooltip). */
+.ib-pnl-place { display: inline-flex; align-items: center; flex: none; }
+.ib-pnl-place > .ib-cp-plogo { width: 13px; height: 13px; }
+/* What tells two rows apart that would read the same (a folder, a computer): the project gives way before it does. */
+.ib-pnl-twin { flex: 0 0.01 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "on Laptop" after a caption's project, while words hide the rail: never cut, the sub line's 4 px gap. */
+.ib-pnl-cap > .ib-pnl-capon { margin-left: -2px; }
 [data-compose-panel="who"] .ib-pnl-side { width: 212px; }
 [data-compose-panel="who"] .ib-pnl-rail { width: 150px; }
 /* Nothing follows a rail row's words, so they take its right padding and a little of the gap: a linked computer's

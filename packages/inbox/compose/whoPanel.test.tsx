@@ -3,7 +3,10 @@
  * and "New session in <project>" side by side, only To's current choice filled and checked, Enter right after opening
  * changing nothing, a plain New message (To empty) with nothing filled, another computer's not-ready agents unpickable,
  * and one "Nothing running" column. The failures this catches: a first row filled at rest (Enter would send to it), a
- * not-ready agent started anyway, the panel not following the rail.
+ * not-ready agent started anyway, the panel not following the rail; and, with words typed, a new-session row in another
+ * project taken for To's choice (the pick kept the old project), another computer's name answered with this computer's
+ * agents, type-then-Enter doing nothing, and ⌘↵ in the panel sending to the To being changed. Running rows keep their
+ * Rex place, tell two worktrees of one project apart and show a cut title whole in a tooltip; an empty panel says so.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -13,6 +16,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeSession } from '@plannotator/core/inbox-types';
 import { composeGroups, type MachineLaunchProject } from './model';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
+import { settle, sized, tooltipOf, unhover } from '../testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { WhoPanel } = (hasDom ? await import('./WhoPanel') : {}) as typeof import('./WhoPanel');
@@ -21,12 +25,18 @@ const LAPTOP = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAW';
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let did: string[] = [];
+let startedIn: string[] = [];
+/** ⌘↵ / Ctrl+Enter that reach the dialog around the panel unhandled: ComposeDialog's rule sends on each. */
+let sends = 0;
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
   did = [];
+  startedIn = [];
+  sends = 0;
+  if (hasDom) document.body.innerHTML = '';
 });
 
 const s = (host: string, session: string, label: string, at: string) => ({ host, session, started_at: at, label, busy: true }) as unknown as InboxComposeSession;
@@ -53,17 +63,38 @@ const laptop: ToMachine = {
   notReady: [{ agent: 'codex', name: 'Codex', code: 'signed_out' }],
 };
 
-function mount(machines: ToMachine[], selected: string | null) {
+function mount(machines: ToMachine[], selected: string | null, current: { id: string | null; root: string | null } | null = null) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<WhoPanel machines={machines} selected={selected} current={null} onPick={(t) => did.push(`pick:${t.session}`)} onStart={(st) => did.push(`start:${st.agent}`)} onClose={() => did.push('closed')} />);
+    root.render(
+      <div onKeyDown={(event) => event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && sends++}>
+        <WhoPanel
+          machines={machines}
+          selected={selected}
+          current={current}
+          onPick={(t) => did.push(`pick:${t.session}`)}
+          onStart={(st) => {
+            did.push(`start:${st.agent}`);
+            startedIn.push(st.project.id);
+          }}
+          onClose={() => did.push('closed')}
+        />
+      </div>,
+    );
   });
 }
 const input = () => host!.querySelector<HTMLInputElement>('[data-compose-panel="who"] input')!;
-const key = (k: string) => act(() => void input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
+const key = (k: string, init: KeyboardEventInit = {}) => act(() => void input().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init })));
+const type = (words: string) =>
+  act(() => {
+    const field = input();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const startRows = () => [...host!.querySelectorAll<HTMLElement>('[data-compose-start]')];
 const filled = () => [...host!.querySelectorAll('.ib-pnl-row.ib-hl')].map((r) => r.getAttribute('aria-label'));
 const caps = () => [...host!.querySelectorAll('.ib-pnl-cap')].map((c) => c.textContent);
 
@@ -105,4 +136,121 @@ test.skipIf(!hasDom)("linked: a Computer rail; on Laptop, nothing running there 
   expect(codex.getAttribute('aria-disabled')).toBe('true');
   act(() => codex.click());
   expect(did).toEqual([]);
+});
+
+const harborBilling: ToMachine = {
+  ...studio,
+  launch: {
+    agents: [
+      { agent: 'claude-code', name: 'Claude Code' },
+      { agent: 'codex', name: 'Codex' },
+    ],
+    projects: [
+      { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor', exists: true },
+      { id: 'prj_bill', name: 'billing-svc', root: '/Users/ada/code/billing-svc', exists: true },
+    ],
+  },
+};
+
+test.skipIf(!hasDom)("words typed: a new-session row in another project is not To's choice, and its pick moves To there", () => {
+  // To is "New Claude Code session in harbor".
+  mount([harborBilling], toStartKey(null, 'claude-code', 'prj_harbor'), { id: 'prj_harbor', root: '/Users/ada/harbor' });
+  type('billing');
+  const claude = host!.querySelector<HTMLElement>('[data-compose-start="claude-code"]')!;
+  expect(claude.getAttribute('data-compose-start-project')).toBe('billing-svc');
+  expect(claude.hasAttribute('data-current')).toBe(false);
+  act(() => claude.click());
+  expect(did).toEqual(['start:claude-code']);
+  expect(startedIn).toEqual(['prj_bill']);
+});
+
+test.skipIf(!hasDom)("words naming another computer offer that computer's agents, never this one's, and the caption names the computer", () => {
+  mount([studio, laptop], null);
+  type('laptop');
+  expect(startRows().map((r) => r.getAttribute('data-compose-start-machine'))).toEqual([LAPTOP]);
+  expect(startRows()[0]!.getAttribute('aria-label')).toBe('New Claude Code session in ledger, on Laptop');
+  expect(caps()).toEqual(['Running sessions', 'New session in ledger on Laptop']);
+  // An agent's name: each computer that starts it, each under a caption naming its computer.
+  act(() => root?.unmount());
+  host?.remove();
+  mount([studio, laptop], null);
+  type('claude');
+  expect(startRows().map((r) => `${r.getAttribute('data-compose-start-machine')} ${r.getAttribute('data-compose-start-project')}`)).toEqual([`${HERE} harbor`, `${LAPTOP} ledger`]);
+  expect(caps()).toEqual(['Running sessions', 'New session in harbor on Studio', 'New session in ledger on Laptop']);
+  expect(startRows()[0]!.getAttribute('aria-label')).toBe('New Claude Code session in harbor, on Studio');
+});
+
+test.skipIf(!hasDom)('type, then Enter: words highlight the first row that can be picked, and Enter picks it', () => {
+  const claudeOnly: ToMachine = { ...studio, groups: composeGroups([{ project: { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor' }, sessions: [s('claude-code', 'ses_a', 'deploy-notes', '2026-12-01T09:00:00.000Z')] }] as never, null) };
+  mount([claudeOnly], null);
+  type('codex');
+  expect(filled()).toEqual(['New Codex session in harbor']);
+  key('Enter');
+  expect(did).toEqual(['start:codex']);
+  type('deploy');
+  expect([...host!.querySelectorAll('.ib-pnl-row.ib-hl')].map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_a']);
+  key('Enter');
+  expect(did.at(-1)).toBe('pick:ses_a');
+  // No words: back to To's own row (To empty: none).
+  type('');
+  expect(filled()).toEqual([]);
+});
+
+test.skipIf(!hasDom)('⌘↵ or Ctrl+Enter in the panel is its Enter: it picks the highlighted row and never reaches Send', () => {
+  mount([studio], null);
+  key('ArrowDown');
+  key('Enter', { ctrlKey: true });
+  expect(did).toEqual(['pick:ses_b']);
+  key('Enter', { metaKey: true });
+  expect(did).toEqual(['pick:ses_b', 'pick:ses_b']);
+  // Nothing highlighted: it picks nothing, and still never sends.
+  act(() => root?.unmount());
+  host?.remove();
+  did = [];
+  mount([studio], null);
+  key('Enter', { metaKey: true });
+  expect(did).toEqual([]);
+  expect(sends).toBe(0);
+});
+
+test.skipIf(!hasDom)("running rows: a Rex session's place on its row, a cut title whole in a tooltip, two worktrees of one project told apart by folder", async () => {
+  const rex = { ...s('claude-code', 'ses_rex', 'outline', '2026-12-01T08:00:00.000Z'), place: { kind: 'rex', line: 'Rex · quill-docs / outline' } } as unknown as InboxComposeSession;
+  const wt = (session: string, root: string, at: string) => ({ ...s('claude-code', session, 'deploy-notes', at), root }) as unknown as InboxComposeSession;
+  const m: ToMachine = {
+    ...studio,
+    groups: composeGroups(
+      [
+        { project: { id: 'prj_quill', name: 'quill-docs', root: '/Users/ada/quill-docs' }, sessions: [rex] },
+        { project: { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor' }, sessions: [wt('ses_login', '/Users/ada/harbor-wt/login', '2026-12-01T09:00:00.000Z'), wt('ses_bill', '/Users/ada/harbor-wt/billing', '2026-12-01T07:00:00.000Z')] },
+      ] as never,
+      null,
+    ),
+  };
+  mount([m], null);
+  const row = (id: string) => host!.querySelector<HTMLElement>(`[data-compose-session="${id}"]`)!;
+  // Rex: its logo on the second line, before the project; the place's own line is its tooltip.
+  const place = row('ses_rex').querySelector<HTMLElement>('.ib-pnl-sub [data-compose-session-place="rex"]')!;
+  expect(place.querySelector('svg, img')).not.toBeNull();
+  expect(row('ses_rex').querySelector('.ib-pnl-sub')!.textContent).toBe('quill-docs · Working');
+  expect(await tooltipOf(place)).toBe('Rex · quill-docs / outline');
+  unhover(place);
+  await settle();
+  // Two worktrees of harbor: the same agent, name and project, so each names its folder.
+  expect(row('ses_login').querySelector('.ib-pnl-sub')!.textContent).toBe('harbor · login · Working');
+  expect(row('ses_bill').querySelector('.ib-pnl-sub')!.textContent).toBe('harbor · billing · Working');
+  expect(row('ses_login').getAttribute('aria-label')).toContain('~/harbor-wt/login');
+  // The Rex row reads apart from the others: no folder added to it.
+  expect(row('ses_rex').querySelector('.ib-pnl-sub')!.textContent).not.toContain('·  ·');
+  // A cut title shows whole in the app's tooltip; one that fits shows none.
+  const fits = row('ses_bill').querySelector<HTMLElement>('.ib-pnl-title')!;
+  sized(fits, 120, 120);
+  expect(await tooltipOf(fits)).toBeNull();
+  const title = row('ses_login').querySelector<HTMLElement>('.ib-pnl-title')!;
+  sized(title, 400, 120);
+  expect(await tooltipOf(title)).toBe('Claude Code · deploy-notes');
+});
+
+test.skipIf(!hasDom)('an ended To and nothing to start: the panel says "No live session matches."', () => {
+  mount([{ ...studio, groups: [], launch: null }], 'ses_gone');
+  expect(host!.querySelector('[data-compose-panel="who"] .ib-pnl-note')?.textContent).toBe('No live session matches.');
 });

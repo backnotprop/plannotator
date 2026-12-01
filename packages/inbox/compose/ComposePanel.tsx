@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
+import { Tip } from '../components/Tip';
 import { arrowLeavesFilter, panelMove, type PanelColumn, type PanelCursor } from './panelKeys';
 
 /**
@@ -8,7 +9,8 @@ import { arrowLeavesFilter, panelMove, type PanelColumn, type PanelCursor } from
  * line turns the dialog body into a picker in place, the where panel (projects) or the who panel (agents). One frame
  * for both: a filter across the top, its columns side by side (a computer rail on the left when another computer is
  * linked, the main list, a column on the right), an optional foot. One Escape closes it and focus goes back to the
- * control that opened it (the caller's `onClose`); the keys are panelKeys.ts's walk, no new key.
+ * control that opened it (the caller's `onClose`); the keys are panelKeys.ts's walk, no new key. ⌘↵ (Ctrl+Enter) in a
+ * panel is its Enter, never compose's Send: the message is hidden and To is being changed.
  *
  * The dialog hides its body while a panel is open (`data-panel` on the dialog, composePanel.css), so the words, files
  * and thread name stay as they were and come back as they were.
@@ -111,6 +113,11 @@ export function ComposePanel({
       onClose();
       return;
     }
+    // ⌘↵ on a control inside the panel (the folder browser's) is never compose's Send.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && event.target !== inputRef.current) {
+      event.preventDefault();
+      return;
+    }
     // A button inside the panel (a machine's Copy) takes its own keys.
     if (event.target !== inputRef.current) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -126,7 +133,8 @@ export function ComposePanel({
       onCursor(next);
       return;
     }
-    if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
+    // Enter, and ⌘↵ as Enter: the highlighted row (none: nothing). Its default prevented, so the dialog never sends.
+    if (event.key === 'Enter') {
       event.preventDefault();
       onEnter(cursor);
     }
@@ -163,7 +171,8 @@ export function ComposePanel({
 /**
  * One row of a panel: the where panel's project row, which the who panel's rows share (48 px, an 18 px mark, two lines:
  * a name and, muted under it, where or how it is; something quiet at the right; the check slot at the end). The keys'
- * highlight is a fill; the row To names now carries the check.
+ * highlight is a fill; the row To names now carries the check. `titleTip`: the whole title in the app's tooltip while
+ * the title is cut.
  */
 export function PanelRow({
   id,
@@ -172,6 +181,7 @@ export function PanelRow({
   disabled,
   mark,
   title,
+  titleTip,
   sub,
   end,
   label,
@@ -187,6 +197,7 @@ export function PanelRow({
   disabled?: boolean;
   mark: ReactNode;
   title: ReactNode;
+  titleTip?: string;
   sub?: ReactNode;
   end?: ReactNode;
   label: string;
@@ -215,9 +226,17 @@ export function PanelRow({
         {mark}
       </span>
       <span className="ib-pnl-text">
-        <span className="ib-pnl-title" dir="auto">
-          {title}
-        </span>
+        {titleTip ? (
+          <Tip content={titleTip} cut>
+            <span className="ib-pnl-title" dir="auto">
+              {title}
+            </span>
+          </Tip>
+        ) : (
+          <span className="ib-pnl-title" dir="auto">
+            {title}
+          </span>
+        )}
         {sub && (
           <span className="ib-pnl-sub" dir="auto">
             {sub}

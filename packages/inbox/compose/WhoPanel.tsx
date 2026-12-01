@@ -1,11 +1,12 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HostMark, Icon } from '../icons';
-import { shortTime, whenTime } from '../format';
+import { shortTime, tildePath, whenTime } from '../format';
+import { Tip } from '../components/Tip';
 import { busyWord, hostLabel, type ComposeStart, type ComposeTarget } from './model';
 import { ComposePanel, PanelCaption, PanelRow } from './ComposePanel';
 import { panelSettle, type PanelColumn, type PanelCursor } from './panelKeys';
 import { HERE, machineSub, type ToMachine } from './toMachines';
-import { whoItems, whoOn, type WhoSession, type WhoStart } from './whoItems';
+import { whoItems, whoOn, whoTwins, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
 import { knownPlace, PlaceMark } from './PlaceMark';
 
 /**
@@ -18,6 +19,10 @@ import { knownPlace, PlaceMark } from './PlaceMark';
  * rows. Only To's current choice is marked (fill + check), so Enter right after opening keeps To as it was; with To
  * empty nothing is filled and Enter picks nothing. Naming a new session stays on the To line (StartName.tsx).
  * A new-session row ends with the logo of the place that computer starts that agent in (Orca, T3 Code, Rex; PlaceMark).
+ * A running session that lives in Rex shows Rex's logo before its project, Rex's own line as the tooltip; two rows that
+ * would read the same name their folder (or computer); a cut title shows whole in a tooltip.
+ * Words in the filter: the first row that can be picked is highlighted (type, then Enter), new-session rows come from
+ * every computer the words match, one caption per computer and project, naming the computer while the rail is aside.
  * A computer's To list (ComposeDialog); a phone keeps its To sheet, and the Board's New card keeps ToPicker.
  */
 export function WhoPanel({
@@ -50,7 +55,10 @@ export function WhoPanel({
   const sessionKeys = items.sessions.map((s) => s.key);
   const startKeys = items.starts.map((s) => s.key);
   const byKey = new Map<string, WhoSession | WhoStart>([...items.sessions.map((s) => [s.key, s] as const), ...items.starts.map((s) => [s.key, s] as const)]);
-  const currentOf = (keys: readonly string[]) => keys.find((key) => whoOn(key, byKey.get(key)!, selected)) ?? null;
+  const isOn = (key: string, item: WhoSession | WhoStart) => whoOn(key, item, selected, typing);
+  const currentOf = (keys: readonly string[]) => keys.find((key) => isOn(key, byKey.get(key)!)) ?? null;
+  const twins = useMemo(() => whoTwins(items.sessions), [items.sessions]);
+  const many = machines.length > 1;
   const unpickable = (key: string) => {
     const item = byKey.get(key);
     return !item || ('type' in item ? item.type !== 'start' : item.machine.asleep);
@@ -60,24 +68,45 @@ export function WhoPanel({
     ...(one ? [] : [{ id: 'main', keys: sessionKeys, current: currentOf(sessionKeys), skip: unpickable }]),
     ...(startKeys.length ? [{ id: one ? 'main' : 'side', keys: startKeys, current: currentOf(startKeys), skip: unpickable }] : []),
   ];
-  // Opens on To's current row (filled and checked), else on none.
-  const [cursor, setCursor] = useState<PanelCursor>(() => {
+  // Without words: To's current row (filled and checked), else none. With words: the first row that can be picked, so
+  // typing then Enter picks it (main's To picker did; "codex" then Enter).
+  const restCursor = (): PanelCursor => {
     const at = columns.find((c) => c.id !== 'rail' && c.current);
     return at ? { col: at.id, key: at.current! } : { col: 'main', key: null };
-  });
+  };
+  const firstCursor = (): PanelCursor => {
+    for (const c of columns) {
+      const key = c.id === 'rail' ? undefined : c.keys.find((k) => !c.skip?.(k));
+      if (key) return { col: c.id, key };
+    }
+    return { col: 'main', key: null };
+  };
+  const [cursor, setCursor] = useState<PanelCursor>(restCursor);
   const listKeys = [...sessionKeys, ...startKeys].join('\n');
+  const queryWas = useRef(query);
   useLayoutEffect(() => {
-    if (cursor.col === 'rail' || cursor.key === null) return;
+    // New words move the highlight to the first row; no words, back to To's row.
+    if (queryWas.current !== query) {
+      queryWas.current = query;
+      setCursor(typing ? firstCursor() : restCursor());
+      return;
+    }
+    // The list read again: the highlight stays on its row while the row is there.
+    if (cursor.col === 'rail') return;
+    if (cursor.key === null) {
+      if (typing) setCursor(firstCursor());
+      return;
+    }
     const settled = panelSettle(columns, cursor);
     if (settled.key !== cursor.key || settled.col !== cursor.col) setCursor(typing ? settled : { col: cursor.col, key: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listKeys]);
+  }, [listKeys, query]);
 
   const pick = (key: string | null) => {
     const item = key ? byKey.get(key) : undefined;
     if (!item || unpickable(key!)) return;
     // To's own choice again: nothing changes (a name typed over a new session's words stays).
-    if (whoOn(key!, item, selected)) return onClose();
+    if (isOn(key!, item)) return onClose();
     if ('type' in item) {
       if (item.type === 'start') onStart(item.start);
     } else onPick(item.row.target, item.machine.machine);
@@ -102,12 +131,13 @@ export function WhoPanel({
               key={s.key}
               id={api.idOf(col, s.key)}
               on={on(col, s.key)}
-              current={whoOn(s.key, s, selected)}
+              current={isOn(s.key, s)}
               mark={<HostMark host={s.start.agent} />}
               title={one ? `New ${s.start.name} session` : s.start.name}
               // An asleep computer's start waits for it (today's words); else the place it starts in, as its logo.
-              end={s.machine.asleep && !whoOn(s.key, s, selected) ? <span className="ib-cp-stend">starts when it's back</span> : knownPlace(s.place) ? <PlaceMark place={s.place} phone={false} /> : undefined}
-              label={`New ${s.start.name} session in ${s.start.project.name}${s.machine.machine ? `, on ${s.machine.name}` : ''}${knownPlace(s.place) ? `, starts in ${knownPlace(s.place)!.name}` : ''}`}
+              end={s.machine.asleep && !isOn(s.key, s) ? <span className="ib-cp-stend">starts when it's back</span> : knownPlace(s.place) ? <PlaceMark place={s.place} phone={false} /> : undefined}
+              // With another computer linked, every row names its computer, this one's too.
+              label={`New ${s.start.name} session in ${s.start.project.name}${many ? `, on ${s.machine.name}` : ''}${knownPlace(s.place) ? `, starts in ${knownPlace(s.place)!.name}` : ''}`}
               attrs={{ 'data-compose-start': s.start.agent, 'data-compose-start-machine': s.machine.key, 'data-compose-start-project': s.start.project.name }}
               onHover={() => api.hover(col, s.key)}
               onPick={() => pick(s.key)}
@@ -129,11 +159,31 @@ export function WhoPanel({
               onPick={() => {}}
             />
           );
+        // "New session in harbor"; with words and another computer, "… on Laptop" (the rail is aside), never cut.
+        const captionWords = (g: WhoStartGroup | undefined) => (g?.project ? `New session in ${g.project}` : 'New session');
+        const caption = (g: WhoStartGroup | undefined) => (
+          <PanelCaption>
+            <span className="ib-pnl-cut">{captionWords(g)}</span>
+            {items.named && g && <span className="ib-pnl-keep ib-pnl-capon"> on {g.machine.name}</span>}
+          </PanelCaption>
+        );
+        const groupName = (g: WhoStartGroup | undefined) => `${captionWords(g)}${items.named && g ? ` on ${g.machine.name}` : ''}`;
         const startList = (col: string) => (
-          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : `New session in ${items.project ?? ''}`}>
-            <PanelCaption><span className="ib-pnl-cut">{one ? 'Nothing running' : `New session in ${items.project ?? ''}`}</span></PanelCaption>
+          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : items.groups.length > 1 ? 'New session' : groupName(items.groups[0])}>
+            {one ? (
+              <PanelCaption>
+                <span className="ib-pnl-cut">Nothing running</span>
+              </PanelCaption>
+            ) : (
+              caption(items.groups[0])
+            )}
             {items.notice && <div className="ib-pnl-note" data-compose-start-notice="">{items.notice}</div>}
-            {items.starts.map((s) => startRow(s, col))}
+            {items.groups.map((g, i) => (
+              <Fragment key={g.key}>
+                {i > 0 && !one && caption(g)}
+                {g.starts.map((s) => startRow(s, col))}
+              </Fragment>
+            ))}
           </div>
         );
         return (
@@ -149,23 +199,49 @@ export function WhoPanel({
             {!one && (
               <div className="ib-pnl-col ib-pnl-main" role="listbox" id={api.listId('main')} aria-label="Running sessions">
                 <PanelCaption>Running sessions</PanelCaption>
-                {items.sessions.length === 0 && <div className="ib-pnl-note">{typing ? `Nothing matches “${query.trim()}”` : 'Nothing running'}</div>}
+                {items.sessions.length === 0 && <div className="ib-pnl-note">{typing ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
                 {items.sessions.map((s) => {
                   const { target } = s.row;
                   const name = hostLabel(target.host, target.runtime);
                   const state = s.machine.asleep ? 'asleep' : busyWord(target);
+                  const folder = tildePath(target.project.root, s.machine.home);
+                  const twin = twins.get(s.key);
+                  // Where it lives (Rex, as Rex names it now): its logo before the project, Rex's own line the tooltip.
+                  const place = target.place && knownPlace(target.place.kind);
                   return (
                     <PanelRow
                       key={s.key}
                       id={api.idOf('main', s.key)}
                       on={on('main', s.key)}
-                      current={whoOn(s.key, s, selected)}
+                      current={isOn(s.key, s)}
                       disabled={s.machine.asleep}
                       mark={<HostMark host={target.host} agent={target.session} />}
                       title={target.label ? <>{name}<span className="ib-pnl-dot"> · </span>{target.label}</> : name}
-                      sub={<><span className="ib-pnl-cut">{target.project.name}</span>{state && <span className="ib-pnl-keep"> · {state}</span>}</>}
+                      titleTip={target.label ? `${name} · ${target.label}` : undefined}
+                      sub={
+                        <>
+                          {place && (
+                            <Tip content={target.place!.line} side="bottom">
+                              <span className="ib-pnl-place" data-compose-session-place={target.place!.kind}>
+                                {place.logo()}
+                              </span>
+                            </Tip>
+                          )}
+                          <span className="ib-pnl-cut">{target.project.name}</span>
+                          {/* Another row would read the same: its folder (or computer) tells them apart. */}
+                          {twin && (
+                            <Tip content={twin === s.machine.name ? null : folder} side="bottom">
+                              <span className="ib-pnl-twin" data-compose-session-twin="">
+                                {' · '}
+                                {twin}
+                              </span>
+                            </Tip>
+                          )}
+                          {state && <span className="ib-pnl-keep"> · {state}</span>}
+                        </>
+                      }
                       end={shortTime(target.started_at)}
-                      label={`${name}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${target.place ? `, ${target.place.line}` : `, started ${whenTime(target.started_at)}`}${state ? `, ${state}` : ''}`}
+                      label={`${name}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${many && typing ? `, on ${s.machine.name}` : ''}${target.place ? `, ${target.place.line}` : ''}, started ${whenTime(target.started_at)}${state ? `, ${state}` : ''}`}
                       attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': s.machine.key }}
                       onHover={() => api.hover('main', s.key)}
                       onPick={() => pick(s.key)}
