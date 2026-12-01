@@ -5,14 +5,15 @@
  * is open beside the list (a PR's page, a diff closed back to it, a review thread). New rows wait behind the held
  * list's own "N new · Show" (HeldNoticeLine.tsx, the Inbox list's words). The notices above the rows are held the same
  * way, so a line coming or going never shoves the rows. With nothing open, a new order is taken at most once every
- * `HOLD_MIN_MS`, and never while the pointer is over the list or focus is in it.
+ * `HOLD_TIMING.minMs`, and never while the pointer is over the list or focus is in it.
  */
 import { useEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import type { InboxReviewRow } from '@plannotator/core/inbox-types';
 import type { PullsNotice } from './notices';
+import { readRoute } from '../app/route';
 
-/** With nothing open, the order is taken again at most this often. */
-export const HOLD_MIN_MS = 4_000;
+/** With nothing open, the order is taken again at most this often (`minMs`; a test shortens it and puts it back). */
+export const HOLD_TIMING = { minMs: 4_000 };
 
 /** Rows by their place on screen: each group's, in order (the risk filter's "Not ranked" too). */
 export type ReviewPlaces = Record<string, readonly InboxReviewRow[]>;
@@ -76,6 +77,14 @@ export function holdDiffers(fresh: ReviewPlaces, notices: readonly PullsNotice[]
  */
 let kept: HeldReviews | null = null;
 
+// Gone from Reviews (its list, a PR's page or diff, a thread opened from it): the next visit draws the list afresh.
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => {
+    const route = readRoute();
+    if (route.page !== 'reviews' && !route.reviews) kept = null;
+  });
+}
+
 /** The pointer is over the list, or focus is in it: no new order then. */
 function useInHand(body: RefObject<HTMLElement | null> | undefined): boolean {
   const [hand, setHand] = useState(false);
@@ -110,7 +119,7 @@ function useInHand(body: RefObject<HTMLElement | null> | undefined): boolean {
 
 /**
  * The list to draw: held while `open` (and while the pointer or focus is on it, `body`), else taken afresh at most
- * every `HOLD_MIN_MS`. `show` takes the latest read now (the "N new" line's Show).
+ * every `HOLD_TIMING.minMs`. `show` takes the latest read now (the "N new" line's Show).
  */
 export function useHeldReviews(
   scope: string,
@@ -144,7 +153,7 @@ export function useHeldReviews(
   };
   useEffect(() => {
     if (holding || !differs) return;
-    const timer = setTimeout(take, Math.max(0, takenAt.current + HOLD_MIN_MS - Date.now()));
+    const timer = setTimeout(take, Math.max(0, takenAt.current + HOLD_TIMING.minMs - Date.now()));
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holding, differs, fresh, notices]);

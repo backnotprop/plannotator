@@ -134,7 +134,9 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
       return;
     }
     read(false);
-    // Focus back asks the forges again at most once a minute; a read on its way (Others pending) is never cut short.
+    // Focus back asks the forges again at most once a minute (the page's opening read counts); a read on its way
+    // (Others pending) is never cut short.
+    lastForcedAt.current = Date.now();
     const onFocus = () => {
       if (Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && Date.now() - lastAt.current >= PULLS_FOCUS_MS && !pendingTimer.current) read(true);
     };

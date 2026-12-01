@@ -165,6 +165,35 @@ test.skipIf(!hasDom)("Others on its way: asked again shortly, until it has answe
   }
 });
 
+test.skipIf(!hasDom)('the page open: Others still on its way is asked later and later; focus asks the forges at most once a minute', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const waits: number[] = [];
+  const held: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => ((ms ?? 0) >= PULLS_PENDING_MS ? (waits.push(ms!), held.push(fn), 0) : realSetTimeout(fn, ms))) as unknown as typeof setTimeout;
+  try {
+    render(true, true);
+    const pending: Partial<InboxPullsAnswer> = { hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', others_pending: true }] };
+    reads[0]!.answer(pending);
+    await settle();
+    act(() => held.shift()!());
+    reads[1]!.answer(pending);
+    await settle();
+    expect(waits).toEqual([PULLS_PENDING_MS, PULLS_PENDING_MS * 2]);
+    act(() => held.shift()!());
+    reads[2]!.answer();
+    await settle();
+    // Focus back: no forced read before a minute has passed since the last one, then one.
+    now += PULLS_FOCUS_MS;
+    focus();
+    expect(reads.filter((r) => r.url.searchParams.get('refresh') === '1')).toHaveLength(0);
+    now += 60_000;
+    focus();
+    expect(reads.filter((r) => r.url.searchParams.get('refresh') === '1')).toHaveLength(1);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
+
 test.skipIf(!hasDom)('the rows from the cache: "nothing read yet" keeps what is there, and a full read outranks one still on its way', async () => {
   render(true, true);
   reads[0]!.answer();
