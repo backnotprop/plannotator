@@ -45,6 +45,7 @@ import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly 
 import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf } from "./inbox-agent-files";
@@ -289,7 +290,10 @@ export const SEND_ROUTING_FIELDS = {
 };
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
+  /** The first Inbox's store; a call about one thread runs on that thread's own store (`stores`). */
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes, shared/inbox/stores.ts). Absent: `store` alone. */
+  stores?: InboxRouter;
   /** The Inbox's base URL, `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -491,8 +495,9 @@ export async function senderWakes(context: Pick<InboxMcpContext, "sessionWakes">
 async function withTidy(context: InboxMcpContext, result: ToolResult, input: Record<string, unknown>, ctx: unknown): Promise<ToolResult> {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError) return result;
-  const note = context.store.pendingReplies(session).find((m) => m.tidy?.wake);
+  const note = (context.stores?.everywhere("agent") ?? [context.store]).map((one) => one.pendingReplies(session).find((m) => m.tidy?.wake)).find((m) => m);
   if (!note) return result;
+  context = onStore(context, storeOfId(context, note.id));
   const host = typeof input.agent_host === "string" ? input.agent_host : undefined;
   if (await senderWakes(context, ctx, { agent_host: host, agent_session: session })) return result;
   if (note.to && context.bridgePolls?.(note.to.host, session)) return result;
@@ -590,6 +595,22 @@ function ownMessageId<T extends string | number | undefined>(store: InboxStore, 
   if (typeof id !== "string") return id;
   const reply = inboxStopNoticeReply(id);
   return (reply && store.message(reply) ? reply : id) as T;
+}
+
+/**
+ * The store a call about `id` (a thread or message id; a stop notice's id as its reply's) reads and writes: the
+ * Inbox holding it, else the first (a new thread, a far id, an id no Inbox holds: the first answers as before).
+ */
+function storeOfId(context: InboxMcpContext, id: unknown): InboxStore {
+  if (!context.stores || typeof id !== "string" || !id.trim()) return context.store;
+  const trimmed = id.trim();
+  const own = inboxStopNoticeReply(trimmed) ?? trimmed;
+  return context.stores.ofMessage(own) ?? context.stores.ofMessage(trimmed) ?? context.store;
+}
+
+/** `context` with `store` set to `store`: the same object when it already is. */
+function onStore(context: InboxMcpContext, store: InboxStore): InboxMcpContext {
+  return store === context.store ? context : { ...context, store };
 }
 
 function threadOf(store: InboxStore, input: { thread_id?: string; message_id?: string }): string | null {
@@ -1338,6 +1359,8 @@ function offFor(context: Pick<InboxMcpContext, "sessionOff">, name: string, inpu
 
 export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   const { store } = context;
+  // A call about one thread runs on that thread's Inbox (multiple Inboxes): its handler shadows `context` and `store`.
+  const outer = context;
   const clock = () => context.now?.() ?? Date.now();
   const server = new McpServer(
     { name: "plannotator-inbox", version: "1.0.0" },
@@ -1384,6 +1407,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input, ctx) =>
       guarded(async () => {
+        // A reply goes to its thread's Inbox; a new thread (or a name) to the first until placement (step 5).
+        const context = onStore(outer, storeOfId(outer, input.reply_to));
+        const store = context.store;
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx)) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
@@ -1559,6 +1585,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
+        // One thread: read on its Inbox. A list stays on the first for now (step 3, group b: not yet across Inboxes).
+        const context = onStore(outer, storeOfId(outer, asked.thread_id ?? asked.message_id));
+        const store = context.store;
         const input = {
           ...asked,
           message_id: ownMessageId(store, asked.message_id),
@@ -1710,6 +1739,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (input) =>
       guarded(() => {
+        const context = onStore(outer, storeOfId(outer, input.message_id));
+        const store = context.store;
         const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.
         const far = movedTo && !store.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;

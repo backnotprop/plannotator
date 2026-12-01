@@ -1989,6 +1989,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   const mcpContext: InboxMcpContext = {
     store,
+    stores,
     baseUrl: () => baseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
