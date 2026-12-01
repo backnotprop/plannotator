@@ -229,6 +229,7 @@ packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
 packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
+packages/inbox/composeStartsIn.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
