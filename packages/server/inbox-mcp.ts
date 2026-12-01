@@ -1393,8 +1393,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A reply goes to its thread's Inbox; a new thread (or a name) to the first until placement (step 5).
-        const context = onStore(outer, storeOfId(outer, input.reply_to));
-        const store = context.store;
+        let context = onStore(outer, storeOfId(outer, input.reply_to));
+        let store = context.store;
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx)) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
@@ -1420,6 +1420,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             return ok(inboxBranchSameLine(kept.branch, kept.head, kept.thread_id), { thread_id: kept.thread_id, message_id: kept.message_id, branch: kept.branch, head: kept.head, reported: false });
           }
           project = branchPlan.project;
+          // The report's thread may be in another Inbox than the agent's reply_to: the send goes to that thread's.
+          if (branchPlan.replyTo) {
+            context = onStore(outer, storeOfId(outer, branchPlan.replyTo));
+            store = context.store;
+          }
         }
         if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);

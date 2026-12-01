@@ -28,6 +28,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxBranchService } from "./inbox-branch-service";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { INBOX_WORKING_FOLDER_META_KEY } from "@plannotator/shared/inbox/connection";
@@ -91,7 +92,7 @@ function mergedPr(head_sha: string): InboxPull {
   };
 }
 
-function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRuntime } = {}) {
+function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRuntime; stores?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-branch-mcp-")));
   roots.push(root);
   const repo = join(root, "billing");
@@ -100,7 +101,9 @@ function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRunt
   commit(repo, "base.txt");
   git(repo, ["checkout", "--quiet", "-b", "retry-jitter"]);
   const head = commit(repo, "jitter.txt");
-  const store = InboxStore.open(join(root, "data"));
+  // Multiple Inboxes: every Inbox store behind a router, the first as `store`.
+  const stores = options.stores ? openInboxStores(join(root, "data")) : null;
+  const store = stores?.first ?? InboxStore.open(join(root, "data"));
   const project = store.ensureProject({ name: "billing", root: repo });
   const home = store.ensureProject({ name: "cloud home", root: join(root, "home") });
   // A second repository with its own project: an agent may work in it while naming billing.
@@ -142,6 +145,7 @@ function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRunt
   const projectOf = (path: string) => (path.startsWith(other) ? otherProject : path.startsWith(repo) ? project : sender);
   const context = {
     store,
+    ...(stores ? { stores } : {}),
     baseUrl: () => "http://localhost:1/",
     resolveProject: async (path: string) => projectOf(path),
     projectRootOf: async (path: string) => ({ root: path.startsWith(stranger) ? stranger : projectOf(path).root }),
@@ -155,8 +159,25 @@ function world(options: { on?: boolean; cloud?: boolean; runtime?: ReviewGitRunt
     return { error: result.isError === true, text: result.content.map((c) => c.text).join("\n"), structured: result.structuredContent ?? {} };
   };
   const messages = () => store.allProjects().flatMap((p) => store.threadsOf(p.id)).reduce((n, t) => n + store.threadMessageIds(t.thread_id).length, 0);
-  return { store, repo, head, project, home, other, otherProject, stranger, gate, judged, risk, landed, service, tools, send, messages };
+  return { store, stores, repo, head, project, home, other, otherProject, stranger, gate, judged, risk, landed, service, tools, send, messages };
 }
+
+test("a new head goes into its branch's thread when that thread is in another Inbox (multiple Inboxes)", async () => {
+  const w = world({ stores: true });
+  const work = w.stores!.of(`box_01KWRK${"0".repeat(20)}`);
+  const workProject = work.ensureProject({ name: "billing", root: w.repo });
+  const agent = { host: "claude-code", session: "ses_1", name: "Claude Code" };
+  // The branch's thread, in the second Inbox (written there directly: there is no move yet), and its report.
+  const asked = work.sendMessage({ project_id: workProject.id, author: { kind: "agent", ...agent }, subject: "retry-jitter", body: "retry-jitter is ready for review." }).message;
+  w.service.mcp.recorded({ project_id: w.project.id, branch: "retry-jitter", base: "main", head: w.head, place: "here", remote_url: null, summary: null, thread_id: asked.thread_id, message_id: asked.id, at: asked.created_at, first_at: asked.created_at, reports: 1, agent, folder: null }, true);
+  const next = commit(w.repo, "more.txt");
+  const update = await w.send({ body: "Fixed the review's points.", branch: { name: "retry-jitter" } });
+  expect(update.error).toBe(false);
+  expect(update.structured.thread_id).toBe(asked.thread_id);
+  expect(work.threadMessageIds(asked.thread_id)).toHaveLength(2);
+  expect(w.messages()).toBe(0);
+  expect(w.service.mcp.get(w.project.id, "retry-jitter")).toMatchObject({ thread_id: asked.thread_id, head: next, reports: 2 });
+});
 
 describe("send_message's branch", () => {
   test("off: not in the tool's fields, and a call with it is refused with nothing sent", async () => {
