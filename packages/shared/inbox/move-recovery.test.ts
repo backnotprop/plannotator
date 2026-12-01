@@ -81,7 +81,10 @@ async function world() {
   first.saveReplyDraft(root.id, { body: "half a reply" });
   first.setPinned(root.id, true);
   saveInboxCommentDraft(first.dir, root.id, { key: COMMENT_KEY, text: "a comment on the notes" }, NOW);
-  first.createCard({ project_id: fern.id, by: agent, threads: [root.id], title: "Auth card" });
+  // A tag on the thread and one on its card: the move makes both in the destination by name and re-tags the card there.
+  first.setThreadTagNamed(root.id, "Ledger", true);
+  const person = { kind: "person" } as InboxAuthor;
+  first.createCard({ project_id: fern.id, by: person, threads: [root.id], title: "Auth card", initiative: first.createInitiative({ name: "Quill docs", by: person }).id });
   first.putScheduledThread({
     id: inboxId("sch"),
     name: "Morning triage",
@@ -99,8 +102,8 @@ async function world() {
     created_at: at,
     updated_at: at,
   } as never);
-  first.sendMessage({ project_id: fern.id, author: agent, body: "other", subject: "Other" });
-  return { dataDir, stores, thread: root.id };
+  const other = first.sendMessage({ project_id: fern.id, author: agent, body: "other", subject: "Other" }).message;
+  return { dataDir, stores, thread: root.id, other: other.id };
 }
 
 /** Files that differ between two runs of the same history for reasons that are not data: the journal (random move ids) and the seq floor. */
@@ -125,7 +128,31 @@ function disk(dataDir: string): Record<string, string> {
     }
   };
   walk(dataDir, "");
+  // A tag a move makes in another Inbox by name has a fresh id each run: every `ini_` id reads as its tag's name.
+  const names = new Map<string, string>();
+  for (const [name, text] of Object.entries(out)) {
+    if (!name.endsWith("initiatives.jsonl")) continue;
+    for (const raw of text.split("\n")) {
+      const line = JSON.parse(raw) as { record: { id: string; name: string } };
+      names.set(line.record.id, line.record.name);
+    }
+  }
+  for (const [name, text] of Object.entries(out)) {
+    const read = text.replace(/ini_[0-9A-HJKMNP-TV-Z]{26}/g, (id) => `tag:${names.get(id) ?? id}`);
+    // A tags file with no mark and no colour reads as no file (an undone move empties the one it wrote).
+    if (name.endsWith("/tags.json") && read.trim() === JSON.stringify({ v: 1, marks: [] })) delete out[name];
+    else out[name] = name.endsWith(".jsonl") ? read.split("\n").map(freshSeq).sort().join("\n") : read;
+  }
   return out;
+}
+
+/**
+ * A line a move writes rather than copies (a tag it makes, a card's re-tag line) takes the next free number, which a
+ * move cut short may have used, as a project instance's line does: tag and card lines are compared without their seq.
+ */
+function freshSeq(raw: string): string {
+  const line = JSON.parse(raw) as { kind?: string; seq?: number };
+  return line.kind === "initiative" || line.kind === "card" ? JSON.stringify({ ...line, seq: 0 }) : raw;
 }
 
 /** A copy of the world as it is now, and what it is once `then` runs on it (the clean path). */
@@ -176,6 +203,20 @@ describe("a move cut short is settled with nothing lost", () => {
       const { again, after } = restartTwice(dataDir);
       expect(after).toEqual(expected);
       expect(holders(again, thread)).toEqual([outcome === "kept" ? INBOX_FIRST_ID : WORK]);
+    });
+  }
+
+  for (const [stage, outcome] of cases) {
+    test(`two threads moved together (the start-up fold), a crash ${stage === "file" ? "mid file copy" : `after "${stage}"`}: every file of both Inboxes is as if the batch was ${outcome === "kept" ? "never moved" : "moved cleanly"}`, async () => {
+      const { dataDir, stores, thread, other } = await world();
+      const expected = reference(dataDir, (clean) => {
+        if (outcome === "moved") clean.moveThreads([thread, other], WORK, { placed: true });
+      });
+      expect(() => stores.moveThreads([thread, other], WORK, { placed: true, fault: crash(stage) })).toThrow("crash");
+      const { again, after } = restartTwice(dataDir);
+      expect(after).toEqual(expected);
+      const keeps = outcome === "kept" ? INBOX_FIRST_ID : WORK;
+      expect([holders(again, thread), holders(again, other)]).toEqual([[keeps], [keeps]]);
     });
   }
 
