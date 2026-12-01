@@ -25,6 +25,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgentsGroup, InboxListRow } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '../api';
 import { gridNudgeKey } from '../../shared/inbox/grid-nudge-key';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
@@ -710,7 +711,7 @@ test.skipIf(!hasDom)('Nudge by keyboard: focus shows it, Enter sends once, and a
   await settle();
   const button = host.querySelector<HTMLButtonElement>('[data-grid-line="msg_tide"] [data-grid-nudge]')!;
   act(() => button.focus());
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button);
   // Enter on a focused button is a click with no pointer (detail 0).
   act(() => void button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })));
   await settle();
