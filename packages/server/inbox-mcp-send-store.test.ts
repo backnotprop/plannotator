@@ -55,3 +55,16 @@ test("after a move a thread name and a reply_to reach the thread in its new Inbo
   expect(sent.thread_id).toBe(w.tls);
   expect(w.first.threadRoutedBy(w.project, "TLS renewal")).toBeNull();
 });
+
+test("a send with no name retried under its idempotency key after the person moved its thread answers the first send, with no second thread", () => {
+  const w = seeded();
+  const input = { project_id: w.project, author: agent, subject: "Deploy window", body: "Friday or Monday?", idempotency_key: "k-deploy" };
+  const first = w.first.sendMessage(input).message;
+  w.stores.moveThread(first.thread_id, WORK);
+  const work = w.stores.opened(WORK)!;
+  const store = sendStoreNow(w.context, { idempotency_key: "k-deploy" }, w.project, w.first);
+  expect(store).toBe(work);
+  const retry = store.sendMessage(input);
+  expect([retry.replayed, retry.message.id]).toEqual([true, first.id]);
+  expect(w.first.listRows({}).map((row) => row.thread_id)).toEqual([w.tls]);
+});

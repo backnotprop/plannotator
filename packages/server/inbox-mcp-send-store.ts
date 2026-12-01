@@ -10,9 +10,23 @@
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { storeOfId, type InboxRoutedContext } from "./inbox-mcp-route";
 
-export function sendStoreNow(context: InboxRoutedContext, input: { reply_to?: string | undefined; thread?: string | undefined }, projectId: string, fallback: InboxStore): InboxStore {
+export function sendStoreNow(
+  context: InboxRoutedContext,
+  input: { reply_to?: string | undefined; thread?: string | undefined; idempotency_key?: string | undefined },
+  projectId: string,
+  fallback: InboxStore,
+): InboxStore {
   const stores = context.stores;
   if (!stores || stores.everywhere("agent").length === 1) return fallback;
+  // A retry (plan §4.2 step 0): the Inbox holding the first send's message answers it, wherever the person moved its
+  // thread since, so a retry never starts a second thread in the Inbox the first send was placed in.
+  const key = input.idempotency_key?.trim();
+  if (key) {
+    for (const store of stores.everywhere("agent")) {
+      const sent = store.projectGroup(projectId).map((id) => store.agentMessageByKey(id, key)).find((found) => found !== null);
+      if (sent && stores.holds(store, sent.thread_id)) return store;
+    }
+  }
   if (input.reply_to?.trim()) return storeOfId(context, input.reply_to);
   const name = input.thread?.trim();
   if (!name) return fallback;
