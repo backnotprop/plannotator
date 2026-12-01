@@ -346,7 +346,9 @@ div.sfd-r8 .pin .mk img {
    script reads --pw-step and --pw-hold (milliseconds) and no longer sets the width's duration.
    The leaving word fades and rises; the arriving one starts a little later and rises in from
    below, so the two barely overlap. A word that is neither .on nor .out rests below, hidden,
-   and jumps there with no transition (that is the reset after .out, and it is invisible). */
+   and jumps there with no transition (that is the reset after .out, and it is invisible).
+   The width (on .fit slots) leads when the next word is wider, so no letter of it is cut, and
+   follows with the arriving word when the next word is narrower (the script sets data-w). */
 div.sfd-r8 .sfd .pw {
   --pw-travel: 0.4em;
   --pw-out-ms: 260ms;
@@ -354,13 +356,24 @@ div.sfd-r8 .sfd .pw {
   --pw-in-delay: 140ms;
   --pw-in-ms: 520ms;
   --pw-in-ease: cubic-bezier(.22, .61, .36, 1);
-  --pw-width-ms: 660ms;
-  --pw-width-ease: ease-in-out;
+  --pw-grow-ms: 260ms;
+  --pw-grow-ease: ease-out;
+  --pw-shrink-delay: 140ms;
+  --pw-shrink-ms: 520ms;
+  --pw-shrink-ease: cubic-bezier(.22, .61, .36, 1);
   --pw-step: 2800;
   --pw-hold: 700;
+  --pw-w-ms: var(--pw-grow-ms);
+  --pw-w-ease: var(--pw-grow-ease);
+  --pw-w-delay: 0ms;
+}
+div.sfd-r8 .sfd .pw[data-w="shrink"] {
+  --pw-w-ms: var(--pw-shrink-ms);
+  --pw-w-ease: var(--pw-shrink-ease);
+  --pw-w-delay: var(--pw-shrink-delay);
 }
 div.sfd-r8 .sfd .pw.fit {
-  transition: width var(--pw-width-ms) var(--pw-width-ease);
+  transition: width var(--pw-w-ms) var(--pw-w-ease) var(--pw-w-delay);
 }
 div.sfd-r8 .sfd .pw > span {
   opacity: 0;

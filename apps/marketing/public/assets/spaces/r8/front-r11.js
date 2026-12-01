@@ -916,8 +916,8 @@ let SpacesSurface;
         s.style.width = s._w[idx] + "px"; void s.offsetWidth; s.style.transition = ""; }); }
       function show(n) { var p = idx; idx = n; slots.forEach(function (s) { var k = s.children;
         if (p !== n) { var o = k[p]; o.classList.remove("on"); o.classList.add("out"); setTimeout(function () { o.classList.remove("out"); }, PW_HOLD); }
-        /* the width's duration and curve come from the stylesheet (r8-front.css), not an inline value */
-        k[n].classList.add("on"); if (s._w) { s.style.width = s._w[n] + "px"; } }); }
+        /* the width's timing comes from the stylesheet (r8-front.css): data-w says whether it grows or shrinks */
+        k[n].classList.add("on"); if (s._w) { s.dataset.w = s._w[n] > s._w[p] ? "grow" : "shrink"; s.style.width = s._w[n] + "px"; } }); }
       if (idx) { slots.forEach(function (s) { s.children[0].classList.remove("on"); s.children[idx].classList.add("on"); }); }
       measure(); window.addEventListener("resize", measure);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
