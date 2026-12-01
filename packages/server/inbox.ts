@@ -6005,7 +6005,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopArtifactPinEvents = stores.eachStore((one) => one.onArtifactPinsChange(() => {
     for (const listener of artifactPinListeners) listener();
   }));
-  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => compose.sweep()), INBOX_UPLOAD_SWEEP_MS);
+  // Hourly; with another Inbox it also takes the sent files a moved thread left whose day is up (one Inbox: nothing more).
+  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => (compose.sweep(), stores.sweepMovedFiles())), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;

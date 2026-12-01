@@ -175,6 +175,21 @@ export class InboxStores implements InboxRouter {
     }
   }
 
+  /**
+   * The upload sweep's hour (inbox.ts): each Inbox's sent files a moved thread left whose day is up go, so a server up
+   * for days keeps them no longer than a day and an hour. One Inbox: nothing to do and nothing read.
+   */
+  sweepMovedFiles(): void {
+    if (this.byBox.size === 1) return;
+    for (const store of this.byBox.values()) {
+      try {
+        store.sweepMovedFiles();
+      } catch {
+        // Best effort, as the upload sweep: the next hour tries again.
+      }
+    }
+  }
+
   /** Move thread `threadId` into Inbox `to` (move.ts): its lines keep their bytes; a crash at any point is settled at the next start. */
   moveThread(threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
     return moveInboxThread(this, threadId, to, { ...(this.options.now ? { now: this.options.now } : {}), ...options });

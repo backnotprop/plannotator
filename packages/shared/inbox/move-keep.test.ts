@@ -8,7 +8,7 @@
  * removed by a delete, and a markup kept forever because the comment naming it was in another Inbox.
  */
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
@@ -90,6 +90,34 @@ test("with one Inbox the kept-files list is never read: a delete's sweep takes w
   // A delete's re-read sweeps unnamed files: the list is not read, so it keeps nothing.
   stores.first.deleteThread(gone.thread_id);
   expect(existsSync(blob)).toBe(false);
+  expect(existsSync(join(dataDir, "inboxes"))).toBe(false);
+});
+
+test("a server up for days: the hourly sweep takes what a move left once its day is up, with no move and no start", async () => {
+  const w = world();
+  const sent = await sentThread(w.stores, "report.txt");
+  w.stores.moveThread(sent.message.thread_id, WORK);
+  w.clock.now += DAY - 60_000;
+  w.stores.sweepMovedFiles();
+  expect(existsSync(sent.path)).toBe(true);
+  w.clock.now += 120_000;
+  // Nothing but time passed: the files stay until the sweep.
+  expect(existsSync(sent.path)).toBe(true);
+  w.stores.sweepMovedFiles();
+  expect(existsSync(sent.path)).toBe(false);
+  expect(existsSync(w.stores.opened(WORK)!.messageWire(sent.message.id)!.attachments![0]!.path)).toBe(true);
+});
+
+test("with one Inbox the hourly sweep reads and writes nothing of a move's kept files", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-move-keep-hour-"));
+  roots.push(dataDir);
+  const stores = openInboxStores(dataDir);
+  // A list whose day is long up: a sweep that read it would rewrite it without the line.
+  const file = join(stores.first.dir, INBOX_MOVED_FILES_FILE);
+  const text = `${JSON.stringify({ v: 1, thread: "thr_gone", until: new Date(Date.now() - DAY).toISOString(), blobs: [], uploads: [] })}\n`;
+  writeFileSync(file, text);
+  stores.sweepMovedFiles();
+  expect(readFileSync(file, "utf8")).toBe(text);
   expect(existsSync(join(dataDir, "inboxes"))).toBe(false);
 });
 
