@@ -49,7 +49,7 @@ const changed = (change: Partial<InboxScheduledRow> = {}) =>
     enabled: false,
     approved_at: null,
     next_run: null,
-    prompt: 'Build harbor.\nPost the keys in the thread.',
+    prompt: 'Build harbor.\nPost the summary in the thread.',
     schedule: { cron: '0 3 * * *', tz: 'UTC' },
     schedule_words: 'Every day at 3:00 AM',
     folder: { project_id: 'prj_harbor' },
@@ -187,7 +187,7 @@ test.skipIf(!hasDom)('from the table to the change: what it was beside what it i
   expect(lines).toEqual([
     ['same', 'Build harbor.'],
     ['del', 'Post the result in the thread.'],
-    ['add', 'Post the keys in the thread.'],
+    ['add', 'Post the summary in the thread.'],
   ]);
   // Shown: the Inbox is told the person looked at this change, and the notice goes.
   expect(posts(server.calls, '/api/inbox/scheduled/sch_nightly/seen').map((c) => c.body)).toEqual([{ at: AT }]);

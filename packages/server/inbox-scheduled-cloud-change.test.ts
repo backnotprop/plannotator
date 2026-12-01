@@ -67,7 +67,7 @@ describe("a cloud agent's change to a routine, kept for the person", () => {
     const id = await w.approved();
     // The agent names another thread for its line: the change is kept on the routine all the same.
     const elsewhere = w.store.sendMessage({ project_id: w.harbor.id, author: { kind: "person" }, body: "Unrelated." }).message.id;
-    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the keys." }, { ...NIGHT, thread_id: elsewhere });
+    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the summary." }, { ...NIGHT, thread_id: elsewhere });
     const first = w.record(id).cloud_change!;
     expect([w.record(id).enabled, first.by, first.made, first.before?.prompt, first.before?.folder_shown, first.seen_at]).toEqual([false, "Night shift", undefined, "Build harbor.\nPost the result.", "~/harbor", undefined]);
     await w.scheduled.update(id, { schedule: { cron: "0 3 * * *", tz: "UTC" } }, NIGHT);
@@ -117,19 +117,19 @@ describe("the person turns it on", () => {
   test("it approves the text as it is now and clears the change; a newer edit than the one shown is refused; a later cloud edit raises it again", async () => {
     const w = await world();
     const id = await w.approved();
-    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the keys." }, NIGHT);
+    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the summary." }, NIGHT);
     const shown = w.record(id).cloud_change!.at;
-    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the keys to ledger." }, NIGHT);
+    await w.scheduled.update(id, { prompt: "Build harbor.\nPost the summary to ledger." }, NIGHT);
     const refused = await w.scheduled.setOn(id, true, PERSON, shown).catch((error: unknown) => error);
     expect(refused instanceof InboxError ? [refused.code, refused.message] : refused).toEqual(["routine_changed", "Night shift changed Nightly build again. Look at what changed, then turn it on."]);
     expect([w.record(id).enabled, !!w.record(id).cloud_change]).toEqual([false, true]);
     await w.scheduled.setOn(id, true, PERSON, w.record(id).cloud_change!.at);
     const on = w.record(id);
-    expect([on.enabled, on.cloud_change, on.approved_sha256]).toEqual([true, undefined, inboxScheduledContentSha({ ...on, prompt: "Build harbor.\nPost the keys to ledger." })]);
+    expect([on.enabled, on.cloud_change, on.approved_sha256]).toEqual([true, undefined, inboxScheduledContentSha({ ...on, prompt: "Build harbor.\nPost the summary to ledger." })]);
     // What the person turned on runs for the cloud agent now: past every approval check, it stops only at the launch switch.
     expect(await w.scheduled.runNow(id, NIGHT).catch((error: InboxError) => error.code)).toBe("launch_off");
     await w.scheduled.update(id, { name: "Nightly harbor build" }, NIGHT);
-    expect([w.record(id).enabled, w.record(id).cloud_change?.before?.prompt, w.record(id).cloud_change?.before?.name]).toEqual([false, "Build harbor.\nPost the keys to ledger.", "Nightly build"]);
+    expect([w.record(id).enabled, w.record(id).cloud_change?.before?.prompt, w.record(id).cloud_change?.before?.name]).toEqual([false, "Build harbor.\nPost the summary to ledger.", "Nightly build"]);
   });
 
   test("through the window's routes: on with the change it showed, and the look that ends the notice", async () => {
