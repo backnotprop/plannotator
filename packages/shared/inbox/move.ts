@@ -274,12 +274,7 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
     // Each copy has a line the other lacks (a write into the copy that was not whole): the whole copy takes the other's
     // lines it lacks, seqs kept, with the sent files they name; then the other copy is covered and goes as usual.
     if (!prefer.project(entry.project)) return false;
-    const have = prefer.threadRawLines(entry.thread, entry.project, ids);
-    const files = other.threadForMove(entry.thread);
-    if (files) copyBlobsAndUploads(other.dir, prefer.dir, files.attachments, files.blobs, () => {});
-    prefer.appendMovedLines(entry.project, [...other.threadRawLines(entry.thread, entry.project, ids)].filter((line) => !have.has(line)));
-    if (files) syncInboxSentFiles(prefer.dir, entry.thread, files.blobs, files.attachments);
-    syncInboxStore(prefer.dir, [prefer.project(entry.project)!.key]);
+    joinCopies(prefer, other, entry.thread, entry.project, ids);
     if (!coveredElsewhere(other, open, entry.thread, entry.project, ids)) return false;
     evict = other;
   }
@@ -329,6 +324,19 @@ export function deleteInboxThread(stores: InboxMoveRouter, threadId: string): vo
   stores.pinThread(threadId, null);
 }
 
+/**
+ * Two copies of a thread that each have a line the other lacks: `keep` takes `other`'s lines it lacks, seqs kept, with
+ * the sent files they name, each on disk before the next; `other` is then covered and can go.
+ */
+function joinCopies(keep: InboxStore, other: InboxStore, threadId: string, projectId: string, ids: ReadonlySet<string>): void {
+  const have = keep.threadRawLines(threadId, projectId, ids);
+  const files = other.threadForMove(threadId);
+  if (files) copyBlobsAndUploads(other.dir, keep.dir, files.attachments, files.blobs, () => {});
+  keep.appendMovedLines(projectId, [...other.threadRawLines(threadId, projectId, ids)].filter((line) => !have.has(line)));
+  if (files) syncInboxSentFiles(keep.dir, threadId, files.blobs, files.attachments);
+  syncInboxStore(keep.dir, [keep.project(projectId)!.key]);
+}
+
 /** Whether every stored line of the thread in `store` is also in another of `stores` (so evicting it loses nothing). */
 function coveredElsewhere(store: InboxStore, stores: readonly InboxStore[], threadId: string, projectId: string, ids: ReadonlySet<string>): boolean {
   const own = store.threadRawLines(threadId, projectId, ids);
@@ -361,7 +369,7 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
     }
   }
   // A thread in two stores the journal does not account for (a lost journal): the copy with every line of the other is
-  // kept (equal: not the first Inbox's); when each has a line the other lacks, both stay. A thread with a move still
+  // kept (equal: not the first Inbox's); when each has a line the other lacks, they are joined in one. A thread with a move still
   // unsettled is the journal's to settle, never this pass's.
   const now = new Map<string, InboxMoveEntry>();
   for (const entry of journal.length > 0 ? readMoveLines(stores.first.dir) : []) now.set(entry.move, entry);
@@ -377,10 +385,18 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
           const otherProject = other.message(threadId)?.project_id;
           if (!project || project !== otherProject) break;
           const ids = new Set([...box.threadMessageIds(threadId), ...other.threadMessageIds(threadId)]);
-          const drop = [other, box].find((store) => coveredElsewhere(store, [box, other], threadId, project, ids));
+          let drop = [other, box].find((store) => coveredElsewhere(store, [box, other], threadId, project, ids));
           if (!drop) {
-            process.stderr.write(`plannotator inbox: thread ${threadId} differs in two Inboxes; both are kept\n`);
-            break;
+            // Each copy has a line the other lacks: joined as a failed settle joins them. The copy whose root's newest
+            // line is newest (a tie: `box`, never the first Inbox) takes the other's lines, seqs kept, with their files.
+            const rootSeq = (store: InboxStore) => store.messageCursor(threadId) ?? 0;
+            const winner = rootSeq(other) > rootSeq(box) ? other : box;
+            drop = winner === box ? other : box;
+            joinCopies(winner, drop, threadId, project, ids);
+            if (!coveredElsewhere(drop, [box, other], threadId, project, ids)) {
+              process.stderr.write(`plannotator inbox: thread ${threadId} differs in two Inboxes; both are kept\n`);
+              break;
+            }
           }
           const keep = drop === box ? other : box;
           // With no journal line the cards and routines that went are the ones the kept copy has with it.

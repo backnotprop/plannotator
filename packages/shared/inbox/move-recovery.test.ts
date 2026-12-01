@@ -382,7 +382,7 @@ describe("a move cut short is settled with nothing lost", () => {
     for (const box of again.boxes()) for (const id of messages) expect(again.opened(box)!.message(id)).toBeNull();
   });
 
-  test("a lost journal with two copies that differ: the copy with every line is kept; when each has its own line, both stay", async () => {
+  test("a lost journal with two copies that differ: the copy with every line is kept; when each has its own line, they are joined in one", async () => {
     const { dataDir, stores, thread } = await world();
     expect(() => stores.moveThread(thread, WORK, { fault: crash("copied") })).toThrow("crash");
     writeFileSync(join(stores.first.dir, INBOX_MOVES_FILE), "");
@@ -400,9 +400,17 @@ describe("a move cut short is settled with nothing lost", () => {
     const twoProject = two.stores.first.message(two.thread)!.project_id;
     const here = two.stores.first.sendMessage({ project_id: twoProject, author: agent, body: "first's own", reply_to: two.thread }).message;
     const there = two.stores.opened(WORK)!.sendMessage({ project_id: twoProject, author: agent, body: "Work's own", reply_to: two.thread }).message;
-    const both = open(two.dataDir);
-    expect(both.first.message(here.id)?.body).toBe("first's own");
-    expect(both.opened(WORK)!.message(there.id)?.body).toBe("Work's own");
+    const seqs = [two.stores.first.messageCursor(here.id), two.stores.opened(WORK)!.messageCursor(there.id)];
+    // Each copy has a line the other lacks; their roots' newest lines tie, so the copy that is not the first Inbox's
+    // takes the other's lines (their seqs kept), and the other goes: one thread, in one Inbox, nothing lost.
+    const { again: both } = restartTwice(two.dataDir);
+    expect(holders(both, two.thread)).toEqual([WORK]);
+    const work = both.opened(WORK)!;
+    expect([work.message(here.id)?.body, work.message(there.id)?.body]).toEqual(["first's own", "Work's own"]);
+    expect([work.messageCursor(here.id), work.messageCursor(there.id)]).toEqual(seqs);
+    expect(both.first.threadMessageIds(two.thread)).toEqual([]);
+    expect(() => both.moveThread(two.thread, INBOX_FIRST_ID)).not.toThrow();
+    expect(holders(both, two.thread)).toEqual([INBOX_FIRST_ID]);
   });
 
   test("the star and the comment drafts go with the thread, there and back", async () => {
