@@ -149,34 +149,50 @@ export function moveInboxThreads(stores: InboxMoveRouter, threadIds: readonly st
     }
     fault(name);
   };
-  journal("begin");
-  for (const { id, source } of items) stores.pinThread(id, source);
-  fault("begin");
-  stage("files", () => {
-    for (const { id, source, thread } of items) copySentFiles(source.dir, target.dir, id, thread.attachments, thread.blobs, () => fault("file"));
-  });
-  stage("lines", () => target.takeMovedThreads(items.map(({ id, thread }) => ({ project: thread.project, lines: thread.lines, moved: { threadId: id, side: thread.side } }))));
-  stage("copied", () => {
-    // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
-    for (const { id, source, thread } of items) keepMovedFiles(source.dir, { thread: id, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
-    journal("copied");
-    for (const { id, source, thread } of items) {
-      stores.pinThread(id, target);
-      // The hand-offs in flight (kept in memory) go where its messages are now read, so none is offered twice.
-      target.handover.adopt(source.handover.carry(thread.messageIds));
+  try {
+    journal("begin");
+    for (const { id, source } of items) stores.pinThread(id, source);
+    fault("begin");
+    stage("files", () => {
+      for (const { id, source, thread } of items) copySentFiles(source.dir, target.dir, id, thread.attachments, thread.blobs, () => fault("file"));
+    });
+    stage("lines", () => target.takeMovedThreads(items.map(({ id, thread }) => ({ project: thread.project, lines: thread.lines, moved: { threadId: id, side: thread.side } }))));
+    stage("copied", () => {
+      // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
+      for (const { id, source, thread } of items) keepMovedFiles(source.dir, { thread: id, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
+      journal("copied");
+      for (const { id, source, thread } of items) {
+        stores.pinThread(id, target);
+        // The hand-offs in flight (kept in memory) go where its messages are now read, so none is offered twice.
+        target.handover.adopt(source.handover.carry(thread.messageIds));
+      }
+    });
+    stage("evicted", () => {
+      for (const source of sources) {
+        const leaving = items.filter((item) => item.source === source);
+        source.evictMovedThreads(leaving.map(({ id, thread }) => ({ threadId: id, projectId: thread.project.id, messageIds: thread.messageIds, also: thread.also })), true);
+        for (const { id } of leaving) dropCommentDrafts(source.dir, id);
+      }
+    });
+    stage("done", () => {
+      journal("done");
+      for (const { id } of items) stores.pinThread(id, null);
+    });
+  } catch (error) {
+    // A batch (the start-up fold) a stage failed for, settled above: one thread that cannot go must not hold back the
+    // rest, so each is moved again on its own; one that fails again stays where it is and is named.
+    if (crashed || strict || items.length === 1) throw error;
+    for (const { id } of items) {
+      try {
+        const alone = moveInboxThreads(stores, [id], to, options);
+        out.moved.push(...alone.moved);
+        out.refused.push(...alone.refused);
+      } catch (failed) {
+        out.refused.push({ thread_id: id, error: failed });
+      }
     }
-  });
-  stage("evicted", () => {
-    for (const source of sources) {
-      const leaving = items.filter((item) => item.source === source);
-      source.evictMovedThreads(leaving.map(({ id, thread }) => ({ threadId: id, projectId: thread.project.id, messageIds: thread.messageIds, also: thread.also })), true);
-      for (const { id } of leaving) dropCommentDrafts(source.dir, id);
-    }
-  });
-  stage("done", () => {
-    journal("done");
-    for (const { id } of items) stores.pinThread(id, null);
-  });
+    return out;
+  }
   // Files an earlier move left whose day is up go now (each store's own sweep). Best effort: the move is done, and the
   // hourly sweep tries again; a sweep that fails never makes a finished move answer as failed.
   for (const store of new Set([...sources, target])) {

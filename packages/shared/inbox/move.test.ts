@@ -182,6 +182,20 @@ describe("moving a thread to another Inbox", () => {
     expect(readMoveLines(stores.first.dir).at(-1)?.phase).toBe("aborted");
   });
 
+  test("the start-up fold: one thread whose copy fails does not hold back the rest of its batch", () => {
+    const { stores, thread, stays } = world();
+    const work = stores.opened(WORK)!;
+    const take = work.takeMovedThreads.bind(work);
+    work.takeMovedThreads = (copies) => {
+      if (copies.some((copy) => copy.moved?.threadId === thread)) throw new Error("ENOSPC");
+      take(copies);
+    };
+    const result = stores.moveThreads([thread, stays], WORK, { placed: true });
+    expect(result.moved.map((moved) => moved.thread_id)).toEqual([stays]);
+    expect(result.refused.map((stay) => stay.thread_id)).toEqual([thread]);
+    expect([holders(stores, thread), holders(stores, stays)]).toEqual([[INBOX_FIRST_ID], [WORK]]);
+  });
+
   test("a sweep that fails after the move is done does not make the finished move answer as failed", () => {
     const { stores, thread } = world();
     const work = stores.opened(WORK)!;
