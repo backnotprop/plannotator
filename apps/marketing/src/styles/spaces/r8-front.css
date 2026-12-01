@@ -79,3 +79,20 @@ html.light .sg .ws-pill:hover {
 html.light .sg .ws-pill.on {
   background: var(--sv);
 }
+
+/* Phones: the page's sheet hides the header links and "Book a call" under 900px, which left
+   only the home tile. Show Pricing at the right end; Open source and the header's "Book a call"
+   stay hidden ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
+@media (max-width: 899px) {
+  div.sfd-r8 .nav .links {
+    display: flex;
+    margin-left: auto;
+  }
+  div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),
+  div.sfd-r8 .nav .acts {
+    display: none;
+  }
+  div.sfd-r8 .nav .links a {
+    min-height: 44px;
+  }
+}

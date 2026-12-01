@@ -187,6 +187,16 @@ describe('the Spaces header on the built pages', () => {
     expect(html).not.toContain('/auth/login');
   });
 
+  // front.css hides the header links under 900px; r8-front.css brings Pricing back on phones,
+  // or a phone visitor's header has no way to Pricing.
+  test('workspaces/index.html: on phones the header still shows Pricing', async () => {
+    const { html } = await header('workspaces/index.html');
+    const phone = /@media \(width<=899px\)\{(div\.sfd-r8 \.nav \.links\{[^}]*\}[^@]*)\}/.exec(html);
+    expect(phone, 'phone header rule').not.toBeNull();
+    expect(phone![1]).toMatch(/div\.sfd-r8 \.nav \.links\{[^}]*display:flex/);
+    expect(phone![1]).toContain('div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),div.sfd-r8 .nav .acts{display:none}');
+  });
+
   test('workspaces/index.html: both Join the waitlist controls are buttons that open the waitlist dialog', async () => {
     const { html } = await header('workspaces/index.html');
     expect(html).toContain('<dialog class="sg" id="signup-dialog"');
