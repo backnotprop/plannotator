@@ -8216,7 +8216,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ initiative: personTagCreate(stores, body.name) });
+        // Made in the Inbox the window shows (`inbox`; none, or the switch off: the first).
+        const tagInbox = inboxes.batchOf(body);
+        return json({ initiative: personTagCreate(stores, body.name, tagInbox === "all" ? stores.first : stores.of(tagInbox)) });
       }
       // One initiative: `op` rename (`name`), delete (its cards read as in none; no card is written) or restore (the window's Undo).
       const initiativeAt = /^\/api\/inbox\/initiatives\/([^/]+)$/.exec(path);

@@ -93,6 +93,16 @@ test("New tag with a name a second Inbox keeps is refused, as in one Inbox", () 
   expect(stores.first.initiatives()).toEqual([]);
 });
 
+test("New tag from a window showing a second Inbox is made there, not in the first; a name the first keeps is still refused", () => {
+  const { stores, box } = world();
+  const made = personTagCreate(stores, "Payments", box);
+  expect(box.initiative(made.id)?.name).toBe("Payments");
+  expect(stores.first.initiatives()).toEqual([]);
+  stores.first.createInitiative({ name: "Bugs", by: person });
+  expect(() => personTagCreate(stores, "bugs", box)).toThrow("There is already a tag named Bugs.");
+  expect(box.initiatives().map((tag) => tag.name)).toEqual(["Payments"]);
+});
+
 test("a tag's colour is set on every Inbox's copy of its name, and on a tag only a second Inbox keeps", async () => {
   const { stores, box, route } = world();
   const shown = stores.first.createInitiative({ name: "Payments", by: person });

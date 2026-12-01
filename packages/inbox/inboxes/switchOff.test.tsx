@@ -147,10 +147,12 @@ test.skipIf(!hasDom)('off: no request carries the feature; on: the list read and
     await api.inboxApi.archiveProject('prj_01M8PV5Z31XYPWTBAVWNMJYG2W', 'batch-0002');
     await api.inboxApi.reportWindow({ window: 'win-0001', permission: 'granted', origin: 'http://127.0.0.1:1', used: true });
     await api.inboxApi.startThread({ to: { host: 'claude-code', session: 'ses-harbor' }, body: 'Charlie Dunn asks about harbor.', idempotency_key: 'idem-0001' }).catch(() => {});
+    // New tag: made in the Inbox shown.
+    await api.inboxApi.createInitiative('Payments').catch(() => {});
     return requests.map((r) => ({ url: r.url, keys: r.body ? Object.keys(r.body).sort() : null }));
   };
   const off = await send();
-  expect(off).toHaveLength(5);
+  expect(off).toHaveLength(6);
   for (const sent of off) {
     expect(sent.url).not.toContain('inbox=');
     expect(sent.keys ?? []).not.toContain('inbox');

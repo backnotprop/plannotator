@@ -63,14 +63,17 @@ function shownTags(stores: InboxRouter, tags: string[]): string[] {
   return [...new Set(tags.map(idOf))];
 }
 
-/** The person's New tag: refused, as in one Inbox, when any Inbox keeps a live tag of the name; made in the first. */
-export function personTagCreate(stores: InboxRouter, name: unknown): InboxInitiative {
+/**
+ * The person's New tag: refused, as in one Inbox, when any Inbox keeps a live tag of the name; made in `home`, the
+ * Inbox the window shows (its request's `inbox`; none, or the switch off: the first).
+ */
+export function personTagCreate(stores: InboxRouter, name: unknown, home: InboxStore = stores.first): InboxInitiative {
   const all = stores.everywhere("switcher");
-  if (all.length > 1) {
+  if (all.length > 1 || home !== stores.first) {
     const read = normalizeInboxCardText(name, "name", INBOX_INITIATIVE_NAME_MAX);
-    if ("text" in read) taken(all, read.text, new Set());
+    if ("text" in read) taken([...new Set([...all, home])], read.text, new Set());
   }
-  return stores.first.createInitiative({ name, by: person });
+  return home.createInitiative({ name, by: person });
 }
 
 /** The store's refusal for a name a live tag (not one of `self`) already has in any of `all`. */
