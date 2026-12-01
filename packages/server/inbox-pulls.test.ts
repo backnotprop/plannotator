@@ -50,6 +50,7 @@ import {
   INBOX_PULLS_FRESH_MS,
   INBOX_PULLS_OTHERS_CALLS_MAX,
   INBOX_PULLS_OTHERS_DEADLINE_MS,
+  INBOX_PULLS_OTHERS_GROUPS_MAX,
   INBOX_PULLS_OTHERS_FRESH_MS,
   INBOX_PULLS_RATE_FLOOR,
   linkInboxPulls,
@@ -1268,7 +1269,8 @@ describe("the reader", () => {
     now += INBOX_PULLS_FRESH_MS;
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]!.error).toBe("rate_limited");
+    // One failure with a recent answer: the answer stands and nothing is told (inbox-pulls-health.ts).
+    expect(limited.hosts[0]!.error).toBeUndefined();
     expect(f.graphql()).toHaveLength(3);
     // Held: asked again only after the hold, even on a refresh.
     now += 31_000;
@@ -1883,7 +1885,7 @@ describe("the whole stack's diff (finding C and merged layers)", () => {
 describe("the worst case (break-ui on #2590)", () => {
   const repos = [{ host: "github.com", repo: "northwind/billing-svc", project_id: "prj_1" }];
 
-  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, a failure says when that answer was read", async () => {
+  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, one failure keeps it with nothing told", async () => {
     let now = 1_000_000;
     const f = forge();
     // gh stopped at the list's time limit: nothing it said names a cause.
@@ -1900,7 +1902,10 @@ describe("the worst case (break-ui on #2590)", () => {
     f.fail = "GraphQL: API rate limit already exceeded for user ID 48213.";
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
+    // Told only once sustained (three in a row, no answer in 10 min): inbox-pulls-reads.test.ts.
+    expect(limited.hosts[0]!.error).toBeUndefined();
+    expect(limited.hosts[0]!.last_read).toBeUndefined();
+    expect(readAt).toBeTruthy();
   });
 
   test("gh not installed is told apart from gh signed out; the host it would have asked is listed as unsigned", async () => {
@@ -2155,22 +2160,25 @@ describe("the worst case (break-ui on #2590)", () => {
 });
 
 describe("the searches (scoped to the projects' repositories)", () => {
-  test("repo: qualifiers while they fit, newest first; past GitHub's limit, unscoped", () => {
+  test("repo: qualifiers, newest first; past GitHub's limit, split into groups, never unscoped", () => {
     const own = githubPullSearches(Date.parse("2026-11-03T00:00:00Z"), ["northwind/billing-svc", "Northwind/Web-App"]);
-    for (const q of Object.values(own)) {
+    expect(own).toHaveLength(1);
+    for (const q of Object.values(own[0]!)) {
       expect(q).toContain("sort:updated-desc");
       expect(q).toContain("repo:northwind/billing-svc repo:northwind/web-app");
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
     }
-    expect(own.assigned).toContain("assignee:@me");
+    expect(own[0]!.assigned).toContain("assignee:@me");
     const many = Array.from({ length: 12 }, (_, i) => `northwind/service-number-${i}`);
-    for (const q of Object.values(githubPullSearches(0, many))) expect(q).not.toContain("repo:");
+    const groups = githubPullSearches(0, many);
+    expect(groups.length).toBeGreaterThan(1);
+    for (const set of groups) for (const q of Object.values(set)) expect(q).toContain("repo:");
   });
 
-  test("Others: never unscoped, at most a few searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
+  test("Others: never unscoped, at most a dozen searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
     const many = Array.from({ length: 500 }, (_, i) => `northwind/service-number-${i}`);
     const { searches, covered } = githubOthersSearches(many);
-    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_GROUPS_MAX);
     const named: string[] = [];
     for (const q of searches) {
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
@@ -2299,7 +2307,9 @@ describe("Mine, To review and Others (the list's filters)", () => {
     answer = withError;
     now += INBOX_PULLS_FRESH_MS;
     const failed = await pulls.list(repos);
-    expect(failed.hosts[0]!.error).toBe("unavailable");
+    // A failed read: the last answer stays (told only once sustained).
+    expect(failed.hosts[0]!.error).toBeUndefined();
+    expect(f.graphql()).toHaveLength(2);
     expect(failed.pulls).toHaveLength(3);
   });
 
@@ -2311,14 +2321,15 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const first = await listSettled(pulls, repos);
     expect(first.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
-    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept and said.
+    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept (a recent one: no
+    // word of the failure until it is sustained).
     f.othersAnswer = { ...othersOf(1, []), errors: [{ type: "RESOURCE_LIMITS_EXCEEDED", message: "Resource limits exceeded" }] };
     now += INBOX_PULLS_OTHERS_FRESH_MS;
     const second = await listSettled(pulls, repos);
     expect(f.graphql()).toHaveLength(2);
     expect(f.others()).toHaveLength(2);
     expect(second.hosts[0]!.error).toBeUndefined();
-    expect(second.hosts[0]!).toMatchObject({ others_error: "unavailable", others_last_read: new Date(1_000_000).toISOString() });
+    expect(second.hosts[0]!.others_error).toBeUndefined();
     expect(second.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
     // Others never answered at all: the own lists stand alone, and the host says Others is missing (no last read).
@@ -2360,7 +2371,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     }
   });
 
-  test("the whole Others read has one deadline: past it, Others is said as failed and its read can run again", async () => {
+  test("an Others call has its own deadline: past it, Others (never read) is said as failed and is not asked again within its backoff", async () => {
     const f = forge();
     let asked = 0;
     let letGo: () => void = () => {};
@@ -2421,16 +2432,17 @@ describe("Mine, To review and Others (the list's filters)", () => {
     expect(f.others()).toHaveLength(4);
   });
 
-  test("a big Others read is bounded: 500 repositories, one request of at most 3 searches, the most active repositories first", async () => {
+  test("a big Others read is bounded: 500 repositories, at most a dozen searches two to a call, the most active repositories first", async () => {
     const many = Array.from({ length: 500 }, (_, i) => ({ host: "github.com", repo: `northwind/service-number-${i}`, project_id: "prj_1" }));
     // The person's own PR is in the last repository by name: the most active, so it is searched first.
     const hot = many.at(-1)!.repo;
     const f = forge({ data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412, { repository: { nameWithOwner: hot }, url: `https://github.com/${hot}/pull/412` })] }, assigned: { nodes: [] }, merged: { nodes: [] } } });
     const listed = await listSettled(createInboxPulls({ run: f.run }), many);
     const others = f.others();
-    expect(others).toHaveLength(1);
-    const searches = others[0]!.args.filter((a) => /^others\d+=/.test(a));
-    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(others.length).toBeLessThanOrEqual(Math.ceil(INBOX_PULLS_OTHERS_GROUPS_MAX / 2));
+    for (const call of others) expect(call.args.filter((a) => /^others\d+=/.test(a)).length).toBeLessThanOrEqual(2);
+    const searches = others.flatMap((call) => call.args.filter((a) => /^others\d+=/.test(a)));
+    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_GROUPS_MAX);
     expect(searches[0]).toContain(`repo:${hot} `);
     // Not every repository was read: how many open PRs there are is not known.
     // Only Others left PRs out: the person's own lists are whole (`of: "others"`).
@@ -2458,7 +2470,9 @@ describe("Mine, To review and Others (the list's filters)", () => {
     f.othersFail = "HTTP 502: Bad Gateway";
     const more = [...repos, { host: "github.com", repo: "northwind/web-app", project_id: "prj_2" }];
     const after = await listSettled(pulls, more);
-    expect(after.hosts[0]!.others_error).toBe("unavailable");
+    // One failure, the old set's answer recent: nothing told, and no count from the old set.
+    expect(after.hosts[0]!.others_error).toBeUndefined();
+    expect(f.others()).toHaveLength(2);
     expect(after.hosts[0]!.capped).toBeUndefined();
   });
 
@@ -2473,7 +2487,8 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const held = await pulls.list(repos, { refresh: true, others: true });
     expect(f.graphql()).toHaveLength(1);
     expect(f.others()).toHaveLength(othersBefore);
-    expect(held.hosts[0]!.error).toBe("rate_limited");
+    // Held with a recent answer: the answer stands, told only once sustained.
+    expect(held.hosts[0]!.error).toBeUndefined();
     expect(held.pulls).toHaveLength(3);
     // Diffs are REST, not the GraphQL budget: still read.
     const diff = await pulls.diff("github.com/northwind/billing-svc#412", "layer");

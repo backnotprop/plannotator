@@ -86,7 +86,7 @@ describe("GitLab: the person's own lists", () => {
     expect(answer.hosts[0]!.error).toBeUndefined();
   });
 
-  test("one list failing after it answered once: the others are fresh, that one keeps its last answer, and the host says it failed", async () => {
+  test("one list failing after it answered once: the others are fresh, that one keeps its last answer, and one failure with a recent answer says nothing", async () => {
     let now = 1_000_000;
     const g = gitlab();
     const pulls = createInboxPulls({ run: g.run, now: () => now });
@@ -101,8 +101,9 @@ describe("GitLab: the person's own lists", () => {
     // 64 is the authored list's new MR; 61, asked of the person, is the requested list's last answer.
     expect(numbers(second)).toEqual([61, 62, 63, 64, 90]);
     expect(second.pulls.find((p) => p.number === 61)?.requested).toBe(true);
-    expect(second.hosts[0]!.error).toBe("unavailable");
-    expect(second.hosts[0]!.last_read).toBe(new Date(1_000_000).toISOString());
+    // The kept answer is a minute old: no failure is told until it is sustained (inbox-pulls-health.ts).
+    expect(second.hosts[0]!.error).toBeUndefined();
+    expect(second.hosts[0]!.last_read).toBeUndefined();
 
     // That list answers again: the host is whole, and nothing is held from before.
     now += REF_FAILURE_MS + 1;
@@ -139,7 +140,7 @@ describe("GitLab: the person's own lists", () => {
       LISTS.assigned = { count: 2, nodes: [MR(63), { ...MR(65), headPipeline: { status: "FAILED" } }] };
       g.failing.set("requested", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
       const second = await pulls.list(repos);
-      expect(second.hosts[0]!.error).toBe("unavailable");
+      expect(second.hosts[0]!.error).toBeUndefined();
       const row = second.pulls.find((p) => p.number === 65)!;
       expect(row.checks).toBe("failure");
       expect(row).toMatchObject({ requested: true, assigned: true });
@@ -149,7 +150,8 @@ describe("GitLab: the person's own lists", () => {
       g.failing.set("assigned", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
       const third = await pulls.list(repos, { refresh: true });
       expect(g.calls).toHaveLength(12);
-      expect(third.hosts[0]!.error).toBe("unavailable");
+      // Two failures in a row, the last answer recent: still nothing told.
+      expect(third.hosts[0]!.error).toBeUndefined();
       expect(third.pulls.find((p) => p.number === 65)?.checks).toBe("failure");
     } finally {
       Object.assign(LISTS, saved);
@@ -174,7 +176,7 @@ describe("GitLab: the person's own lists", () => {
       LISTS.merged = { nodes: [MR(90), { ...mine, state: "merged", mergedAt: "2026-11-03T11:00:00Z" }] };
       g.failing.set("requested", { stderr: "glab: 502 Bad Gateway", exitCode: 1 });
       const second = await pulls.list(repos);
-      expect(second.hosts[0]!.error).toBe("unavailable");
+      expect(second.hosts[0]!.error).toBeUndefined();
       expect(second.pulls.find((p) => p.number === 66)).toMatchObject({ state: "merged", merged_at: "2026-11-03T11:00:00Z" });
     } finally {
       Object.assign(LISTS, saved);
@@ -189,7 +191,12 @@ describe("GitLab: the person's own lists", () => {
     now += INBOX_PULLS_FRESH_MS + 1;
     g.failing.set("merged", { stderr: "glab: 429 Too Many Requests", exitCode: 1 });
     const limited = await pulls.list(repos);
-    expect(limited.hosts[0]!.error).toBe("rate_limited");
+    // One rate limit with a recent answer: the answer stands, nothing told; the host is held all the same.
+    expect(limited.hosts[0]!.error).toBeUndefined();
     expect(numbers(limited)).toEqual([61, 62, 63, 90]);
+    expect(g.calls).toHaveLength(8);
+    now += 1_000;
+    await pulls.list(repos, { refresh: true });
+    expect(g.calls).toHaveLength(8);
   });
 });
