@@ -12,6 +12,7 @@ import { useBoardSelection } from './select/useBoardSelect';
 import { dragGhost } from './select/dragGhost';
 import { RefMark, RefMarkIcon, markLabel } from './RefMark';
 import { cardTicket, titleWithoutNumber } from './cardTicket';
+import type { CardRows } from './cardRows';
 import { cardAge, cardLabel, cardLine, cardOwnerName, boardLookOf, cardShowsUnread, sentTo, youLinkLabel, youThread, waitingLinkLabel, waitingThread } from './model';
 
 
@@ -34,6 +35,9 @@ export interface CardCommon {
   projectOfCard: (card: InboxCardWire) => { name: string; root: string } | null;
   /** The card's project's repository (for its ticket's link), or null when not known. */
   repoOf: (card: InboxCardWire) => InboxProjectRepo | null;
+  /** The card's tag name, or null; and which optional rows every card makes room for (cardRows.ts). */
+  tagOf: (card: InboxCardWire) => string | null;
+  rows: CardRows;
   onOpen: (card: InboxCardWire) => void;
   /** The "You: …" line's way in: the thread where the person makes the call (`youThread`). */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
@@ -69,6 +73,8 @@ export function BoardCard({
   markOf,
   projectOfCard,
   repoOf,
+  tagOf,
+  rows,
   onOpen,
   onOpenThread,
   draggable = false,
@@ -104,25 +110,23 @@ export function BoardCard({
   // and at the right the marks and, in Select mode, the checkbox. The row has the same height whatever it holds.
   // The ticket carries the link's state (the mark's own attributes) when it is the link the card's mark reads.
   const markAttrs = ticket?.ref && mark && mark.url === ticket.ref.url ? { 'data-card-mark': mark.state, 'data-card-mark-kind': mark.kind } : {};
-  const ticketIcon = ticket ? <RefMarkIcon kind={ticket.kind} state={ticketState} size={13} /> : null;
-  const ticketNode = !ticket ? (
-    <span className="ib-bc-ticket ib-bc-ticket-none" aria-hidden="true" />
-  ) : ticket.url ? (
+  // The leading slot: the state icon of the ticket's link; in Select mode the checkbox stands in its place, same size and spot.
+  const lead = selecting ? <PickMark on={selected} /> : ticket ? <RefMarkIcon kind={ticket.kind} state={ticketState} size={16} /> : null;
+  const ticketNode = !ticket ? null : ticket.url ? (
     <Tip content={`Open ${ticket.label} in the browser`}>
       <a className="ib-bc-ticket" href={ticket.url} target="_blank" rel="noopener noreferrer" data-card-ticket={ticket.label} aria-label={`Open ${ticket.label} in a new tab`} draggable={false} {...markAttrs}>
-        {ticketIcon}
-        <span>{ticket.label}</span>
+        {ticket.label}
       </a>
     </Tip>
   ) : (
     <span className="ib-bc-ticket" data-card-ticket={ticket.label} {...markAttrs}>
-      {ticketIcon}
-      <span>{ticket.label}</span>
+      {ticket.label}
     </span>
   );
   const shownTitle = ticket?.stripTitle ? titleWithoutNumber(card.title) : card.title;
   const row1 = (
     <span className="ib-bc-row1">
+      {lead && <span className="ib-bc-lead">{lead}</span>}
       {ticketNode}
       {cardProject && (
         <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
@@ -135,9 +139,9 @@ export function BoardCard({
         {mark && !(ticket?.ref && ticket.ref.url === mark.url) && <RefMark mark={mark} />}
         <BoardProjectMark projectId={card.project_id} />
       </span>
-      {selecting && <PickMark on={selected} />}
     </span>
   );
+  const tag = tagOf(card);
   // The card's foot: who has the card (the agent's mark and name, or you) on the left, when it was last heard on the right.
   const foot = (
     <span className="ib-bc-foot" data-card-foot="">
@@ -201,6 +205,16 @@ export function BoardCard({
           </Tip>
         </button>
       </span>
+      {rows.tag && (
+        <span className="ib-bc-tagrow">
+          {tag && (
+            <span className="ib-bc-tag" data-card-tag="" dir="auto">
+              <Icon name="hash" size={12} />
+              <span>{tag}</span>
+            </span>
+          )}
+        </span>
+      )}
       {!oneLine && (
         <span className="ib-bc-bot">
           <span className="ib-bc-line" dir="auto">
@@ -229,7 +243,7 @@ export function BoardCard({
         </span>
       )}
       {/* Columns draw every card the same height: a card with no second line keeps the room for one (CSS, .ib-blanes). */}
-      {oneLine && <span className="ib-bc-gap" aria-hidden="true" />}
+      {oneLine && rows.line && <span className="ib-bc-gap" aria-hidden="true" />}
       {foot}
     </li>
   );

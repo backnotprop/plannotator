@@ -10,6 +10,7 @@ import { type BoardLane, laneOfCard, type BoardColumns, boardLanes, lanesThatFit
 import { BoardCard, DroppedList, laneEmpty, type CardCommon } from './BoardCard';
 import { useBoardSelection } from './select/useBoardSelect';
 import { LaneSelectAll } from './select/LaneSelectAll';
+import { cardRows } from './cardRows';
 import { PhoneTabs, MoveCardSheet, useActiveColumn, useCardHold, type PhoneTab } from './PhoneColumns';
 
 export function Lanes({
@@ -115,6 +116,8 @@ export function Lanes({
           if (over !== lane.id) setOver(lane.id);
         };
         const config = board.lanes[index]!;
+        // Each column makes room only for the rows its own cards use, so its cards match and leave no empty hole.
+        const laneRows = cardRows(lane.cards, common.rowOf);
         return (
           <section
             key={lane.id}
@@ -202,6 +205,7 @@ export function Lanes({
                     card={card}
                     {...common}
                     columnIds={lane.cards.map((c) => c.id)}
+                    rows={laneRows}
                     draggable
                     dragging={dragging?.id === card.id}
                     onDragStart={() => setDragging(card)}

@@ -42,6 +42,7 @@ import { BoardCard, DroppedList, type CardCommon } from './BoardCard';
 import { Lanes } from './Lanes';
 import { PhoneBoard } from './PhoneBoard';
 import { useSelectLayer } from './select/useSelectLayer';
+import { cardRows, tagNameOf } from './cardRows';
 export type { BoardMove } from './model';
 
 export interface BoardPageProps {
@@ -538,6 +539,8 @@ export function BoardPage(props: BoardPageProps) {
       return name ? { name, root: projectOf(card)?.root ?? '' } : null;
     },
     repoOf: (card) => model?.repos?.[card.project_id] ?? null,
+    tagOf: (card) => tagNameOf(card, initiatives),
+    rows: cardRows(cards, props.rowOf),
     onOpen: (card) => props.onOpenCard(card.id),
     onOpenThread: props.onOpenThread,
   };
@@ -667,7 +670,6 @@ export function BoardPage(props: BoardPageProps) {
       onInitiative={(next) => void setInitiative(open, next)}
     />
   ) : null;
-
   // On a phone an opened card is a screen of its own, over the Board.
   if (phone && panel) {
     return (
@@ -677,7 +679,6 @@ export function BoardPage(props: BoardPageProps) {
       </section>
     );
   }
-
   return sel.wrap(
     <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-card-open={open ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined}>
@@ -834,7 +835,6 @@ export function BoardPage(props: BoardPageProps) {
     </section>
   );
 }
-
 /** Send to an agent from the opened card: New card's dialog, its text already the card's, only the agent to pick. */
 function SendDialog({
   card,

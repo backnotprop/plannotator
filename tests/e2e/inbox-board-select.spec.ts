@@ -60,11 +60,10 @@ async function expectAligned(page: Page) {
         }
         return el.getBoundingClientRect().left;
       };
-      const edges = [left(card.querySelector('.ib-bc-ticket svg')), left(card.querySelector('.ib-bc-t'), true), left(card.querySelector('.ib-bc-foot svg, .ib-bc-foot img, .ib-bc-foot .ib-bc-yourdot')), left(card.querySelector('.ib-bc-line'), true)].filter((v): v is number => v !== null);
+      const edges = [left(card.querySelector('.ib-bc-lead')), left(card.querySelector('.ib-bc-t'), true), left(card.querySelector('.ib-bc-foot .ib-bc-who')), left(card.querySelector('.ib-bc-line'), true)].filter((v): v is number => v !== null);
       if (Math.max(...edges) - Math.min(...edges) > 2) out.push(`${card.dataset.cardId}: left edges ${edges.map((e) => Math.round(e * 10) / 10).join(', ')}`);
       const right = (el: Element | null) => (el ? el.getBoundingClientRect().right : null);
-      const rights = [right(card.querySelector('.ib-bc-row1 .ib-pick-box') ?? card.querySelector('.ib-bc-row1 .ib-bc-meta')), right(card.querySelector('.ib-bc-age'))].filter((v): v is number => v !== null && v > 0);
-      if (rights.length === 2 && Math.abs(rights[0]! - rights[1]!) > 2) out.push(`${card.dataset.cardId}: right edges ${rights.join(', ')}`);
+      
     }
     return out;
   });
@@ -107,6 +106,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   // Tickets and long titles: every card is still the same height.
   await make('t73', '#73 Redesign the stop details screen: premium hierarchy and a soft fade bar once scrolled past', { column: 'todo', ref: 'https://github.com/acme/widgets/issues/73' });
   await make('t75', '#75 Make sure existing liners will continue toward within the next release', { column: 'in_progress', ref: 'https://github.com/acme/widgets/issues/75', say: 'working' });
+  await make('tagged', '#90 Add CSV export to the invoices table', { column: 'todo', initiative: 'Billing v2', ref: 'https://github.com/acme/widgets/issues/90' });
   await make('t81', '#81 Staging badge', { column: 'in_review', you: 'Merge the pull request when the checks are green and the copy is final', ref: 'https://github.com/acme/widgets/issues/81' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();

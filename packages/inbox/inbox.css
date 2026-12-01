@@ -13469,3 +13469,27 @@ a.ib-bc-ticket:hover { background: none; color: var(--foreground); }
 .ib-bc-foot .ib-bc-who .ib-mk, .ib-bc-foot .ib-bc-who .ib-mk > svg, .ib-bc-foot .ib-bc-who .ib-mk > img { width: 16px; height: 16px; }
 .ib-bc-foot .ib-bc-who > .ib-bc-yourdot { margin-inline-start: 1.5px; }
 .ib-bc-row1 .ib-bc-meta { margin-inline-end: 0; }
+
+/* Board card, the reference layout: the state icon and the ticket number on top (Select puts the checkbox where the icon is), the
+   title large and bold, the tag as a chip, then who has the card and when it was last heard. Rooms are fixed, so all cards match. */
+.ib-blanes { --ib-bc-title-h: calc(var(--ib-fs-15, 15px) * 1.35 * 2); }
+.ib-bpage .ib-bcard { gap: 9px; padding: 14px 14px 12px; border-radius: 12px; }
+.ib-bc-lead { flex: none; display: inline-flex; align-items: center; justify-content: flex-start; width: 18px; height: 22px; color: var(--muted-foreground); }
+.ib-bc-lead .ib-pick-box { position: static; width: 18px; height: 18px; border-radius: 5px; margin: 0; }
+.ib-bc-ticket { font-size: var(--ib-fs-14, 14px); font-weight: 500; letter-spacing: 0; color: var(--muted-foreground); }
+.ib-bc-row1 { gap: 7px; height: 22px; }
+.ib-bpage .ib-bcard .ib-bc-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; line-height: 1.35; color: var(--foreground); }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { font-size: var(--ib-fs-15, 15px); line-height: 1.35; max-height: var(--ib-bc-title-h); }
+.ib-blanes .ib-bc-top { height: var(--ib-bc-title-h); }
+.ib-bc-tagrow { display: flex; align-items: center; min-width: 0; height: 24px; }
+.ib-bc-tag { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 24px; padding: 0 10px 0 8px; box-sizing: border-box; border-radius: 999px; background: color-mix(in oklab, var(--foreground) 6%, transparent); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+.ib-bc-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-bc-tag > svg { flex: none; }
+.ib-bc-foot { font-size: var(--ib-fs-13, 13px); }
+.ib-bc-owner { gap: 8px; font-size: var(--ib-fs-14, 14px); font-weight: 500; }
+.ib-bc-foot .ib-bc-who { width: 20px; height: 20px; border-radius: 6px; justify-content: center; background: color-mix(in oklab, var(--foreground) 7%, transparent); }
+.ib-bc-foot .ib-bc-who .ib-mk, .ib-bc-foot .ib-bc-who .ib-mk > svg, .ib-bc-foot .ib-bc-who .ib-mk > img { width: 14px; height: 14px; }
+.ib-bc-foot .ib-bc-who > .ib-bc-yourdot { margin-inline-start: 0; }
+.ib-bpage .ib-bcard .ib-bc-age { font-size: var(--ib-fs-13, 13px); }
+.ib-bpage .ib-bcard { gap: 7px; }
+.ib-bc-owner { gap: 6px; font-size: var(--ib-fs-13, 13px); }
