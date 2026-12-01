@@ -27,7 +27,7 @@ const agent: InboxAuthor = { kind: "agent", host: "claude-code", session: "ses_c
 function openBoth(dataDir: string) {
   const clock = ownSeqClock();
   const first = InboxStore.openAt(inboxDir(dataDir), { clock });
-  const second = InboxStore.openAt(join(dataDir, "inboxes", "box_01KCLOCK0000000000000000AB"), { clock, log: flooringFirstInbox(jsonlInboxLog, inboxDir(dataDir)) });
+  const second = InboxStore.openAt(join(dataDir, "inboxes", "box_01KC1CK00000000000000000AB"), { clock, log: flooringFirstInbox(jsonlInboxLog, inboxDir(dataDir)) });
   return { clock, first, second };
 }
 

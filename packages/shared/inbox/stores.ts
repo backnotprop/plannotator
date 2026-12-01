@@ -194,12 +194,16 @@ export class InboxStores implements InboxRouter {
 
   changesSince(cursor: number): InboxLine[] {
     if (this.byBox.size === 1) return this.first.changesSince(cursor);
-    // A k-way merge by seq. One clock means one seq is one line, except a thread caught mid-move: the same line
-    // (same seq, same record) in two stores. It is said once.
+    // Every store's lines, sorted by seq (a stable sort). One clock means one seq is one line, except a thread caught
+    // mid-move: the same line (same seq, kind and id) in two stores. It is said once. Two different lines under one
+    // number (the one-clock rule broken, say by an older build) are both said: none goes missing.
     const out: InboxLine[] = [];
     for (const store of this.byBox.values()) out.push(...store.changesSince(cursor));
     out.sort((a, b) => a.seq - b.seq);
-    return out.filter((line, i) => i === 0 || out[i - 1]!.seq !== line.seq);
+    return out.filter((line, i) => {
+      const prev = i === 0 ? null : out[i - 1]!;
+      return !prev || prev.seq !== line.seq || prev.kind !== line.kind || prev.id !== line.id;
+    });
   }
 
   subscribe(listener: InboxListener): () => void {

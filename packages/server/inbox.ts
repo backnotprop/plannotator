@@ -4741,7 +4741,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // or the new leader started past it) without holding a connection open. Not counted as a stream.
     if (url.searchParams.get("once") === "1") {
       let text = `event: hello\ndata: ${JSON.stringify({ serverSession, cursor: stores.cursor() })}\n\n`;
-      if (cursor !== null) for (const line of stores.changesSince(cursor)) text +=`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`;
+      if (cursor !== null) for (const line of stores.changesSince(cursor)) text += `id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(payloadOf(line))}\n\n`;
       return new Response(text, {
         headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
       });

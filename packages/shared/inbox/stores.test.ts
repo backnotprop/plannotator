@@ -151,4 +151,21 @@ describe("the Inbox router", () => {
     const merged = stores.changesSince(0);
     expect(merged.filter((line) => line.seq === duplicate.seq)).toHaveLength(1);
   });
+
+  test("two different lines under one seq (the one-clock rule broken) are both in the feed", () => {
+    const dataDir = tempDir();
+    const stores = openInboxStores(dataDir);
+    const harbor = stores.first.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const sent = stores.first.sendMessage({ project_id: harbor.id, author: agent, body: "x", subject: "Harbor" }).message;
+    const work = stores.of(WORK);
+    const quill = work.ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+    const taken = stores.first.messageCursor(sent.id)!;
+    // An older build that opened only the first Inbox handed this seq out again, to another record.
+    const OTHER = "prj_01KTHER0000000000000000000";
+    const quillLine = work.changesSince(0).find((line) => line.id === quill.id)!;
+    const other = { ...quillLine, seq: taken, id: OTHER, record: { ...quill, id: OTHER, key: "ledger", name: "ledger", root: "/work/ledger" } } as InboxLine;
+    (work as unknown as { applyAndTell(line: InboxLine): void }).applyAndTell(other);
+    const atTaken = stores.changesSince(0).filter((line) => line.seq === taken).map((line) => line.id);
+    expect(atTaken.sort()).toEqual([sent.id, OTHER].sort());
+  });
 });

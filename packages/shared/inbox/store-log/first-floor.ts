@@ -19,19 +19,27 @@ export function flooringFirstInbox(inner: InboxLogFactory, firstDir: string): In
         // Best effort, as the first Inbox's own floor: the line is written; only a downgrade reads the floor.
       }
     };
+    // The floor is raised BEFORE the line is written: a crash between the two leaves an unused number, never a line
+    // whose seq an older build opening only the first Inbox could hand out again.
     const flooring: InboxLog = {
       read: () => log.read(),
       append(line: InboxLine, project: InboxProject | null) {
-        log.append(line, project);
         floor(line.seq);
+        log.append(line, project);
       },
       keyTaken: (key) => log.keyTaken(key),
       createProject(project, line) {
-        log.createProject(project, line);
         floor(line.seq);
+        log.createProject(project, line);
       },
-      deleteThread: (project, threadId, messageIds, seq) => log.deleteThread(project, threadId, messageIds, seq),
-      deleteProject: (project, seq) => log.deleteProject(project, seq),
+      deleteThread: (project, threadId, messageIds, seq) => {
+        floor(seq);
+        log.deleteThread(project, threadId, messageIds, seq);
+      },
+      deleteProject: (project, seq) => {
+        floor(seq);
+        log.deleteProject(project, seq);
+      },
       cardLines: (project, cardId) => log.cardLines(project, cardId),
       usage: (project) => log.usage(project),
     };
